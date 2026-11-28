@@ -378,6 +378,24 @@ fn the_build_info_flag_says_whether_the_stand_in_programs_are_built_in_and_runs_
 }
 
 #[test]
+fn a_deadline_too_large_for_the_clock_is_a_bad_command_line_not_a_panic() {
+    let rig = Rig::new("d-deadline-huge");
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "0",
+            "--deadline-secs",
+            "18446744073709551615",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(rig.calls().is_empty());
+}
+
+#[test]
 fn the_deadline_is_seconds_from_the_drivers_own_start_so_the_executor_hands_in_what_is_left() {
     let rig = Rig::new("d-deadline");
     let out = drive(

@@ -3,6 +3,7 @@
 //! ```text
 //! <state>/host.lock, stamp-counter      the host lock and the stamp counter (see hostlock)
 //! <state>/ckpt/<stamp>/boot*            the checkpoint of one prepare
+//! <state>/ckpt-c2/<stamp>/boot*         the checkpoint of a chained slice, beside the prepare's and never inside it
 //! <state>/runs/<stamp>/<rNN>/...        one VM's files: control socket, logs, fw_cfg files, state files
 //! ```
 use crate::vmname::{Stamp, VmName};
@@ -10,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// The longest control socket path accepted: a Unix socket path must fit the platform's address, with room to spare.
 pub const MAX_SOCKET_PATH_BYTES: usize = 100;
-const CHECKPOINT_FILES: [&str; 3] = ["boot", "boot.kern", "boot.meta"];
+pub const CHECKPOINT_FILES: [&str; 3] = ["boot", "boot.kern", "boot.meta"];
+const CHAIN_DIR: &str = "ckpt-c2";
 
 /// The state directory.
 #[derive(Debug, Clone)]
@@ -52,6 +54,23 @@ impl StateLayout {
         } else {
             self.root.join("ckpt").join(stamp.as_str())
         }
+    }
+
+    /// Where the checkpoint of a chained slice (c2) is kept: a sibling of `ckpt`, never inside it, so nothing that walks the
+    /// prepare's checkpoint directory can reach it, and laid out by stamp as `checkpoint_dir` is.
+    pub fn chain_checkpoint_dir(&self, stamp: &Stamp) -> PathBuf {
+        if self.one_checkpoint {
+            self.root.join(CHAIN_DIR)
+        } else {
+            self.root.join(CHAIN_DIR).join(stamp.as_str())
+        }
+    }
+
+    /// Whether any of a checkpoint's three files is already in `dir` (a link counts).
+    pub fn checkpoint_present(dir: &Path) -> bool {
+        CHECKPOINT_FILES
+            .iter()
+            .any(|f| std::fs::symlink_metadata(dir.join(f)).is_ok())
     }
 
     /// The three files a checkpoint is.
@@ -116,6 +135,23 @@ mod tests {
             layout.checkpoint_files(&stamp)[0],
             Path::new("/s/ckpt/boot")
         );
+    }
+
+    #[test]
+    fn the_chain_checkpoint_is_a_sibling_of_the_prepares_laid_out_the_same_way() {
+        let stamp = Stamp::parse("20261123T1530Z").unwrap();
+        let many = StateLayout::new(Path::new("/s"), false);
+        let one = StateLayout::new(Path::new("/s"), true);
+        assert_eq!(
+            many.chain_checkpoint_dir(&stamp),
+            Path::new("/s/ckpt-c2/20261123T1530Z")
+        );
+        assert_eq!(one.chain_checkpoint_dir(&stamp), Path::new("/s/ckpt-c2"));
+        for layout in [&many, &one] {
+            assert!(!layout
+                .chain_checkpoint_dir(&stamp)
+                .starts_with(layout.checkpoint_dir(&stamp)));
+        }
     }
 
     #[test]

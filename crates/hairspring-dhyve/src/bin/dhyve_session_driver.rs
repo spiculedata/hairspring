@@ -5,8 +5,14 @@
 //!
 //! ```text
 //! dhyve-session-driver --control N --other M [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
+//! dhyve-session-driver --chain --control N --other M [--job J] [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
 //! dhyve-session-driver --build-info
 //! ```
+//!
+//! With `--chain` the run is the chained one (experimental): one prepare, one restore of it that runs to the guest's second
+//! stop and is checkpointed there (c2), then `N` control restores of c2 and `M` restores of c2 given another seed file, in
+//! the order all controls then all branches, with the job value `J` (default 2) in every run. The summary has a `chain`
+//! object, and the session ends with an `END:` code from the chain's table when the slice or a gate fails.
 //!
 //! The restores run in a fixed order (two C, then one S, repeated) with a cap of 70 seconds each, group S is given the seed
 //! one past the checkpointed run's, the session stops if the first restore is not counted, and a restore starts only if it
@@ -27,6 +33,7 @@
 //! feature (the stand-in programs, which re-open the program overrides) refuses to run without `--allow-fake`, and every
 //! summary says whether the stand-in programs are built in (`fake_vmm`); `--build-info` prints only that.
 use hairspring_dhyve::driver::{run_session, Plan};
+use hairspring_dhyve::driver_chain::{run_chain_session, ChainPlan};
 use hairspring_dhyve::host::{
     HostConfig, Timings, ENV_PIN_BHYVE, ENV_PIN_BHYVECTL, ENV_PIN_LIB, ENV_STAMP,
 };
@@ -51,6 +58,45 @@ fn number<T: std::str::FromStr>(args: &[String], flag: &str) -> Result<Option<T>
     }
 }
 
+const DEFAULT_JOB: u64 = 2;
+
+/// The time `--deadline-secs` names, from now. A figure that does not fit the clock is a bad command line, not a panic.
+fn deadline(args: &[String]) -> Result<Option<Instant>, String> {
+    match number::<u64>(args, "--deadline-secs")? {
+        None => Ok(None),
+        Some(s) => Instant::now()
+            .checked_add(Duration::from_secs(s))
+            .map(Some)
+            .ok_or_else(|| "--deadline-secs is too large".to_string()),
+    }
+}
+
+fn chain_plan(args: &[String]) -> Result<ChainPlan, String> {
+    let mut plan = ChainPlan::new(
+        number(args, "--seed")?.unwrap_or(DEFAULT_SEED),
+        number(args, "--job")?.unwrap_or(DEFAULT_JOB),
+        number(args, "--control")?.ok_or("--control is required")?,
+        number(args, "--other")?.ok_or("--other is required")?,
+    );
+    plan.deadline = deadline(args)?;
+    plan.check()?;
+    Ok(plan)
+}
+
+fn known_flags(args: &[String], known: &[&str]) -> Result<(), String> {
+    match args
+        .iter()
+        .step_by(2)
+        .find(|a| !known.contains(&a.as_str()))
+    {
+        Some(bad) => Err(format!(
+            "unknown argument `{}`",
+            bad.chars().take(40).collect::<String>()
+        )),
+        None => Ok(()),
+    }
+}
+
 fn plan(args: &[String]) -> Result<Plan, String> {
     let known = ["--control", "--other", "--seed", "--deadline-secs"];
     if let Some(bad) = args
@@ -68,8 +114,7 @@ fn plan(args: &[String]) -> Result<Plan, String> {
         number(args, "--control")?.ok_or("--control is required")?,
         number(args, "--other")?.ok_or("--other is required")?,
     );
-    plan.deadline =
-        number::<u64>(args, "--deadline-secs")?.map(|s| Instant::now() + Duration::from_secs(s));
+    plan.deadline = deadline(args)?;
     Ok(plan)
 }
 
@@ -98,6 +143,34 @@ fn refuse(text: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// The chained session (`--chain`).
+fn chained(args: &[String], rdrand_accepted: bool) -> ExitCode {
+    let known = ["--control", "--other", "--seed", "--deadline-secs", "--job"];
+    let mut plan = match known_flags(args, &known).and_then(|()| chain_plan(args)) {
+        Ok(p) => p,
+        Err(e) => return refuse(&e),
+    };
+    plan.rdrand_accepted = rdrand_accepted;
+    if !FAKE_BUILT {
+        plan.probe = Some(machine_check);
+    }
+    let host = match HostConfig::from_env() {
+        Ok(h) => h,
+        Err(e) => return refuse(&e.to_string()),
+    };
+    if let Some(name) = missing_for_a_session(&host) {
+        return refuse(&format!("{name} is required for a session"));
+    }
+    let session = Session::new(host, Timings::standard(), Bounds::interim())
+        .with_one_prepare()
+        .with_keep_all();
+    let summary = run_chain_session(&session, &plan);
+    let mut json: Value = serde_json::from_str(&summary.to_json()).unwrap_or(Value::Null);
+    json["fake_vmm"] = json!(FAKE_BUILT);
+    println!("{json}");
+    ExitCode::from(u8::from(!summary.clean()))
+}
+
 fn main() -> ExitCode {
     let all: Vec<String> = std::env::args().skip(1).collect();
     if all.iter().any(|a| a == "--build-info") {
@@ -106,14 +179,18 @@ fn main() -> ExitCode {
     }
     let allow_fake = all.iter().any(|a| a == "--allow-fake");
     let rdrand_accepted = all.iter().any(|a| a == "--rdrand-accepted");
+    let chain = all.iter().any(|a| a == "--chain");
     let args: Vec<String> = all
         .into_iter()
-        .filter(|a| a != "--allow-fake" && a != "--rdrand-accepted")
+        .filter(|a| a != "--allow-fake" && a != "--rdrand-accepted" && a != "--chain")
         .collect();
     if FAKE_BUILT && !allow_fake {
         return refuse(
             "this build has the stand-in programs built in; pass --allow-fake to run it",
         );
+    }
+    if chain {
+        return chained(&args, rdrand_accepted);
     }
     let mut plan = match plan(&args) {
         Ok(p) => p,

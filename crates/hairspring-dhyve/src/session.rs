@@ -1,6 +1,7 @@
 //! A session: one host's settings, with the parts shared by a prepare and a trial: taking the host lock, waiting for a VM
 //! while watching its logs, and a guard that owns a started VM so that it is ended on every path, a panic included.
 use crate::bounded::reap_within;
+use crate::commands::SaveBudget;
 use crate::director::{Director, Progress, Report};
 use crate::error::{InfraError, InfraKind};
 use crate::host::{HostConfig, Timings};
@@ -59,6 +60,10 @@ pub struct Session {
     pub(crate) prepares: Option<Arc<AtomicU32>>,
     /// Told of each root command, for a steps log.
     pub(crate) spawn_log: Option<Arc<dyn SpawnLog>>,
+    /// Set for a chained session: the two saves it may run, shared by every copy of it and every spawner it makes.
+    pub(crate) saves: Option<Arc<SaveBudget>>,
+    /// The deadlines of a chained slice.
+    pub(crate) chain: crate::chain::ChainTimings,
     #[cfg(feature = "fake-vmm")]
     pub(crate) panic_in_wait: bool,
 }
@@ -74,6 +79,8 @@ impl Session {
             terminator: Terminator::System,
             prepares: None,
             spawn_log: None,
+            saves: None,
+            chain: crate::chain::ChainTimings::default(),
             #[cfg(feature = "fake-vmm")]
             panic_in_wait: false,
         }
@@ -110,6 +117,15 @@ impl Session {
         }
     }
 
+    /// The same session as a chained one: its spawners are given one budget of two saves, so that a second prepare or a
+    /// third the save cannot overwrite a checkpoint, whichever copy of the session or spawner asks.
+    pub fn with_chain_saves(&self) -> Session {
+        Session {
+            saves: Some(Arc::new(SaveBudget::new())),
+            ..self.clone()
+        }
+    }
+
     /// The same session telling `log` of each root command it runs.
     pub fn with_spawn_log(&self, log: Arc<dyn SpawnLog>) -> Session {
         Session {
@@ -137,7 +153,9 @@ impl Session {
     }
 
     pub(crate) fn spawner(&self, stamp: &Stamp) -> Spawner {
-        Spawner::new(&self.host, self.timings, stamp).with_log(self.spawn_log.clone())
+        Spawner::new(&self.host, self.timings, stamp)
+            .with_log(self.spawn_log.clone())
+            .with_chain_saves(self.saves.clone())
     }
 
     /// Takes the host lock for one prepare or one trial.
@@ -276,6 +294,11 @@ impl VmGuard<'_> {
             (Some(child), Some(director)) => self.session.wait(child, director, w),
             _ => Ended::Exited(None),
         }
+    }
+
+    /// Whether a chained restore's save is running now.
+    pub(crate) fn saving(&self) -> bool {
+        self.director.as_ref().is_some_and(Director::saving)
     }
 
     /// Ends the VM, then the endpoint. The VM is destroyed once (the one destroy after its start). A VM that is still

@@ -126,6 +126,7 @@ impl Session {
                 resume_limit: self.timings.resume_limit,
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
+                second_stop_limit: Duration::ZERO,
             },
             Box::new(|_| Ok(())),
         )

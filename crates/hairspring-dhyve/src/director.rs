@@ -7,6 +7,9 @@
 //!   shows the command was taken (the first log line after the stop that is not a skipped kind is the connect line), at
 //!   the latest after a limit, or when the VM has exited. Closing sooner can lose the command.
 //!
+//! * `Chain`: a restore that is resumed as `Restore` does, but whose connection stays open for the VM's second stop (see
+//!   `director_chain`): a READY at `stop_seq + 1` is checkpointed by the callback, checked held and answered SHUTDOWN.
+//!
 //! Any STOPPED event is answered with SHUTDOWN and counted: it is how a trial that ran into the branch limit looks.
 use crate::runlog::{stop_held_in, RestoreScan, RestoreScanKeys, ScanState};
 use crate::safe_open::open_regular;
@@ -26,6 +29,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(25);
 pub enum Mode {
     Make,
     Restore,
+    Chain,
 }
 
 /// Everything the endpoint needs to know.
@@ -40,6 +44,8 @@ pub struct DirectorSpec {
     pub resume_limit: Duration,
     pub resume_poll: Duration,
     pub shutdown_delay: Duration,
+    /// A chained restore: how long after the start of its VM program (`Director::start`) the VM has to reach its second stop.
+    pub second_stop_limit: Duration,
 }
 
 /// Why the connection was closed.
@@ -53,6 +59,22 @@ pub enum CloseWhy {
     Delay,
     NotHeld,
     Incomplete,
+}
+
+/// How a chained restore's second stop came out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainOutcome {
+    /// No second stop by its deadline, or the VM exited first.
+    NoSecondStop,
+    /// A READY whose `stop_seq` was not the restore's plus one.
+    WrongSeq,
+    /// The second stop was checkpointed but the log did not show it still held.
+    NotHeld,
+    CallbackFailed,
+    /// A STOPPED event in place of the second stop.
+    Stopped,
+    /// Checkpointed, held, and answered SHUTDOWN.
+    ShutDown,
 }
 
 /// What came of the RESUME command.
@@ -95,6 +117,10 @@ pub struct Report {
     /// The first line that decided a resume was not taken, as printable ASCII. For the private record only; it is never
     /// put in an error text.
     pub first_line: Option<String>,
+    /// A chained restore's second READY, when one was taken.
+    pub second_event: Option<Message>,
+    /// How a chained restore's second stop came out; `None` outside chain mode or before it got that far.
+    pub chain: Option<ChainOutcome>,
 }
 
 impl Report {
@@ -113,6 +139,8 @@ impl Report {
             callback_failure: None,
             skipped: 0,
             first_line: None,
+            second_event: None,
+            chain: None,
         }
     }
 }
@@ -139,6 +167,12 @@ fn progress_of(report: &Report, mode: Mode) -> u8 {
     let done = match mode {
         Mode::Make => report.shutdown_sent && report.close == Some(CloseWhy::Delay),
         Mode::Restore => report.resume == ResumeResult::Seen,
+        Mode::Chain => {
+            report.resume == ResumeResult::Seen
+                && report.shutdown_sent
+                && report.close == Some(CloseWhy::Delay)
+                && report.chain == Some(ChainOutcome::ShutDown)
+        }
     };
     if clean && done {
         DONE
@@ -153,6 +187,7 @@ pub struct Director {
     cancel: Arc<AtomicBool>,
     vm_exited: Arc<AtomicBool>,
     progress: Arc<AtomicU8>,
+    saving: Arc<AtomicBool>,
 }
 
 impl Director {
@@ -168,10 +203,13 @@ impl Director {
         let cancel = Arc::new(AtomicBool::new(false));
         let vm_exited = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU8::new(PENDING));
+        let saving = Arc::new(AtomicBool::new(false));
         let ctx = Context {
             spec,
             cancel: Arc::clone(&cancel),
             vm_exited: Arc::clone(&vm_exited),
+            saving: Arc::clone(&saving),
+            started: Instant::now(),
         };
         let mark = Arc::clone(&progress);
         let thread = thread::spawn(move || {
@@ -184,7 +222,14 @@ impl Director {
             cancel,
             vm_exited,
             progress,
+            saving,
         })
+    }
+
+    /// Whether the callback of a chained restore's second stop (the save) is running. A kill that lands while this is
+    /// true leaves the host mid-save, and no checkpoint of that slice is ever to be offered to a restore.
+    pub fn saving(&self) -> bool {
+        self.saving.load(Ordering::SeqCst)
     }
 
     /// How far the endpoint has got.
@@ -228,6 +273,10 @@ struct Context {
     spec: DirectorSpec,
     cancel: Arc<AtomicBool>,
     vm_exited: Arc<AtomicBool>,
+    saving: Arc<AtomicBool>,
+    /// When the endpoint was started, just before the VM program: a chained restore's deadline for its second stop counts
+    /// from here.
+    started: Instant,
 }
 
 impl Context {
@@ -387,11 +436,15 @@ fn handle(
             }
             match ctx.spec.mode {
                 Mode::Make => make(ctx, conn, event, on_ready, report),
-                Mode::Restore => restore(ctx, conn, event, report),
+                Mode::Restore => restore(ctx, conn, event, report, None),
+                Mode::Chain => restore(ctx, conn, event, report, Some(on_ready)),
             }
         }
         Some(Kind::Stopped) => {
             report.stopped += 1;
+            if ctx.spec.mode == Mode::Chain {
+                report.chain = Some(ChainOutcome::Stopped);
+            }
             shutdown_and_close(ctx, conn, event, report, false)
         }
         _ => Ok(()),
@@ -455,6 +508,7 @@ fn restore(
     conn: &mut UnixStream,
     event: &Message,
     report: &mut Report,
+    mut chain: Option<&mut OnReady>,
 ) -> Result<(), ControlError> {
     let Some(keys) = ctx.spec.restore.clone() else {
         report.resume = ResumeResult::Unseen("no restore keys".to_string());
@@ -475,10 +529,12 @@ fn restore(
     }
     send(conn, &Message::answer(Kind::Resume, event))?;
     report.resume_sent += 1;
-    let mut scan = RestoreScan::new(keys);
+    let mut scan = RestoreScan::new(keys.clone());
     let started = Instant::now();
     let mut offset = 0u64;
     let mut closed = false;
+    // A chained restore keeps a READY that arrives while the log is still being read: it is the second stop.
+    let mut pending = None;
     loop {
         let elapsed = started.elapsed();
         let (data, next) = read_new(&ctx.spec.run_log, offset);
@@ -494,6 +550,9 @@ fn restore(
                 } else {
                     ResumeResult::Unseen("limit".to_string())
                 };
+                if let (true, Some(on_ready)) = (on_time, chain.as_deref_mut()) {
+                    return chained::second_stop(ctx, conn, &keys, pending, on_ready, report);
+                }
                 close(
                     report,
                     conn,
@@ -539,9 +598,15 @@ fn restore(
                 report.resume = ResumeResult::Unseen("the VM stopped again".to_string());
                 return shutdown_and_close(ctx, conn, &event, report, false);
             }
+            if chain.is_some() && event.kind() == Some(Kind::Ready) {
+                pending = Some(event);
+            }
         }
     }
 }
+
+#[path = "director_chain.rs"]
+mod chained;
 
 #[cfg(test)]
 #[path = "director_tests.rs"]

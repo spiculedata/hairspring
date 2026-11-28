@@ -1,6 +1,7 @@
 //! Runs one read-only host command with a deadline, so a command that does not answer is a failed check and never a
 //! hang. The environment is cleared and nothing is read from standard input.
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +13,8 @@ pub const COMMAND_DEADLINE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(10);
 /// How long to wait for a command that was killed to be reaped. A command that will not die is left, not waited for.
 const REAP_WAIT: Duration = Duration::from_secs(2);
+/// How long the group is given to end on SIGTERM (which `sudo` relays to the root command under it) before SIGKILL.
+const TERM_GRACE: Duration = Duration::from_millis(500);
 /// The most output kept; the commands used here print a line.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
@@ -62,6 +65,18 @@ pub fn reap_within(child: &mut std::process::Child, limit: Duration) -> bool {
     }
 }
 
+/// Ends `child` and the process group it leads: SIGTERM first (`sudo` passes it on to the root command, and cannot pass on
+/// a SIGKILL), then SIGKILL to the group and to the child, then a bounded wait. Only the group of a child this module
+/// started is signalled; the child is not reaped before the SIGKILL, so its group id cannot have been reused. A root
+/// process that refuses the signals (`EPERM` for an unprivileged caller) is left, never waited for.
+fn end_group(child: &mut std::process::Child) {
+    crate::signal::term_group_of(child);
+    thread::sleep(TERM_GRACE);
+    crate::signal::kill_group_of(child);
+    let _ = child.kill();
+    reap_within(child, REAP_WAIT);
+}
+
 /// Runs `argv` for at most `deadline` if it is one of the read-only questions the machine check asks.
 #[cfg_attr(not(target_os = "freebsd"), allow(dead_code))]
 pub fn run_read_only(argv: &[String], deadline: Duration) -> Result<Answer, BoundedError> {
@@ -85,6 +100,8 @@ pub fn run_bounded(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        // Its own process group, so a deadline can end the command and whatever it started (`sudo` and the root command).
+        .process_group(0)
         .spawn()
         .map_err(|e| BoundedError::Start(e.kind().to_string()))?;
     let reader = child.stdout.take().map(|out| {
@@ -100,14 +117,12 @@ pub fn run_bounded(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= deadline => {
-                let _ = child.kill();
-                reap_within(&mut child, REAP_WAIT);
+                end_group(&mut child);
                 return Err(BoundedError::TimedOut);
             }
             Ok(None) => thread::sleep(POLL),
             Err(e) => {
-                let _ = child.kill();
-                reap_within(&mut child, REAP_WAIT);
+                end_group(&mut child);
                 return Err(BoundedError::Wait(e.kind().to_string()));
             }
         }
@@ -149,6 +164,71 @@ mod tests {
         );
         assert_eq!(r, Err(BoundedError::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { kill(pid, 0) == 0 }
+    }
+
+    fn pid_file(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("hs-bounded-{tag}-{}", std::process::id()))
+    }
+
+    fn wait_gone(pid: i32) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if !alive(pid) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn grandchild_after_timeout(tag: &str, script: &str) -> i32 {
+        let file = pid_file(tag);
+        let _ = std::fs::remove_file(&file);
+        let script = script.replace("FILE", file.to_str().unwrap());
+        let r = run_bounded("/bin/sh", &["-c", &script], Duration::from_millis(300));
+        assert_eq!(r, Err(BoundedError::TimedOut));
+        let pid = std::fs::read_to_string(&file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let _ = std::fs::remove_file(&file);
+        pid
+    }
+
+    #[test]
+    fn a_timeout_ends_what_the_command_started_not_only_the_command() {
+        let pid = grandchild_after_timeout("kids", "sleep 30 & echo $! > FILE; wait");
+        let gone = wait_gone(pid);
+        if !gone {
+            // SAFETY: ends the sleeper this test started.
+            unsafe { kill(pid, 9) };
+        }
+        assert!(gone, "the grandchild outlived the deadline");
+    }
+
+    #[test]
+    fn a_timeout_ends_a_grandchild_that_ignores_sigterm() {
+        let pid =
+            grandchild_after_timeout("deaf", "(trap '' TERM; sleep 30) & echo $! > FILE; wait");
+        let gone = wait_gone(pid);
+        if !gone {
+            // SAFETY: ends the sleeper this test started.
+            unsafe { kill(pid, 9) };
+        }
+        assert!(
+            gone,
+            "a grandchild that ignores SIGTERM outlived the deadline"
+        );
     }
 
     #[test]

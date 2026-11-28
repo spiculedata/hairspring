@@ -55,6 +55,7 @@ impl Env {
             resume_limit: Duration::from_millis(300),
             resume_poll: Duration::from_millis(5),
             shutdown_delay: Duration::from_millis(10),
+            second_stop_limit: Duration::ZERO,
         }
     }
 }
