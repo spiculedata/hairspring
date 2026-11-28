@@ -9,7 +9,9 @@
 //! * `trials.log` one line per guest run: the seed it read.
 //! * `args.log`   one line per `bhyve` start: its arguments.
 //! * `events`     lines the guest prints before its exit report (`{seed}` is replaced).
-//! * `ctl`        `key=value` lines for the checkpoint, destroy and `kldstat` commands.
+//! * `ctl`        `key=value` lines for the checkpoint, destroy and `kldstat` commands; `checkpoint_c2=` is the checkpoint
+//!   word for a VM that was started with `-r`.
+//! * `restored`   the names of the VMs started with `-r`, one per line.
 //! * `sudo-mode`  `ignore_term`: the fake `sudo` ignores SIGTERM and runs the program as a child in a group of its own.
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -124,6 +126,11 @@ impl Fake {
             self.write_registry(&kept);
         }
         was_there
+    }
+
+    /// Whether `name` was started from a checkpoint, so that a checkpoint of it is a second-generation one.
+    pub fn is_restored(&self, name: &str) -> bool {
+        self.read("restored").lines().any(|l| l == name)
     }
 
     pub fn exists(&self, name: &str) -> bool {

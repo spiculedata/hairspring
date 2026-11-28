@@ -4,6 +4,7 @@
 use std::process::Child;
 
 const SIGTERM: i32 = 15;
+const SIGKILL: i32 = 9;
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
@@ -52,6 +53,26 @@ impl Terminator {
             Err(_) => Sent::Refused,
         }
     }
+}
+
+/// Sends SIGTERM to the process group `leader` leads. `sudo` relays it to the command it runs, which a SIGKILL it cannot do.
+pub fn term_group_of(leader: &Child) -> bool {
+    signal_group(leader, SIGTERM)
+}
+
+/// Sends SIGKILL to the process group `leader` leads: everything the backend started under it that is its own to end.
+pub fn kill_group_of(leader: &Child) -> bool {
+    signal_group(leader, SIGKILL)
+}
+
+/// Only ever the group of a child this process started in its own group, and only while that child has not been reaped (its
+/// zombie keeps the group id from being reused).
+fn signal_group(leader: &Child, sig: i32) -> bool {
+    let Ok(pid) = i32::try_from(leader.id()) else {
+        return false;
+    };
+    // SAFETY: `kill` takes two integers and touches no memory; a negative pid names the group.
+    unsafe { kill(-pid, sig) == 0 }
 }
 
 #[cfg(test)]

@@ -3,6 +3,21 @@
 //! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N` (make runs);
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`,
 //! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `exit=N`, `signal=N` (restore runs).
+//!
+//! Every start appends `<name> seed=<n> job=<n>` to `starts.log`. `slow_start=MS` (any run) waits that long before it registers and connects.
+//!
+//! Chain words (restore runs): `chain_stop` makes the restored VM stop a second time after its connect line,
+//! with a READY at `stop_seq + 1`, then wait for SHUTDOWN (`shutdown_exit=N` as for a make). Its variants are
+//! `chain_early` (the READY goes before the connect line is logged), `chain_late` (after a delay), `chain_never` (no
+//! second stop; the VM holds until destroyed), `chain_drop` (the VM closes the socket after the connect line), `chain_stuck` (the VM does not exit after SHUTDOWN); `tamper_c1` (a restore of c2 appends to c1's memory file), `chain_wrong_seq` (`stop_seq + 5`), `chain_not_held` (a det line follows the
+//! stop line) and `chain_stopped` (a STOPPED event in place of the READY). `second_exit4` and `second_sigpipe` make a
+//! VM whose Director has closed the socket write its second READY into it and end by status 4 or by SIGPIPE.
+//!
+//! These encode a reading of source nobody has run, not a measurement: that the second READY carries `stop_seq + 1`
+//! (`next_stop_seq = stop_seq + 1` on a restore), that a write into a closed socket ends by status 4 or by SIGPIPE
+//! (there is no SIGPIPE guard in the source read, so the process may die by the signal), that a second READY can come
+//! before the connect line is logged (`chain_early`; not checked against dhyve), and, in `ctl`, that the save of a
+//! restored VM completes and writes a second-generation checkpoint.
 use super::scenario::{environment_ok, Fake};
 use hairspring_dhyve::ckptmeta::restored_rip;
 use hairspring_dhyve::runlog::{connect_text, stop_text};
@@ -17,11 +32,35 @@ use std::time::{Duration, Instant};
 
 const WAIT_FOR_PEER: Duration = Duration::from_secs(20);
 const IDLE_STEP: Duration = Duration::from_millis(20);
+/// How long a VM writing into a socket its peer has shut down waits for the peer to drop it.
+const CLOSED_SOCKET_WAIT: Duration = Duration::from_secs(3);
 const IGNORE_DESTROY_FOR: Duration = Duration::from_secs(3);
 /// What a hostile guest makes the VM log: option-like words, an escape sequence and bytes that are not text.
 const HOSTILE: &[u8] = b"deterministic.seed=1 \x1b[31mred\x1b[0m \xff\xfe -o x=y";
 /// What the fake's guest writes to `run.log` in one go when told to overrun.
 const OVERRUN_BYTES: usize = 1 << 20;
+/// The second stop's branch count: not the first stop's, so that a restore told it is a restore of another checkpoint.
+const CHAIN_BRANCH: u64 = 421_000;
+const CHAIN_VTIME_NS: u64 = 888;
+/// How long `chain_late` waits before the second stop, and how long `chain_early` leaves between its READY and the
+/// connect line, so that a test can see the order.
+const CHAIN_LATE_FOR: Duration = Duration::from_millis(300);
+const CHAIN_EARLY_GAP: Duration = Duration::from_millis(200);
+/// The chain words that make a restored VM stop a second time.
+const CHAIN_WORDS: [&str; 9] = [
+    "chain_stuck",
+    "chain_drop",
+    "chain_stop",
+    "chain_early",
+    "chain_late",
+    "chain_wrong_seq",
+    "chain_not_held",
+    "chain_stopped",
+    "chain_never",
+];
+/// The signal number of SIGPIPE, and the disposition that restores its default action.
+const SIGPIPE: i32 = 13;
+const SIG_DFL: usize = 0;
 /// A stop the make run reports.
 const MAKE_STOP: Message = Message {
     kind: 1,
@@ -37,6 +76,8 @@ const MAKE_STOP: Message = Message {
 
 extern "C" {
     fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
+    fn raise(sig: i32) -> i32;
 }
 
 struct Parsed {
@@ -210,8 +251,27 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         eprintln!("bad name or input files");
         return 64;
     }
+    // Every start, whatever it goes on to do, says which seed and job its input files hold.
+    let number = |field: &str| {
+        p.fwcfg
+            .get(field)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| t.trim().parse::<u64>().ok())
+            .map_or_else(|| "?".to_string(), |n| n.to_string())
+    };
+    fake.append(
+        "starts.log",
+        &format!("{} seed={} job={}", p.name, number("seed"), number("job")),
+    );
     let words = fake.mode_words();
+    if let Some(ms) = word_value(&words, "slow_start").and_then(|n| u64::try_from(n).ok()) {
+        // A VM that takes this long to start before it connects.
+        sleep(Duration::from_millis(ms));
+    }
     let existed = fake.register(&p.name);
+    if p.restore.is_some() {
+        fake.append("restored", &p.name);
+    }
     let mut vm = Vm {
         fake,
         words,
@@ -319,6 +379,16 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
             }
         }
     }
+    if vm.has("tamper_c1") {
+        // A restore of c2 that changes c1's memory file, which sits beside the chain directory's.
+        let c1 =
+            vm.p.restore
+                .as_deref()
+                .map(|p| p.replace("ckpt-c2", "ckpt"));
+        if let Some(Ok(mut f)) = c1.map(|p| std::fs::OpenOptions::new().append(true).open(p)) {
+            let _ = f.write_all(b"x");
+        }
+    }
     let Some(stop) = keys_of(vm) else {
         eprintln!("restore keys missing");
         return 66;
@@ -398,6 +468,10 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         );
         return recv(conn).map_or(4, |_| 0);
     }
+    if vm.has("chain_early") {
+        send(conn, &second_stop(&stop, vm));
+        sleep(CHAIN_EARLY_GAP);
+    }
     if vm.has("hostile_other") {
         vm.det_raw(HOSTILE);
     } else if vm.has("other_line") {
@@ -406,7 +480,109 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         let sock = vm.option("dhyve.director.control").to_string();
         vm.det(&connect_text(&sock));
     }
+    if vm.has("second_exit4") || vm.has("second_sigpipe") {
+        return second_into_a_closed_socket(vm, conn, &stop);
+    }
+    if CHAIN_WORDS.iter().any(|w| vm.has(w)) {
+        return chain(vm, conn, &stop);
+    }
     guest(vm)
+}
+
+/// The VM's second event, as `chain_wrong_seq` and `chain_stopped` shape it.
+fn second_stop(first: &Message, vm: &Vm) -> Message {
+    let ahead = if vm.has("chain_wrong_seq") { 5 } else { 1 };
+    let kind = if vm.has("chain_stopped") {
+        Kind::Stopped
+    } else {
+        Kind::Ready
+    };
+    Message {
+        kind: kind.code(),
+        stop_seq: first.stop_seq + ahead,
+        branch_count: CHAIN_BRANCH,
+        vtime_ns: CHAIN_VTIME_NS,
+        ..*first
+    }
+}
+
+/// A restored VM's second stop: the guest prints its ready line again, the VM logs the stop, sends the event and waits for
+/// SHUTDOWN as a make run does (`make`). A reading of the source, not a measurement.
+fn chain(vm: &mut Vm, conn: &mut UnixStream, first: &Message) -> i32 {
+    if vm.has("chain_never") {
+        return vm.idle_until_destroyed();
+    }
+    if vm.has("chain_drop") {
+        // The VM closes its end after the connect line and before any second stop.
+        let _ = conn.shutdown(std::net::Shutdown::Both);
+        return vm.idle_until_destroyed();
+    }
+    let second = second_stop(first, vm);
+    if vm.has("chain_late") {
+        sleep(CHAIN_LATE_FOR);
+    }
+    vm.uart_line("HS_READY");
+    vm.det(&stop_text(second.stop_seq, second.branch_count));
+    if vm.has("chain_not_held") {
+        vm.det("VMEXIT reason=HLT");
+    }
+    if !vm.has("chain_early") {
+        send(conn, &second);
+    }
+    match recv(conn) {
+        Some(m)
+            if m.kind() == Some(Kind::Shutdown)
+                && m.stop_seq == second.stop_seq
+                && m.vcpu_id == second.vcpu_id =>
+        {
+            if vm.has("chain_stuck") {
+                // Told to shut down, the VM does not go until it is destroyed.
+                return vm.idle_until_destroyed();
+            }
+            word_value(&vm.words, "shutdown_exit").unwrap_or(0)
+        }
+        Some(_) => 65,
+        None => 4,
+    }
+}
+
+/// A second READY written into a socket whose other end has closed. Rust starts a program with SIGPIPE ignored, so the
+/// write fails and the VM ends by status 4. `second_sigpipe` puts the default action back and raises the signal the
+/// kernel would have raised for the failed write (some platforms never raise it for a Rust socket), so that the VM dies by
+/// SIGPIPE. Which of the two the real VMM does is a reading (no SIGPIPE guard was found in its source), not a measurement.
+fn second_into_a_closed_socket(vm: &mut Vm, conn: &mut UnixStream, first: &Message) -> i32 {
+    // Wait for the peer to close its end for reading, then write until the write fails: the peer may shut the socket down
+    // and drop it a moment later, and a write in between can succeed, so one write's outcome would depend on timing.
+    let _ = recv(conn);
+    let second = second_stop(first, vm);
+    let until = Instant::now() + CLOSED_SOCKET_WAIT;
+    loop {
+        if conn.write_all(&second.encode()).is_err() {
+            break;
+        }
+        if Instant::now() >= until {
+            return 0;
+        }
+        sleep(IDLE_STEP);
+    }
+    if vm.has("second_sigpipe") {
+        // SAFETY: `signal` and `raise` are given a signal number and the constant for the default action; no memory is
+        // shared.
+        unsafe {
+            signal(SIGPIPE, SIG_DFL);
+            raise(SIGPIPE);
+        }
+    }
+    4
+}
+
+/// The `lineage` key of a checkpoint's meta file: set (to 2) only by a checkpoint of a restored VM.
+fn lineage_of(checkpoint: Option<&str>) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("{}.meta", checkpoint?)).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()?
+        .get("lineage")?
+        .as_u64()
 }
 
 fn seed_read(vm: &Vm) -> u64 {
@@ -431,8 +607,12 @@ fn guest(vm: &mut Vm) -> i32 {
     if !vm.has("no_seed_line") {
         vm.uart_line(&format!("HS_SEED {printed}"));
     }
-    vm.fake
-        .append("trials.log", &format!("seed={seed} name={}", vm.p.name));
+    let lineage =
+        lineage_of(vm.p.restore.as_deref()).map_or(String::new(), |n| format!(" lineage={n}"));
+    vm.fake.append(
+        "trials.log",
+        &format!("seed={seed}{lineage} name={}", vm.p.name),
+    );
     let inputs: Vec<String> = ["seed", "job", "plan", "override", "trigger", "runner"]
         .iter()
         .map(|f| {

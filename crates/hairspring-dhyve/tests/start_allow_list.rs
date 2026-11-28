@@ -2,13 +2,14 @@
 //! backend or a disk (either of which can make a library load a kernel module as root, or hand the guest a host device), a
 //! path outside the run's own directory, or any value the builder does not produce, is refused.
 use hairspring_dhyve::checkpoint::{CheckpointRecord, RestoreKeys};
-use hairspring_dhyve::commands::{Approved, Commands, Refusal};
+use hairspring_dhyve::commands::{Approved, Commands, Refusal, SaveBudget};
 use hairspring_dhyve::fwcfg::Inputs;
 use hairspring_dhyve::host::HostConfig;
 use hairspring_dhyve::layout::StateLayout;
 use hairspring_dhyve::vmargs::{prepare_args, restore_args};
 use hairspring_dhyve::vmname::{Stamp, VmName};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct Rig {
     host: HostConfig,
@@ -19,7 +20,8 @@ struct Rig {
 }
 
 fn rig(tag: &str) -> Rig {
-    let state = PathBuf::from(format!("/tmp/hsal-{}-{tag}", std::process::id()));
+    let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("hsal-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);
     let host = HostConfig::new(
         "/w/bin/bhyve".into(),
@@ -233,4 +235,441 @@ fn an_extra_or_a_repeated_option_or_an_unknown_flag_is_refused() {
     dangling.extend(["-o".to_string(), last]);
     assert_eq!(approved(&rig, &dangling), Err(Refusal::NotAllowed));
     let _ = &rig.name;
+}
+
+// The chained session keeps two checkpoints: c1 (the prepare's) and c2 (the slice's), a sibling directory of c1's.
+
+fn stamp() -> Stamp {
+    Stamp::parse("20261201T0540Z").unwrap()
+}
+
+fn c1_dir(rig: &Rig) -> PathBuf {
+    StateLayout::new(&rig.host.state_dir, false).checkpoint_dir(&stamp())
+}
+
+fn c2_dir(rig: &Rig) -> PathBuf {
+    StateLayout::new(&rig.host.state_dir, false).chain_checkpoint_dir(&stamp())
+}
+
+fn vm(run: u32) -> VmName {
+    VmName::new(&stamp(), run).unwrap()
+}
+
+/// The prepare's commands (restore directory c1) and the session's one budget of two saves.
+fn chained(tag: &str) -> (Rig, Arc<SaveBudget>) {
+    let mut rig = rig(tag);
+    let budget = Arc::new(SaveBudget::new());
+    rig.commands = rig.commands.with_chain_saves(budget.clone());
+    (rig, budget)
+}
+
+/// The slice's commands: a restore of c1, whose one save is c2.
+fn slice_of(rig: &Rig, budget: &Arc<SaveBudget>) -> Commands {
+    Commands::new(&rig.host, &stamp())
+        .with_chain_saves(budget.clone())
+        .with_checkpoint_dir(&c1_dir(rig))
+}
+
+/// The commands of a restore of c2.
+fn on_c2(rig: &Rig, budget: &Arc<SaveBudget>) -> Commands {
+    slice_of(rig, budget).with_checkpoint_dir(&c2_dir(rig))
+}
+
+/// A restore of `dir` as the builder gives it.
+fn restore_of(rig: &Rig, dir: PathBuf, stop_seq: u64) -> Vec<String> {
+    let run = StateLayout::new(&rig.host.state_dir, false).run_paths(&stamp(), &rig.name);
+    let files = Inputs { seed: 1007, job: 0 }.write(&run.fwcfg_dir).unwrap();
+    let record = CheckpointRecord {
+        stamp: stamp(),
+        dir,
+        hashes: ["a".into(), "b".into(), "c".into()],
+        keys: RestoreKeys {
+            stop_seq,
+            branch_count: 395_000,
+            vtime_ns: 777,
+            probe_id: 0,
+            probe_arg0: 0,
+            vcpu_id: 0,
+        },
+        rip: 1,
+    };
+    restore_args(&rig.host, &run, &files, &record, &rig.name)
+}
+
+/// `argv` with the checkpoint target replaced by `target`, written as it would be (`<target>/boot` unless `exact`).
+fn saving_to(argv: &[String], target: &str) -> Vec<String> {
+    let mut out = argv.to_vec();
+    let at = out
+        .iter()
+        .position(|a| a.starts_with("--checkpoint="))
+        .unwrap();
+    out[at] = format!("--checkpoint={target}");
+    out
+}
+
+/// Targets that are not this session's c1 or c2, each a slip a builder bug could make.
+fn wrong_places(rig: &Rig) -> Vec<String> {
+    let root = rig.host.state_dir.display();
+    [
+        "ckpt-c2",
+        "ckpt-c2/other",
+        "ckpt-c2/20261201T0540Z/..",
+        "ckpt-c2/20261201T0540Z/../../ckpt/20261201T0540Z",
+        "ckpt-c2/20261201T0540Z/sub",
+        "ckpt-c2/20261201T0540Z/./sub/..",
+        "ckpt-C2/20261201T0540Z",
+        "ckpt-c2x/20261201T0540Z",
+        "ckpt-c2-/20261201T0540Z",
+        "ckpt/c2",
+        "ckpt/other",
+        "ckpt/20261201T0540Z/../20261201T0541Z",
+        "ckpt/20261201T0540Z/ckpt-c2/20261201T0540Z",
+        "elsewhere",
+        "",
+    ]
+    .iter()
+    .map(|relative| format!("{root}/{relative}/boot"))
+    .chain([
+        "/var/tmp/ckpt-c2/boot".to_string(),
+        "ckpt-c2/20261201T0540Z/boot".to_string(),
+    ])
+    .collect()
+}
+
+#[test]
+fn what_the_builder_produces_for_the_slice_and_for_c2_restores_is_approved() {
+    let (rig, budget) = chained("a1");
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    let slice = slice_of(&rig, &budget);
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(slice.check(&slice.bhyve(&rig.restore)), Ok(Approved::Bhyve));
+    let on_c2 = on_c2(&rig, &budget);
+    let restore = restore_of(&rig, c2_dir(&rig), 2);
+    assert_eq!(on_c2.check(&on_c2.bhyve(&restore)), Ok(Approved::Bhyve));
+    assert_eq!(
+        c2_dir(&rig),
+        rig.host.state_dir.join("ckpt-c2").join("20261201T0540Z")
+    );
+    assert!(!c2_dir(&rig).starts_with(c1_dir(&rig)));
+    let one = StateLayout::new(&rig.host.state_dir, true).chain_checkpoint_dir(&stamp());
+    assert_eq!(one, rig.host.state_dir.join("ckpt-c2"));
+}
+
+#[test]
+fn a_restore_from_any_directory_but_this_sessions_c1_or_c2_is_refused() {
+    let (rig, budget) = chained("a2");
+    let slice = slice_of(&rig, &budget);
+    let on_c2 = on_c2(&rig, &budget);
+    let of_c2 = restore_of(&rig, c2_dir(&rig), 2);
+    // A restore is for the one directory its commands were given: the other one is refused.
+    assert_eq!(slice.check(&slice.bhyve(&of_c2)), Err(Refusal::NotAllowed));
+    assert_eq!(
+        on_c2.check(&on_c2.bhyve(&rig.restore)),
+        Err(Refusal::NotAllowed)
+    );
+    for target in wrong_places(&rig) {
+        for commands in [&slice, &on_c2] {
+            let hostile = with_value(&of_c2, "-r", "/", &target);
+            assert_eq!(
+                commands.check(&commands.bhyve(&hostile)),
+                Err(Refusal::NotAllowed),
+                "{target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_checkpoint_into_the_restore_directory_is_refused_for_the_slice() {
+    let (rig, budget) = chained("a3");
+    let slice = slice_of(&rig, &budget);
+    // The slice restores c1, so a save into c1 would overwrite what every control restore reads.
+    assert_eq!(
+        slice.check_run(&slice.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        slice.check(&slice.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // A restore of c2 saves into neither directory.
+    let on_c2 = on_c2(&rig, &budget);
+    assert_eq!(
+        on_c2.check_run(&on_c2.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        on_c2.check_run(&on_c2.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // The refusals used nothing up: the slice's own save is still there, and so is the prepare's.
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+}
+
+#[test]
+fn a_checkpoint_anywhere_else_or_with_dotdot_is_still_refused() {
+    let (rig, budget) = chained("a4");
+    let slice = slice_of(&rig, &budget);
+    for target in wrong_places(&rig) {
+        for commands in [&slice, &rig.commands] {
+            let argv = saving_to(&slice.checkpoint_c2(&vm(1)), &target);
+            assert_eq!(
+                commands.check_run(&argv),
+                Err(Refusal::NotAllowed),
+                "{target}"
+            );
+            assert_eq!(commands.check(&argv), Err(Refusal::NotAllowed), "{target}");
+        }
+    }
+    // Not another file of the directory, and not another session's stamp.
+    let other_file = saving_to(
+        &slice.checkpoint_c2(&vm(1)),
+        &format!("{}/boot.kern", c2_dir(&rig).display()),
+    );
+    assert_eq!(slice.check_run(&other_file), Err(Refusal::NotAllowed));
+    let foreign = VmName::new(&Stamp::parse("20261202T0000Z").unwrap(), 1).unwrap();
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&foreign)),
+        Err(Refusal::NotAllowed)
+    );
+    // Without the chain's saves enabled, c2 is not a target at all, and c1 is as it was.
+    let plain = Commands::new(&rig.host, &stamp());
+    assert_eq!(
+        plain.check_run(&plain.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        plain.check_run(&plain.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(
+        plain.check_run(&plain.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+}
+
+#[test]
+fn a_c2_directory_or_boot_file_that_is_a_link_is_refused_whatever_it_points_at() {
+    let (rig, budget) = chained("a4link");
+    let slice = slice_of(&rig, &budget);
+    let (c1, c2) = (c1_dir(&rig), c2_dir(&rig));
+    std::fs::create_dir_all(&c1).unwrap();
+    std::fs::create_dir_all(c2.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&c1, &c2).unwrap();
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    std::fs::remove_file(&c2).unwrap();
+    std::fs::create_dir_all(&c2).unwrap();
+    std::os::unix::fs::symlink(c1.join("boot"), c2.join("boot")).unwrap();
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // The root save writes all three files, so a link at any of them is refused.
+    std::fs::remove_file(c2.join("boot")).unwrap();
+    for file in ["boot.kern", "boot.meta"] {
+        std::os::unix::fs::symlink(c1.join(file), c2.join(file)).unwrap();
+        assert_eq!(
+            slice.check_run(&slice.checkpoint_c2(&vm(1))),
+            Err(Refusal::NotAllowed),
+            "{file}"
+        );
+        std::fs::remove_file(c2.join(file)).unwrap();
+    }
+    // The state's own ckpt-c2 parent as a link is refused too.
+    std::fs::remove_dir_all(c2.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&c1, c2.parent().unwrap()).unwrap();
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // Refusals used nothing up: a clean directory is approved once the links are gone.
+    std::fs::remove_file(c2.parent().unwrap()).unwrap();
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    let _ = std::fs::remove_dir_all(&rig.host.state_dir);
+}
+
+#[test]
+fn a_plain_restore_approves_no_save_into_the_directory_it_restores_or_into_c2() {
+    let rig = rig("plain");
+    let restore = Commands::new(&rig.host, &stamp()).with_checkpoint_dir(&c1_dir(&rig));
+    for argv in [restore.checkpoint(&vm(1)), restore.checkpoint_c2(&vm(1))] {
+        assert_eq!(restore.check(&argv), Err(Refusal::NotAllowed));
+        assert_eq!(restore.check_run(&argv), Err(Refusal::NotAllowed));
+    }
+    // A prepare, which restores nothing, still saves into its own directory.
+    let prepare = Commands::new(&rig.host, &stamp());
+    assert_eq!(
+        prepare.check_run(&prepare.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+}
+
+#[test]
+fn a_third_r6_or_a_second_save_into_either_directory_is_refused() {
+    let (rig, budget) = chained("a5");
+    let slice = slice_of(&rig, &budget);
+    // A second prepare cannot overwrite c1, whichever commands or VM name ask.
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(2))),
+        Err(Refusal::NotAllowed)
+    );
+    let another = Commands::new(&rig.host, &stamp()).with_chain_saves(budget.clone());
+    assert_eq!(
+        another.check_run(&another.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // The slice's one save goes through once, and then both are used.
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(2))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        another.check_run(&another.checkpoint_c2(&vm(3))),
+        Err(Refusal::NotAllowed)
+    );
+    // Asking about a command does not use a save up; only running one does.
+    let (fresh, budget) = chained("a5b");
+    let slice = slice_of(&fresh, &budget);
+    for _ in 0..3 {
+        assert_eq!(
+            slice.check(&slice.checkpoint_c2(&vm(1))),
+            Ok(Approved::Checkpoint)
+        );
+    }
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    // The other commands are not counted.
+    assert_eq!(
+        slice.check_run(&slice.destroy(&vm(2))),
+        Ok(Approved::Destroy)
+    );
+    assert_eq!(
+        slice.check_run(&slice.destroy(&vm(2))),
+        Ok(Approved::Destroy)
+    );
+}
+
+#[test]
+fn a_save_whose_boot_file_already_exists_is_refused_and_uses_nothing_up() {
+    let (rig, budget) = chained("a6");
+    let slice = slice_of(&rig, &budget);
+    let (c1, c2) = (c1_dir(&rig), c2_dir(&rig));
+    for dir in [&c1, &c2] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    // A checkpoint is already there (a relaunched driver has a fresh budget, so only the file can say so).
+    std::fs::write(c1.join("boot"), b"old").unwrap();
+    std::fs::write(c2.join("boot"), b"old").unwrap();
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Err(Refusal::NotAllowed)
+    );
+    // Without a chain budget the commands are what they always were: a save is approved whatever is on disk (the smallest
+    // shape's behaviour is unchanged; a chained session is the one that looks at the file).
+    let plain = Commands::new(&rig.host, &stamp());
+    assert_eq!(
+        plain.check_run(&plain.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    // The refusals took nothing: once the files are gone, both saves are still there.
+    std::fs::remove_file(c1.join("boot")).unwrap();
+    std::fs::remove_file(c2.join("boot")).unwrap();
+    assert_eq!(
+        rig.commands.check_run(&rig.commands.checkpoint(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    assert_eq!(
+        slice.check_run(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    // Reading a plain check (not a run) says nothing about the file.
+    std::fs::write(c2.join("boot"), b"old").unwrap();
+    assert_eq!(
+        slice.check(&slice.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+}
+
+#[test]
+fn the_c2_save_is_allowed_only_for_a_restore_of_the_prepares_own_directory() {
+    let (rig, budget) = chained("a7");
+    let own = slice_of(&rig, &budget);
+    assert_eq!(
+        own.check(&own.checkpoint_c2(&vm(1))),
+        Ok(Approved::Checkpoint)
+    );
+    let elsewhere = rig.host.state_dir.join("elsewhere");
+    let spelled = rig
+        .host
+        .state_dir
+        .join("ckpt/20261201T0540Z/../20261201T0540Z");
+    for dir in [elsewhere, spelled, c2_dir(&rig)] {
+        let other = Commands::new(&rig.host, &stamp())
+            .with_chain_saves(budget.clone())
+            .with_checkpoint_dir(&dir);
+        assert_eq!(
+            other.check_run(&other.checkpoint_c2(&vm(1))),
+            Err(Refusal::NotAllowed),
+            "{}",
+            dir.display()
+        );
+    }
+}
+
+#[test]
+fn any_of_the_three_files_already_there_refuses_a_chained_save() {
+    for file in ["boot.kern", "boot.meta"] {
+        let (rig, budget) = chained(&format!("a8{}", &file[5..]));
+        let slice = slice_of(&rig, &budget);
+        let c2 = c2_dir(&rig);
+        std::fs::create_dir_all(&c2).unwrap();
+        // A partial c2 that holds only one of the other files.
+        std::fs::write(c2.join(file), b"partial").unwrap();
+        assert_eq!(
+            slice.check_run(&slice.checkpoint_c2(&vm(1))),
+            Err(Refusal::NotAllowed),
+            "{file}"
+        );
+    }
 }

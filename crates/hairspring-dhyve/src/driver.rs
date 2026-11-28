@@ -27,7 +27,7 @@ pub const TRIAL_CAP: Duration = Duration::from_secs(70);
 const PREPARE_WORST: Duration = Duration::from_secs(445);
 const RUN_WORST: Duration = Duration::from_secs(95);
 /// The seed of the group that is given another seed file: one past the checkpointed run's.
-const OTHER_SEED_STEP: u64 = 1;
+pub(crate) const OTHER_SEED_STEP: u64 = 1;
 const RECORDS_DIR: &str = "records";
 /// What bhyve prints when the CPU cannot trap the random-number instruction.
 const RDRAND_WARNING: &str = "RDRAND exit not supported";
@@ -132,7 +132,7 @@ pub fn end_code(e: &InfraError) -> Option<&'static str> {
     }
 }
 
-fn verdict_label(v: &Verdict) -> &'static str {
+pub(crate) fn verdict_label(v: &Verdict) -> &'static str {
     match v {
         Verdict::Pass => "pass",
         Verdict::Violation(_) | Verdict::Deadlock(_) => "finding",
@@ -151,7 +151,7 @@ fn equality(digests: &[String]) -> &'static str {
 }
 
 impl Group {
-    fn record(&mut self, observed: &Observed, verdict: &str, counted: bool) {
+    pub(crate) fn record(&mut self, observed: &Observed, verdict: &str, counted: bool) {
         self.count += 1;
         self.counted += u32::from(counted);
         self.resume_seen += u32::from(observed.resume_seen);
@@ -161,12 +161,12 @@ impl Group {
         self.events_digests.extend(observed.events_digest.clone());
     }
 
-    fn failed(&mut self, e: &InfraError) {
+    pub(crate) fn failed(&mut self, e: &InfraError) {
         self.count += 1;
         self.errors.push(e.to_string());
     }
 
-    fn json(&self, compare: bool) -> Value {
+    pub(crate) fn json(&self, compare: bool) -> Value {
         let mut v = json!({
             "count": self.count,
             "counted": self.counted,
@@ -224,7 +224,7 @@ pub fn steps_log(dir: &Path) -> PathBuf {
     dir.join("steps.tsv")
 }
 
-fn write_record(dir: &Path, name: &str, record: &Value) {
+pub(crate) fn write_record(dir: &Path, name: &str, record: &Value) {
     let _ = std::fs::write(dir.join(format!("{name}.json")), record.to_string());
 }
 
@@ -258,7 +258,7 @@ fn scan_word(run: &TrialRun) -> String {
     }
 }
 
-fn hashes_object(pairs: &[(String, String)]) -> Value {
+pub(crate) fn hashes_object(pairs: &[(String, String)]) -> Value {
     Value::Object(
         pairs
             .iter()
@@ -267,7 +267,7 @@ fn hashes_object(pairs: &[(String, String)]) -> Value {
     )
 }
 
-fn keys_object(prepared: &Prepared) -> Value {
+pub(crate) fn keys_object(prepared: &Prepared) -> Value {
     let k = &prepared.record.keys;
     json!({
         "stop_seq": k.stop_seq, "branch_count": k.branch_count, "vtime_ns": k.vtime_ns,
@@ -368,7 +368,7 @@ fn error_record(
     })
 }
 
-fn prepare_record(prepared: &Prepared) -> Value {
+pub(crate) fn prepare_record(prepared: &Prepared) -> Value {
     json!({
         "name": prepared.name.as_str(),
         "stamp": prepared.stamp.as_str(),
@@ -421,8 +421,13 @@ fn seed_for(plan: &Plan, group: char) -> u64 {
     }
 }
 
-fn start_allowed(plan: &Plan, worst: Duration) -> bool {
-    plan.deadline.is_none_or(|d| Instant::now() + worst <= d)
+pub(crate) fn start_allowed(deadline: Option<Instant>, worst: Duration) -> bool {
+    start_allowed_at(Instant::now(), deadline, worst)
+}
+
+/// [`start_allowed`] at a given time: a run may start only if `now + worst` is not past the deadline.
+pub(crate) fn start_allowed_at(now: Instant, deadline: Option<Instant>, worst: Duration) -> bool {
+    deadline.is_none_or(|d| now + worst <= d)
 }
 
 /// The row of the probe: the gate and the rows it does not gate on.
@@ -464,20 +469,20 @@ pub fn probe_row(report: &ProbeReport) -> (bool, String) {
 }
 
 /// Whether the prepare's standard error holds the warning; `None` when it cannot be read.
-fn rdrand_in_prepare(prepared: &Prepared) -> Option<bool> {
+pub(crate) fn rdrand_in_prepare(prepared: &Prepared) -> Option<bool> {
     let bytes = std::fs::read(&prepared.prepare_run.run_log).ok()?;
     Some(String::from_utf8_lossy(&bytes).contains(RDRAND_WARNING))
 }
 
-struct Ended {
-    prepare: Result<PrepareSummary, String>,
-    control: Group,
-    other_seed: Group,
-    names: Vec<String>,
+pub(crate) struct Ended {
+    pub(crate) prepare: Result<PrepareSummary, String>,
+    pub(crate) control: Group,
+    pub(crate) other_seed: Group,
+    pub(crate) names: Vec<String>,
 }
 
 impl Ended {
-    fn early(why: &str) -> Ended {
+    pub(crate) fn early(why: &str) -> Ended {
         Ended {
             prepare: Err(why.to_string()),
             control: Group::default(),
@@ -509,7 +514,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
         .with_trial_cap(TRIAL_CAP.min(session.timings().trial_cap))
         .with_spawn_log(log);
     if let Some(probe) = plan.probe {
-        if !start_allowed(plan, Duration::from_secs(35)) {
+        if !start_allowed(plan.deadline, Duration::from_secs(35)) {
             return summary(
                 &steps,
                 Ended::early("not started: the session's time is used"),
@@ -526,7 +531,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
             );
         }
     }
-    if !start_allowed(plan, plan.prepare_worst) {
+    if !start_allowed(plan.deadline, plan.prepare_worst) {
         return summary(
             &steps,
             Ended::early("not started: the session's time is used"),
@@ -615,67 +620,20 @@ fn run_restores(
         .chars()
         .enumerate()
     {
-        if !start_allowed(plan, plan.run_worst) {
+        if !start_allowed(plan.deadline, plan.run_worst) {
             return "END:WCAP";
         }
         let position = index + 1;
-        let reference = format!("{group}{position}");
-        let arm_seed = seed_for(plan, group);
-        let ordinal = u32::try_from(index).unwrap_or(u32::MAX);
-        let target = if group == 'C' {
-            &mut ended.control
-        } else {
-            &mut ended.other_seed
+        let group_seed = seed_for(plan, group);
+        let slot = Slot {
+            group,
+            reference: format!("{group}{position}"),
+            position,
+            ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+            arm_seed: group_seed,
+            end_of: end_code,
         };
-        steps.driver("TRIAL", "start", &reference, "-", "-");
-        let trial = session.restore_trial(prepared, ordinal, prepared.inputs.with_seed(arm_seed));
-        let (is_counted, stop) = match trial {
-            Err(e) => {
-                let name = VmName::new(&prepared.stamp, ordinal + 2)
-                    .map_or_else(|_| "-".to_string(), |n| n.as_str().to_string());
-                steps.driver(
-                    "TRIAL",
-                    "done",
-                    &reference,
-                    "-",
-                    &format!("error={}", error_text(&e.to_string())),
-                );
-                write_record(
-                    dir,
-                    &name,
-                    &error_record(prepared, &name, group, position, &e),
-                );
-                target.failed(&e);
-                (false, end_code(&e))
-            }
-            Ok(trial) => {
-                ended.names.push(trial.name.as_str().to_string());
-                let observed = observe(&trial);
-                let judged = judge_trial(&trial, session.timings().trial_cap.as_secs(), false);
-                let label = judged
-                    .as_ref()
-                    .map_or("infra", |j| verdict_label(&j.verdict));
-                write_record(
-                    dir,
-                    trial.name.as_str(),
-                    &run_record(prepared, &trial, group, position, &judged),
-                );
-                steps.driver(
-                    "TRIAL",
-                    "done",
-                    &reference,
-                    "-",
-                    &format!("name={} verdict={label}", trial.name.as_str()),
-                );
-                let ok = counted(session, &trial, &observed, label, arm_seed, position);
-                match &judged {
-                    Err(e) => target.failed(e),
-                    Ok(_) => target.record(&observed, label, ok),
-                }
-                session.clean_trial(&trial, label != "pass");
-                (ok, None)
-            }
-        };
+        let (is_counted, stop) = restore_one(session, prepared, &slot, steps, dir, ended);
         if let Some(code) = stop {
             return code;
         }
@@ -684,4 +642,87 @@ fn run_restores(
         }
     }
     "DONE"
+}
+
+/// Where one restore sits in a session, and how a fault of its is told apart.
+pub(crate) struct Slot {
+    pub group: char,
+    pub reference: String,
+    /// The position its run name and its record carry.
+    pub position: usize,
+    /// The ordinal `restore_trial` is given (its run number is this plus two).
+    pub ordinal: u32,
+    pub arm_seed: u64,
+    /// The stop code a fault of this restore ends the session with, if any.
+    pub end_of: fn(&InfraError) -> Option<&'static str>,
+}
+
+/// One restore of `base` (a prepare's checkpoint, or a chain's c2), read, judged, recorded and counted. Returns whether it
+/// was counted and the stop code that ends the session, if any.
+pub(crate) fn restore_one(
+    session: &Session,
+    base: &Prepared,
+    slot: &Slot,
+    steps: &Steps,
+    dir: &Path,
+    ended: &mut Ended,
+) -> (bool, Option<&'static str>) {
+    let Slot {
+        group,
+        reference,
+        position,
+        ordinal,
+        arm_seed,
+        end_of,
+    } = slot;
+    let (group, position, ordinal, arm_seed) = (*group, *position, *ordinal, *arm_seed);
+    let target = if group == 'C' {
+        &mut ended.control
+    } else {
+        &mut ended.other_seed
+    };
+    steps.driver("TRIAL", "start", reference, "-", "-");
+    match session.restore_trial(base, ordinal, base.inputs.with_seed(arm_seed)) {
+        Err(e) => {
+            let name = VmName::new(&base.stamp, ordinal + 2)
+                .map_or_else(|_| "-".to_string(), |n| n.as_str().to_string());
+            steps.driver(
+                "TRIAL",
+                "done",
+                reference,
+                "-",
+                &format!("error={}", error_text(&e.to_string())),
+            );
+            write_record(dir, &name, &error_record(base, &name, group, position, &e));
+            target.failed(&e);
+            (false, end_of(&e))
+        }
+        Ok(trial) => {
+            ended.names.push(trial.name.as_str().to_string());
+            let observed = observe(&trial);
+            let judged = judge_trial(&trial, session.timings().trial_cap.as_secs(), false);
+            let label = judged
+                .as_ref()
+                .map_or("infra", |j| verdict_label(&j.verdict));
+            write_record(
+                dir,
+                trial.name.as_str(),
+                &run_record(base, &trial, group, position, &judged),
+            );
+            steps.driver(
+                "TRIAL",
+                "done",
+                reference,
+                "-",
+                &format!("name={} verdict={label}", trial.name.as_str()),
+            );
+            let ok = counted(session, &trial, &observed, label, arm_seed, position);
+            match &judged {
+                Err(e) => target.failed(e),
+                Ok(_) => target.record(&observed, label, ok),
+            }
+            session.clean_trial(&trial, label != "pass");
+            (ok, None)
+        }
+    }
 }

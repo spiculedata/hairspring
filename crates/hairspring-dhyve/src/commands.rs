@@ -5,12 +5,15 @@
 //! also runs under `cpuset -l <core>`. The only other commands are read-only questions: the machine check's, `kldstat`
 //! and a free-space question. Nothing else is ever run. A program that loads or unloads a kernel module is refused by
 //! name, and a command that names a VM of another stamp than this session's, or a checkpoint anywhere but this session's
-//! checkpoint directory, is refused.
+//! checkpoint directory, is refused. A chained session (`with_chain_saves`) has a second checkpoint directory, written
+//! once by a restore of the first; each of the two saves is given once and never into the directory being restored.
 use crate::host::{HostConfig, ALLOWED_CORES};
-use crate::layout::StateLayout;
+use crate::layout::{StateLayout, CHECKPOINT_FILES};
 use crate::startcheck::start_args_ok;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 /// The read-only programs of the machine check, by pinned absolute path.
 pub const KLDSTAT: &str = "/sbin/kldstat";
@@ -95,16 +98,51 @@ fn check_read_only_with(kldstat: &str, argv: &[String]) -> Result<Approved, Refu
     }
 }
 
+const FIRST_SAVE: u8 = 1;
+const SECOND_SAVE: u8 = 2;
+
+/// The two saves a chained session may run, one into each checkpoint directory, shared by every copy of the commands
+/// that were given it. A save is used up when it is run (`Commands::check_run`), not when it is asked about, and a save
+/// that is used is never given again, so a second prepare or a third the save cannot overwrite a checkpoint.
+#[derive(Debug, Default)]
+pub struct SaveBudget {
+    used: AtomicU8,
+}
+
+impl SaveBudget {
+    pub fn new() -> SaveBudget {
+        SaveBudget::default()
+    }
+
+    /// Takes `save`; false when it was already taken.
+    fn take(&self, save: u8) -> bool {
+        self.used.fetch_or(save, Ordering::SeqCst) & save == 0
+    }
+}
+
 /// Builds argument lists and checks them, for one session stamp.
 #[derive(Debug, Clone)]
 pub struct Commands {
     host: HostConfig,
     stamp: Stamp,
     checkpoint_dir: PathBuf,
+    chain_dir: PathBuf,
+    /// This stamp's own checkpoint directory, the prepare's: the only one a restore may save a second checkpoint from.
+    prepare_dir: PathBuf,
+    /// Set for a chained session: the prepare saves into the checkpoint directory, a restore of it saves into the chain
+    /// directory, and each save is run once. Without it the chain directory is not a target.
+    saves: Option<Arc<SaveBudget>>,
+    /// The checkpoint directory was set by `with_checkpoint_dir`: these commands restore it, so they may not save into it.
+    restoring: bool,
 }
 
 fn shown(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// The checkpoint argument that saves into `dir`.
+fn save_target(dir: &Path) -> String {
+    format!("--checkpoint={}", dir.join("boot").display())
 }
 
 impl Commands {
@@ -112,8 +150,21 @@ impl Commands {
         let layout = StateLayout::new(&host.state_dir, host.session_stamp.is_some());
         Commands {
             checkpoint_dir: layout.checkpoint_dir(stamp),
+            chain_dir: layout.chain_checkpoint_dir(stamp),
+            prepare_dir: layout.checkpoint_dir(stamp),
             host: host.clone(),
             stamp: stamp.clone(),
+            saves: None,
+            restoring: false,
+        }
+    }
+
+    /// The same commands for a chained session, whose two saves are `saves`: one into the checkpoint directory by commands
+    /// that do not restore it, one into the chain directory by commands that restore the checkpoint directory.
+    pub fn with_chain_saves(self, saves: Arc<SaveBudget>) -> Commands {
+        Commands {
+            saves: Some(saves),
+            ..self
         }
     }
 
@@ -132,6 +183,7 @@ impl Commands {
     pub fn with_checkpoint_dir(self, dir: &Path) -> Commands {
         Commands {
             checkpoint_dir: dir.to_path_buf(),
+            restoring: true,
             ..self
         }
     }
@@ -161,13 +213,19 @@ impl Commands {
 
     /// Checkpoint a running VM into this session's checkpoint directory.
     pub fn checkpoint(&self, name: &VmName) -> Vec<String> {
+        self.save_into(&self.checkpoint_dir, name)
+    }
+
+    /// Checkpoint a running VM into this session's chain directory (see `StateLayout::chain_checkpoint_dir`).
+    pub fn checkpoint_c2(&self, name: &VmName) -> Vec<String> {
+        self.save_into(&self.chain_dir, name)
+    }
+
+    fn save_into(&self, dir: &Path, name: &VmName) -> Vec<String> {
         let mut argv = self.root_prefix();
         argv.extend([
             shown(&self.host.bhyvectl),
-            format!(
-                "--checkpoint={}",
-                self.checkpoint_dir.join("boot").display()
-            ),
+            save_target(dir),
             format!("--vm={name}"),
         ]);
         argv
@@ -227,15 +285,81 @@ impl Commands {
             return Err(Refusal::NotAllowed);
         }
         let vm = |arg: &String| arg.strip_prefix("--vm=").is_some_and(|n| self.named(n));
-        let target = format!(
-            "--checkpoint={}",
-            self.checkpoint_dir.join("boot").display()
-        );
         match args {
             [flag, name] if flag == "--destroy" && vm(name) => Ok(Approved::Destroy),
-            [t, name] if *t == target && vm(name) => Ok(Approved::Checkpoint),
+            [t, name] if self.save_target_ok(t) && vm(name) => Ok(Approved::Checkpoint),
             _ => Err(Refusal::NotAllowed),
         }
+    }
+
+    /// Whether `target` (a `--checkpoint=` argument) is where these commands may save. Commands that restore the checkpoint
+    /// directory never save into it: in a chained session they save only into the chain directory (never when that is the
+    /// directory restored), and otherwise they save nowhere. The others save into the checkpoint directory.
+    fn save_target_ok(&self, target: &str) -> bool {
+        match (&self.saves, self.restoring) {
+            // Only a restore of the prepare's own directory saves, and only into the chain directory.
+            (Some(_), true) => {
+                self.checkpoint_dir == self.prepare_dir
+                    && self.prepare_dir != self.chain_dir
+                    && target == save_target(&self.chain_dir)
+            }
+            (None, true) => false,
+            (_, false) => target == save_target(&self.checkpoint_dir),
+        }
+    }
+
+    /// Whether `argv` is one of the shapes, and, if it is a save, whether the session still has that save to give: the
+    /// answer to ask when the command is about to be run. A save that is approved is used up, even if the command then
+    /// fails, because it may have written some of the directory. A save through a link is refused, whatever the link
+    /// points at.
+    pub fn check_run(&self, argv: &[String]) -> Result<Approved, Refusal> {
+        let approved = self.check(argv)?;
+        if approved == Approved::Checkpoint {
+            if self.saves.is_some() && self.checkpoint_exists(self.save_slot(argv).0) {
+                return Err(Refusal::NotAllowed);
+            }
+            self.use_save(argv)?;
+        }
+        Ok(approved)
+    }
+
+    /// The one place that works out which save `argv` is and where it writes: the chain directory and the second save when
+    /// a chained, restoring session saves into the chain directory, the checkpoint directory and the first save otherwise.
+    fn save_slot(&self, argv: &[String]) -> (&Path, u8) {
+        if self.saves.is_some() && self.restoring && argv.contains(&save_target(&self.chain_dir)) {
+            (&self.chain_dir, SECOND_SAVE)
+        } else {
+            (&self.checkpoint_dir, FIRST_SAVE)
+        }
+    }
+
+    /// Whether any of a checkpoint's three files is already in `dir` (a link counts). In a chained session the budget is in
+    /// memory, so this is what stops a relaunched driver, or a retry after a save that began, from writing over a
+    /// checkpoint a restore depends on. Sessions that are not chained are not asked.
+    fn checkpoint_exists(&self, dir: &Path) -> bool {
+        StateLayout::checkpoint_present(dir)
+    }
+
+    fn use_save(&self, argv: &[String]) -> Result<(), Refusal> {
+        let Some(saves) = &self.saves else {
+            return Ok(());
+        };
+        let (dir, save) = self.save_slot(argv);
+        if self.through_link(dir) || !saves.take(save) {
+            return Err(Refusal::NotAllowed);
+        }
+        Ok(())
+    }
+
+    /// Whether the checkpoint directory `dir`, a directory of it below the state directory, or any of the three files a
+    /// save writes, is a link now. Only the state at the time of asking is seen: the command runs a moment later.
+    fn through_link(&self, dir: &Path) -> bool {
+        let is_link =
+            |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+        dir.ancestors()
+            .take_while(|p| *p != self.host.state_dir && p.starts_with(&self.host.state_dir))
+            .any(is_link)
+            || CHECKPOINT_FILES.iter().any(|f| is_link(&dir.join(f)))
     }
 
     /// `-l <core> <bhyve> <args...>` after the `cpuset` program.
@@ -269,6 +393,24 @@ mod tests {
             Ok(Approved::Kldstat)
         );
         assert_eq!(Commands::pinned_kldstat()[0], KLDSTAT);
+    }
+
+    #[test]
+    fn one_function_names_the_slot_and_directory_of_a_save() {
+        let prepare = commands().with_chain_saves(Arc::new(SaveBudget::new()));
+        let n = name(2);
+        assert_eq!(
+            prepare.save_slot(&prepare.checkpoint(&n)),
+            (prepare.checkpoint_dir.as_path(), FIRST_SAVE)
+        );
+        let slice = prepare.clone().with_checkpoint_dir(&prepare.checkpoint_dir);
+        assert_eq!(
+            slice.save_slot(&slice.checkpoint_c2(&n)),
+            (slice.chain_dir.as_path(), SECOND_SAVE)
+        );
+        // Not chained: always the first slot, even for a chain-shaped command.
+        let plain = commands().with_checkpoint_dir(Path::new("/w/state/ckpt"));
+        assert_eq!(plain.save_slot(&plain.checkpoint_c2(&n)).1, FIRST_SAVE);
     }
 
     fn host() -> HostConfig {

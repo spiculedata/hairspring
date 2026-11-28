@@ -17,6 +17,16 @@ const KLD_LINE: &str = " 7    1 0xffffffff82100000 3a000 vmm.ko";
 
 /// The restored pointer the fake's checkpoints decode to.
 pub const FAKE_RIP: u64 = 0xffff_ffff_8012_3456;
+/// The pointer a checkpoint of a restored VM decodes to. A reading, invented: the offset is not a measurement.
+pub const FAKE_RIP2: u64 = FAKE_RIP + 0x40;
+/// What the fake writes as the memory file of a checkpoint of a VM that was not restored.
+const MEMORY: &[u8] = b"fake memory";
+/// The same length as `MEMORY` and other bytes, so that a second-generation checkpoint differs from the first only in
+/// content unless a word changes its size.
+const MEMORY_C2: &[u8] = b"fake mem.c2";
+const MEMORY_C2_LONGER: &[u8] = b"fake memory c2, longer";
+const MEMSIZE: &str = "268435456";
+const MEMSIZE_OTHER: &str = "134217728";
 
 /// `kldstat -q -n vmm` (exit status only) and `kldstat -n vmm` (the module's line). `kld=absent` says it is not loaded.
 pub fn kldstat(fake: &Fake, args: &[String]) -> i32 {
@@ -69,27 +79,72 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
     checkpoint(fake, vm, Path::new(target))
 }
 
+/// The three files of a checkpoint. A VM that was not restored writes the same plain files whatever it is asked. A
+/// restored VM's differ in memory bytes, in the pointer and in a `lineage` key of the meta, so that a second-generation
+/// checkpoint never hashes equal to the first; the words change one property each. Reading only: no run has taken such a
+/// checkpoint.
+fn files_for(restored: bool, mode: Option<&str>) -> (&'static [u8], String, Vec<u8>) {
+    // `<word>_old_module` is that word and another module's `vmcx` size as well.
+    let (mode, other_module) = match mode {
+        Some(m) if m != "old_module" && m.ends_with("_old_module") => {
+            (Some(m.trim_end_matches("_old_module")), true)
+        }
+        m => (m, false),
+    };
+    let (plain_meta, plain_kern) = synthetic(FAKE_RIP);
+    match mode {
+        Some("undecodable") => return (MEMORY, "{}".to_string(), vec![0u8; 8]),
+        Some("old_module") => return (MEMORY, plain_meta.replace("1155", "1139"), plain_kern),
+        Some("same_as_c1") => return (MEMORY, plain_meta, plain_kern),
+        _ if !restored => return (MEMORY, plain_meta, plain_kern),
+        _ => {}
+    }
+    let (meta, kern) = synthetic(FAKE_RIP2);
+    let mut doc: serde_json::Value = serde_json::from_str(&meta).unwrap_or_default();
+    doc["lineage"] = serde_json::json!(2);
+    let mut meta = doc.to_string();
+    if mode == Some("memsize_differs") {
+        meta = meta.replace(MEMSIZE, MEMSIZE_OTHER);
+    }
+    let memory = if mode == Some("size_differs") {
+        MEMORY_C2_LONGER
+    } else {
+        MEMORY_C2
+    };
+    if other_module {
+        meta = meta.replace("1155", "1139");
+    }
+    (memory, meta, kern)
+}
+
 fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
     let dir_missing = target.parent().is_none_or(|d| !d.is_dir());
     if dir_missing {
         return 2;
     }
-    if !fake.exists(vm) || fake.setting("checkpoint") == Some("fail".into()) {
+    // A reading, not a measurement: a checkpoint of a VM that was itself restored is a second generation (see `files_for`).
+    // `checkpoint_c2=` words apply to such a VM only, and `checkpoint=` words to any other.
+    let restored = fake.is_restored(vm);
+    let mode = fake.setting(if restored {
+        "checkpoint_c2"
+    } else {
+        "checkpoint"
+    });
+    if !fake.exists(vm) || mode.as_deref() == Some("fail") {
         return 1;
     }
-    if fake.setting("checkpoint") == Some("hang".into()) {
+    if mode.as_deref() == Some("hang") {
         sleep(Duration::from_secs(20));
     }
-    let (meta, kern) = match fake.setting("checkpoint").as_deref() {
-        Some("undecodable") => ("{}".to_string(), vec![0u8; 8]),
-        Some("old_module") => {
-            let (meta, kern) = synthetic(FAKE_RIP);
-            (meta.replace("1155", "1139"), kern)
-        }
-        _ => synthetic(FAKE_RIP),
-    };
-    let slow = fake.setting("checkpoint") == Some("slow".into());
-    let written = std::fs::write(target, b"fake memory")
+    let (memory, meta, kern) = files_for(restored, mode.as_deref());
+    let slow = mode.as_deref() == Some("slow");
+    if mode.as_deref() == Some("partial") {
+        // The memory file is written and the command then does not return, so a kill finds a partial checkpoint.
+        let _ = std::fs::write(target, files_for(restored, None).0);
+        sleep(Duration::from_secs(20));
+        return 1;
+    }
+    let written = std::fs::write(target, memory)
         .and_then(|()| std::fs::write(format!("{}.kern", target.display()), kern))
         .and_then(|()| {
             if slow {

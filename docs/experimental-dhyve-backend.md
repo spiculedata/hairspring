@@ -79,6 +79,19 @@ directory, for example), and a
 program called `kldload` or `kldunload` by name. The two VM programs must be regular files, not links, and may be pinned
 by SHA-256 together with the library directory, whose files must all be regular files (a link in it is refused).
 
+A chained session (library, and the session driver with `--chain`, below) keeps a second checkpoint in
+`<state>/ckpt-c2` (`<state>/ckpt-c2/<stamp>` with several stamps), beside the first and never inside it. It is opt-in:
+without it the checkpoint command has the one target above. With it, exactly two checkpoint commands are approved in
+the whole session, one into each directory and never into the directory being restored; a second command into either
+directory, or a third, is refused. The second may be asked for only by a restore of the session's own first checkpoint
+directory, and in a chained session a command is refused whenever any of its target's three files already exists, so a driver
+that is started again over a finished session cannot overwrite a checkpoint (the budget of two is in memory; the files are
+the record). The prepare and the slice look first and end before any VM starts. A session that is not chained is not
+asked, and behaves as it always did. A command is also refused if the directory, a directory above it inside the state
+directory, or any of the three checkpoint files is a link when the command is approved. The command runs a moment
+later, so this is not a guarantee against someone who can write to the state directory in between; keep it writable
+only by the backend's user. A plain restore approves no checkpoint command at all.
+
 Every capability flag is `false`, including replay. Sweeps, replay, branching, bundles that can be replayed, workers and
 `hairspring gc` do not use this backend, and a config that names `backend = "dhyve"` is not accepted yet, so the run path
 is reached only through the session driver below or through the Rust API. Runs on this backend are never used to back a
@@ -137,6 +150,38 @@ time. Every summary says whether the stand-in programs are built in (`fake_vmm`)
 without `--allow-fake` and runs no machine check, and `--build-info` prints only that. It is not built by a default `cargo
 build` or by any release: it needs the `driver` feature. It runs the backend's own prepare, restore and judging functions in
 its own loop and not through the engine's `run`.
+
+### The chained run (experimental)
+
+`dhyve-session-driver --chain --control N --other M [--job J]` runs one prepare, then one restore of it (the slice) that
+is resumed and left to run to the guest's second stop, is checkpointed there (c2) and is shut down, then `N` control
+restores of c2 and `M` restores of c2 given another seed file, all controls first. The job value `J` (default 2) is the
+same in every run, so the six input files differ between the two groups only in the seed. The VM must stop a second
+time with `stop_seq` one past the restore's: any other value gets no checkpoint and no shutdown. Nothing about this has
+been run on a real machine; the fake VM programs encode this reading of the source and nothing measured, so a pass
+against them is consistent with that reading and says nothing about a box.
+
+The slice has its deadlines enforced in order: 70 seconds from the start of its VM program to the second stop, then the
+checkpoint command and the wait for its three files together within 120 seconds, then the held check and the shutdown,
+with 200 seconds as a backstop. A chain asks for at most twelve restores of c2 (fourteen starts with the prepare and the
+slice) and the job value 2 or 3; any other plan starts nothing (`END:PLAN`). A VM with no second stop at 70 seconds is closed at that
+limit and ends the session (`END:CHAIN-FAIL`). A kill at the backstop ends it as `END:CHAIN-CAP`, and a kill that lands
+while the checkpoint command is running is recorded as its own reason (`CHAIN-INFRA:cap reached during R6`): c2's files
+may be partial, they are left where they are, no restore of them is ever started, and a second checkpoint into that
+directory is refused because its `boot` file is there.
+
+The other ends: `END:C2-CHECK` (c2's memory file is not the size of c1's, its `memsize` differs, or it was not made by the
+expected module), `END:C2-CHANGED` (c2's files changed after it was taken, found before the next restore),
+`END:CKPT-CHANGED` (c1's files changed), `END:REPREPARE` (a third checkpoint was asked for), `END:CHAIN-FAIL` (any other
+fault of the slice) and `END:WCAP` (a run could not end by the deadline; the slice is sized at 575 seconds (its worst of 275 plus 300 of host steps before it starts), a restore
+at 95). c1's files are read again before each restore of c2 by default. The sizes of c2's other two files are recorded
+and gate nothing.
+
+Readings a stage reading these records must state: a VM that was sent the shutdown and is still there at the cap is
+`CHAIN-INFRA:shutdown failed`, not the cap; "during R6" covers the checkpoint command and the wait for its files; every
+refusal of the slice's checkpoint command, whatever its cause, is `END:REPREPARE`; c1's change found before the slice
+carries the label `CHAIN-INFRA:c1 changed`; a VM ended by status 4 and one ended by signal 13 after a stop into a closed
+socket are both a missing serial log, told apart only by how the VM ended. A summary and a `chain` record are written under `<state>/records`.
 
 ### Testing it on any machine
 

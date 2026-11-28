@@ -3,7 +3,7 @@
 //! program is cleared (the root commands set their own library path through `env`), nothing is read from standard input,
 //! and a VM is started in its own process group.
 use crate::bounded::{run_bounded, BoundedError};
-use crate::commands::{Approved, Commands};
+use crate::commands::{Approved, Commands, SaveBudget};
 use crate::error::{InfraError, InfraKind};
 use crate::host::{HostConfig, Timings};
 use crate::logs::parse_free_kib;
@@ -20,7 +20,7 @@ pub struct Said {
     pub stdout: String,
 }
 
-/// Told of each root command as it is run: a start (R4) and its end, a destroy (R5) and a checkpoint (R6). The words are
+/// Told of each root command as it is run: a VM start and its end, a destroy and a checkpoint. The words are
 /// the steps log's: `kind`, `state` (`start` or `done`), the VM name, the exit status (`running` for a start that has
 /// not ended) and the command's argument list.
 pub trait SpawnLog: Send + Sync + std::fmt::Debug {
@@ -57,6 +57,17 @@ impl Spawner {
         }
     }
 
+    /// The same spawner with a shorter bound on each helper command.
+    pub fn with_helper_cap(self, cap: std::time::Duration) -> Spawner {
+        Spawner {
+            timings: Timings {
+                helper_cap: cap.min(self.timings.helper_cap),
+                ..self.timings
+            },
+            ..self
+        }
+    }
+
     /// The same spawner telling `log` of each root command.
     pub fn with_log(self, log: Option<std::sync::Arc<dyn SpawnLog>>) -> Spawner {
         Spawner { log, ..self }
@@ -74,6 +85,17 @@ impl Spawner {
         self.tell("R4", "done", name, &rc, &[]);
     }
 
+    /// The same spawner for a chained session, whose two saves are `saves`, shared by every spawner given the same one.
+    pub fn with_chain_saves(self, saves: Option<std::sync::Arc<SaveBudget>>) -> Spawner {
+        match saves {
+            Some(saves) => Spawner {
+                commands: self.commands.with_chain_saves(saves),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// The same spawner for a checkpoint kept in `dir`, which a restore under another stamp still restores.
     pub fn with_checkpoint_dir(self, dir: &Path) -> Spawner {
         Spawner {
@@ -83,7 +105,7 @@ impl Spawner {
     }
 
     fn approve(&self, argv: &[String], expected: Approved) -> Result<(), InfraError> {
-        match self.commands.check(argv) {
+        match self.commands.check_run(argv) {
             Ok(got) if got == expected => Ok(()),
             Ok(_) => Err(InfraError::new(
                 InfraKind::Refused,
@@ -106,7 +128,7 @@ impl Spawner {
         })
     }
 
-    /// Runs the root command `argv` of kind `kind` (R5 or R6) for `name`, and tells the log a row for it whatever came of
+    /// Runs the root command `argv` of kind `kind` (a destroy or the save) for `name`, and tells the log a row for it whatever came of
     /// it: its exit status, `timeout` when it did not answer in time, or `-` when it could not be run.
     fn run_told(
         &self,
@@ -150,8 +172,18 @@ impl Spawner {
 
     /// Checkpoints the running VM `name` into this session's checkpoint directory.
     pub fn checkpoint(&self, name: &VmName) -> Result<(), InfraError> {
-        let argv = self.commands.checkpoint(name);
-        let said = self.run_told("R6", name, &argv, Approved::Checkpoint)?;
+        self.save("R6", name, self.commands.checkpoint(name))
+    }
+
+    /// Checkpoints the running, restored VM `name` into this session's chain directory (the second save of a chained
+    /// session).
+    #[cfg_attr(not(test), allow(dead_code))] // Used by the chained slice, which is built after this.
+    pub fn checkpoint_c2(&self, name: &VmName) -> Result<(), InfraError> {
+        self.save("R6", name, self.commands.checkpoint_c2(name))
+    }
+
+    fn save(&self, kind: &str, name: &VmName, argv: Vec<String>) -> Result<(), InfraError> {
+        let said = self.run_told(kind, name, &argv, Approved::Checkpoint)?;
         match said.code {
             Some(0) => Ok(()),
             Some(n) => Err(InfraError::new(
@@ -290,5 +322,92 @@ mod tests {
     #[test]
     fn free_space_is_read_from_the_real_df() {
         assert!(spawner().free_kib(&std::env::temp_dir()).unwrap() > 0);
+    }
+
+    fn chained_pair(budget: &std::sync::Arc<crate::commands::SaveBudget>) -> (Spawner, Spawner) {
+        let prepare = spawner().with_chain_saves(Some(budget.clone()));
+        let slice = spawner()
+            .with_chain_saves(Some(budget.clone()))
+            .with_checkpoint_dir(
+                &crate::layout::StateLayout::new(&host().state_dir, false).checkpoint_dir(&stamp()),
+            );
+        (prepare, slice)
+    }
+
+    #[test]
+    fn two_spawners_that_share_a_budget_share_its_two_saves() {
+        use crate::commands::SaveBudget;
+        let budget = std::sync::Arc::new(SaveBudget::new());
+        let (prepare, slice) = chained_pair(&budget);
+        let name = VmName::new(&stamp(), 1).unwrap();
+        // Each save is approved once (the program is not there, so the command then fails to start), and never again.
+        assert_eq!(
+            prepare.checkpoint(&name).unwrap_err().kind,
+            InfraKind::StartFailed
+        );
+        assert_eq!(
+            prepare.checkpoint(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
+        assert_eq!(
+            slice.checkpoint_c2(&name).unwrap_err().kind,
+            InfraKind::StartFailed
+        );
+        assert_eq!(
+            slice.checkpoint_c2(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
+        // A copy of either spawner is the same budget: no third save, from anywhere.
+        assert_eq!(
+            prepare.clone().checkpoint(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
+        assert_eq!(
+            slice.clone().checkpoint_c2(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
+    }
+
+    #[test]
+    fn a_spawner_with_no_budget_is_not_limited_and_a_restoring_one_never_saves_into_c1() {
+        let name = VmName::new(&stamp(), 1).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                spawner().checkpoint(&name).unwrap_err().kind,
+                InfraKind::StartFailed
+            );
+        }
+        let budget = std::sync::Arc::new(crate::commands::SaveBudget::new());
+        let (_, slice) = chained_pair(&budget);
+        assert_eq!(
+            slice.checkpoint(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
+    }
+
+    #[test]
+    fn a_session_with_chain_saves_gives_every_spawner_one_budget() {
+        use crate::logs::Bounds;
+        let session = crate::session::Session::new(
+            host(),
+            Timings::fast(),
+            Bounds {
+                run_log_bytes: 1024,
+                uart_log_bytes: 1024,
+                min_free_kib: 1,
+            },
+        )
+        .with_chain_saves();
+        let name = VmName::new(&stamp(), 1).unwrap();
+        let first = session.spawner(&stamp());
+        let second = session.clone().spawner(&stamp());
+        assert_eq!(
+            first.checkpoint(&name).unwrap_err().kind,
+            InfraKind::StartFailed
+        );
+        assert_eq!(
+            second.checkpoint(&name).unwrap_err().kind,
+            InfraKind::Refused
+        );
     }
 }

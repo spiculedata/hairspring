@@ -8,6 +8,49 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+const DRIVER: &str = env!("CARGO_BIN_EXE_dhyve-session-driver");
+/// The stamp the driver binary runs under.
+pub const DRIVER_STAMP: &str = "20261201T0540Z";
+
+/// The session driver binary with every setting a session needs, run against this rig's fake programs.
+pub fn drive_binary(rig: &Rig, args: &[&str]) -> std::process::Output {
+    use hairspring_dhyve::host::{
+        ENV_BHYVE, ENV_BHYVECTL, ENV_INITRD, ENV_KERNEL, ENV_LIB, ENV_PIN_BHYVE, ENV_PIN_BHYVECTL,
+        ENV_PIN_LIB, ENV_STAMP, ENV_STATE, ENV_SUDO,
+    };
+    let pin = |p: &Path| hairspring_core::environment::sha256_file(p).unwrap();
+    let vars: Vec<(&str, String)> = vec![
+        (ENV_SUDO, rig.host.sudo.display().to_string()),
+        (
+            "HAIRSPRING_DHYVE_KLDSTAT",
+            rig.host.kldstat.display().to_string(),
+        ),
+        (
+            "HAIRSPRING_DHYVE_CPUSET",
+            rig.host.cpuset.display().to_string(),
+        ),
+        (ENV_BHYVE, rig.host.bhyve.display().to_string()),
+        (ENV_BHYVECTL, rig.host.bhyvectl.display().to_string()),
+        (ENV_LIB, rig.host.lib_dir.display().to_string()),
+        (ENV_STATE, rig.host.state_dir.display().to_string()),
+        (ENV_KERNEL, rig.host.kernel.display().to_string()),
+        (ENV_INITRD, rig.host.initrd.display().to_string()),
+        (ENV_STAMP, DRIVER_STAMP.to_string()),
+        (ENV_PIN_BHYVE, pin(&rig.host.bhyve)),
+        (ENV_PIN_BHYVECTL, pin(&rig.host.bhyvectl)),
+        (
+            ENV_PIN_LIB,
+            hairspring_dhyve::pins::lib_manifest_pin(&rig.host.lib_dir).unwrap(),
+        ),
+    ];
+    let mut command = std::process::Command::new(DRIVER);
+    command.args(args).arg("--allow-fake").env_clear();
+    for (name, value) in vars {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
 const FAKE: &str = env!("CARGO_BIN_EXE_dhyve-fake-vmm");
 
@@ -161,11 +204,35 @@ impl Rig {
             "inputs.log",
             "vms",
             "bhyve.count",
+            "restored",
+            "starts.log",
             "kld.count",
         ] {
             let _ = std::fs::remove_file(self.fake.join(f));
         }
         let _ = std::fs::remove_dir_all(&self.host.state_dir);
+    }
+
+    /// Forgets what the fake recorded but keeps the state directory, to run another session over a finished one.
+    pub fn forget_calls(&self) {
+        for f in [
+            "calls.log",
+            "args.log",
+            "trials.log",
+            "inputs.log",
+            "vms",
+            "bhyve.count",
+            "kld.count",
+            "restored",
+            "starts.log",
+        ] {
+            let _ = std::fs::remove_file(self.fake.join(f));
+        }
+    }
+
+    /// One line for every start of the fake `bhyve`, the prepare and the slice included: `<name> seed=<n> job=<n>`.
+    pub fn starts(&self) -> Vec<String> {
+        self.read_lines("starts.log")
     }
 
     pub fn trials(&self) -> Vec<String> {

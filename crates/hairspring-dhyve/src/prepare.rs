@@ -8,7 +8,7 @@ use crate::director::{CloseWhy, ControlError, Director, DirectorSpec, Mode, Repo
 use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
 use crate::host::Timings;
-use crate::layout::RunPaths;
+use crate::layout::{RunPaths, StateLayout};
 use crate::logs::{keep_tail, len_now};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
@@ -54,7 +54,7 @@ struct Boot {
 }
 
 /// Waits until the three files exist, are not empty, and keep their sizes across two looks at least `gap` apart.
-fn wait_settled(files: &[PathBuf; 3], timings: &Timings) -> Result<(), String> {
+pub(crate) fn wait_settled(files: &[PathBuf; 3], timings: &Timings) -> Result<(), String> {
     let started = Instant::now();
     let mut previous: Option<(Instant, [u64; 3])> = None;
     loop {
@@ -160,6 +160,11 @@ impl Session {
         self.make_dirs(&run)?;
         std::fs::create_dir_all(&ckpt_dir)
             .map_err(|e| InfraError::io("create the checkpoint directory", &e))?;
+        // A chained session never writes over a checkpoint: a state directory that holds one is refused before any VM starts,
+        // as a second prepare is.
+        if self.saves.is_some() && StateLayout::checkpoint_present(&ckpt_dir) {
+            return Err(InfraError::bare(InfraKind::SecondPrepare));
+        }
         self.check_space(&spawner, 0)?;
         let fwcfg = inputs
             .write(&run.fwcfg_dir)
@@ -207,6 +212,7 @@ impl Session {
                 resume_limit: self.timings.resume_limit,
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
+                second_stop_limit: Duration::ZERO,
             },
             on_ready(
                 spawner.clone(),

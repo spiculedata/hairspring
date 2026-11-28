@@ -32,6 +32,8 @@ pub enum MetaError {
     BadEntry,
     /// The `vmcx` entry is missing or not the size of the expected module's.
     ModuleEntry(Option<u64>),
+    /// No `memsize` under `basic metadata`, or one that is not a whole number.
+    Memsize,
 }
 
 impl std::fmt::Display for MetaError {
@@ -52,6 +54,7 @@ impl std::fmt::Display for MetaError {
                 f,
                 "the checkpoint's description has an entry that is not well formed"
             ),
+            MetaError::Memsize => write!(f, "the checkpoint's description has no memory size"),
             MetaError::ModuleEntry(_) => {
                 write!(f, "the checkpoint was not made by the expected module")
             }
@@ -119,6 +122,19 @@ pub fn entries(meta: &str) -> Result<Entries, MetaError> {
         }
     }
     Ok((map, duplicated))
+}
+
+/// The guest memory size the `.meta` file records (`basic metadata`, `memsize`: a number or a string of digits).
+pub fn memsize(meta: &str) -> Result<u64, MetaError> {
+    let doc: Value = serde_json::from_str(meta).map_err(|_| MetaError::NotJson)?;
+    let value = doc
+        .get("basic metadata")
+        .and_then(|b| b.get("memsize"))
+        .ok_or(MetaError::Memsize)?;
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|t| t.parse().ok()))
+        .ok_or(MetaError::Memsize)
 }
 
 /// The restored instruction pointer, from the `.meta` text and the `.kern` bytes.
