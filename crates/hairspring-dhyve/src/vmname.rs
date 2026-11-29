@@ -95,6 +95,11 @@ impl VmName {
         VmName::new(&stamp, digits.parse().ok()?).ok()
     }
 
+    /// Whether the run number is within `max_run`; a name is always within no bound.
+    pub fn within(&self, max_run: Option<u32>) -> bool {
+        max_run.is_none_or(|max| self.run_number() <= max)
+    }
+
     /// The two run digits of the name.
     pub fn run_number(&self) -> u32 {
         self.0[self.0.len() - 2..].parse().unwrap_or(0)
@@ -163,6 +168,15 @@ mod tests {
         assert_eq!(VmName::new(&stamp, 100), Err(NameError::RunOutOfRange(100)));
         let name = VmName::new(&stamp, 16).unwrap();
         assert_eq!((name.run_number(), name.stamp()), (16, stamp));
+    }
+
+    #[test]
+    fn a_name_is_within_a_bound_only_when_its_run_number_is() {
+        let stamp = Stamp::from_counter(1);
+        let name = |run| VmName::new(&stamp, run).unwrap();
+        assert!(name(10).within(Some(10)));
+        assert!(!name(11).within(Some(10)));
+        assert!(name(99).within(None));
     }
 
     #[test]

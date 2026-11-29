@@ -4,6 +4,7 @@
 //! <state>/host.lock, stamp-counter      the host lock and the stamp counter (see hostlock)
 //! <state>/ckpt/<stamp>/boot*            the checkpoint of one prepare
 //! <state>/ckpt-c2/<stamp>/boot*         the checkpoint of a chained slice, beside the prepare's and never inside it
+//! <state>/ckpt-p<k>/<stamp>/boot*       the checkpoint of crash-point slice k (1 to 3), each its own sibling directory
 //! <state>/runs/<stamp>/<rNN>/...        one VM's files: control socket, logs, fw_cfg files, state files
 //! ```
 use crate::vmname::{Stamp, VmName};
@@ -13,6 +14,9 @@ use std::path::{Path, PathBuf};
 pub const MAX_SOCKET_PATH_BYTES: usize = 100;
 pub const CHECKPOINT_FILES: [&str; 3] = ["boot", "boot.kern", "boot.meta"];
 const CHAIN_DIR: &str = "ckpt-c2";
+const POINT_DIR_PREFIX: &str = "ckpt-p";
+/// The crash points of a crash-point session, and so the slices and the checkpoint directories.
+pub const POINTS: u8 = 3;
 
 /// The state directory.
 #[derive(Debug, Clone)]
@@ -64,6 +68,20 @@ impl StateLayout {
         } else {
             self.root.join(CHAIN_DIR).join(stamp.as_str())
         }
+    }
+
+    /// Where the checkpoint of crash-point slice `point` (1 to `POINTS`) is kept: a sibling of `ckpt`, one directory for each
+    /// point, laid out by stamp as `checkpoint_dir` is. `None` for any other point, so no other directory is ever a target.
+    pub fn point_checkpoint_dir(&self, stamp: &Stamp, point: u8) -> Option<PathBuf> {
+        if point == 0 || point > POINTS {
+            return None;
+        }
+        let dir = self.root.join(format!("{POINT_DIR_PREFIX}{point}"));
+        Some(if self.one_checkpoint {
+            dir
+        } else {
+            dir.join(stamp.as_str())
+        })
     }
 
     /// Whether any of a checkpoint's three files is already in `dir` (a link counts).
@@ -151,6 +169,35 @@ mod tests {
             assert!(!layout
                 .chain_checkpoint_dir(&stamp)
                 .starts_with(layout.checkpoint_dir(&stamp)));
+        }
+    }
+
+    #[test]
+    fn each_crash_point_has_its_own_sibling_directory_and_no_other_point_has_one() {
+        let stamp = Stamp::parse("20261123T1530Z").unwrap();
+        let many = StateLayout::new(Path::new("/s"), false);
+        let one = StateLayout::new(Path::new("/s"), true);
+        assert_eq!(
+            many.point_checkpoint_dir(&stamp, 2),
+            Some(PathBuf::from("/s/ckpt-p2/20261123T1530Z"))
+        );
+        assert_eq!(
+            one.point_checkpoint_dir(&stamp, 3),
+            Some(PathBuf::from("/s/ckpt-p3"))
+        );
+        for layout in [&many, &one] {
+            let dirs: Vec<PathBuf> = (1..=POINTS)
+                .map(|k| layout.point_checkpoint_dir(&stamp, k).unwrap())
+                .collect();
+            for (i, a) in dirs.iter().enumerate() {
+                assert!(!a.starts_with(layout.checkpoint_dir(&stamp)));
+                assert!(!a.starts_with(layout.chain_checkpoint_dir(&stamp)));
+                for b in &dirs[i + 1..] {
+                    assert!(!a.starts_with(b) && !b.starts_with(a));
+                }
+            }
+            assert_eq!(layout.point_checkpoint_dir(&stamp, 0), None);
+            assert_eq!(layout.point_checkpoint_dir(&stamp, POINTS + 1), None);
         }
     }
 
