@@ -393,15 +393,48 @@ fn f_end_cpj_a_change_to_cp2_found_before_a_restore_of_point_3_ends_cp_changed_w
 }
 
 #[test]
-fn a_changed_c1_found_before_a_restore_ends_ckpt_changed_with_no_label() {
-    // The first restore touches c1's file beside the checkpoints: tamper by hand between the slices and the restores is not
-    // possible, so a slice's own start over c1 is used: `tamper_ckpt` on slice 3 changes c1, which is found at slice 3's end.
-    let (_rig, _session, summary) = run_fixed(
-        "dk-c1",
+fn a_changed_c1_in_slice_3_ends_ckpt_changed_with_k_3() {
+    // The slice's own start over c1 changes it, which the slice reports after it ended.
+    let (_rig, session, summary) = run_fixed(
+        "dk-c1-slice",
         ["chain_stop", "chain_stop", "chain_stop tamper_ckpt"],
         [""; 6],
     );
     assert_eq!(summary.end, "END:CKPT-CHANGED");
+    assert_eq!(
+        summary.slices[2].clone().unwrap_err(),
+        "CHAIN-INFRA:c1 changed k=3"
+    );
+    assert!(
+        steps(&session).contains("k=3_error=CHAIN-INFRA:c1_changed_k=3")
+            || steps(&session).contains("error=CHAIN-INFRA:c1_changed_k=3")
+    );
+}
+
+#[test]
+fn a_changed_c1_found_before_a_restore_ends_ckpt_changed_with_no_label() {
+    // The restore at slot 1 changes c1's file; the check before slot 2 finds it, and no restore starts after.
+    let (rig, session, summary) = run_fixed(
+        "dk-c1-restore",
+        ["chain_stop"; 3],
+        ["tamper_c1", "", "", "", "", ""],
+    );
+    assert_eq!(summary.end, "END:CKPT-CHANGED");
+    assert!(summary.slices.iter().all(Result::is_ok), "no slice label");
+    let log = steps(&session);
+    let row = log
+        .lines()
+        .find(|l| l.contains("TRIAL\tdone\tp2r2"))
+        .expect("the row of the slot that was not started");
+    assert!(row.ends_with("error=c1_changed"), "{row}");
+    assert!(!log.contains("CHAIN-INFRA:c1"), "{log}");
+    assert!(!log.contains("CP-FAIL"), "{log}");
+    let starts = rig
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("bhyve "))
+        .count();
+    assert_eq!(starts, 5, "P, three slices and the first restore");
 }
 
 /// The first restore (slot 1, run r05) and the rest, as the fake plays them.
@@ -439,6 +472,7 @@ fn f_fno_2_to_11_everything_but_a_clean_exit_7_at_slot_1_ends_first_not_ok() {
         "no_uart",
         "log_overrun",
         "no_exit",
+        "exit=7 exit_past_log_bound",
     ] {
         let summary = slot1(word);
         assert_eq!(
@@ -724,4 +758,26 @@ fn f_fno_14_a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
             .is_file());
         assert_eq!(rig.vms(), Vec::<String>::new());
     }
+}
+
+#[test]
+fn f_fno_11_exit_7_with_a_run_log_past_its_bound_is_a_reported_exit_7_that_is_not_the_exemption() {
+    // The VM is gone a moment after its write, so a watcher that polls in that moment ends it as a breach instead; that is a
+    // different shape, so up to five tries are made for the one meant.
+    let mut hit = false;
+    for attempt in 0..5 {
+        let (_rig, session, summary) = run_fixed(
+            &format!("dk-fno11-{attempt}"),
+            ["chain_stop"; 3],
+            ["exit=7 exit_past_log_bound", "", "", "", "", ""],
+        );
+        assert_eq!(summary.end, "END:FIRST-NOT-OK", "{}", summary.to_json());
+        let rec = record(&session, &summary.names[0]);
+        if rec["hs_exit"]["code"] == 7 && rec["run_log_bytes"].as_u64().unwrap() > 256 * 1024 {
+            assert_ne!(rec["verdict"], "infra");
+            hit = true;
+            break;
+        }
+    }
+    assert!(hit, "never got an exit 7 beside a run log past its bound");
 }
