@@ -62,6 +62,8 @@ pub struct Session {
     pub(crate) spawn_log: Option<Arc<dyn SpawnLog>>,
     /// Set for a chained session: the two saves it may run, shared by every copy of it and every spawner it makes.
     pub(crate) saves: Option<Arc<SaveBudget>>,
+    /// The budget is a crash-point session's: four saves, ten starts, one point directory for each slice.
+    pub(crate) crash: bool,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
     #[cfg(feature = "fake-vmm")]
@@ -80,6 +82,7 @@ impl Session {
             prepares: None,
             spawn_log: None,
             saves: None,
+            crash: false,
             chain: crate::chain::ChainTimings::default(),
             #[cfg(feature = "fake-vmm")]
             panic_in_wait: false,
@@ -126,6 +129,16 @@ impl Session {
         }
     }
 
+    /// The same session as a crash-point one: its spawners are given one budget of four saves and ten starts, the prepare's
+    /// save and one for each of three slices, each into its own point directory.
+    pub fn with_crash_saves(&self) -> Session {
+        Session {
+            saves: Some(Arc::new(SaveBudget::new())),
+            crash: true,
+            ..self.clone()
+        }
+    }
+
     /// The same session telling `log` of each root command it runs.
     pub fn with_spawn_log(&self, log: Arc<dyn SpawnLog>) -> Session {
         Session {
@@ -153,9 +166,13 @@ impl Session {
     }
 
     pub(crate) fn spawner(&self, stamp: &Stamp) -> Spawner {
-        Spawner::new(&self.host, self.timings, stamp)
-            .with_log(self.spawn_log.clone())
-            .with_chain_saves(self.saves.clone())
+        let spawner =
+            Spawner::new(&self.host, self.timings, stamp).with_log(self.spawn_log.clone());
+        if self.crash {
+            spawner.with_crash_saves(self.saves.clone())
+        } else {
+            spawner.with_chain_saves(self.saves.clone())
+        }
     }
 
     /// Takes the host lock for one prepare or one trial.

@@ -19,6 +19,7 @@ use crate::prepare::Prepared;
 use crate::session::Session;
 use crate::spawn::SpawnLog;
 use crate::steps::{error_text, Steps};
+use crate::trial::FIRST_RESTORE_RUN;
 use hairspring_engine::probe::ProbeReport;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -399,6 +400,8 @@ fn run_c2_restores(
             ordinal: u32::try_from(index + 1).unwrap_or(u32::MAX),
             arm_seed: seed_for_chain(plan, group),
             end_of: restore_end_code,
+            first_run: FIRST_RESTORE_RUN,
+            inputs: base.inputs.with_seed(seed_for_chain(plan, group)),
         };
         let (is_counted, stop) = restore_one(session, &base, &slot, steps, dir, ended);
         if let Some(code) = stop {

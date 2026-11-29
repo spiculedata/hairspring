@@ -18,7 +18,7 @@ use std::io::BufReader;
 use std::time::{Duration, Instant};
 
 /// The first restore is the second name of its stamp: the prepare is the first.
-const FIRST_RESTORE_RUN: u32 = 2;
+pub(crate) const FIRST_RESTORE_RUN: u32 = 2;
 
 /// Everything seen of one restored run.
 #[derive(Debug, Clone)]
@@ -73,10 +73,22 @@ impl Session {
         ordinal: u32,
         inputs: Inputs,
     ) -> Result<TrialRun, InfraError> {
+        self.restore_trial_from(prepared, FIRST_RESTORE_RUN, ordinal, inputs)
+    }
+
+    /// [`restore_trial`](Session::restore_trial) for a session whose restores start at run number `first_run` rather than 2
+    /// (a crash-point session has its prepare and three slices before them): the run is number `ordinal + first_run`.
+    pub fn restore_trial_from(
+        &self,
+        prepared: &Prepared,
+        first_run: u32,
+        ordinal: u32,
+        inputs: Inputs,
+    ) -> Result<TrialRun, InfraError> {
         let started = Instant::now();
         verify(&self.host)?;
         let lock = self.lock()?;
-        let number = ordinal.saturating_add(FIRST_RESTORE_RUN);
+        let number = ordinal.saturating_add(first_run);
         let (stamp, number) = if number < NAMES_PER_STAMP {
             (prepared.stamp.clone(), number)
         } else if self.host.session_stamp.is_some() {

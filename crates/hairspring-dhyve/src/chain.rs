@@ -192,7 +192,26 @@ fn record_of(
     })
 }
 
+/// Which slice of which kind of session a run is: the chained session's one slice, or crash-point slice `k` of a crash-point
+/// session, whose run number and checkpoint directory are its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SliceKind {
+    Chain,
+    Point(u8),
+}
+
+impl SliceKind {
+    /// The slice's run number under the stamp: 2 for the chained slice; `k + 1` for crash-point slice `k` (runs 2 to 4).
+    fn run(self) -> u32 {
+        match self {
+            SliceKind::Chain => SLICE_RUN,
+            SliceKind::Point(k) => u32::from(k) + 1,
+        }
+    }
+}
+
 struct Slice {
+    kind: SliceKind,
     stamp: Stamp,
     name: VmName,
     c2_dir: PathBuf,
@@ -213,6 +232,33 @@ impl Session {
     /// `inputs` are the same six files every later restore of c2 is given, but for the seed. The session should be a
     /// chained one (`with_chain_saves`): without its budget the save is not allowed at all.
     pub fn chain_slice(&self, prepared: &Prepared, inputs: Inputs) -> Result<Chained, ChainError> {
+        self.slice_of(prepared, inputs, SliceKind::Chain)
+    }
+
+    /// Crash-point slice `point` (1 to 3) of a crash-point session (`with_crash_saves`): a restore of c1 (`prepared`), run to
+    /// the guest's second stop, checkpointed there into point `point`'s own directory as run `point + 1`, and shut down.
+    /// `inputs` carry the slice's own trigger. A point outside 1 to 3 is refused before anything starts.
+    pub fn crash_slice(
+        &self,
+        prepared: &Prepared,
+        inputs: Inputs,
+        point: u8,
+    ) -> Result<Chained, ChainError> {
+        if !(1..=crate::layout::POINTS).contains(&point) {
+            return Err(ChainError::infra(InfraError::new(
+                InfraKind::Settings,
+                "a crash point is 1 to 3",
+            )));
+        }
+        self.slice_of(prepared, inputs, SliceKind::Point(point))
+    }
+
+    fn slice_of(
+        &self,
+        prepared: &Prepared,
+        inputs: Inputs,
+        kind: SliceKind,
+    ) -> Result<Chained, ChainError> {
         let started = Instant::now();
         // The slice carries the job of the prepare it restores, so the six input files differ between the runs of a chain
         // only in the seed.
@@ -225,13 +271,25 @@ impl Session {
         verify(&self.host).map_err(ChainError::infra)?;
         let lock = self.lock().map_err(ChainError::infra)?;
         let stamp = prepared.stamp.clone();
-        let name = VmName::new(&stamp, SLICE_RUN)
+        let name = VmName::new(&stamp, kind.run())
             .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e.to_string())))?;
-        let c2_dir = self.layout.chain_checkpoint_dir(&stamp);
-        let spawner = self
+        let c2_dir = match kind {
+            SliceKind::Chain => Some(self.layout.chain_checkpoint_dir(&stamp)),
+            SliceKind::Point(k) => self.layout.point_checkpoint_dir(&stamp, k),
+        }
+        .ok_or_else(|| {
+            ChainError::infra(InfraError::new(InfraKind::Settings, "no such crash point"))
+        })?;
+        let restoring = self
             .spawner(&stamp)
             .with_checkpoint_dir(&prepared.record.dir);
+        // The slice's point is given after its checkpoint directory, which takes any point away.
+        let spawner = match kind {
+            SliceKind::Chain => restoring,
+            SliceKind::Point(k) => restoring.with_slice(k),
+        };
         let slice = Slice {
+            kind,
             stamp,
             name,
             c2_dir,
@@ -250,6 +308,7 @@ impl Session {
         slice: &Slice,
     ) -> Result<Chained, ChainError> {
         let Slice {
+            kind,
             stamp,
             name,
             c2_dir,
@@ -309,6 +368,10 @@ impl Session {
                 self.timings,
                 self.chain.save_wait,
                 Arc::clone(&refused),
+                match kind {
+                    SliceKind::Chain => None,
+                    SliceKind::Point(k) => Some(*k),
+                },
             ),
         )
         .map_err(|e| ChainError::infra(InfraError::io("listen on the control socket", &e)))?;
@@ -359,7 +422,8 @@ fn files_wait(save_wait: Duration, spent: Duration, checkpoint_wait: Duration) -
     save_wait.saturating_sub(spent).min(checkpoint_wait)
 }
 
-/// The callback of the second stop: the save into the chain directory, then the wait for its three files to settle.
+/// The callback of the second stop: the save into the chain directory (or, for a crash-point slice `point`, that point's
+/// directory), then the wait for its three files to settle.
 fn save_c2(
     spawner: crate::spawn::Spawner,
     name: VmName,
@@ -367,12 +431,17 @@ fn save_c2(
     timings: crate::host::Timings,
     save_wait: Duration,
     refused: Arc<AtomicBool>,
+    point: Option<u8>,
 ) -> crate::director::OnReady {
     Box::new(move |_event| {
         // The save and the wait for its files share one bound.
         let begun = Instant::now();
         let saver = spawner.clone().with_helper_cap(save_wait);
-        if let Err(e) = saver.checkpoint_c2(&name) {
+        let saved = match point {
+            None => saver.checkpoint_c2(&name),
+            Some(_) => saver.checkpoint_point(&name),
+        };
+        if let Err(e) = saved {
             refused.store(e.kind == InfraKind::Refused, Ordering::SeqCst);
             return Err(e.to_string());
         }
