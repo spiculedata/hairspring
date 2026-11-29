@@ -17,6 +17,8 @@ const CHAIN_DIR: &str = "ckpt-c2";
 const POINT_DIR_PREFIX: &str = "ckpt-p";
 /// The crash points of a crash-point session, and so the slices and the checkpoint directories.
 pub const POINTS: u8 = 3;
+// A point's save is one bit of an 8-bit budget (bit 0 is the prepare's), so there can be at most seven.
+const _: () = assert!(POINTS < 8);
 
 /// The state directory.
 #[derive(Debug, Clone)]
