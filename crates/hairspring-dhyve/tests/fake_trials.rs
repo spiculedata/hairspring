@@ -12,7 +12,7 @@ use hairspring_dhyve::session::Session;
 use hairspring_engine::verdict::Verdict;
 use std::time::Duration;
 
-const INPUTS: Inputs = Inputs { seed: 7, job: 0 };
+const INPUTS: Inputs = Inputs::new(7, 0);
 const CAP_SECS: u64 = 8;
 
 /// A prepared rig whose next start of the fake `bhyve` follows `mode`.

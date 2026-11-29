@@ -6,8 +6,15 @@
 //! ```text
 //! dhyve-session-driver --control N --other M [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
 //! dhyve-session-driver --chain --control N --other M [--job J] [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
+//! dhyve-session-driver --crash [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
 //! dhyve-session-driver --build-info
 //! ```
+//!
+//! With `--crash` the run is the crash-point one (experimental, not covered by any support statement): one prepare, three
+//! slices that each restore it and are checkpointed at their own second stop into a directory of their own, and six restores
+//! of those checkpoints in the fixed order `123123`, each given its point as its trigger. The plan is fixed: it takes no
+//! counts and no job. The summary has a `slices` list and a `points` list, and the session ends with an `END:` code from the
+//! crash-point table when a slice or a gate fails.
 //!
 //! With `--chain` the run is the chained one (experimental): one prepare, one restore of it that runs to the guest's second
 //! stop and is checkpointed there (c2), then `N` control restores of c2 and `M` restores of c2 given another seed file, in
@@ -34,6 +41,7 @@
 //! summary says whether the stand-in programs are built in (`fake_vmm`); `--build-info` prints only that.
 use hairspring_dhyve::driver::{run_session, Plan};
 use hairspring_dhyve::driver_chain::{run_chain_session, ChainPlan};
+use hairspring_dhyve::driver_crash::{run_crash_session, CrashPlan};
 use hairspring_dhyve::host::{
     HostConfig, Timings, ENV_PIN_BHYVE, ENV_PIN_BHYVECTL, ENV_PIN_LIB, ENV_STAMP,
 };
@@ -143,6 +151,38 @@ fn refuse(text: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// The crash-point session (`--crash`): a fixed plan, so only the seed and the deadline are taken.
+fn crash(args: &[String], rdrand_accepted: bool) -> ExitCode {
+    let known = ["--seed", "--deadline-secs"];
+    let mut plan = match known_flags(args, &known).and_then(|()| {
+        let mut plan = CrashPlan::new(number(args, "--seed")?.unwrap_or(DEFAULT_SEED));
+        plan.deadline = deadline(args)?;
+        plan.check().map(|()| plan)
+    }) {
+        Ok(p) => p,
+        Err(e) => return refuse(&e),
+    };
+    plan.rdrand_accepted = rdrand_accepted;
+    if !FAKE_BUILT {
+        plan.probe = Some(machine_check);
+    }
+    let host = match HostConfig::from_env() {
+        Ok(h) => h,
+        Err(e) => return refuse(&e.to_string()),
+    };
+    if let Some(name) = missing_for_a_session(&host) {
+        return refuse(&format!("{name} is required for a session"));
+    }
+    let session = Session::new(host, Timings::standard(), Bounds::interim())
+        .with_one_prepare()
+        .with_keep_all();
+    let summary = run_crash_session(&session, &plan);
+    let mut json: Value = serde_json::from_str(&summary.to_json()).unwrap_or(Value::Null);
+    json["fake_vmm"] = json!(FAKE_BUILT);
+    println!("{json}");
+    ExitCode::from(u8::from(!summary.clean()))
+}
+
 /// The chained session (`--chain`).
 fn chained(args: &[String], rdrand_accepted: bool) -> ExitCode {
     let known = ["--control", "--other", "--seed", "--deadline-secs", "--job"];
@@ -180,17 +220,26 @@ fn main() -> ExitCode {
     let allow_fake = all.iter().any(|a| a == "--allow-fake");
     let rdrand_accepted = all.iter().any(|a| a == "--rdrand-accepted");
     let chain = all.iter().any(|a| a == "--chain");
+    let crash_run = all.iter().any(|a| a == "--crash");
     let args: Vec<String> = all
         .into_iter()
-        .filter(|a| a != "--allow-fake" && a != "--rdrand-accepted" && a != "--chain")
+        .filter(|a| {
+            a != "--allow-fake" && a != "--rdrand-accepted" && a != "--chain" && a != "--crash"
+        })
         .collect();
     if FAKE_BUILT && !allow_fake {
         return refuse(
             "this build has the stand-in programs built in; pass --allow-fake to run it",
         );
     }
+    if chain && crash_run {
+        return refuse("--chain and --crash are two different sessions");
+    }
     if chain {
         return chained(&args, rdrand_accepted);
+    }
+    if crash_run {
+        return crash(&args, rdrand_accepted);
     }
     let mut plan = match plan(&args) {
         Ok(p) => p,

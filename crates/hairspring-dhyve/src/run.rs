@@ -97,10 +97,7 @@ pub(crate) fn run_trials(
         inconclusive: 0,
         log: Vec::new(),
     };
-    let inputs = Inputs {
-        seed: req.seed,
-        job: GUEST_JOB,
-    };
+    let inputs = Inputs::new(req.seed, GUEST_JOB);
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
         Err(e) => return Ok(errored(&e, &tally, started)),

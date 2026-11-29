@@ -96,6 +96,25 @@ impl Spawner {
         }
     }
 
+    /// The same spawner for a crash-point session, whose four saves and ten starts are `saves`.
+    pub fn with_crash_saves(self, saves: Option<std::sync::Arc<SaveBudget>>) -> Spawner {
+        match saves {
+            Some(saves) => Spawner {
+                commands: self.commands.with_crash_saves(saves),
+                ..self
+            },
+            None => self,
+        }
+    }
+
+    /// The same spawner as crash-point slice `point`'s (after `with_checkpoint_dir`, which takes the point away).
+    pub fn with_slice(self, point: u8) -> Spawner {
+        Spawner {
+            commands: self.commands.with_slice(point),
+            ..self
+        }
+    }
+
     /// The same spawner for a checkpoint kept in `dir`, which a restore under another stamp still restores.
     pub fn with_checkpoint_dir(self, dir: &Path) -> Spawner {
         Spawner {
@@ -180,6 +199,18 @@ impl Spawner {
     #[cfg_attr(not(test), allow(dead_code))] // Used by the chained slice, which is built after this.
     pub fn checkpoint_c2(&self, name: &VmName) -> Result<(), InfraError> {
         self.save("R6", name, self.commands.checkpoint_c2(name))
+    }
+
+    /// Checkpoints the running, restored VM `name` into this slice's own point directory (a crash-point session's slice
+    /// save). Commands that are no slice's refuse it.
+    pub fn checkpoint_point(&self, name: &VmName) -> Result<(), InfraError> {
+        match self.commands.checkpoint_point(name) {
+            Some(argv) => self.save("R6", name, argv),
+            None => Err(InfraError::new(
+                InfraKind::Refused,
+                "refused to run a command this backend does not use",
+            )),
+        }
     }
 
     fn save(&self, kind: &str, name: &VmName, argv: Vec<String>) -> Result<(), InfraError> {

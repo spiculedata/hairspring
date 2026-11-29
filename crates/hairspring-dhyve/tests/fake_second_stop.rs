@@ -14,7 +14,7 @@ use hairspring_dhyve::session::{Ended, Session};
 use std::process::Command;
 use std::time::Duration;
 
-const INPUTS: Inputs = Inputs { seed: 7, job: 0 };
+const INPUTS: Inputs = Inputs::new(7, 0);
 const CAP_SECS: u64 = 8;
 
 fn ready(name: &str, mode: &str) -> (Rig, Session, Prepared) {

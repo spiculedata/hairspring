@@ -1,10 +1,23 @@
 //! How a chained session ends: the END-code table of the chain design, one row for each stop condition and each
 //! `CHAIN-INFRA:<reason>`, and the c2 checks that decide some of them. Codes inherited from the smallest shape keep their
 //! meaning. `C2-FENCE=` and `CHAIN-GRAMMAR=` are validity rows read after the window; they end nothing and are not here.
+//!
+//! A crash-point session (`EndMode::Crash`) has the same rows under its own names: the checkpoint of slice `k` is `c(pk)`,
+//! its gates are `END:CP-CHECK` and `END:CP-CHANGED` with `CP-FAIL:` labels, and every `CHAIN-INFRA:` and `CP-FAIL:` label
+//! ends with ` k=<k>`. The chain mode's own table (`label`, `code`) is not changed by it.
 use crate::checkpoint::CheckpointRecord;
 use crate::ckptmeta;
 use crate::director::ChainOutcome;
 use std::path::Path;
+
+/// Which session's table a row is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndMode {
+    /// The chained session: the table as `label` and `code` give it.
+    Chain,
+    /// The crash-point session: `CP-` for the `C2-` rows and the slice or point index on every label.
+    Crash,
+}
 
 /// One row of the table. Each has at most one label text and exactly one END code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +72,34 @@ impl ChainEnd {
             ChainEnd::C2Module => "C2-FAIL:module",
             ChainEnd::C2Changed => "C2-FAIL:sha",
         })
+    }
+
+    /// The label text of this row in `mode`, for slice or point `k` (1 to 3; the chain mode has no index and ignores it).
+    pub fn label_in(self, mode: EndMode, k: u8) -> Option<String> {
+        match mode {
+            EndMode::Chain => self.label().map(str::to_string),
+            EndMode::Crash => {
+                let text = match self {
+                    ChainEnd::C2Size => "CP-FAIL:size",
+                    ChainEnd::C2Memsize => "CP-FAIL:memsize",
+                    ChainEnd::C2Module => "CP-FAIL:module",
+                    ChainEnd::C2Changed => "CP-FAIL:sha",
+                    other => other.label()?,
+                };
+                Some(format!("{text} k={k}"))
+            }
+        }
+    }
+
+    /// The `END:` code of this row in `mode`.
+    pub fn code_in(self, mode: EndMode) -> &'static str {
+        match (mode, self) {
+            (EndMode::Crash, ChainEnd::C2Size | ChainEnd::C2Memsize | ChainEnd::C2Module) => {
+                "END:CP-CHECK"
+            }
+            (EndMode::Crash, ChainEnd::C2Changed) => "END:CP-CHANGED",
+            _ => self.code(),
+        }
     }
 
     /// The `END:` code printed after cleanup.
@@ -136,6 +177,30 @@ pub fn compare_dirs(c1: &CheckpointRecord, c2_dir: &Path) -> Result<(), ChainEnd
         .ok()
         .and_then(|meta| ckptmeta::check_module(&meta).ok());
     module.ok_or(ChainEnd::C2Module)
+}
+
+impl ChainChecks {
+    /// Whether c1 (when asked) and every c(pk) are still the files recorded, before a restore of the point at index
+    /// `point` (0 to 2) of `points`. All checkpoints stay on disk through the session, so all are read each time: c1 first
+    /// (a change is `END:CKPT-CHANGED`, no label, index 0), then the point about to be restored, then the others in order.
+    /// An error carries the point (1 to 3) whose files changed, which is the `k` of its label.
+    pub fn before_point_restore(
+        &self,
+        c1: &CheckpointRecord,
+        points: &[&CheckpointRecord],
+        point: usize,
+    ) -> Result<(), (ChainEnd, u8)> {
+        if self.recheck_c1_before_c2_restore && !c1.unchanged() {
+            return Err((ChainEnd::C1ChangedBeforeRestore, 0));
+        }
+        let order = std::iter::once(point).chain((0..points.len()).filter(|i| *i != point));
+        for i in order {
+            if points.get(i).is_some_and(|p| !p.unchanged()) {
+                return Err((ChainEnd::C2Changed, u8::try_from(i + 1).unwrap_or(u8::MAX)));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Checks run before each restore of c2.

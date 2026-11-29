@@ -11,7 +11,7 @@ use crate::prepare::Prepared;
 use crate::session::Session;
 use crate::spawn::SpawnLog;
 use crate::steps::{error_text, Steps};
-use crate::trial::TrialRun;
+use crate::trial::{TrialRun, FIRST_RESTORE_RUN};
 use crate::vmname::VmName;
 use hairspring_engine::probe::{ProbeReport, ProbeStatus};
 use hairspring_engine::verdict::Verdict;
@@ -26,6 +26,8 @@ pub const TRIAL_CAP: Duration = Duration::from_secs(70);
 /// What the start rule allows for a prepare and for a restore: the cap, the kill grace and the destroys around it.
 const PREPARE_WORST: Duration = Duration::from_secs(445);
 const RUN_WORST: Duration = Duration::from_secs(95);
+/// The guest's exit code for a recovery that stopped as the crash-point program does when its stop step fails.
+pub(crate) const CLEAN_STOP_EXIT: i32 = 7;
 /// The seed of the group that is given another seed file: one past the checkpointed run's.
 pub(crate) const OTHER_SEED_STEP: u64 = 1;
 const RECORDS_DIR: &str = "records";
@@ -228,6 +230,16 @@ pub(crate) fn write_record(dir: &Path, name: &str, record: &Value) {
     let _ = std::fs::write(dir.join(format!("{name}.json")), record.to_string());
 }
 
+/// Writes the record `name` in `dir` as a new file: an error, and the file left as it was, when one is already there.
+pub(crate) fn write_new_record(dir: &Path, name: &str, record: &Value) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(format!("{name}.json")))?;
+    file.write_all(record.to_string().as_bytes())
+}
+
 /// A line of serial text as a record keeps it: printable ASCII, whole up to the longest line the event protocol takes.
 fn kept(line: &[u8]) -> String {
     line.iter()
@@ -392,6 +404,18 @@ fn counted(
     arm_seed: u64,
     position: usize,
 ) -> bool {
+    label == "pass" && counted_but_for_label(session, run, observed, arm_seed, position)
+}
+
+/// Every condition of [`counted`] other than the verdict being `pass`: the one definition of them, which the slot-1 rule's
+/// exemption of a clean exit 7 shares.
+fn counted_but_for_label(
+    session: &Session,
+    run: &TrialRun,
+    observed: &Observed,
+    arm_seed: u64,
+    position: usize,
+) -> bool {
     let seed_ok = run.serial.as_ref().and_then(printed_seed) == Some(arm_seed);
     // A restore is run number position + 1 under the session's stamp (a restore past the stamp's names has a stamp of its own).
     let name_ok = VmName::parse(run.name.as_str()).is_some_and(|n| {
@@ -401,12 +425,7 @@ fn counted(
         .bounds
         .breach(run.run_log_len, run.uart_len)
         .is_none();
-    observed.resume_seen
-        && observed.exit_reported
-        && label == "pass"
-        && seed_ok
-        && name_ok
-        && bounds_ok
+    observed.resume_seen && observed.exit_reported && seed_ok && name_ok && bounds_ok
 }
 
 fn prepared_stamp(run: &TrialRun) -> crate::vmname::Stamp {
@@ -539,10 +558,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
         );
     }
     steps.driver("PREPARE", "start", "-", "-", "-");
-    let inputs = Inputs {
-        seed: plan.seed,
-        job: GUEST_JOB,
-    };
+    let inputs = Inputs::new(plan.seed, GUEST_JOB);
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
         Err(e) => {
@@ -632,6 +648,8 @@ fn run_restores(
             ordinal: u32::try_from(index).unwrap_or(u32::MAX),
             arm_seed: group_seed,
             end_of: end_code,
+            first_run: FIRST_RESTORE_RUN,
+            inputs: prepared.inputs.with_seed(group_seed),
         };
         let (is_counted, stop) = restore_one(session, prepared, &slot, steps, dir, ended);
         if let Some(code) = stop {
@@ -655,6 +673,34 @@ pub(crate) struct Slot {
     pub arm_seed: u64,
     /// The stop code a fault of this restore ends the session with, if any.
     pub end_of: fn(&InfraError) -> Option<&'static str>,
+    /// The run number of the restore whose ordinal is 0: its run is `ordinal + first_run`.
+    pub first_run: u32,
+    /// The six input values the restore is given, the arm's seed included.
+    pub inputs: Inputs,
+}
+
+/// What one restore came to: whether it counted, whether it is the one exemption of the slot-1 rule, and the stop code that
+/// ends the session, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Restored {
+    pub counted: bool,
+    /// True only when every condition of being counted holds but the verdict, and the guest's exit was `HS_EXIT 7 0` (a
+    /// restore that completed, was resumed, printed its seed and reported a clean exit 7). Never true for a restore that
+    /// met an infrastructure error.
+    pub clean_exit_7: bool,
+    pub stop: Option<&'static str>,
+}
+
+/// The one definition of the slot-1 exemption: a restore that was judged (no infrastructure error), met every condition of being
+/// counted but the verdict (`others_ok`), and whose guest reported exactly `HS_EXIT 7 0`.
+pub(crate) fn is_clean_exit_7(
+    judged_ok: bool,
+    exit: Option<crate::serial::GuestExit>,
+    others_ok: bool,
+) -> bool {
+    judged_ok
+        && others_ok
+        && exit.is_some_and(|x| x.code == Some(CLEAN_STOP_EXIT) && x.signal.is_none())
 }
 
 /// One restore of `base` (a prepare's checkpoint, or a chain's c2), read, judged, recorded and counted. Returns whether it
@@ -667,6 +713,26 @@ pub(crate) fn restore_one(
     dir: &Path,
     ended: &mut Ended,
 ) -> (bool, Option<&'static str>) {
+    let target = if slot.group == 'C' {
+        &mut ended.control
+    } else {
+        &mut ended.other_seed
+    };
+    let done = restore_into(session, base, slot, steps, dir, &mut ended.names, target);
+    (done.counted, done.stop)
+}
+
+/// [`restore_one`] with the session's name list and the group it counts into given, so that a session with more groups than
+/// two (a crash-point one) can use it.
+pub(crate) fn restore_into(
+    session: &Session,
+    base: &Prepared,
+    slot: &Slot,
+    steps: &Steps,
+    dir: &Path,
+    names: &mut Vec<String>,
+    target: &mut Group,
+) -> Restored {
     let Slot {
         group,
         reference,
@@ -674,17 +740,14 @@ pub(crate) fn restore_one(
         ordinal,
         arm_seed,
         end_of,
+        first_run,
+        inputs,
     } = slot;
     let (group, position, ordinal, arm_seed) = (*group, *position, *ordinal, *arm_seed);
-    let target = if group == 'C' {
-        &mut ended.control
-    } else {
-        &mut ended.other_seed
-    };
     steps.driver("TRIAL", "start", reference, "-", "-");
-    match session.restore_trial(base, ordinal, base.inputs.with_seed(arm_seed)) {
+    match session.restore_trial_from(base, *first_run, ordinal, *inputs) {
         Err(e) => {
-            let name = VmName::new(&base.stamp, ordinal + 2)
+            let name = VmName::new(&base.stamp, ordinal + first_run)
                 .map_or_else(|_| "-".to_string(), |n| n.as_str().to_string());
             steps.driver(
                 "TRIAL",
@@ -695,10 +758,14 @@ pub(crate) fn restore_one(
             );
             write_record(dir, &name, &error_record(base, &name, group, position, &e));
             target.failed(&e);
-            (false, end_of(&e))
+            Restored {
+                counted: false,
+                clean_exit_7: false,
+                stop: end_of(&e),
+            }
         }
         Ok(trial) => {
-            ended.names.push(trial.name.as_str().to_string());
+            names.push(trial.name.as_str().to_string());
             let observed = observe(&trial);
             let judged = judge_trial(&trial, session.timings().trial_cap.as_secs(), false);
             let label = judged
@@ -717,12 +784,67 @@ pub(crate) fn restore_one(
                 &format!("name={} verdict={label}", trial.name.as_str()),
             );
             let ok = counted(session, &trial, &observed, label, arm_seed, position);
+            let clean_exit_7 = is_clean_exit_7(
+                judged.is_ok(),
+                trial.serial.as_ref().and_then(|s| s.exit),
+                counted_but_for_label(session, &trial, &observed, arm_seed, position),
+            );
             match &judged {
                 Err(e) => target.failed(e),
                 Ok(_) => target.record(&observed, label, ok),
             }
             session.clean_trial(&trial, label != "pass");
-            (ok, None)
+            Restored {
+                counted: ok,
+                clean_exit_7,
+                stop: None,
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serial::GuestExit;
+
+    fn exit(code: Option<i32>, signal: Option<i32>) -> Option<GuestExit> {
+        Some(GuestExit { code, signal })
+    }
+
+    #[test]
+    fn only_a_judged_restore_with_every_other_condition_and_exactly_exit_7_is_the_exemption() {
+        assert!(is_clean_exit_7(true, exit(Some(7), None), true));
+        // Another code, a signal, no report.
+        for other in [
+            exit(Some(0), None),
+            exit(Some(2), None),
+            exit(Some(3), None),
+            exit(None, Some(7)),
+            exit(None, Some(9)),
+            None,
+        ] {
+            assert!(!is_clean_exit_7(true, other, true), "{other:?}");
+        }
+        // An infrastructure error, or a counted condition that failed (wrong seed, a bound, a bad name, no resume).
+        assert!(!is_clean_exit_7(false, exit(Some(7), None), true));
+        assert!(!is_clean_exit_7(true, exit(Some(7), None), false));
+    }
+
+    #[test]
+    fn a_record_is_written_once_and_a_second_write_is_an_error_that_leaves_the_first() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("hs-dhyve-rec-{unique}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_new_record(&dir, "chain-p1", &json!({"a": 1})).unwrap();
+        let again = write_new_record(&dir, "chain-p1", &json!({"a": 2}));
+        assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        let kept = std::fs::read_to_string(dir.join("chain-p1.json")).unwrap();
+        assert_eq!(kept, r#"{"a":1}"#);
+        write_new_record(&dir, "chain-p2", &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

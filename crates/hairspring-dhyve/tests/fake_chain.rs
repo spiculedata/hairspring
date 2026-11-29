@@ -14,7 +14,7 @@ use hairspring_dhyve::prepare::Prepared;
 use hairspring_dhyve::session::Session;
 use std::time::{Duration, Instant};
 
-const INPUTS: Inputs = Inputs { seed: 1007, job: 2 };
+const INPUTS: Inputs = Inputs::new(1007, 2);
 const FAKE_RIP2: u64 = 0xffff_ffff_8012_3456 + 0x40;
 
 /// A chained session, its prepare done, and the fake told what the next starts do (`modes`: the slice first).

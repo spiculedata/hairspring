@@ -33,18 +33,20 @@ fn number(text: &str) -> bool {
 }
 
 /// Whether `args` (the VM program's arguments, the name last) is a start of this session: every value is one the builder
-/// gives for the run named by the last argument.
+/// gives for the run named by the last argument, whose number is at most `max_run` when there is a bound.
 pub(crate) fn start_args_ok(
     host: &HostConfig,
     layout: &StateLayout,
     stamp: &Stamp,
     checkpoint_dir: &Path,
+    max_run: Option<u32>,
     args: &[String],
 ) -> bool {
     let Some((name_text, options)) = args.split_last() else {
         return false;
     };
-    let Some(name) = VmName::parse(name_text).filter(|n| n.stamp() == *stamp) else {
+    let Some(name) = VmName::parse(name_text).filter(|n| n.stamp() == *stamp && n.within(max_run))
+    else {
         return false;
     };
     let run = layout.run_paths(stamp, &name);

@@ -34,7 +34,7 @@ fn rig(tag: &str) -> Rig {
     let stamp = Stamp::parse("20261201T0540Z").unwrap();
     let name = VmName::new(&stamp, 2).unwrap();
     let run = StateLayout::new(&host.state_dir, false).run_paths(&stamp, &name);
-    let files = Inputs { seed: 1007, job: 0 }.write(&run.fwcfg_dir).unwrap();
+    let files = Inputs::new(1007, 0).write(&run.fwcfg_dir).unwrap();
     let record = CheckpointRecord {
         stamp: stamp.clone(),
         dir: StateLayout::new(&host.state_dir, false).checkpoint_dir(&stamp),
@@ -278,7 +278,7 @@ fn on_c2(rig: &Rig, budget: &Arc<SaveBudget>) -> Commands {
 /// A restore of `dir` as the builder gives it.
 fn restore_of(rig: &Rig, dir: PathBuf, stop_seq: u64) -> Vec<String> {
     let run = StateLayout::new(&rig.host.state_dir, false).run_paths(&stamp(), &rig.name);
-    let files = Inputs { seed: 1007, job: 0 }.write(&run.fwcfg_dir).unwrap();
+    let files = Inputs::new(1007, 0).write(&run.fwcfg_dir).unwrap();
     let record = CheckpointRecord {
         stamp: stamp(),
         dir,

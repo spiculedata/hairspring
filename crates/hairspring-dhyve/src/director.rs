@@ -124,7 +124,7 @@ pub struct Report {
 }
 
 impl Report {
-    fn new() -> Report {
+    pub(crate) fn new() -> Report {
         Report {
             connected: false,
             ready: 0,

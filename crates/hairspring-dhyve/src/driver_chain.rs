@@ -5,7 +5,7 @@
 //! each run, with a `chain` record of its own). It compares nothing but equality of serial output among the controls.
 //!
 //! The job value is the plan's and the same for the prepare, the slice and every restore, so the six input files differ
-//! between arms only in the seed value.
+//! between arms only in the seed value (a crash-point session also gives each run its own trigger value).
 use crate::chain::{Chained, FileSizes};
 use crate::chain_end::{ChainChecks, ChainEnd};
 use crate::driver::{
@@ -19,6 +19,7 @@ use crate::prepare::Prepared;
 use crate::session::Session;
 use crate::spawn::SpawnLog;
 use crate::steps::{error_text, Steps};
+use crate::trial::FIRST_RESTORE_RUN;
 use hairspring_engine::probe::ProbeReport;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -251,10 +252,7 @@ pub fn run_chain_session(session: &Session, plan: &ChainPlan) -> ChainSummary {
             "not started: the session's time is used",
         );
     }
-    let inputs = Inputs {
-        seed: plan.seed,
-        job: plan.job,
-    };
+    let inputs = Inputs::new(plan.seed, plan.job);
     steps.driver("PREPARE", "start", "-", "-", "-");
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
@@ -402,6 +400,8 @@ fn run_c2_restores(
             ordinal: u32::try_from(index + 1).unwrap_or(u32::MAX),
             arm_seed: seed_for_chain(plan, group),
             end_of: restore_end_code,
+            first_run: FIRST_RESTORE_RUN,
+            inputs: base.inputs.with_seed(seed_for_chain(plan, group)),
         };
         let (is_counted, stop) = restore_one(session, &base, &slot, steps, dir, ended);
         if let Some(code) = stop {

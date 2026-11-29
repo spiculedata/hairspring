@@ -121,7 +121,7 @@ mod tests {
         let stamp = Stamp::from_counter(1);
         let name = VmName::new(&stamp, 3).unwrap();
         let run = StateLayout::new(&h.state_dir, false).run_paths(&stamp, &name);
-        let files = Inputs { seed: 1007, job: 0 }.write(&run.fwcfg_dir).unwrap();
+        let files = Inputs::new(1007, 0).write(&run.fwcfg_dir).unwrap();
         (run, files, name)
     }
 

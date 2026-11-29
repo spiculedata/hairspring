@@ -14,7 +14,7 @@ use hairspring_dhyve::signal::Terminator;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const INPUTS: Inputs = Inputs { seed: 7, job: 0 };
+const INPUTS: Inputs = Inputs::new(7, 0);
 
 fn short_cap() -> Timings {
     Timings {

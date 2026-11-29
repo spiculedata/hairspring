@@ -6,6 +6,8 @@
 //!
 //! Every start appends `<name> seed=<n> job=<n>` to `starts.log`. `slow_start=MS` (any run) waits that long before it registers and connects.
 //!
+//! `exit_past_log_bound` (restore runs) writes more run-log output than any bound in one write after the exit report.
+//!
 //! Chain words (restore runs): `chain_stop` makes the restored VM stop a second time after its connect line,
 //! with a READY at `stop_seq + 1`, then wait for SHUTDOWN (`shutdown_exit=N` as for a make). Its variants are
 //! `chain_early` (the READY goes before the connect line is logged), `chain_late` (after a delay), `chain_never` (no
@@ -380,11 +382,12 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         }
     }
     if vm.has("tamper_c1") {
-        // A restore of c2 that changes c1's memory file, which sits beside the chain directory's.
-        let c1 =
-            vm.p.restore
-                .as_deref()
-                .map(|p| p.replace("ckpt-c2", "ckpt"));
+        // A restore of c2 or of a crash point's checkpoint that changes c1's memory file, which sits beside it.
+        let c1 = vm.p.restore.as_deref().map(|p| {
+            ["ckpt-c2", "ckpt-p1", "ckpt-p2", "ckpt-p3"]
+                .iter()
+                .fold(p.to_string(), |a, d| a.replace(d, "ckpt"))
+        });
         if let Some(Ok(mut f)) = c1.map(|p| std::fs::OpenOptions::new().append(true).open(p)) {
             let _ = f.write_all(b"x");
         }
@@ -651,6 +654,11 @@ fn guest(vm: &mut Vm) -> i32 {
         let code = word_value(&vm.words, "exit").unwrap_or(0);
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
         vm.uart_line(&format!("HS_EXIT {code} {signal}"));
+        if vm.has("exit_past_log_bound") {
+            // The exit report is out; then, in one write, more run-log output than any bound, so the VM is gone before a watcher
+            // can see the size.
+            vm.det(&"y".repeat(OVERRUN_BYTES));
+        }
     }
     0
 }
