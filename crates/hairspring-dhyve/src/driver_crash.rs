@@ -109,6 +109,9 @@ pub struct CrashSummary {
     /// How the session ended: `DONE`, or an `END:` code.
     pub end: String,
     pub names: Vec<String>,
+    /// Per-slice records that could not be written because one was already there (left as it was); any makes the session
+    /// not clean.
+    pub record_errors: Vec<String>,
 }
 
 impl CrashSummary {
@@ -133,6 +136,7 @@ impl CrashSummary {
             "points": points,
             "end": self.end,
             "names": self.names,
+            "record_errors": self.record_errors,
         })
         .to_string()
     }
@@ -146,6 +150,7 @@ impl CrashSummary {
             && self.slices.iter().all(Result::is_ok)
             && self.end == "DONE"
             && self.points.iter().all(|g| g.errors.is_empty())
+            && self.record_errors.is_empty()
     }
 }
 
@@ -155,6 +160,7 @@ struct Seen {
     slices: Vec<Result<String, String>>,
     points: Vec<Group>,
     names: Vec<String>,
+    record_errors: Vec<String>,
 }
 
 impl Seen {
@@ -164,6 +170,7 @@ impl Seen {
             slices: Vec::new(),
             points: vec![Group::default(); usize::from(POINTS)],
             names: Vec::new(),
+            record_errors: Vec::new(),
         }
     }
 }
@@ -176,6 +183,7 @@ fn summary(steps: &Steps, seen: Seen, end: &str) -> CrashSummary {
         points: seen.points,
         end: end.to_string(),
         names: seen.names,
+        record_errors: seen.record_errors,
     }
 }
 
@@ -219,6 +227,7 @@ pub fn run_crash_session(session: &Session, plan: &CrashPlan) -> CrashSummary {
             points: vec![Group::default(); usize::from(POINTS)],
             end: "END:PLAN".to_string(),
             names: Vec::new(),
+            record_errors: Vec::new(),
         };
     }
     let dir = records_dir(session);
@@ -292,6 +301,7 @@ pub fn run_crash_session(session: &Session, plan: &CrashPlan) -> CrashSummary {
         slices: Vec::new(),
         points: vec![Group::default(); usize::from(POINTS)],
         names: Vec::new(),
+        record_errors: Vec::new(),
     };
     let (word, stop) = match rdrand_in_prepare(&prepared) {
         Some(false) => ("none", false),
@@ -311,7 +321,15 @@ pub fn run_crash_session(session: &Session, plan: &CrashPlan) -> CrashSummary {
     }
     let mut chained: Vec<Chained> = Vec::new();
     for point in 1..=POINTS {
-        match run_slice(&session, plan, &prepared, point, &steps, &dir) {
+        match run_slice(
+            &session,
+            plan,
+            &prepared,
+            point,
+            &steps,
+            &dir,
+            &mut seen.record_errors,
+        ) {
             Ok(done) => {
                 seen.slices.push(Ok(done.name.as_str().to_string()));
                 chained.push(done);
@@ -339,6 +357,7 @@ fn run_slice(
     point: u8,
     steps: &Steps,
     dir: &std::path::Path,
+    record_errors: &mut Vec<String>,
 ) -> Result<Chained, (&'static str, String)> {
     if !start_allowed(plan.deadline, plan.slice_worst) {
         return Err((
@@ -360,6 +379,7 @@ fn run_slice(
             );
             note_record(
                 steps,
+                record_errors,
                 &record_name,
                 write_new_record(dir, &record_name, &slice_record(plan, point, &chained)),
             );
@@ -381,6 +401,7 @@ fn run_slice(
                 "label": e.end.label_in(EndMode::Crash, point), "job": plan.job});
             note_record(
                 steps,
+                record_errors,
                 &record_name,
                 write_new_record(dir, &record_name, &record),
             );
@@ -389,9 +410,11 @@ fn run_slice(
     }
 }
 
-/// A record that could not be written (one is already there) is said in the steps log, and the first stays as it was.
-fn note_record(steps: &Steps, name: &str, written: std::io::Result<()>) {
+/// A record that could not be written (one is already there) is said in the steps log and kept in the summary, which then is
+/// not clean; the record that was there stays as it was.
+fn note_record(steps: &Steps, errors: &mut Vec<String>, name: &str, written: std::io::Result<()>) {
     if let Err(e) = written {
+        errors.push(format!("{name}: {}", error_text(&e.to_string())));
         steps.driver(
             "RECORD",
             "done",
@@ -524,6 +547,7 @@ mod tests {
             points: vec![Group::default(); 3],
             end: "DONE".into(),
             names: vec![],
+            record_errors: vec![],
         };
         assert!(ok.clean());
         let two_slices = CrashSummary {
@@ -540,8 +564,15 @@ mod tests {
         };
         let mut points = vec![Group::default(); 3];
         points[2].errors.push("e".into());
-        let errored = CrashSummary { points, ..ok };
-        for bad in [two_slices, failed_slice, ended, errored] {
+        let errored = CrashSummary {
+            points,
+            ..ok.clone()
+        };
+        let unrecorded = CrashSummary {
+            record_errors: vec!["chain-p1".into()],
+            ..ok
+        };
+        for bad in [two_slices, failed_slice, ended, errored, unrecorded] {
             assert!(!bad.clean());
         }
     }

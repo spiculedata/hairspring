@@ -679,3 +679,49 @@ fn the_driver_binary_refuses_a_bad_crash_command_line_before_anything_starts() {
         assert!(rig.calls().is_empty(), "{args:?}: a command ran");
     }
 }
+
+#[test]
+fn a_slice_record_that_already_exists_is_kept_and_makes_the_session_unclean() {
+    let rig = Rig::new("dk-stale");
+    good(&rig);
+    let session = crash_session(&rig);
+    let records = records_dir(&session);
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join("chain-p1.json"), b"{\"old\":true}").unwrap();
+    let summary = run_crash_session(&session, &CrashPlan::new(1007));
+    assert_eq!(summary.end, "DONE");
+    assert!(!summary.clean(), "{}", summary.to_json());
+    assert_eq!(summary.record_errors.len(), 1);
+    assert_eq!(
+        std::fs::read(records.join("chain-p1.json")).unwrap(),
+        b"{\"old\":true}"
+    );
+    // The other two slices' records were written.
+    assert!(records.join("chain-p2.json").is_file() && records.join("chain-p3.json").is_file());
+    let json: Value = serde_json::from_str(&summary.to_json()).unwrap();
+    assert_eq!(json["record_errors"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn f_fno_14_a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
+    for word in ["no_exit", "no_uart"] {
+        let (rig, session, summary) = run_fixed(
+            &format!("dk-fno14-{word}"),
+            ["chain_stop"; 3],
+            ["", word, "", "", "", ""],
+        );
+        assert_eq!(summary.end, "DONE", "{word}");
+        assert!(!summary.clean(), "{word}");
+        assert_eq!(summary.points[1].errors.len(), 1, "{word}");
+        assert_eq!(
+            summary.names.len(),
+            6,
+            "{word}: the run ended, so it has a name"
+        );
+        // The run was a trial that ended and was judged: it has its own record.
+        assert!(records_dir(&session)
+            .join(&format!("{}.json", summary.names[1]))
+            .is_file());
+        assert_eq!(rig.vms(), Vec::<String>::new());
+    }
+}
