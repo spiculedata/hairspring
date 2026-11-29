@@ -185,17 +185,18 @@ socket are both a missing serial log, told apart only by how the VM ended. A sum
 
 ### The crash-point run (experimental)
 
-`dhyve-session-driver --crash --seed S --deadline-secs D` runs a fixed plan: one prepare, then three slices that are each a
-restore of the prepare's checkpoint with its own trigger value (1, 2 and 3) in the fw_cfg input, each run to its stop and
+`dhyve-session-driver --crash [--seed S] [--deadline-secs D]` runs a fixed plan: one prepare, then three slices that are each a
+restore of the prepare's checkpoint with its own trigger value (1, 2 and 3) in the fw_cfg input, each run to the guest's second stop and
 checkpointed there, then six restores, two of each slice's checkpoint. The plan, the run numbers (1 to 10 of the session
 stamp) and the number of starts (at most ten) are fixed; `--crash` accepts no other plan options. A save is approved only
 into the directory of the slice that asks for it, a restore never saves, and a directory that already holds a checkpoint,
 or any link, is refused. A slice record that already exists is kept as it is and makes the session not clean (exit status
 1). Chain mode is unchanged.
 
-The ends are the chain mode's, with the point carried in the label where it applies, plus `END:CP-CHECK` and
-`END:CP-CHANGED` for a slice checkpoint that fails its check or changes before a restore. A destroy count is not enforced
-by the crate: a refused destroy could leave a VM running, so a stage counts destroys from the archive. Nothing about this has been
+The ends are the chain mode's, with the point carried in the label where it applies. In this mode `END:CP-CHECK` and
+`END:CP-CHANGED` take the place of `END:C2-CHECK` and `END:C2-CHANGED`, for a slice checkpoint that fails its check or
+changes before a restore. A destroy count is not enforced
+by the crate: a refused destroy could leave a VM running, so destroys have to be counted from the archive afterwards. Nothing about this has been
 run on a real machine; the fake VM programs encode this reading of the source, so a pass against them says nothing about a box.
 
 ### Testing it on any machine
