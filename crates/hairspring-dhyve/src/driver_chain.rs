@@ -5,7 +5,7 @@
 //! each run, with a `chain` record of its own). It compares nothing but equality of serial output among the controls.
 //!
 //! The job value is the plan's and the same for the prepare, the slice and every restore, so the six input files differ
-//! between arms only in the seed value.
+//! between arms only in the seed value (a crash-point session also gives each run its own trigger value).
 use crate::chain::{Chained, FileSizes};
 use crate::chain_end::{ChainChecks, ChainEnd};
 use crate::driver::{
@@ -251,10 +251,7 @@ pub fn run_chain_session(session: &Session, plan: &ChainPlan) -> ChainSummary {
             "not started: the session's time is used",
         );
     }
-    let inputs = Inputs {
-        seed: plan.seed,
-        job: plan.job,
-    };
+    let inputs = Inputs::new(plan.seed, plan.job);
     steps.driver("PREPARE", "start", "-", "-", "-");
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,

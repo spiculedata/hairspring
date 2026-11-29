@@ -7,7 +7,7 @@ use hairspring_dhyve::host::Timings;
 use hairspring_dhyve::hostlock::HostLock;
 use std::time::Duration;
 
-const INPUTS: Inputs = Inputs { seed: 7, job: 0 };
+const INPUTS: Inputs = Inputs::new(7, 0);
 
 fn failure_of(rig: &Rig, mode: &str) -> hairspring_dhyve::error::InfraError {
     rig.modes(&[mode]);

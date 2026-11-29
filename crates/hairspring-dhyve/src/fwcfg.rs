@@ -46,6 +46,8 @@ impl std::error::Error for FwcfgError {}
 pub struct Inputs {
     pub seed: u64,
     pub job: u64,
+    /// The crash point a run of a crash-point session is given (0 for the prepare and for every other kind of session).
+    pub trigger: u64,
 }
 
 /// The files of one run, with the SHA-256 of each as written.
@@ -61,9 +63,23 @@ impl Inputs {
             "job" => format!("{:020}", self.job),
             "plan" => "0".repeat(64),
             "override" => NO_OVERRIDE.to_string(),
-            "trigger" => "0".repeat(20),
+            "trigger" => format!("{:020}", self.trigger),
             _ => format!("{RUNNER:020}"),
         }
+    }
+
+    /// The inputs of a run with trigger 0: the value every session but a crash-point one gives every run.
+    pub const fn new(seed: u64, job: u64) -> Inputs {
+        Inputs {
+            seed,
+            job,
+            trigger: 0,
+        }
+    }
+
+    /// The same inputs with another trigger.
+    pub fn with_trigger(self, trigger: u64) -> Inputs {
+        Inputs { trigger, ..self }
     }
 
     /// The same inputs with another seed.
@@ -132,7 +148,7 @@ mod tests {
     #[test]
     fn each_file_holds_exactly_its_width_with_no_newline() {
         let dir = scratch("widths");
-        let files = Inputs { seed: 1007, job: 3 }.write(&dir).unwrap();
+        let files = Inputs::new(1007, 3).write(&dir).unwrap();
         for ((field, width), (name, path, _)) in FIELDS.iter().zip(&files.entries) {
             assert_eq!(field, name);
             let bytes = std::fs::read(path).unwrap();
@@ -155,10 +171,8 @@ mod tests {
 
     #[test]
     fn another_seed_changes_only_the_seed_file() {
-        let a = Inputs { seed: 1, job: 0 }
-            .write(&scratch("seed-a"))
-            .unwrap();
-        let b = Inputs { seed: 1, job: 0 }
+        let a = Inputs::new(1, 0).write(&scratch("seed-a")).unwrap();
+        let b = Inputs::new(1, 0)
             .with_seed(2)
             .write(&scratch("seed-b"))
             .unwrap();
@@ -174,18 +188,12 @@ mod tests {
 
     #[test]
     fn the_inputs_of_a_session_hash_to_the_constants_of_the_run_table() {
-        let c = Inputs {
-            seed: 1007,
-            job: GUEST_JOB,
-        }
-        .write(&scratch("consts-c"))
-        .unwrap();
-        let s = Inputs {
-            seed: 1008,
-            job: GUEST_JOB,
-        }
-        .write(&scratch("consts-s"))
-        .unwrap();
+        let c = Inputs::new(1007, GUEST_JOB)
+            .write(&scratch("consts-c"))
+            .unwrap();
+        let s = Inputs::new(1008, GUEST_JOB)
+            .write(&scratch("consts-s"))
+            .unwrap();
         let want = |files: &Files, field: &str| {
             files
                 .hashes()
@@ -224,10 +232,83 @@ mod tests {
         );
     }
 
+    fn trigger_sha(trigger: u64) -> String {
+        let files = Inputs::new(1007, 2)
+            .with_trigger(trigger)
+            .write(&scratch(&format!("trig-sha-{trigger}")))
+            .unwrap();
+        files
+            .hashes()
+            .into_iter()
+            .find(|(f, _)| f == "trigger")
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn f_trig_1_the_trigger_file_holds_the_run_value_and_nothing_else_changes() {
+        let dir = scratch("trig-1");
+        let base = Inputs::new(1007, 2).write(&scratch("trig-0")).unwrap();
+        let files = Inputs::new(1007, 2).with_trigger(1).write(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("trigger")).unwrap(),
+            "00000000000000000001"
+        );
+        let differing: Vec<String> = base
+            .hashes()
+            .into_iter()
+            .zip(files.hashes())
+            .filter(|(a, b)| a != b)
+            .map(|(a, _)| a.0)
+            .collect();
+        assert_eq!(differing, vec!["trigger".to_string()]);
+    }
+
+    #[test]
+    fn f_trig_2_the_gate_refuses_a_run_whose_trigger_file_is_not_the_arms() {
+        let files = Inputs::new(1007, 2)
+            .with_trigger(1)
+            .write(&scratch("trig-2"))
+            .unwrap();
+        assert_eq!(Inputs::new(1007, 2).with_trigger(1).gate(&files), Ok(()));
+        assert_eq!(
+            Inputs::new(1007, 2).with_trigger(2).gate(&files),
+            Err(FwcfgError::Mismatch("trigger"))
+        );
+        assert_eq!(
+            Inputs::new(1007, 2).gate(&files),
+            Err(FwcfgError::Mismatch("trigger"))
+        );
+    }
+
+    #[test]
+    fn f_trig_3_the_trigger_shas_are_rung_ones_constants_and_the_three_new_values() {
+        // Trigger 0 is every rung 1 run's file; 2 and 3 are the same twenty bytes as rung 1's job and job-3 files.
+        for (trigger, want) in [
+            (0, "a7d351f3"),
+            (1, "ad832468"),
+            (2, "720c1731"),
+            (3, "fd3c88d4"),
+        ] {
+            assert!(trigger_sha(trigger).starts_with(want), "{trigger}");
+        }
+        assert_eq!(
+            trigger_sha(0),
+            "a7d351f3de399c746064a53c69959ab10312a003ec63985bcd86fb6dc1c402d5"
+        );
+    }
+
+    #[test]
+    fn a_constructor_input_has_trigger_zero_and_keeps_its_trigger_through_a_new_seed() {
+        assert_eq!(Inputs::new(1, 2).trigger, 0);
+        let inputs = Inputs::new(1, 2).with_trigger(3).with_seed(9);
+        assert_eq!((inputs.seed, inputs.job, inputs.trigger), (9, 2, 3));
+    }
+
     #[test]
     fn the_gate_refuses_a_file_changed_after_it_was_written() {
         let dir = scratch("gate");
-        let inputs = Inputs { seed: 5, job: 0 };
+        let inputs = Inputs::new(5, 0);
         let files = inputs.write(&dir).unwrap();
         assert_eq!(inputs.gate(&files), Ok(()));
         std::fs::write(dir.join("seed"), b"00000000000000000006").unwrap();
@@ -239,7 +320,7 @@ mod tests {
 
     #[test]
     fn items_name_the_fields_in_order() {
-        let files = Inputs { seed: 1, job: 0 }.write(&scratch("items")).unwrap();
+        let files = Inputs::new(1, 0).write(&scratch("items")).unwrap();
         let items = files.items();
         assert_eq!(items.len(), 6);
         assert!(items[0].starts_with("name=opt/hs/seed,file="));
@@ -251,7 +332,7 @@ mod tests {
         let dir = scratch("unwritable");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f"), b"x").unwrap();
-        let err = Inputs { seed: 1, job: 0 }
+        let err = Inputs::new(1, 0)
             .write(&dir.join("f").join("inside"))
             .unwrap_err();
         assert!(err.to_string().contains("could not be written"));

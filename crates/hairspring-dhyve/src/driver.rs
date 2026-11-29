@@ -539,10 +539,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
         );
     }
     steps.driver("PREPARE", "start", "-", "-", "-");
-    let inputs = Inputs {
-        seed: plan.seed,
-        job: GUEST_JOB,
-    };
+    let inputs = Inputs::new(plan.seed, GUEST_JOB);
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
         Err(e) => {
