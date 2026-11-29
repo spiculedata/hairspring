@@ -131,11 +131,19 @@ impl SaveBudget {
 
     /// Takes one VM start of at most `limit`; false when the limit is already used. A start refused takes nothing.
     fn take_start(&self, limit: u32) -> bool {
-        self.starts
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < limit).then_some(n + 1)
-            })
-            .is_ok()
+        let mut seen = self.starts.load(Ordering::SeqCst);
+        loop {
+            if seen >= limit {
+                return false;
+            }
+            match self
+                .starts
+                .compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return true,
+                Err(now) => seen = now,
+            }
+        }
     }
 }
 
