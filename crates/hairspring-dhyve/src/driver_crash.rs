@@ -504,6 +504,35 @@ fn run_recoveries(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::start_allowed_at;
+
+    /// Whether a run of `worst` may start `at` seconds after T0 under a start bound of `bound` seconds.
+    fn may_start(t0: Instant, at: u64, bound: u64, worst: Duration) -> bool {
+        start_allowed_at(
+            t0 + Duration::from_secs(at),
+            Some(t0 + Duration::from_secs(bound)),
+            worst,
+        )
+    }
+
+    #[test]
+    fn the_start_rule_pins_the_sixth_restore_and_the_third_slice_through_the_rule_itself() {
+        let plan = CrashPlan::new(1);
+        let t0 = Instant::now();
+        // Six restores fit: the prefix (120 + 35 + 445), three slices of 575, then five restores of 95 put the sixth at 2,800.
+        let prefix = 120 + 35 + plan.prepare_worst.as_secs();
+        let sixth = prefix + 3 * plan.slice_worst.as_secs() + 5 * plan.run_worst.as_secs();
+        assert_eq!(sixth, 2_800);
+        assert!(may_start(t0, sixth, START_BOUND_S, plan.run_worst));
+        assert!(!may_start(t0, sixth + 1, START_BOUND_S, plan.run_worst));
+        // 575 s is charged in full before each slice: the third starts at 1,750 and needs a bound of 2,325 (a cap of 2,025).
+        let third = prefix + 2 * plan.slice_worst.as_secs();
+        assert_eq!(third, 1_750);
+        assert!(may_start(t0, third, 2_025 + 300, plan.slice_worst));
+        assert!(!may_start(t0, third, 2_024 + 300, plan.slice_worst));
+        // And the first slice fits with room, so only the third is the edge of the plan.
+        assert!(may_start(t0, prefix, START_BOUND_S, plan.slice_worst));
+    }
 
     #[test]
     fn the_one_plan_is_three_slices_the_literal_and_job_two() {

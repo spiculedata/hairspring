@@ -781,3 +781,36 @@ fn f_fno_11_exit_7_with_a_run_log_past_its_bound_is_a_reported_exit_7_that_is_no
     }
     assert!(hit, "never got an exit 7 beside a run log past its bound");
 }
+
+#[test]
+fn a_third_slice_that_cannot_end_before_the_deadline_is_not_started_and_ends_wcap() {
+    // Each slice's VM start is held back for two seconds; the deadline leaves room for one second of worst case before it, so
+    // the first and second slices start and the third cannot.
+    let rig = Rig::new("dk-wcap3");
+    modes(&rig, ["chain_stop slow_start=2000"; 3], [""; 6]);
+    let mut host = rig.host.clone();
+    host.session_stamp = Some(Stamp::parse(STAMP).unwrap());
+    let timings = hairspring_dhyve::host::Timings {
+        connect_wait: Duration::from_secs(6),
+        ..common::quick()
+    };
+    let session = Session::new(host, timings, common::tiny_bounds())
+        .with_one_prepare()
+        .with_keep_all();
+    let mut plan = CrashPlan::new(1007);
+    plan.prepare_worst = Duration::ZERO;
+    plan.slice_worst = Duration::from_secs(1);
+    plan.deadline = Some(std::time::Instant::now() + Duration::from_secs(5));
+    let summary = run_crash_session(&session, &plan);
+    assert_eq!(summary.end, "END:WCAP", "{}", summary.to_json());
+    assert_eq!(summary.slices.len(), 3);
+    assert!(summary.slices[0].is_ok() && summary.slices[1].is_ok());
+    assert!(summary.slices[2].is_err());
+    let starts = rig
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("bhyve "))
+        .count();
+    assert_eq!(starts, 3, "the prepare and two slices; no restore");
+    assert!(!summary.clean());
+}
