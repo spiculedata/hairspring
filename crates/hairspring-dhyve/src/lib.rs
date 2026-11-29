@@ -20,6 +20,7 @@ pub mod commands;
 pub mod director;
 pub mod driver;
 pub mod driver_chain;
+pub mod driver_crash;
 pub mod error;
 mod facts;
 pub mod fwcfg;

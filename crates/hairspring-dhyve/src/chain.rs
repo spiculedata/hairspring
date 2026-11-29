@@ -466,6 +466,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_save_ends_reprepare_after_a_breach_or_the_cap_and_before_the_directors_outcome() {
+        // F-END-PRECEDENCE: the breach and the cap are read first; a refusal outranks everything the Director saw after them.
+        let report = Report::new();
+        let refused = |ended| classify(ended, false, true, &report, None);
+        assert_eq!(
+            refused(Ended::Breach(crate::logs::Breach::RunLog(1))),
+            Some(ChainEnd::OtherInfra)
+        );
+        assert_eq!(refused(Ended::Cap), Some(ChainEnd::CapReached));
+        assert_eq!(refused(Ended::Exited(Some(0))), Some(ChainEnd::ThirdSave));
+        assert_eq!(refused(Ended::EndpointFailed), Some(ChainEnd::ThirdSave));
+        // A save that was approved and then failed is the Director's own outcome, not a refusal.
+        let failed = Report {
+            chain: Some(ChainOutcome::CallbackFailed),
+            ..Report::new()
+        };
+        assert_eq!(
+            classify(Ended::Exited(Some(0)), false, false, &failed, None),
+            Some(ChainEnd::SaveFailed)
+        );
+    }
+
+    #[test]
     fn the_files_wait_gets_what_the_save_left_of_the_one_bound() {
         let s = Duration::from_secs;
         assert_eq!(files_wait(s(120), s(0), s(120)), s(120));

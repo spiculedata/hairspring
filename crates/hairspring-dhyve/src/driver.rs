@@ -230,6 +230,16 @@ pub(crate) fn write_record(dir: &Path, name: &str, record: &Value) {
     let _ = std::fs::write(dir.join(format!("{name}.json")), record.to_string());
 }
 
+/// Writes the record `name` in `dir` as a new file: an error, and the file left as it was, when one is already there.
+pub(crate) fn write_new_record(dir: &Path, name: &str, record: &Value) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(format!("{name}.json")))?;
+    file.write_all(record.to_string().as_bytes())
+}
+
 /// A line of serial text as a record keeps it: printable ASCII, whole up to the longest line the event protocol takes.
 fn kept(line: &[u8]) -> String {
     line.iter()
@@ -681,6 +691,18 @@ pub(crate) struct Restored {
     pub stop: Option<&'static str>,
 }
 
+/// The one definition of the slot-1 exemption: a restore that was judged (no infrastructure error), met every condition of being
+/// counted but the verdict (`others_ok`), and whose guest reported exactly `HS_EXIT 7 0`.
+pub(crate) fn is_clean_exit_7(
+    judged_ok: bool,
+    exit: Option<crate::serial::GuestExit>,
+    others_ok: bool,
+) -> bool {
+    judged_ok
+        && others_ok
+        && exit.is_some_and(|x| x.code == Some(CLEAN_STOP_EXIT) && x.signal.is_none())
+}
+
 /// One restore of `base` (a prepare's checkpoint, or a chain's c2), read, judged, recorded and counted. Returns whether it
 /// was counted and the stop code that ends the session, if any.
 pub(crate) fn restore_one(
@@ -762,13 +784,11 @@ pub(crate) fn restore_into(
                 &format!("name={} verdict={label}", trial.name.as_str()),
             );
             let ok = counted(session, &trial, &observed, label, arm_seed, position);
-            let clean_exit_7 = judged.is_ok()
-                && trial
-                    .serial
-                    .as_ref()
-                    .and_then(|s| s.exit)
-                    .is_some_and(|x| x.code == Some(CLEAN_STOP_EXIT) && x.signal.is_none())
-                && counted_but_for_label(session, &trial, &observed, arm_seed, position);
+            let clean_exit_7 = is_clean_exit_7(
+                judged.is_ok(),
+                trial.serial.as_ref().and_then(|s| s.exit),
+                counted_but_for_label(session, &trial, &observed, arm_seed, position),
+            );
             match &judged {
                 Err(e) => target.failed(e),
                 Ok(_) => target.record(&observed, label, ok),
@@ -780,5 +800,51 @@ pub(crate) fn restore_into(
                 stop: None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serial::GuestExit;
+
+    fn exit(code: Option<i32>, signal: Option<i32>) -> Option<GuestExit> {
+        Some(GuestExit { code, signal })
+    }
+
+    #[test]
+    fn only_a_judged_restore_with_every_other_condition_and_exactly_exit_7_is_the_exemption() {
+        assert!(is_clean_exit_7(true, exit(Some(7), None), true));
+        // Another code, a signal, no report.
+        for other in [
+            exit(Some(0), None),
+            exit(Some(2), None),
+            exit(Some(3), None),
+            exit(None, Some(7)),
+            exit(None, Some(9)),
+            None,
+        ] {
+            assert!(!is_clean_exit_7(true, other, true), "{other:?}");
+        }
+        // An infrastructure error, or a counted condition that failed (wrong seed, a bound, a bad name, no resume).
+        assert!(!is_clean_exit_7(false, exit(Some(7), None), true));
+        assert!(!is_clean_exit_7(true, exit(Some(7), None), false));
+    }
+
+    #[test]
+    fn a_record_is_written_once_and_a_second_write_is_an_error_that_leaves_the_first() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("hs-dhyve-rec-{unique}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_new_record(&dir, "chain-p1", &json!({"a": 1})).unwrap();
+        let again = write_new_record(&dir, "chain-p1", &json!({"a": 2}));
+        assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        let kept = std::fs::read_to_string(dir.join("chain-p1.json")).unwrap();
+        assert_eq!(kept, r#"{"a":1}"#);
+        write_new_record(&dir, "chain-p2", &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
