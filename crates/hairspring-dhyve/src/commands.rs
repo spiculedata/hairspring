@@ -163,7 +163,7 @@ pub struct Commands {
     saves: Option<Arc<SaveBudget>>,
     /// The checkpoint directory was set by `with_checkpoint_dir`: these commands restore it, so they may not save into it.
     restoring: bool,
-    /// Set for a crash-point session (rung 2 mode only); absent in every other mode, whose behaviour is unchanged.
+    /// Set for a crash-point session (crash-point mode only); absent in every other mode, whose behaviour is unchanged.
     crash: Option<CrashMode>,
     /// The highest run number a name may carry; `None` outside a crash-point session.
     max_run: Option<u32>,
@@ -860,7 +860,7 @@ mod tests {
         assert!(Refusal::KernelModule.to_string().contains("kernel modules"));
     }
 
-    /// The crash-point session's commands (rung 2 mode): the allow-list tests of the save target and the run names.
+    /// The crash-point session's commands (crash-point mode): the allow-list tests of the save target and the run names.
     mod crash {
         use super::*;
         use crate::layout::POINTS;
@@ -939,7 +939,7 @@ mod tests {
             let (_s, _b, prepare) = fresh();
             let sl1 = slice(&prepare, 1);
             let own = sl1.checkpoint_point(&name(2)).unwrap();
-            assert_eq!(sl1.check_run(&own), Ok(Approved::Checkpoint)); // A-SAVE-1
+            assert_eq!(sl1.check_run(&own), Ok(Approved::Checkpoint));
             let sl2 = slice(&prepare, 2);
             let other = save(&sl2, &point_dir(&prepare, 2), 3);
             assert_eq!(sl2.check_run(&other), Ok(Approved::Checkpoint));
@@ -949,22 +949,22 @@ mod tests {
         fn a_slice_refuses_every_other_save_target() {
             let (_s, _b, prepare) = fresh();
             let sl1 = slice(&prepare, 1);
-            // A-SAVE-2 and A-SAVE-9: argv text naming another point's directory.
+            // argv text naming another point's directory.
             for k in [2, 3] {
                 let argv = save(&sl1, &point_dir(&prepare, k), 2);
                 assert_eq!(sl1.check_run(&argv), Err(Refusal::NotAllowed), "p{k}");
             }
-            // A-SAVE-3: slice 2 into slice 1's directory.
+            // slice 2 into slice 1's directory.
             let sl2 = slice(&prepare, 2);
             let argv = save(&sl2, &point_dir(&prepare, 1), 3);
             assert_eq!(sl2.check_run(&argv), Err(Refusal::NotAllowed));
-            // A-SAVE-4: any slice into c1's directory.
+            // any slice into c1's directory.
             for k in 1..=POINTS {
                 let sl = slice(&prepare, k);
                 let argv = save(&sl, &prepare.prepare_dir, u32::from(k) + 1);
                 assert_eq!(sl.check_run(&argv), Err(Refusal::NotAllowed), "slice {k}");
             }
-            // The rung 1 chain directory is no target of a crash session.
+            // The chain mode directory is no target of a crash session.
             let argv = save(&sl1, &prepare.chain_dir, 2);
             assert_eq!(sl1.check_run(&argv), Err(Refusal::NotAllowed));
         }
@@ -1018,7 +1018,7 @@ mod tests {
             let (_s, _b, prepare) = fresh();
             for k in 1..=POINTS {
                 let rec = recovery(&prepare, k);
-                // A-SAVE-5 and A-SAVE-12: not its own directory, not another point's, not c1's.
+                // not its own directory, not another point's, not c1's.
                 let mut dirs: Vec<PathBuf> = (1..=POINTS).map(|j| point_dir(&prepare, j)).collect();
                 dirs.push(prepare.prepare_dir.clone());
                 dirs.push(prepare.chain_dir.clone());
@@ -1035,7 +1035,7 @@ mod tests {
             let (_s, _b, prepare) = fresh();
             let moved = slice(&prepare, 1).with_checkpoint_dir(&point_dir(&prepare, 1));
             let argv = save(&moved, &point_dir(&prepare, 1), 2);
-            assert_eq!(moved.check_run(&argv), Err(Refusal::NotAllowed)); // A-SAVE-12
+            assert_eq!(moved.check_run(&argv), Err(Refusal::NotAllowed));
             assert!(moved.checkpoint_point(&name(2)).is_none());
         }
 
@@ -1055,7 +1055,7 @@ mod tests {
         #[test]
         fn the_prepare_saves_only_into_c1s_directory() {
             let (_s, _b, prepare) = fresh();
-            // A-SAVE-10.
+            // The prepare may save only into c1, never into a point directory.
             for k in 1..=POINTS {
                 let argv = save(&prepare, &point_dir(&prepare, k), 1);
                 assert_eq!(prepare.check_run(&argv), Err(Refusal::NotAllowed), "p{k}");
@@ -1076,7 +1076,7 @@ mod tests {
                 let argv = sl.checkpoint_point(&name(u32::from(k) + 1)).unwrap();
                 assert_eq!(sl.check_run(&argv), Ok(Approved::Checkpoint), "slice {k}");
             }
-            // A-SAVE-7: nothing is left, whoever asks and whichever directory.
+            // nothing is left, whoever asks and whichever directory.
             assert_eq!(prepare.check_run(&p), Err(Refusal::NotAllowed));
             for k in 1..=POINTS {
                 let sl = slice(&prepare, k);
@@ -1091,7 +1091,7 @@ mod tests {
             let sl = slice(&prepare, 1);
             let argv = sl.checkpoint_point(&name(2)).unwrap();
             assert_eq!(sl.check_run(&argv), Ok(Approved::Checkpoint));
-            // Nothing was written (the command failed): a retry is still refused (A-SAVE-6, A-SAVE-11).
+            // Nothing was written (the command failed): a retry is still refused.
             assert!(!StateLayout::checkpoint_present(&point_dir(&prepare, 1)));
             assert_eq!(sl.check_run(&argv), Err(Refusal::NotAllowed));
             // The refusal of one point's retry takes nothing from another's.
@@ -1117,7 +1117,7 @@ mod tests {
             let (state, _b, prepare) = fresh();
             let elsewhere = state.join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
-            // A-SAVE-8: the point directory is a link to a directory of another point's name.
+            // the point directory is a link to a directory of another point's name.
             #[cfg(unix)]
             {
                 std::os::unix::fs::symlink(&elsewhere, state.join("ckpt-p3")).unwrap();
@@ -1137,7 +1137,7 @@ mod tests {
         #[test]
         fn a_crash_session_bounds_run_numbers_to_one_to_ten_in_every_command_that_names_a_vm() {
             let (_s, _b, prepare) = fresh();
-            // A-SAVE-13: destroy and save.
+            // destroy and save.
             assert_eq!(
                 prepare.check(&prepare.destroy(&name(10))),
                 Ok(Approved::Destroy)
@@ -1153,7 +1153,7 @@ mod tests {
             let sl = slice(&prepare, 1);
             let big = sl.checkpoint_point(&name(11)).unwrap();
             assert_eq!(sl.check_run(&big), Err(Refusal::NotAllowed));
-            // A-SAVE-13c: a start.
+            // a start.
             assert_eq!(prepare.check(&start_in(&prepare, 10)), Ok(Approved::Bhyve));
             assert_eq!(
                 prepare.check(&start_in(&prepare, 11)),
@@ -1162,8 +1162,8 @@ mod tests {
         }
 
         #[test]
-        fn rung_one_mode_still_approves_runs_one_to_ninety_nine_for_destroy_save_and_start() {
-            // A-SAVE-13b and A-SAVE-13d.
+        fn chain_mode_still_approves_runs_one_to_ninety_nine_for_destroy_save_and_start() {
+            // Chain mode has no run-number bound below 100.
             let c = commands();
             for run in [1, 14, 15, 99] {
                 assert_eq!(
@@ -1182,7 +1182,7 @@ mod tests {
 
         #[test]
         fn a_crash_session_allows_ten_starts_and_refuses_the_eleventh() {
-            // D-COUNT-1 (R4): the prepare, three slices and six recoveries.
+            // the prepare, three slices and six recoveries.
             let (_s, _b, prepare) = fresh();
             let start = start_in(&prepare, 2);
             for i in 1..=10 {
@@ -1195,7 +1195,7 @@ mod tests {
         }
 
         #[test]
-        fn rung_one_mode_has_no_start_count() {
+        fn chain_mode_has_no_start_count() {
             let c = commands().with_chain_saves(Arc::new(SaveBudget::new()));
             let start = c.bhyve(&start_args(&name(2)));
             for _ in 0..30 {
@@ -1204,7 +1204,7 @@ mod tests {
         }
 
         #[test]
-        fn rung_one_chain_mode_is_unchanged() {
+        fn chain_mode_is_unchanged() {
             // The chain directory is still the one target of a restore of c1; a point directory is not.
             let c = commands().with_chain_saves(Arc::new(SaveBudget::new()));
             let sl = c.clone().with_checkpoint_dir(&c.prepare_dir);

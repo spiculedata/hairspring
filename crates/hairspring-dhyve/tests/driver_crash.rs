@@ -65,12 +65,12 @@ fn the_whole_crash_point_sequence_runs_on_the_fake_in_ten_starts() {
     let summary = run_crash_session(&session, &CrashPlan::new(1007));
     assert!(summary.clean(), "{}", summary.to_json());
     assert_eq!(summary.end, "DONE");
-    // F-GRP-1: six restores fill three groups of two, all counted.
+    // six restores fill three groups of two, all counted.
     assert_eq!(summary.points.len(), 3);
     for group in &summary.points {
         assert_eq!((group.count, group.counted), (2, 2));
     }
-    // F-RUNNO-1 and F-RUNNO-3: the restores are r05 to r10, and each was counted under that name.
+    // the restores are r05 to r10, and each was counted under that name.
     let expected: Vec<String> = (5..=10)
         .map(|n| format!("vmvx_{STAMP}_XB_r{n:02}"))
         .collect();
@@ -90,7 +90,7 @@ fn the_whole_crash_point_sequence_runs_on_the_fake_in_ten_starts() {
     assert!(destroys <= 20, "{destroys} destroys");
     assert_eq!(saves, 4, "the prepare's save and one for each slice");
     assert_eq!(rig.vms(), Vec::<String>::new());
-    // F-DIR-1: slice 2 did not end the session, and each point has a directory of its own holding its three files.
+    // slice 2 did not end the session, and each point has a directory of its own holding its three files.
     for k in 1..=3 {
         let dir = state(&rig).join(format!("ckpt-p{k}"));
         for f in ["boot", "boot.kern", "boot.meta"] {
@@ -116,7 +116,7 @@ fn the_whole_crash_point_sequence_runs_on_the_fake_in_ten_starts() {
 }
 
 #[test]
-fn f_trig_4_each_run_gets_the_trigger_of_its_point_and_the_prepare_gets_none() {
+fn each_run_gets_the_trigger_of_its_point_and_the_prepare_gets_none() {
     let rig = Rig::new("dk-trig");
     good(&rig);
     let session = crash_session(&rig);
@@ -151,7 +151,7 @@ fn f_trig_4_each_run_gets_the_trigger_of_its_point_and_the_prepare_gets_none() {
         .inputs()
         .iter()
         .all(|l| l.starts_with("00000000000000001007 00000000000000000002 ")));
-    // F-TRIG-5: the prepare's record carries the trigger file's sha, which is the value-0 file's.
+    // the prepare's record carries the trigger file's sha, which is the value-0 file's.
     let prepare = record(&session, "prepare");
     assert!(prepare["fwcfg_sha256"]["trigger"]
         .as_str()
@@ -204,7 +204,7 @@ fn the_steps_log_names_the_slice_in_its_start_and_done_rows() {
 
 #[test]
 fn a_plan_that_is_not_the_one_plan_starts_nothing_and_writes_nothing() {
-    // D-PLAN-1 to D-PLAN-5.
+    // A wrong literal, a seventh slot, job 3, a fourth point and zero slices.
     let plans: Vec<(&str, CrashPlan)> = vec![
         (
             "literal",
@@ -276,7 +276,6 @@ fn a_plan_that_is_not_the_one_plan_starts_nothing_and_writes_nothing() {
 
 #[test]
 fn a_slice_finding_a_checkpoint_in_its_directory_ends_reprepare_and_no_later_slice_runs() {
-    // F-DIR-2.
     let rig = Rig::new("dk-dir2");
     good(&rig);
     let session = crash_session(&rig);
@@ -298,7 +297,7 @@ fn a_slice_finding_a_checkpoint_in_its_directory_ends_reprepare_and_no_later_sli
 }
 
 #[test]
-fn f_end_slice_faults_end_with_their_code_and_a_label_carrying_k() {
+fn slice_faults_end_with_their_code_and_a_label_carrying_k() {
     let quick = ChainTimings {
         cap: Duration::from_secs(8),
         second_stop: Duration::from_millis(300),
@@ -344,7 +343,7 @@ fn f_end_slice_faults_end_with_their_code_and_a_label_carrying_k() {
 }
 
 #[test]
-fn f_end_cp_gates_and_a_changed_checkpoint_use_the_cp_codes() {
+fn cp_gates_and_a_changed_checkpoint_use_the_cp_codes() {
     let rig = Rig::new("dk-size");
     good(&rig);
     rig.ctl(&["checkpoint_c2=size_differs"]);
@@ -367,7 +366,7 @@ fn f_end_cp_gates_and_a_changed_checkpoint_use_the_cp_codes() {
 }
 
 #[test]
-fn f_end_cpj_a_change_to_cp2_found_before_a_restore_of_point_3_ends_cp_changed_with_k_2() {
+fn cpj_a_change_to_cp2_found_before_a_restore_of_point_3_ends_cp_changed_with_k_2() {
     // The restore of c(p2) at slot 2 appends to its own checkpoint; the check before slot 3 (point 3) sees it.
     let (rig, session, summary) = run_fixed(
         "dk-cpj",
@@ -444,7 +443,7 @@ fn slot1(word: &str) -> CrashSummary {
 }
 
 #[test]
-fn f_fno_1_and_12_a_clean_exit_7_at_slot_1_goes_on_is_recorded_not_counted_and_the_run_is_clean() {
+fn a_clean_exit_7_at_slot_1_goes_on_is_recorded_not_counted_and_the_run_is_clean() {
     let summary = slot1("exit=7");
     assert_eq!(summary.end, "DONE", "{}", summary.to_json());
     let first = &summary.points[0];
@@ -453,13 +452,13 @@ fn f_fno_1_and_12_a_clean_exit_7_at_slot_1_goes_on_is_recorded_not_counted_and_t
     assert_ne!(first.verdicts[0], "pass");
     assert_eq!(first.verdicts[1], "pass");
     assert!(first.errors.is_empty());
-    // F-FNO-12: no infrastructure error, the session ran to DONE: the driver's status is 0.
+    // no infrastructure error, the session ran to DONE: the driver's status is 0.
     assert!(summary.clean(), "{}", summary.to_json());
     assert_eq!(summary.names.len(), 6);
 }
 
 #[test]
-fn f_fno_2_to_11_everything_but_a_clean_exit_7_at_slot_1_ends_first_not_ok() {
+fn everything_but_a_clean_exit_7_at_slot_1_ends_first_not_ok() {
     // NoConnect, ResumeNotTaken (a stale stop), exit 7 with the wrong seed printed, exit 2, exit 3, StoppedAgain, SerialMissing,
     // a log bound breached.
     for word in [
@@ -488,13 +487,13 @@ fn f_fno_2_to_11_everything_but_a_clean_exit_7_at_slot_1_ends_first_not_ok() {
 }
 
 #[test]
-fn f_fno_7_a_hang_at_slot_1_ends_first_not_ok() {
+fn a_hang_at_slot_1_ends_first_not_ok() {
     let summary = slot1("hang");
     assert_eq!(summary.end, "END:FIRST-NOT-OK");
 }
 
 #[test]
-fn f_fno_6_exit_7_at_slot_2_goes_on_exactly_as_it_always_did() {
+fn exit_7_at_slot_2_goes_on_exactly_as_it_always_did() {
     let (_rig, _session, summary) =
         run_fixed("dk-fno6", ["chain_stop"; 3], ["", "exit=7", "", "", "", ""]);
     assert_eq!(summary.end, "DONE");
@@ -504,7 +503,7 @@ fn f_fno_6_exit_7_at_slot_2_goes_on_exactly_as_it_always_did() {
 
 #[test]
 fn an_infrastructure_fault_at_slots_2_to_6_with_no_end_code_runs_on_and_the_driver_status_is_1() {
-    // R2S3-03: the session runs to DONE and is not clean, so the binary exits 1.
+    // the session runs to DONE and is not clean, so the binary exits 1.
     for slot in 1..6 {
         let mut restores = [""; 6];
         restores[slot] = "no_connect";
@@ -514,14 +513,14 @@ fn an_infrastructure_fault_at_slots_2_to_6_with_no_end_code_runs_on_and_the_driv
         assert!(!summary.clean(), "slot {}", slot + 1);
         let errors: usize = summary.points.iter().map(|g| g.errors.len()).sum();
         assert_eq!(errors, 1, "slot {}", slot + 1);
-        // F-GRP-2: the error is counted in its point's group.
+        // the error is counted in its point's group.
         assert_eq!(summary.points[[0, 1, 2, 0, 1, 2][slot]].errors.len(), 1);
     }
 }
 
 #[test]
 fn a_save_the_allow_list_refuses_in_a_slice_ends_reprepare_and_a_fifth_save_is_never_given() {
-    // A-SAVE-14 and D-COUNT-2 at the session: a second save by the same slice, with its directory emptied so that only the
+    // a second save by the same slice, with its directory emptied so that only the
     // budget refuses it, is a refused save.
     let rig = Rig::new("dk-fifth");
     modes(&rig, ["chain_stop"; 3], [""; 6]);
@@ -626,7 +625,7 @@ fn the_eleventh_start_of_a_crash_session_is_refused_and_ends_argv_refused() {
 }
 
 #[test]
-fn f_chain_trig_a_chained_slice_may_carry_its_own_trigger_but_not_another_job() {
+fn trig_a_chained_slice_may_carry_its_own_trigger_but_not_another_job() {
     let rig = Rig::new("dk-chain-trig");
     rig.modes(&["", "chain_stop"]);
     let session = crash_session(&rig).with_chain_saves();
@@ -646,7 +645,7 @@ fn f_chain_trig_a_chained_slice_may_carry_its_own_trigger_but_not_another_job() 
 
 #[test]
 fn the_start_rule_charges_575_seconds_before_each_slice_and_six_restores_fit() {
-    // S-START-1 to S-START-4, as arithmetic on the plan's figures.
+    // The plan's figures as arithmetic (the rule itself is pinned in the driver module).
     use hairspring_dhyve::driver_crash::{START_BOUND_S, WCAP_S};
     let plan = CrashPlan::new(1);
     assert_eq!(plan.slice_worst, Duration::from_secs(575));
@@ -737,7 +736,7 @@ fn a_slice_record_that_already_exists_is_kept_and_makes_the_session_unclean() {
 }
 
 #[test]
-fn f_fno_14_a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
+fn a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
     for word in ["no_exit", "no_uart"] {
         let (rig, session, summary) = run_fixed(
             &format!("dk-fno14-{word}"),
@@ -761,7 +760,7 @@ fn f_fno_14_a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
 }
 
 #[test]
-fn f_fno_11_exit_7_with_a_run_log_past_its_bound_is_a_reported_exit_7_that_is_not_the_exemption() {
+fn exit_7_with_a_run_log_past_its_bound_is_a_reported_exit_7_that_is_not_the_exemption() {
     // The VM is gone a moment after its write, so a watcher that polls in that moment ends it as a breach instead; that is a
     // different shape, so up to five tries are made for the one meant.
     let mut hit = false;

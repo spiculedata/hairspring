@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_refused_save_ends_reprepare_after_a_breach_or_the_cap_and_before_the_directors_outcome() {
-        // F-END-PRECEDENCE: the breach and the cap are read first; a refusal outranks everything the Director saw after them.
+        // the breach and the cap are read first; a refusal outranks everything the Director saw after them.
         let report = Report::new();
         let refused = |ended| classify(ended, false, true, &report, None);
         assert_eq!(

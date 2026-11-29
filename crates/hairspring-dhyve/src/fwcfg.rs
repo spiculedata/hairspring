@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn f_trig_1_the_trigger_file_holds_the_run_value_and_nothing_else_changes() {
+    fn the_trigger_file_holds_the_run_value_and_nothing_else_changes() {
         let dir = scratch("trig-1");
         let base = Inputs::new(1007, 2).write(&scratch("trig-0")).unwrap();
         let files = Inputs::new(1007, 2).with_trigger(1).write(&dir).unwrap();
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn f_trig_2_the_gate_refuses_a_run_whose_trigger_file_is_not_the_arms() {
+    fn the_gate_refuses_a_run_whose_trigger_file_is_not_the_arms() {
         let files = Inputs::new(1007, 2)
             .with_trigger(1)
             .write(&scratch("trig-2"))
@@ -282,8 +282,8 @@ mod tests {
     }
 
     #[test]
-    fn f_trig_3_the_trigger_shas_are_rung_ones_constants_and_the_three_new_values() {
-        // Trigger 0 is every rung 1 run's file; 2 and 3 are the same twenty bytes as rung 1's job and job-3 files.
+    fn the_trigger_shas_are_the_existing_constants_and_the_three_new_values() {
+        // Trigger 0 is the file every other kind of run is given; 2 and 3 are the same twenty bytes as the job values 2 and 3.
         for (trigger, want) in [
             (0, "a7d351f3"),
             (1, "ad832468"),

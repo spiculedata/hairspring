@@ -1,5 +1,5 @@
-//! The END-code table of a crash-point session (rung 2 mode): the codes and labels carry the slice or point index, the c(pk)
-//! gates have their own codes, and rung 1's chain mode keeps every code and label it has. Files are written under the
+//! The END-code table of a crash-point session (crash-point mode): the codes and labels carry the slice or point index, the c(pk)
+//! gates have their own codes, and chain mode keeps every code and label it has. Files are written under the
 //! target directory.
 use hairspring_dhyve::chain_end::{ChainChecks, ChainEnd, EndMode};
 use hairspring_dhyve::checkpoint::{CheckpointRecord, RestoreKeys};
@@ -137,7 +137,7 @@ fn rows() -> Vec<(ChainEnd, Option<&'static str>, &'static str)> {
 }
 
 #[test]
-fn f_end_every_row_of_the_crash_table_has_its_code_and_its_label_with_k() {
+fn every_row_of_the_crash_table_has_its_code_and_its_label_with_k() {
     for (end, label, code) in rows() {
         for k in 1..=3u8 {
             let want = label.map(|l| l.replace("{k}", &k.to_string()));
@@ -147,8 +147,8 @@ fn f_end_every_row_of_the_crash_table_has_its_code_and_its_label_with_k() {
     }
 }
 
-/// The rows rung 1's chain mode has, as they are written in the chain design's table: no `k`, `C2-` for the second checkpoint.
-const RUNG1_LABEL_END: [(ChainEnd, Option<&str>, &str); 17] = [
+/// The rows chain mode has, as they are written in the chain design's table: no `k`, `C2-` for the second checkpoint.
+const CHAIN_MODE_LABEL_END: [(ChainEnd, Option<&str>, &str); 17] = [
     (ChainEnd::StartRule, None, "END:WCAP"),
     (
         ChainEnd::CapReached,
@@ -209,8 +209,8 @@ const RUNG1_LABEL_END: [(ChainEnd, Option<&str>, &str); 17] = [
 ];
 
 #[test]
-fn f_end_rung1_rung_one_mode_labels_and_codes_equal_rung_ones_table_byte_for_byte() {
-    for (end, label, code) in RUNG1_LABEL_END {
+fn chain_mode_labels_and_codes_are_unchanged_byte_for_byte() {
+    for (end, label, code) in CHAIN_MODE_LABEL_END {
         assert_eq!(end.label(), label, "{end:?}");
         assert_eq!(end.code(), code, "{end:?}");
         for k in [0, 1, 3] {
@@ -241,7 +241,7 @@ fn a_change_to_c1_before_a_restore_is_found_first_and_has_no_label() {
 }
 
 #[test]
-fn f_recheck_1_a_changed_cp2_ends_cp_changed_before_a_restore_of_point_2() {
+fn a_changed_cp2_ends_cp_changed_before_a_restore_of_point_2() {
     let s = set();
     std::fs::write(s.points[1].dir.join("boot"), b"changed").unwrap();
     let refs: Vec<&CheckpointRecord> = s.points.iter().collect();
@@ -256,7 +256,7 @@ fn f_recheck_1_a_changed_cp2_ends_cp_changed_before_a_restore_of_point_2() {
 }
 
 #[test]
-fn f_recheck_2_and_f_end_cpj_a_changed_cp1_is_found_before_a_restore_of_point_3() {
+fn a_changed_cp1_is_found_before_a_restore_of_point_3() {
     let s = set();
     std::fs::write(s.points[0].dir.join("boot.meta"), b"changed").unwrap();
     let refs: Vec<&CheckpointRecord> = s.points.iter().collect();
