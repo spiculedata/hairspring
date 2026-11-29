@@ -526,20 +526,68 @@ fn a_save_the_allow_list_refuses_in_a_slice_ends_reprepare_and_a_fifth_save_is_n
 }
 
 #[test]
-fn a_command_refused_during_a_restore_ends_argv_refused() {
-    // A-SAVE-15 (and the eleventh start of D-COUNT-1): a restore under run number 11 is refused by the allow-list.
-    let rig = Rig::new("dk-refused");
+fn a_restore_may_not_take_the_name_of_the_prepare_or_a_slice_or_one_past_the_tenth() {
+    let rig = Rig::new("dk-names");
     good(&rig);
     let session = crash_session(&rig).with_crash_saves();
     let inputs = Inputs::new(1007, 2);
     let prepared = session.prepare(inputs).unwrap();
+    let before = rig.calls().len();
+    // First run 4: ordinals 1 to 6 are runs 5 to 10; run 4 (a slice) and run 11 are not restores.
+    for (first_run, ordinal) in [
+        (4, 0),
+        (0, 1),
+        (1, 1),
+        (1, 3),
+        (2, 0),
+        (4, 7),
+        (3, 1),
+        (5, 1),
+        (99, 1),
+    ] {
+        let err = session
+            .restore_trial_from(&prepared, first_run, ordinal, inputs)
+            .unwrap_err();
+        assert_eq!(err.kind, InfraKind::Settings, "{first_run} {ordinal}");
+    }
+    assert_eq!(rig.calls().len(), before, "nothing was run");
+}
+
+#[test]
+fn the_eleventh_start_of_a_crash_session_is_refused_and_ends_argv_refused() {
+    // Ten starts are the prepare and nine restores (here of c1 again, under the restore names); the eleventh is refused.
+    let rig = Rig::new("dk-refused");
+    rig.modes(&[""; 11]);
+    let session = crash_session(&rig).with_crash_saves();
+    let inputs = Inputs::new(1007, 2);
+    let prepared = session.prepare(inputs).unwrap();
+    for i in 0..9 {
+        let run = session
+            .restore_trial_from(&prepared, 4, 1 + (i % 6), inputs)
+            .unwrap_or_else(|e| panic!("start {}: {e}", i + 2));
+        session.clean_trial(&run, false);
+    }
+    let starts = rig
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("bhyve "))
+        .count();
+    assert_eq!(starts, 10);
     let err = session
-        .restore_trial_from(&prepared, 4, 7, inputs)
+        .restore_trial_from(&prepared, 4, 1, inputs)
         .unwrap_err();
     assert_eq!(err.kind, InfraKind::Refused);
     assert_eq!(
         hairspring_dhyve::driver_crash::restore_end_code(&err),
         Some("END:ARGV-REFUSED")
+    );
+    assert_eq!(
+        rig.calls()
+            .iter()
+            .filter(|c| c.starts_with("bhyve "))
+            .count(),
+        10,
+        "the eleventh did not start"
     );
 }
 

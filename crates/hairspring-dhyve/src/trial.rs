@@ -44,6 +44,19 @@ pub struct TrialRun {
     pub argv_masked_sha256: String,
 }
 
+/// Whether a restore whose ordinal is `ordinal` may take run number `ordinal + first_run`. A session that is not a crash-point
+/// one numbers its restores from run 2, as it always has. A crash-point session's restores are runs 5 to 10, after the prepare
+/// and the three slices: no number that is the prepare's, a slice's or past the tenth may be taken, so a restore can never
+/// write over another run's files.
+pub(crate) fn restore_run_ok(crash: bool, first_run: u32, ordinal: u32) -> bool {
+    if !crash {
+        return first_run == FIRST_RESTORE_RUN;
+    }
+    let number = ordinal.saturating_add(first_run);
+    first_run == crate::driver_crash::FIRST_RECOVERY_RUN
+        && (first_run + 1..=crate::commands::MAX_CRASH_RUN).contains(&number)
+}
+
 /// A file that reads back different from what was written is the input gate failing; one that cannot be written is a file
 /// operation failing.
 pub(crate) fn inputs_error(e: crate::fwcfg::FwcfgError) -> InfraError {
@@ -86,6 +99,12 @@ impl Session {
         inputs: Inputs,
     ) -> Result<TrialRun, InfraError> {
         let started = Instant::now();
+        if !restore_run_ok(self.crash, first_run, ordinal) {
+            return Err(InfraError::new(
+                InfraKind::Settings,
+                "that run number is not one a restore may take",
+            ));
+        }
         verify(&self.host)?;
         let lock = self.lock()?;
         let number = ordinal.saturating_add(first_run);
