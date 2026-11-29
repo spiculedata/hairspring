@@ -753,7 +753,7 @@ fn a_judge_error_at_slot_2_runs_on_to_done_and_is_not_clean() {
         );
         // The run was a trial that ended and was judged: it has its own record.
         assert!(records_dir(&session)
-            .join(&format!("{}.json", summary.names[1]))
+            .join(format!("{}.json", summary.names[1]))
             .is_file());
         assert_eq!(rig.vms(), Vec::<String>::new());
     }
