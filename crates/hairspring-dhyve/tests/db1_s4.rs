@@ -297,7 +297,10 @@ fn the_drivers_code_calls_the_backends_prepare_restore_and_judge_and_names_nothi
     let run = code_only(include_str!("../src/run.rs"));
     for (file, code) in [("run.rs", &run), ("driver.rs", &driver)] {
         for call in [".prepare(", ".restore_trial(", "judge_trial("] {
-            assert!(code.contains(call), "{file} no longer calls {call}");
+            // The driver's restores go through `restore_trial_from`, the same function with the first run number given.
+            let found = code.contains(call)
+                || (call == ".restore_trial(" && code.contains(".restore_trial_from("));
+            assert!(found, "{file} no longer calls {call}");
         }
     }
     for forbidden in [
