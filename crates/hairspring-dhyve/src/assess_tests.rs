@@ -1,6 +1,6 @@
 use crate::assess::assess;
 use crate::facts::DhyveFacts;
-use crate::facts::{BinaryFact, CpuFact, ModuleFact};
+use crate::facts::{AccessFact, BinaryFact, CpuFact, ModuleFact};
 use hairspring_engine::probe::ProbeReport;
 use hairspring_engine::probe::ProbeStatus;
 
@@ -11,6 +11,7 @@ fn good() -> DhyveFacts {
         os_release: Some("15.0-RELEASE".into()),
         cpu: CpuFact::Ept,
         module: ModuleFact::Loaded,
+        access: AccessFact::Usable,
         bhyve: BinaryFact::Found {
             path: "/opt/d/bhyve".into(),
             sha256: Some("ab12".into()),
@@ -263,4 +264,36 @@ fn the_report_never_uses_wording_the_backend_has_not_earned() {
     for word in ["deterministic", "reproduced", "proves", "fork"] {
         assert!(!all.contains(word), "{word} in {all}");
     }
+}
+
+#[test]
+fn an_account_that_cannot_use_the_device_blocks_the_backend_and_the_row_says_how_to_fix_it() {
+    let mut facts = good();
+    facts.access = AccessFact::Refused {
+        text:
+            "/dev/vmmctl cannot be opened. As root, run `kldload PATH/vmm.ko`, then hand the device over."
+                .into(),
+        module_missing: false,
+    };
+    let report = assess(&facts);
+    assert!(!report.is_ready(), "{}", text(&report));
+    assert_eq!(status_of(&report, "access"), ProbeStatus::Fail);
+    assert!(report
+        .missing
+        .iter()
+        .any(|m| m.contains("kldload PATH/vmm.ko")));
+}
+
+#[test]
+fn a_host_where_access_was_not_read_is_a_note_and_does_not_block() {
+    let mut facts = good();
+    facts.access = AccessFact::NotChecked;
+    let report = assess(&facts);
+    assert_eq!(status_of(&report, "access"), ProbeStatus::Note);
+    assert!(report.is_ready());
+}
+
+#[test]
+fn a_usable_device_is_a_pass() {
+    assert_eq!(status_of(&assess(&good()), "access"), ProbeStatus::Ok);
 }

@@ -105,6 +105,7 @@ impl Session {
                 "that run number is not one a restore may take",
             ));
         }
+        self.check_access()?;
         verify(&self.host)?;
         let lock = self.lock()?;
         let number = ordinal.saturating_add(first_run);
@@ -172,6 +173,7 @@ impl Session {
             uart_log: &run.uart_log,
             every: self.timings.watch_every,
             stop_on_failure: true,
+            stop_on_launch_failure: false,
             grace_after_done: None,
         };
         let ended = guard.wait(&watch);

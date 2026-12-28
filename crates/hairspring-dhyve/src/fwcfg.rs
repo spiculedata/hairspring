@@ -118,6 +118,17 @@ impl Inputs {
 }
 
 impl Files {
+    /// The list a run's argument list would name, with every file under `dir` and no contents: for the shape of the
+    /// arguments, which is the same for every run.
+    pub(crate) fn placeholder(dir: &Path) -> Files {
+        Files {
+            entries: FIELDS
+                .iter()
+                .map(|(field, _)| (*field, dir.join(field), String::new()))
+                .collect(),
+        }
+    }
+
     /// `-f` items for the VM's argument list, in field order.
     pub fn items(&self) -> Vec<String> {
         self.entries

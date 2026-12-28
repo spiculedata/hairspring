@@ -55,11 +55,13 @@ pub fn write_report(out: &mut dyn Write, facts: &HostFacts) -> std::io::Result<(
     write_warnings(out, facts)
 }
 
-/// Whether any of the named targets (all configured targets when `names` is empty) is a process target, the only
-/// kind that runs under Hermit and so the only one the host checks matter for.
+/// Whether any of the named targets (all configured targets when `names` is empty) runs under Hermit: a process target
+/// that names no other backend. The host checks are about Hermit and mean nothing for a target of the dhyve backend.
 pub fn involves_process_target(config: &Config, names: &[String]) -> bool {
-    let is_process =
-        |t: &hairspring_engine::config::TargetSpec| matches!(t.kind, TargetKind::Process { .. });
+    let is_process = |t: &hairspring_engine::config::TargetSpec| {
+        matches!(t.kind, TargetKind::Process { .. })
+            && t.kind.backend_id() == hairspring_core::point::BackendKind::Hermit.as_str()
+    };
     match names.is_empty() {
         true => config.targets.values().any(is_process),
         false => names
@@ -93,6 +95,22 @@ mod tests {
         assert!(involves_process_target(&config, &names(&["svc"])));
         assert!(!involves_process_target(&config, &names(&["other"])));
         assert!(!involves_process_target(&Config::default(), &[]));
+    }
+
+    #[test]
+    fn a_target_of_another_backend_does_not_involve_the_hermit_host_checks() {
+        let config = Config::parse(&format!(
+            "{CONFIG}\n[target.vm]\nkind = \"process\"\ncommand = [\"/bin/true\"]\nbackend = \"dhyve\"\nrootfs = \"r\"\n"
+        ))
+        .unwrap();
+        assert!(involves_process_target(&config, &names(&["svc"])));
+        assert!(!involves_process_target(&config, &names(&["vm"])));
+        assert!(involves_process_target(&config, &[]));
+        let only_vm = Config::parse(
+            "[target.vm]\nkind = \"process\"\ncommand = [\"/bin/true\"]\nbackend = \"dhyve\"\nrootfs = \"r\"\n",
+        )
+        .unwrap();
+        assert!(!involves_process_target(&only_vm, &[]));
     }
 
     #[test]

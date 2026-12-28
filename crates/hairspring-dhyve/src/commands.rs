@@ -1,8 +1,10 @@
 //! The argument lists of every command this backend runs, and the allow-list that decides whether a list may be run.
 //!
-//! The backend itself runs unprivileged. The three commands that need root (start a VM, destroy a VM, checkpoint a VM)
-//! run as `sudo -n env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned programs and library directory; a start
-//! also runs under `cpuset -l <core>`. The only other commands are read-only questions: the machine check's, `kldstat`
+//! Nothing here runs as root, and nothing goes through `sudo`: the account that runs Hairspring has been given the VM
+//! device (see `access`). The three commands that drive a VM (start, destroy, checkpoint) run as
+//! `env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned programs and library directory; a start also runs under
+//! `cpuset -l <core>`. `env` and `cpuset` replace themselves with the next program, so the process that is started is the
+//! VM program, with this user's uid. The only other commands are read-only questions: the machine check's, `kldstat`
 //! and a free-space question. Nothing else is ever run. A program that loads or unloads a kernel module is refused by
 //! name, and a command that names a VM of another stamp than this session's, or a checkpoint anywhere but this session's
 //! checkpoint directory, is refused. A chained session (`with_chain_saves`) has a second checkpoint directory, written
@@ -21,8 +23,8 @@ use std::sync::Arc;
 pub const KLDSTAT: &str = "/sbin/kldstat";
 pub const SYSCTL: &str = "/sbin/sysctl";
 pub const DF: &str = "/bin/df";
-/// The two settings the machine check may ask for.
-pub const SYSCTL_NAMES: [&str; 2] = ["kern.osrelease", "machdep.panic_on_nmi"];
+/// The settings that may be asked for: two for the machine check, and one more read for the run's input id (the CPU model).
+pub const SYSCTL_NAMES: [&str; 3] = ["kern.osrelease", "machdep.panic_on_nmi", "hw.model"];
 /// The programs that are refused by name.
 const MODULE_PROGRAMS: [&str; 2] = ["kldload", "kldunload"];
 /// A command that may be run, by what it is.
@@ -33,6 +35,8 @@ pub enum Approved {
     Checkpoint,
     Kldstat,
     KldstatIdentity,
+    /// `kldstat -v -n vmm`: the module's line with the path of the file it was loaded from.
+    KldstatVerbose,
     Sysctl,
     FreeSpace,
 }
@@ -94,6 +98,7 @@ fn check_read_only_with(kldstat: &str, argv: &[String]) -> Result<Approved, Refu
     match as_strs.as_slice() {
         [program, "-q", "-n", "vmm"] if *program == kldstat => Ok(Approved::Kldstat),
         [program, "-n", "vmm"] if *program == kldstat => Ok(Approved::KldstatIdentity),
+        [program, "-v", "-n", "vmm"] if *program == kldstat => Ok(Approved::KldstatVerbose),
         [SYSCTL, "-n", name] if SYSCTL_NAMES.contains(name) => Ok(Approved::Sysctl),
         [DF, "-Pk", dir] if !dir.starts_with('-') && !dir.is_empty() => Ok(Approved::FreeSpace),
         _ => Err(Refusal::NotAllowed),
@@ -243,10 +248,10 @@ impl Commands {
         }
     }
 
-    fn root_prefix(&self) -> Vec<String> {
+    /// What every VM command starts with: `env -i LD_LIBRARY_PATH=<lib>`, which clears the environment and gives the
+    /// pinned library directory.
+    fn clean_env_prefix(&self) -> Vec<String> {
         vec![
-            shown(&self.host.sudo),
-            "-n".to_string(),
             shown(&self.host.env),
             "-i".to_string(),
             format!("LD_LIBRARY_PATH={}", self.host.lib_dir.display()),
@@ -267,7 +272,7 @@ impl Commands {
 
     /// Start a VM on the pinned core: the pinned `bhyve` with `args`, whose last element is the VM's name.
     pub fn bhyve(&self, args: &[String]) -> Vec<String> {
-        let mut argv = self.root_prefix();
+        let mut argv = self.clean_env_prefix();
         argv.extend([
             shown(&self.host.cpuset),
             "-l".to_string(),
@@ -279,7 +284,7 @@ impl Commands {
     }
 
     pub fn destroy(&self, name: &VmName) -> Vec<String> {
-        let mut argv = self.root_prefix();
+        let mut argv = self.clean_env_prefix();
         argv.extend([
             shown(&self.host.bhyvectl),
             "--destroy".to_string(),
@@ -332,7 +337,7 @@ impl Commands {
     }
 
     fn save_into(&self, dir: &Path, name: &VmName) -> Vec<String> {
-        let mut argv = self.root_prefix();
+        let mut argv = self.clean_env_prefix();
         argv.extend([
             shown(&self.host.bhyvectl),
             save_target(dir),
@@ -362,6 +367,16 @@ impl Commands {
         vec![shown(&self.host.kldstat), "-n".into(), "vmm".into()]
     }
 
+    /// What the loaded `vmm` module is, with the path of its file.
+    pub fn kldstat_verbose(&self) -> Vec<String> {
+        vec![
+            shown(&self.host.kldstat),
+            "-v".into(),
+            "-n".into(),
+            "vmm".into(),
+        ]
+    }
+
     pub fn sysctl(name: &str) -> Vec<String> {
         [SYSCTL, "-n", name].map(String::from).to_vec()
     }
@@ -373,9 +388,9 @@ impl Commands {
     /// Whether `argv` is exactly one of the shapes this backend runs.
     pub fn check(&self, argv: &[String]) -> Result<Approved, Refusal> {
         refuse_module_programs(argv)?;
-        let prefix = self.root_prefix();
+        let prefix = self.clean_env_prefix();
         if let Some(rest) = argv.strip_prefix(prefix.as_slice()) {
-            return self.check_root(rest);
+            return self.check_vm_command(rest);
         }
         check_read_only_with(&shown(&self.host.kldstat), argv)
     }
@@ -384,7 +399,7 @@ impl Commands {
         VmName::parse(text).is_some_and(|n| n.stamp() == self.stamp && n.within(self.max_run))
     }
 
-    fn check_root(&self, rest: &[String]) -> Result<Approved, Refusal> {
+    fn check_vm_command(&self, rest: &[String]) -> Result<Approved, Refusal> {
         // The caller has already refused module programs and unprintable arguments.
         let cpuset = shown(&self.host.cpuset);
         if rest.first() == Some(&cpuset) {
@@ -604,15 +619,9 @@ mod tests {
     }
 
     #[test]
-    fn the_root_commands_have_exactly_the_unprivileged_wrapper_shape() {
+    fn the_vm_commands_have_exactly_the_clean_environment_wrapper_shape() {
         let c = commands();
-        let wrapper = [
-            "/usr/local/bin/sudo",
-            "-n",
-            "/usr/bin/env",
-            "-i",
-            "LD_LIBRARY_PATH=/w/lib",
-        ];
+        let wrapper = ["/usr/bin/env", "-i", "LD_LIBRARY_PATH=/w/lib"];
         let mut destroy = strings(&wrapper);
         destroy.extend(strings(&[
             "/w/bin/bhyvectl",
@@ -651,6 +660,11 @@ mod tests {
             c.check(&c.kldstat_identity()),
             Ok(Approved::KldstatIdentity)
         );
+        assert_eq!(c.check(&c.kldstat_verbose()), Ok(Approved::KldstatVerbose));
+        assert_eq!(
+            c.check(&Commands::sysctl("kern.module_path")),
+            Err(Refusal::NotAllowed)
+        );
         assert_eq!(
             c.check(&Commands::sysctl("kern.osrelease")),
             Ok(Approved::Sysctl)
@@ -684,15 +698,8 @@ mod tests {
             strings(&["/sbin/kldunload", "vmm"]),
             strings(&["kldload", "vmm"]),
             strings(&["/tmp/anywhere/kldunload", "vmm"]),
+            strings(&["/usr/bin/env", "-i", "/sbin/kldload", "/w/bin/vmm.ko"]),
             strings(&[
-                "/usr/local/bin/sudo",
-                "-n",
-                "/sbin/kldload",
-                "/w/bin/vmm.ko",
-            ]),
-            strings(&[
-                "/usr/local/bin/sudo",
-                "-n",
                 "/usr/bin/env",
                 "-i",
                 "LD_LIBRARY_PATH=/w/lib",
@@ -718,6 +725,7 @@ mod tests {
             c.bhyve(&start_args(&n)),
             c.kldstat(),
             c.kldstat_identity(),
+            c.kldstat_verbose(),
             Commands::sysctl("kern.osrelease"),
             Commands::free_space(Path::new("/w/state")),
         ];
@@ -744,7 +752,6 @@ mod tests {
             }
         }
         let programs = [
-            "/usr/local/bin/sudo",
             "/usr/bin/env",
             "/usr/bin/cpuset",
             "/w/bin/bhyve",
@@ -783,25 +790,30 @@ mod tests {
             v[at] = text.to_string();
             v
         };
-        let without_n = {
+        let without_i = {
             let mut v = good.clone();
             v.remove(1);
             v
         };
+        let under_sudo = {
+            let mut v = strings(&["/usr/local/bin/sudo", "-n"]);
+            v.extend(good.clone());
+            v
+        };
         let extra_env = {
             let mut v = good.clone();
-            v.insert(5, "HOME=/root".into());
+            v.insert(3, "HOME=/root".into());
             v
         };
         let start = c.bhyve(&start_args(&n));
         let start_without_cpuset = {
             let mut v = start.clone();
-            v.drain(5..8);
+            v.drain(3..6);
             v
         };
         let start_other_core = {
             let mut v = start.clone();
-            v[7] = "0".into();
+            v[5] = "0".into();
             v
         };
         let start_other_option = {
@@ -816,14 +828,15 @@ mod tests {
         ));
         let other_stamp = VmName::new(&Stamp::parse("20261124T0000Z").unwrap(), 2).unwrap();
         for (what, argv) in [
-            ("no -n", without_n),
-            ("other lib", edit(4, "LD_LIBRARY_PATH=/usr/lib")),
+            ("no -i", without_i),
+            ("under sudo", under_sudo),
+            ("other lib", edit(2, "LD_LIBRARY_PATH=/usr/lib")),
             ("extra env", extra_env),
-            ("other flag", edit(6, "--create")),
-            ("plain name", edit(7, "--vm=hs_1")),
+            ("other flag", edit(4, "--create")),
+            ("plain name", edit(5, "--vm=hs_1")),
             ("other stamp destroy", c.destroy(&other_stamp)),
             ("other stamp checkpoint", c.checkpoint(&other_stamp)),
-            ("other program", edit(5, "/bin/sh")),
+            ("other program", edit(3, "/bin/sh")),
             (
                 "no wrapper",
                 strings(&["/w/bin/bhyve", "-c", "1", n.as_str()]),
@@ -848,12 +861,12 @@ mod tests {
         }
         let elsewhere = {
             let mut v = c.checkpoint(&name(1));
-            v[6] = "--checkpoint=/w/state/ckpt/other/boot".into();
+            v[4] = "--checkpoint=/w/state/ckpt/other/boot".into();
             v
         };
         let traversing = {
             let mut v = c.checkpoint(&name(1));
-            v[6] = "--checkpoint=/w/state/ckpt/20261123T1530Z/../x/boot".into();
+            v[4] = "--checkpoint=/w/state/ckpt/20261123T1530Z/../x/boot".into();
             v
         };
         for argv in [elsewhere, traversing] {

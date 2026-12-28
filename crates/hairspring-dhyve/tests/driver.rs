@@ -7,7 +7,7 @@ use hairspring_core::environment::sha256_file;
 use hairspring_dhyve::driver::{order, records_dir, run_session, steps_log, Plan};
 use hairspring_dhyve::host::{
     ENV_BHYVE, ENV_BHYVECTL, ENV_INITRD, ENV_KERNEL, ENV_LIB, ENV_PIN_BHYVE, ENV_PIN_BHYVECTL,
-    ENV_PIN_LIB, ENV_STAMP, ENV_STATE, ENV_SUDO,
+    ENV_PIN_LIB, ENV_RUN_DIR, ENV_STAMP, ENV_STATE, ENV_VMMCTL, ENV_VMM_DIR,
 };
 use hairspring_dhyve::pins::lib_manifest_pin;
 use serde_json::Value;
@@ -27,7 +27,10 @@ fn drive(rig: &Rig, args: &[&str]) -> Output {
 fn drive_without(rig: &Rig, args: &[&str], omit: &[&str]) -> Output {
     let pin = |p: &std::path::Path| sha256_file(p).unwrap();
     let vars: Vec<(&str, String)> = vec![
-        (ENV_SUDO, rig.host.sudo.display().to_string()),
+        (ENV_RUN_DIR, rig.host.run_dir.display().to_string()),
+        (ENV_VMMCTL, rig.host.vmmctl.display().to_string()),
+        (ENV_VMM_DIR, rig.host.vmm_dir.display().to_string()),
+        ("HAIRSPRING_DHYVE_ENV", rig.host.env.display().to_string()),
         (
             "HAIRSPRING_DHYVE_KLDSTAT",
             rig.host.kldstat.display().to_string(),

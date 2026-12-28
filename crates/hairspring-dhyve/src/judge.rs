@@ -19,8 +19,12 @@ pub struct Judged {
 }
 
 fn marker_line(serial: &Serial) -> Option<String> {
-    serial
-        .lines
+    first_marker(&serial.lines)
+}
+
+/// The first line of `lines` that starts with a violation marker.
+pub(crate) fn first_marker(lines: &[Vec<u8>]) -> Option<String> {
+    lines
         .iter()
         .filter_map(|l| std::str::from_utf8(l).ok())
         .find(|l| is_marker_line(l))
@@ -28,10 +32,15 @@ fn marker_line(serial: &Serial) -> Option<String> {
 }
 
 fn props_of(serial: &Serial) -> TrialProps {
-    TrialEvents::from_lines(serial.lines.iter().map(Vec::as_slice)).fold()
+    props_of_lines(&serial.lines)
 }
 
-fn unusable(serial: &Serial, props: &TrialProps) -> Option<String> {
+/// The properties the event lines among `lines` report.
+pub(crate) fn props_of_lines(lines: &[Vec<u8>]) -> TrialProps {
+    TrialEvents::from_lines(lines.iter().map(Vec::as_slice)).fold()
+}
+
+pub(crate) fn unusable(serial: &Serial, props: &TrialProps) -> Option<String> {
     if serial.truncated {
         return Some("the serial log was longer than the size read".to_string());
     }
@@ -47,8 +56,10 @@ fn unusable(serial: &Serial, props: &TrialProps) -> Option<String> {
     })
 }
 
-/// The infrastructure failure the control channel and the VM's end show, if any.
-fn infra_of(run: &TrialRun) -> Option<InfraError> {
+/// The infrastructure failure the control channel and the VM's end show, if any. A user program may use up the branch
+/// limit, which stops the VM again after it was resumed: that stop is not a fault of the host, and `limit` says it is the
+/// one the log showed.
+pub(crate) fn infra_of(run: &TrialRun, limit: bool) -> Option<InfraError> {
     let c = &run.control;
     if !c.connected {
         return Some(InfraError::bare(InfraKind::NoConnect));
@@ -56,7 +67,7 @@ fn infra_of(run: &TrialRun) -> Option<InfraError> {
     if c.ready == 0 {
         return Some(InfraError::bare(InfraKind::NoReady));
     }
-    if c.stopped > 0 {
+    if c.stopped > 0 && !limit {
         return Some(InfraError::bare(InfraKind::StoppedAgain));
     }
     if let Some(ControlError::Lost(why)) = &c.error {
@@ -67,6 +78,7 @@ fn infra_of(run: &TrialRun) -> Option<InfraError> {
     }
     match &c.resume {
         ResumeResult::Seen => {}
+        ResumeResult::Unseen(_) if limit => {}
         ResumeResult::Unseen(why) => {
             return Some(InfraError::new(InfraKind::ResumeNotTaken, why.clone()))
         }
@@ -77,7 +89,7 @@ fn infra_of(run: &TrialRun) -> Option<InfraError> {
     }
     // The VM ended without the guest's exit report and its log shows a control stop after the connect line: it stopped
     // again after it was resumed. Whether that was the branch limit is the likely case and is not shown.
-    if let Some(stop) = run.stop_after_resume {
+    if let Some(stop) = run.stop_after_resume.filter(|_| !limit) {
         return Some(InfraError::new(
             InfraKind::StoppedAgain,
             format!("stop kind {}", stop.kind),
@@ -95,7 +107,7 @@ pub fn judge_trial(
     timeout_secs: u64,
     hang_is_violation: bool,
 ) -> Result<Judged, InfraError> {
-    if let Some(e) = infra_of(run) {
+    if let Some(e) = infra_of(run, false) {
         return Err(e);
     }
     let serial = run

@@ -61,6 +61,7 @@ fn engine(host: &Path) -> Engine {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: true,
+            rootfs: None,
             backend: None,
         },
         budget: Budget {

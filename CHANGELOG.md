@@ -4,6 +4,12 @@
 
 ### Added
 
+- Experimental, off by default: the dhyve backend can run a Linux program of your own. A `process` target with
+  `backend = "dhyve"` and a `rootfs` directory builds a reproducible archive of that tree, appended to the guest image, and
+  judges each trial from the program's exit status and framed output. Hermit-only keys are refused for such a target,
+  `rootfs` is refused elsewhere, and a default build loads the file and runs its other targets. The tree is counted the way the guest counts it (48 MiB in whole pages, 15,000 entries), the guest recounts it before
+  running, and a tree the guest could not unpack whole is never run. Not covered by the support
+  matrix; see `docs/experimental-dhyve-backend.md`.
 - Experimental: `python -m hairspring.explore` (in `sdks/python`) explores the schedules of an asyncio scenario on a
   deterministic event loop (virtual time, one seed), searches by seed or by cancelling a named task at each of its
   suspension points, and writes a failure file that replays the same steps. Standard library only, no Hermit. One loop in
@@ -86,6 +92,8 @@
 
 ### Fixed
 
+- On the experimental dhyve backend, the wall budget now starts after the prepare, and a run that judged no trial, or
+  only inconclusive trials, is an error and no longer a pass.
 - Opening a file the guest controls now sets `O_NOFOLLOW | O_NONBLOCK` on FreeBSD, OpenBSD, NetBSD and DragonFly BSD as it
   already did on Linux and macOS, so a symlink or a FIFO left at the path is refused there too. A platform with no known
   flag values (including Linux architectures other than x86, x86-64, riscv64, arm and aarch64) is now refused with an

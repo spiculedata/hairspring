@@ -99,6 +99,7 @@ pub fn engine(
             hang_is_violation: o.hang_is_violation,
             parallelism: o.parallelism,
             pass_env: true,
+            rootfs: None,
             backend: None,
         },
         budget: Budget {

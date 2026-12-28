@@ -21,6 +21,19 @@ pub enum ModuleFact {
     Unanswered(String),
 }
 
+/// Whether this account may use the VM device and the socket directory (see `access`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessFact {
+    Usable,
+    /// Refused; the text names the path and the fix.
+    Refused {
+        text: String,
+        module_missing: bool,
+    },
+    /// Not read.
+    NotChecked,
+}
+
 /// What was found for one configured program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BinaryFact {
@@ -44,6 +57,7 @@ pub struct DhyveFacts {
     pub os_release: Option<String>,
     pub cpu: CpuFact,
     pub module: ModuleFact,
+    pub access: AccessFact,
     pub bhyve: BinaryFact,
     pub bhyvectl: BinaryFact,
     /// Names of VMs from an earlier run that are still present; `None` when the list could not be read.
@@ -61,6 +75,7 @@ impl DhyveFacts {
             os_release: None,
             cpu: CpuFact::Unknown,
             module: ModuleFact::Unanswered("not checked".to_string()),
+            access: AccessFact::NotChecked,
             bhyve: BinaryFact::NotConfigured,
             bhyvectl: BinaryFact::NotConfigured,
             leftover_vms: None,

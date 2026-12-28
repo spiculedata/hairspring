@@ -25,11 +25,16 @@ pub enum InfraKind {
     FileOperation,
     VmDidNotExit,
     VmmNotLoaded,
+    HostAccess,
     VmmChanged,
     SecondPrepare,
     PinMismatch,
     ModuleMismatch,
     CheckpointChanged,
+    RootFs,
+    WrongImage,
+    LaunchFailed,
+    RdrandUnsupported,
 }
 
 impl InfraKind {
@@ -55,11 +60,16 @@ impl InfraKind {
             InfraKind::FileOperation => "a file operation failed",
             InfraKind::VmDidNotExit => "the VM program did not exit",
             InfraKind::VmmNotLoaded => "no vmm module is loaded",
+            InfraKind::HostAccess => "this account cannot use the VM device on this host",
             InfraKind::VmmChanged => "the loaded vmm module is not the one seen at the start",
             InfraKind::SecondPrepare => "a second prepare was refused in this session",
             InfraKind::PinMismatch => "a program or a library does not match its pin",
             InfraKind::ModuleMismatch => "the checkpoint was not made by the expected module",
             InfraKind::CheckpointChanged => "the checkpoint changed after it was taken",
+            InfraKind::RootFs => "the program's root filesystem cannot be used",
+            InfraKind::WrongImage => "the guest image does not run user programs",
+            InfraKind::LaunchFailed => "the program could not be started in the guest",
+            InfraKind::RdrandUnsupported => "the CPU cannot trap the random-number instruction",
         }
     }
 }
@@ -104,7 +114,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 25] = [
+    const ALL: [InfraKind; 30] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -125,11 +135,16 @@ mod tests {
         InfraKind::FileOperation,
         InfraKind::VmDidNotExit,
         InfraKind::VmmNotLoaded,
+        InfraKind::HostAccess,
         InfraKind::VmmChanged,
         InfraKind::SecondPrepare,
         InfraKind::PinMismatch,
         InfraKind::ModuleMismatch,
         InfraKind::CheckpointChanged,
+        InfraKind::RootFs,
+        InfraKind::WrongImage,
+        InfraKind::LaunchFailed,
+        InfraKind::RdrandUnsupported,
     ];
 
     #[test]

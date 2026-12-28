@@ -212,6 +212,7 @@ impl HermitBackend {
                 parallelism,
                 pass_env,
                 backend: _,
+                rootfs: _,
             } => Ok(ProcessSpec {
                 target: &spec.name,
                 command,

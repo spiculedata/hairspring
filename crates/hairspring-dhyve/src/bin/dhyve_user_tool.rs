@@ -1,0 +1,117 @@
+//! A small tool for the guest's end-to-end test: it builds the per-target image with the backend's own code and judges a
+//! console log with the backend's own judge, so the test checks the real thing and not a copy of it in another language.
+//!
+//! ```text
+//! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... -- COMMAND [ARG]...
+//! dhyve-user-tool judge LOG [--cap] [--timeout SECS]
+//! dhyve-user-tool check-prepare LOG
+//! ```
+//!
+//! `build-image` writes BASE followed by the archive of ROOTFS (and prints the totals the guest will recount); it refuses
+//! what a run refuses. `judge` reads the console log of one trial and prints one line: `<kind> <reason>`, where the kind is
+//! one of pass, violation, deadlock, hang, inconclusive, infra and error (the run could not judge it at all). `--cap` says
+//! the trial ended because its time ran out. `check-prepare` reads the console log of a prepare and prints `ok <features>
+//! <off>` or `error <reason>`, the way a run reads it before any trial. Exit 0 when it printed a line, 2 for bad use.
+//! Built only with the `driver` feature.
+use hairspring_dhyve::image::build_image;
+use hairspring_dhyve::prepare_log_verdict;
+use hairspring_dhyve::rootwalk::walk;
+use hairspring_dhyve::serial;
+use hairspring_dhyve::user_judge::judge_user_log;
+use hairspring_dhyve::userdata::user_files;
+use hairspring_engine::verdict::Verdict;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const DEFAULT_TIMEOUT_SECS: u64 = 5;
+const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
+
+fn kind_and_reason(v: &Verdict) -> (&'static str, String) {
+    match v {
+        Verdict::Pass => ("pass", String::new()),
+        Verdict::Violation(r) => ("violation", r.clone()),
+        Verdict::Deadlock(r) => ("deadlock", r.clone()),
+        Verdict::Hang(r) => ("hang", r.clone()),
+        Verdict::Inconclusive(r) => ("inconclusive", r.clone()),
+        Verdict::Infra(r) => ("infra", r.clone()),
+    }
+}
+
+fn build(args: &[String]) -> Result<(), String> {
+    let [base, out, rootfs, rest @ ..] = args else {
+        return Err(USAGE.to_string());
+    };
+    let (mut cwd, mut env, mut command) = (None, BTreeMap::new(), Vec::new());
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--cwd" => cwd = it.next().cloned(),
+            "--env" => {
+                let kv = it.next().ok_or(USAGE)?;
+                let (k, v) = kv.split_once('=').ok_or("--env wants NAME=VALUE")?;
+                env.insert(k.to_string(), v.to_string());
+            }
+            "--" => {
+                command = it.by_ref().cloned().collect();
+            }
+            other => return Err(format!("unknown argument {other}\n{USAGE}")),
+        }
+    }
+    let files = user_files(&command, &env, cwd.as_deref())?;
+    let tree = walk(Path::new(rootfs)).map_err(|e| e.to_string())?;
+    build_image(Path::new(base), Path::new(out), &files, &tree).map_err(|e| e.to_string())?;
+    let totals = tree.totals();
+    println!("built entries={} bytes={}", totals.entries, totals.bytes);
+    Ok(())
+}
+
+fn judge(args: &[String]) -> Result<(), String> {
+    let [log, rest @ ..] = args else {
+        return Err(USAGE.to_string());
+    };
+    let cap = rest.iter().any(|a| a == "--cap");
+    let timeout = rest
+        .iter()
+        .position(|a| a == "--timeout")
+        .and_then(|i| rest.get(i + 1))
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let serial = serial::parse(&bytes, false);
+    match judge_user_log(&serial, cap, false, timeout) {
+        Ok(j) => {
+            let (kind, reason) = kind_and_reason(&j.verdict);
+            println!("{kind} {reason}");
+        }
+        Err(e) => println!("error {e}"),
+    }
+    Ok(())
+}
+
+fn check_prepare(args: &[String]) -> Result<(), String> {
+    let [log] = args else {
+        return Err(USAGE.to_string());
+    };
+    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let serial = serial::parse(&bytes, false);
+    match prepare_log_verdict(&serial, true) {
+        Ok(Some(image)) => println!("ok {} {}", image.features.as_str(), image.off_text()),
+        Ok(None) => println!("ok none -"),
+        Err(e) => println!("error {e}"),
+    }
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("build-image") => build(&args[1..]),
+        Some("judge") => judge(&args[1..]),
+        Some("check-prepare") => check_prepare(&args[1..]),
+        _ => Err(USAGE.to_string()),
+    };
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
+}

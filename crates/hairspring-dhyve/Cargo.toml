@@ -27,6 +27,11 @@ name = "dhyve-session-driver"
 path = "src/bin/dhyve_session_driver.rs"
 required-features = ["driver"]
 
+[[bin]]
+name = "dhyve-user-tool"
+path = "src/bin/dhyve_user_tool.rs"
+required-features = ["driver"]
+
 [dev-dependencies]
 # The tests build the fake peer and the driver by turning their features on for this package.
 hairspring-dhyve = { path = ".", features = ["fake-vmm", "driver"] }

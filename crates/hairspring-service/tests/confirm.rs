@@ -61,6 +61,7 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: false,
+            rootfs: None,
             backend: None,
         },
         budget: Budget {
@@ -91,6 +92,7 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
                 scheduler: scheduler.clone(),
                 hang_is_violation: false,
                 pass_env: false,
+                rootfs: None,
                 backend: None,
                 parallelism: 1,
             },

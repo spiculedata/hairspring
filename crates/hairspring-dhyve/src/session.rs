@@ -14,7 +14,7 @@ use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,33 @@ pub enum Ended {
     Breach(Breach),
     /// The control endpoint ended without doing its task.
     EndpointFailed,
+    /// The guest's console holds the launcher's failure line, so nothing more can come of the VM.
+    LaunchFailed,
+}
+
+/// Whether the console log holds the launcher's failure line. The guest prints it and then does not always end the VM, so
+/// a wait that looked only at the process would run to its cap.
+/// Only a complete line counts: the guest may be half way through writing it.
+fn console_has_launch_failure(uart_log: &Path, bounds: &Bounds) -> bool {
+    use std::io::Read;
+    let Ok(file) = crate::safe_open::open_regular(uart_log) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(bounds.uart_log_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return false;
+    }
+    let Some(last_newline) = bytes.iter().rposition(|b| *b == b'\n') else {
+        return false;
+    };
+    let serial = crate::serial::parse(&bytes[..=last_newline], false);
+    crate::user_judge::marks_of(&serial.lines)
+        .launch_failure
+        .is_some()
 }
 
 /// What a wait watches.
@@ -43,6 +70,8 @@ pub struct Watch<'a> {
     pub every: Duration,
     /// Stop as soon as the endpoint has failed, without waiting for the VM.
     pub stop_on_failure: bool,
+    /// Stop as soon as the console holds the launcher's `HS_LAUNCH_FAIL` line (a prepare of a user's program).
+    pub stop_on_launch_failure: bool,
     /// Once the endpoint is done, how long the VM has to exit; `None` waits for the cap.
     pub grace_after_done: Option<Duration>,
 }
@@ -58,14 +87,23 @@ pub struct Session {
     pub(crate) terminator: Terminator,
     /// When set, a second prepare in this session is refused.
     pub(crate) prepares: Option<Arc<AtomicU32>>,
-    /// Told of each root command, for a steps log.
+    /// Told of each VM command, for a steps log.
     pub(crate) spawn_log: Option<Arc<dyn SpawnLog>>,
     /// Set for a chained session: the two saves it may run, shared by every copy of it and every spawner it makes.
     pub(crate) saves: Option<Arc<SaveBudget>>,
     /// The budget is a crash-point session's: four saves, ten starts, one point directory for each slice.
     pub(crate) crash: bool,
+    /// The guest image is a user-program one: a prepare is refused unless its serial log says so, and says what the
+    /// launcher found wrong when it does.
+    pub(crate) user_guest: bool,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
+    /// What was said to the user about a VM that may be left, so a test can read it. It is also written to standard error.
+    pub(crate) warnings: Arc<Mutex<Vec<String>>>,
+    /// Plain lines the session has said (see `say`).
+    pub(crate) notices: Arc<Mutex<Vec<String>>>,
+    /// The build of Hairspring this session runs in, for the run's input id.
+    pub(crate) build: String,
     #[cfg(feature = "fake-vmm")]
     pub(crate) panic_in_wait: bool,
 }
@@ -83,10 +121,59 @@ impl Session {
             spawn_log: None,
             saves: None,
             crash: false,
+            user_guest: false,
             chain: crate::chain::ChainTimings::default(),
+            warnings: Arc::new(Mutex::new(Vec::new())),
+            notices: Arc::new(Mutex::new(Vec::new())),
+            build: concat!("dhyve-", env!("CARGO_PKG_VERSION")).to_string(),
             #[cfg(feature = "fake-vmm")]
             panic_in_wait: false,
         }
+    }
+
+    /// The same session, saying its notices into `notices`.
+    pub fn with_notices(self, notices: Arc<Mutex<Vec<String>>>) -> Session {
+        Session { notices, ..self }
+    }
+
+    /// The same session, naming the build of Hairspring it runs in (what `hairspring --version` prints). Without it the
+    /// build is the backend's crate version, which cannot tell two builds of one version apart.
+    pub fn with_build(self, build: &str) -> Session {
+        Session {
+            build: build.to_string(),
+            ..self
+        }
+    }
+
+    /// Tells the user of something that is not a verdict of the run: written to standard error, which is what
+    /// `hairspring test` shows, and kept for [`Session::warnings`].
+    pub(crate) fn warn(&self, text: String) {
+        eprintln!("warning: {text}");
+        if let Ok(mut all) = self.warnings.lock() {
+            all.push(text);
+        }
+    }
+
+    /// Tells the user something plain at the start of a run: written to standard error, and kept for [`Session::notices`].
+    pub(crate) fn say(&self, text: String) {
+        eprintln!("{text}");
+        if let Ok(mut all) = self.notices.lock() {
+            all.push(text);
+        }
+    }
+
+    /// What the session said with `say`.
+    pub fn notices(&self) -> Vec<String> {
+        self.notices
+            .lock()
+            .map_or_else(|_| Vec::new(), |n| n.clone())
+    }
+
+    /// The warnings given so far (a VM that may be left over).
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings
+            .lock()
+            .map_or_else(|_| Vec::new(), |w| w.clone())
     }
 
     pub fn timings(&self) -> &Timings {
@@ -139,7 +226,7 @@ impl Session {
         }
     }
 
-    /// The same session telling `log` of each root command it runs.
+    /// The same session telling `log` of each VM command it runs.
     pub fn with_spawn_log(&self, log: Arc<dyn SpawnLog>) -> Session {
         Session {
             spawn_log: Some(log),
@@ -147,8 +234,8 @@ impl Session {
         }
     }
 
-    /// The same session ending VMs through `terminator`. Tests stand in one that is always refused, as a root process under
-    /// `sudo` refuses an unprivileged caller.
+    /// The same session ending VMs through `terminator`. Tests stand in one that always refuses, as a signal to a process
+    /// that cannot be signalled any more is.
     pub fn with_terminator(&self, terminator: Terminator) -> Session {
         Session {
             terminator,
@@ -173,6 +260,13 @@ impl Session {
         } else {
             spawner.with_chain_saves(self.saves.clone())
         }
+    }
+
+    /// Whether this account may use the VM device and the socket directory (see `access`). It is asked first by every
+    /// prepare, trial, slice and image build, before the host lock is taken and before anything is written, so a run that
+    /// is refused leaves nothing behind (a run as root, by mistake, leaves no root-owned lock file).
+    pub(crate) fn check_access(&self) -> Result<(), InfraError> {
+        crate::access::check_infra(&self.host.vmmctl, &self.host.run_dir)
     }
 
     /// Takes the host lock for one prepare or one trial.
@@ -256,6 +350,9 @@ impl Session {
                 if let Some(breach) = w.bounds.breach(len_now(w.run_log), len_now(w.uart_log)) {
                     return Ended::Breach(breach);
                 }
+                if w.stop_on_launch_failure && console_has_launch_failure(w.uart_log, w.bounds) {
+                    return Ended::LaunchFailed;
+                }
             }
             sleep(LOOK_EVERY);
         }
@@ -289,6 +386,16 @@ impl Session {
     }
 }
 
+/// What to tell the user when a VM may still exist: its name, where its socket was left, and the command that destroys it.
+fn not_gone_warning(spawner: &Spawner, name: &VmName) -> String {
+    format!(
+        "the VM {name} may still exist and may still be running; its socket {} was left in place. Check with `ls /dev/vmm`, \
+         and remove it, as this user, with `{}`",
+        spawner.socket_path(name).display(),
+        spawner.manual_destroy_command(name)
+    )
+}
+
 /// Owns a started VM, its starter process and the control endpoint. [`VmGuard::finish`] ends them and says how it went;
 /// dropping the guard, including by a panic, ends them as well as it can, so no VM, child process or control socket is
 /// left behind.
@@ -318,9 +425,18 @@ impl VmGuard<'_> {
         self.director.as_ref().is_some_and(Director::saving)
     }
 
-    /// Ends the VM, then the endpoint. The VM is destroyed once (the one destroy after its start). A VM that is still
-    /// there after a grace is sent SIGTERM through its group, then SIGKILL; every wait has a deadline, and a VM that
-    /// will not go is an error and not a wait.
+    /// The one way a VM is ended, on every path (a finished run, an error, a panic):
+    ///
+    /// 1. it is destroyed;
+    /// 2. its process is ended: waited for, then sent SIGTERM through its group, then SIGKILL, each wait bounded;
+    /// 3. if the destroy did not succeed it is destroyed once more (the only second destroy);
+    /// 4. whether the VM is gone is decided from the facts: its process has ended, and a destroy exited 0 or the kernel
+    ///    has no VM of its name;
+    /// 5. its socket is removed only if it is gone. If it is not, the socket is left and a warning names the VM and the
+    ///    exact command that destroys it.
+    ///
+    /// The verdict of the run is never changed by the warning and never hidden by it: a process that will not end, or one
+    /// that went only when signalled after a destroy that failed twice, is the same error as before.
     fn end_vm(&mut self) -> Result<Option<i32>, InfraError> {
         let grace = self.session.timings.kill_grace;
         let terminator = self.session.terminator;
@@ -328,36 +444,43 @@ impl VmGuard<'_> {
             return Ok(None);
         };
         let on_its_own = matches!(child.try_wait(), Ok(Some(_)));
-        let destroyed = self.spawner.destroy(&self.name);
-        if !on_its_own {
-            let mut gone = reap_within(child, grace);
-            let needed_a_signal = !gone;
-            if !gone {
-                terminator.terminate_group(child);
-                gone = reap_within(child, grace);
-            }
-            if !gone {
-                terminator.kill_child(child);
-                gone = reap_within(child, grace);
-            }
-            if let Some(d) = &self.director {
-                d.vm_exited();
-            }
-            if !gone {
-                return Err(InfraError::bare(InfraKind::VmDidNotExit));
-            }
-            // The destroy command failed while the VM was alive, and the VM went only when it was signalled.
-            if needed_a_signal && !matches!(destroyed, Ok(Some(0))) {
-                return Err(InfraError::new(
-                    InfraKind::VmDidNotExit,
-                    "the destroy command did not succeed",
-                ));
-            }
+        let first = self.spawner.destroy(&self.name);
+        let mut ended = on_its_own || reap_within(child, grace);
+        let needed_a_signal = !ended;
+        if !ended {
+            terminator.terminate_group(child);
+            ended = reap_within(child, grace);
         }
-        let code = child.wait().ok().and_then(|s| s.code());
+        if !ended {
+            terminator.kill_child(child);
+            ended = reap_within(child, grace);
+        }
+        let destroyed = if matches!(first, Ok(Some(0))) {
+            true
+        } else {
+            matches!(self.spawner.destroy(&self.name), Ok(Some(0)))
+        };
         if let Some(d) = &self.director {
             d.vm_exited();
         }
+        let gone = ended && (destroyed || !self.spawner.vm_exists(&self.name));
+        if gone {
+            self.spawner.remove_leftover_socket(&self.name);
+        } else {
+            self.session
+                .warn(not_gone_warning(&self.spawner, &self.name));
+        }
+        if !ended {
+            return Err(InfraError::bare(InfraKind::VmDidNotExit));
+        }
+        // The destroy command failed while the VM was alive, and the VM went only when it was signalled.
+        if needed_a_signal && !destroyed {
+            return Err(InfraError::new(
+                InfraKind::VmDidNotExit,
+                "the destroy command did not succeed",
+            ));
+        }
+        let code = child.wait().ok().and_then(|s| s.code());
         self.spawner.tell_ended(&self.name, code);
         Ok(code)
     }
@@ -391,5 +514,31 @@ impl Drop for VmGuard<'_> {
             d.cancel();
             d.finish(&self.sock);
         }
+    }
+}
+
+#[cfg(test)]
+mod launch_line_tests {
+    use super::*;
+
+    fn holds(bytes: &[u8]) -> bool {
+        let path = std::env::temp_dir().join(format!("hs-dhyve-console-{}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let found = console_has_launch_failure(&path, &Bounds::interim());
+        let _ = std::fs::remove_file(&path);
+        found
+    }
+
+    #[test]
+    fn only_a_complete_launch_failure_line_counts() {
+        assert!(holds(b"boot\nHS_LAUNCH_FAIL exec 2\n"));
+        assert!(holds(b"HS_LAUNCH_FAIL exec 2\nlater half a li"));
+        assert!(!holds(b"boot\nHS_LAUNCH_FAIL exec 2"), "no newline yet");
+        assert!(!holds(b"boot\nHS_LAUNCH_FA"));
+        assert!(
+            !holds(b"E HS_LAUNCH_FAIL exec 2\n"),
+            "framed output is the program's"
+        );
+        assert!(!holds(b""));
     }
 }

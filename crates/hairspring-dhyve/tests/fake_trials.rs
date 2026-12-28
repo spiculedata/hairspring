@@ -18,7 +18,7 @@ const CAP_SECS: u64 = 8;
 /// A prepared rig whose next start of the fake `bhyve` follows `mode`.
 fn ready(name: &str, mode: &str) -> (Rig, Session, Prepared) {
     let rig = Rig::new(name);
-    let session = rig.session();
+    let session = rig.session_with(common::quick_for(&[mode]));
     let prepared = session.prepare(INPUTS).unwrap();
     rig.modes(&["", mode]);
     (rig, session, prepared)

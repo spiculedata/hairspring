@@ -4,7 +4,7 @@
 //! reports equal those in the driver's record; and the driver's code, parsed with its comments and strings removed, names
 //! none of what belongs to the backend.
 mod common;
-use common::{quick, tiny_bounds, Rig};
+use common::{tiny_bounds, Rig};
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_dhyve::driver::{records_dir, run_session, steps_log, Plan};
 use hairspring_dhyve::host::Timings;
@@ -23,11 +23,13 @@ use std::time::Duration;
 const SEED: u64 = 1007;
 const STAMP: &str = "20261201T0540Z";
 
-fn timings() -> Timings {
+/// The rig's modes decide the connect limit: short when the fake never connects, long otherwise.
+fn timings(rig: &Rig) -> Timings {
+    let modes = std::fs::read_to_string(rig.fake.join("modes")).unwrap_or_default();
     Timings {
         trial_cap: Duration::from_secs(1),
         resume_limit: Duration::from_millis(500),
-        ..quick()
+        ..common::quick_for(&[&modes])
     }
 }
 
@@ -39,13 +41,13 @@ fn host(rig: &Rig) -> hairspring_dhyve::host::HostConfig {
 
 /// The session as the driver binary builds it (the binary adds a pin check, which the fake's links cannot meet).
 fn driver_session(rig: &Rig) -> Session {
-    Session::new(host(rig), timings(), tiny_bounds())
+    Session::new(host(rig), timings(rig), tiny_bounds())
         .with_one_prepare()
         .with_keep_all()
 }
 
 fn backend(rig: &Rig) -> DhyveBackend {
-    DhyveBackend::with_settings(host(rig), timings(), tiny_bounds())
+    DhyveBackend::with_settings(host(rig), timings(rig), tiny_bounds())
 }
 
 fn spec() -> TargetSpec {
@@ -62,6 +64,7 @@ fn spec() -> TargetSpec {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: false,
+            rootfs: None,
             backend: Some(BACKEND_ID.into()),
         },
         budget: Budget::default(),
@@ -189,8 +192,8 @@ fn class_of_driver(record: &Value) -> (String, String) {
 }
 
 fn class_of_run(outcome: &RunOutcome) -> (String, String) {
+    // A run whose only trial was inconclusive is an error now ("nothing was tested"), so the trial log is read first.
     match (outcome.status, outcome.trial_log.first()) {
-        (RunStatus::Error, _) => ("infra".into(), outcome.error.clone().unwrap_or_default()),
         (RunStatus::Failed, Some(t)) => ("finding".into(), t.reason.clone()),
         (_, Some(t)) if t.verdict == ReportedVerdict::Inconclusive => {
             ("hang".into(), t.reason.clone())
@@ -198,6 +201,7 @@ fn class_of_run(outcome: &RunOutcome) -> (String, String) {
         (_, Some(t)) if t.verdict == ReportedVerdict::Unusable => {
             ("unusable".into(), t.reason.clone())
         }
+        (RunStatus::Error, _) => ("infra".into(), outcome.error.clone().unwrap_or_default()),
         (_, Some(_)) => ("pass".into(), String::new()),
         (status, None) => (format!("{status:?}"), String::new()),
     }
@@ -241,7 +245,7 @@ fn run_and_the_driver_give_the_same_class_and_reason_for_every_way_a_restore_can
 
 #[test]
 fn run_and_the_driver_agree_when_the_module_is_gone_or_changed_after_the_prepare() {
-    for (tag, setting) in [("gone", "kld_after=2"), ("changed", "kld_line_after=2")] {
+    for (tag, setting) in [("gone", "kld_after=1"), ("changed", "kld_line_after=1")] {
         let rig = Rig::new(&format!("s4-kld-{tag}"));
         rig.ctl(&[setting]);
         let session = driver_session(&rig);

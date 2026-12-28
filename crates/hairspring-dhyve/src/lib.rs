@@ -7,6 +7,7 @@
 //!
 //! The modules below the backend are public so that the session driver and the tests against the fake can use them;
 //! they are not a stable interface.
+pub mod access;
 mod assess;
 #[cfg(test)]
 mod assess_tests;
@@ -17,23 +18,32 @@ pub mod chain_end;
 pub mod checkpoint;
 pub mod ckptmeta;
 pub mod commands;
+pub mod cpio;
 pub mod director;
 pub mod driver;
 pub mod driver_chain;
 pub mod driver_crash;
 pub mod error;
 mod facts;
+pub mod frames;
 pub mod fwcfg;
 mod gather;
 pub mod host;
 pub mod hostlock;
+pub mod image;
+pub mod image_info;
+pub mod input_id;
 pub mod judge;
 pub mod layout;
+mod leftover;
 pub mod logs;
 pub mod pins;
 pub mod prepare;
+mod prepare_logs;
+pub mod program_check;
 #[cfg(any(target_os = "freebsd", test))]
 mod read;
+pub mod rootwalk;
 mod run;
 pub mod runlog;
 mod safe_open;
@@ -44,11 +54,16 @@ mod spawn;
 mod startcheck;
 pub mod steps;
 pub mod trial;
+pub mod user_judge;
+mod user_run;
+pub mod userdata;
 pub mod vmargs;
 pub mod vmname;
 pub mod wire;
 
 pub use assess::assess;
 pub use backend::{DhyveBackend, BACKEND_ID, DETERMINISM_CLASS};
-pub use facts::{BinaryFact, CpuFact, DhyveFacts, ModuleFact};
+pub use facts::{AccessFact, BinaryFact, CpuFact, DhyveFacts, ModuleFact};
 pub use gather::gather;
+pub use image_info::{NOTICE_1A, NOTICE_PREEMPT, RDRAND_NOTICE};
+pub use prepare_logs::prepare_log_verdict;

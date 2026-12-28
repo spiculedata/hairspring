@@ -1,6 +1,6 @@
 use crate::backend::{Backend, Progress, ReplayOptions};
 use crate::backend_info::BackendInfo;
-use crate::config::{Config, TargetSpec};
+use crate::config::{Config, TargetSpec, PROCESS_BACKENDS};
 use crate::confirm::{
     CheckKind, CheckResult, CheckStatus, ConfirmRequest, ENVIRONMENT_CHANGED_KEY, RAN_KEY,
 };
@@ -93,7 +93,7 @@ impl Engine {
     fn backend_for(&self, spec: &TargetSpec) -> Result<&Arc<dyn Backend>, EngineError> {
         let id = spec.kind.backend_id();
         // Only an id this build knows is repeated in a message: the id of a hand-built spec is not trusted text.
-        let known = BackendKind::from_id(id).is_some();
+        let known = BackendKind::from_id(id).is_some() || PROCESS_BACKENDS.contains(&id);
         let shown = if known {
             format!("backend `{id}`")
         } else {

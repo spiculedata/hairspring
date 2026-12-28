@@ -31,7 +31,9 @@ pub fn build_engine(registry: Arc<Registry>, config: Config) -> Engine {
             hairspring_wasm::WasmSettings::default(),
         )));
     #[cfg(feature = "dhyve")]
-    let engine = engine.with_backend(Arc::new(hairspring_dhyve::DhyveBackend::new()));
+    let engine = engine.with_backend(Arc::new(
+        hairspring_dhyve::DhyveBackend::new().with_build(crate::cli::VERSION),
+    ));
     engine
 }
 

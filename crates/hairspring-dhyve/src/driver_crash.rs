@@ -230,6 +230,17 @@ pub fn run_crash_session(session: &Session, plan: &CrashPlan) -> CrashSummary {
             record_errors: Vec::new(),
         };
     }
+    if let Err(e) = session.check_access() {
+        // Before the records directory or the steps log is made: a refused session leaves nothing.
+        return CrashSummary {
+            prepare: Err(e.to_string()),
+            slices: Vec::new(),
+            points: vec![Group::default(); usize::from(POINTS)],
+            end: crate::driver::refusal_end(&e).to_string(),
+            names: Vec::new(),
+            record_errors: Vec::new(),
+        };
+    }
     let dir = records_dir(session);
     let _ = std::fs::create_dir_all(&dir);
     let steps = Arc::new(Steps::new(&steps_log(&dir), session.layout.root()));

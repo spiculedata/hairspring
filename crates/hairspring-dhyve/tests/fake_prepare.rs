@@ -11,7 +11,9 @@ const INPUTS: Inputs = Inputs::new(7, 0);
 
 fn failure_of(rig: &Rig, mode: &str) -> hairspring_dhyve::error::InfraError {
     rig.modes(&[mode]);
-    rig.session().prepare(INPUTS).unwrap_err()
+    rig.session_with(common::quick_for(&[mode]))
+        .prepare(INPUTS)
+        .unwrap_err()
 }
 
 #[test]
@@ -53,15 +55,16 @@ fn every_command_is_the_unprivileged_wrapper_shape_and_a_destroy_comes_before_an
     assert!(destroys.first().unwrap() < &start_at, "{calls:?}");
     assert!(start_at < checkpoint_at, "{calls:?}");
     assert!(destroys.last().unwrap() > &checkpoint_at, "{calls:?}");
-    let env = hairspring_dhyve::host::ENV_PROGRAM;
-    let sudo_starts = calls
-        .iter()
-        .filter(|c| **c == format!("sudo {env}"))
-        .count();
-    let root_commands = calls.iter().filter(|c| c.starts_with("bhyve")).count();
+    // Every VM command goes through `env -i` and nothing else wraps it: no `sudo` is ever called.
+    let env_starts = calls.iter().filter(|c| *c == "env").count();
+    let vm_commands = calls.iter().filter(|c| c.starts_with("bhyve")).count();
     assert_eq!(
-        sudo_starts, root_commands,
-        "every root command goes through sudo: {calls:?}"
+        env_starts, vm_commands,
+        "every VM command goes through env: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|c| !c.contains("sudo")),
+        "no call goes through sudo: {calls:?}"
     );
     let at = calls.iter().position(|c| c == "cpuset -l 1").unwrap();
     assert_eq!(

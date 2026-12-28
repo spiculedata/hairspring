@@ -6,7 +6,18 @@ use std::time::Duration;
 /// Environment variable names. The first two are shared with the machine check.
 pub const ENV_BHYVE: &str = "HAIRSPRING_DHYVE_BHYVE";
 pub const ENV_BHYVECTL: &str = "HAIRSPRING_DHYVE_BHYVECTL";
-pub const ENV_SUDO: &str = "HAIRSPRING_DHYVE_SUDO";
+/// Only a build with the stand-in VM programs reads these two: the device and the directory are fixed on a real host.
+pub const ENV_VMMCTL: &str = "HAIRSPRING_DHYVE_VMMCTL";
+pub const ENV_RUN_DIR: &str = "HAIRSPRING_DHYVE_RUN_DIR";
+pub const ENV_VMM_DIR: &str = "HAIRSPRING_DHYVE_VMM_DIR";
+/// A setting that used to exist and is refused now, with what to do about it. The backend no longer uses `sudo`.
+pub const REMOVED_SETTINGS: [(&str, &str); 1] = [(
+    "HAIRSPRING_DHYVE_SUDO",
+    concat!(
+        "the dhyve backend no longer runs anything through sudo: remove HAIRSPRING_DHYVE_SUDO, and set the host up. ",
+        crate::access::setup_advice!()
+    ),
+)];
 pub const ENV_LIB: &str = "HAIRSPRING_DHYVE_LIB";
 pub const ENV_STATE: &str = "HAIRSPRING_DHYVE_STATE";
 pub const ENV_KERNEL: &str = "HAIRSPRING_DHYVE_KERNEL";
@@ -17,16 +28,20 @@ pub const ENV_PIN_BHYVE: &str = "HAIRSPRING_DHYVE_PIN_BHYVE";
 pub const ENV_PIN_BHYVECTL: &str = "HAIRSPRING_DHYVE_PIN_BHYVECTL";
 pub const ENV_PIN_LIB: &str = "HAIRSPRING_DHYVE_PIN_LIB";
 
-/// The pinned absolute path of `env`, which clears the environment of the programs that run as root.
+/// The pinned absolute path of `env`, which clears the environment of the VM programs.
 pub const ENV_PROGRAM: &str = "/usr/bin/env";
 /// The pinned absolute paths of the other programs the backend itself names.
-pub const SUDO_PROGRAM: &str = "/usr/local/bin/sudo";
 pub const CPUSET_PROGRAM: &str = "/usr/bin/cpuset";
 pub const KLDSTAT_PROGRAM: &str = "/sbin/kldstat";
 /// The host cores a VM may be pinned to.
 pub const ALLOWED_CORES: [u32; 3] = [1, 2, 3];
 /// The core every VM is pinned to unless the settings say another.
 pub const DEFAULT_CORE: u32 = 1;
+/// The device that lets an account create VMs, and the directory each VM leaves its socket in.
+pub const VMMCTL_DEVICE: &str = "/dev/vmmctl";
+pub const BHYVE_RUN_DIR: &str = "/var/run/bhyve";
+/// The directory with one entry for each VM that exists, running or not.
+pub const VMM_DIR: &str = "/dev/vmm";
 
 /// SHA-256 pins for the programs and the library directory. A pin that is set is checked before the first spawn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,8 +55,7 @@ pub struct Pins {
 /// Where everything this backend runs is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostConfig {
-    /// The program that gives the two VM programs root; the backend itself runs unprivileged.
-    pub sudo: PathBuf,
+    /// Clears the environment of the VM programs, which run as the user that runs Hairspring.
     pub env: PathBuf,
     pub bhyve: PathBuf,
     pub bhyvectl: PathBuf,
@@ -54,6 +68,12 @@ pub struct HostConfig {
     /// `kldstat`, which says whether the `vmm` module is loaded.
     pub kldstat: PathBuf,
     pub cpuset: PathBuf,
+    /// The device an account must be able to open to create VMs.
+    pub vmmctl: PathBuf,
+    /// Where each VM leaves a socket named for it. It must belong to this account and be private to it.
+    pub run_dir: PathBuf,
+    /// The directory with an entry named for each VM that exists: a VM is gone when its name is not there.
+    pub vmm_dir: PathBuf,
     /// The host core every VM is pinned to; one of [`ALLOWED_CORES`].
     pub core: u32,
     /// The stamp of the session, when the settings give one. Run numbers then come from `r01` under it; with none, a
@@ -67,6 +87,31 @@ pub struct HostConfig {
 /// A required setting that is missing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingSetting(pub &'static str);
+
+/// Why the settings cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingError {
+    Missing(MissingSetting),
+    /// A setting that no longer exists is set: its name and what to do.
+    Removed(&'static str, &'static str),
+}
+
+impl std::fmt::Display for SettingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SettingError::Missing(m) => m.fmt(f),
+            SettingError::Removed(_, advice) => f.write_str(advice),
+        }
+    }
+}
+
+impl std::error::Error for SettingError {}
+
+impl From<MissingSetting> for SettingError {
+    fn from(m: MissingSetting) -> SettingError {
+        SettingError::Missing(m)
+    }
+}
 
 impl std::fmt::Display for MissingSetting {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -88,7 +133,6 @@ impl HostConfig {
         initrd: PathBuf,
     ) -> HostConfig {
         HostConfig {
-            sudo: PathBuf::from(SUDO_PROGRAM),
             env: PathBuf::from(ENV_PROGRAM),
             bhyve,
             bhyvectl,
@@ -98,6 +142,9 @@ impl HostConfig {
             initrd,
             kldstat: PathBuf::from(KLDSTAT_PROGRAM),
             cpuset: PathBuf::from(CPUSET_PROGRAM),
+            vmmctl: PathBuf::from(VMMCTL_DEVICE),
+            run_dir: PathBuf::from(BHYVE_RUN_DIR),
+            vmm_dir: PathBuf::from(VMM_DIR),
             core: DEFAULT_CORE,
             session_stamp: None,
             pins: Pins::default(),
@@ -105,14 +152,17 @@ impl HostConfig {
         }
     }
 
-    /// Reads the settings from the environment. Every one but `sudo` has no default.
-    pub fn from_env() -> Result<HostConfig, MissingSetting> {
+    /// Reads the settings from the environment. The six paths have no default.
+    pub fn from_env() -> Result<HostConfig, SettingError> {
         Self::from_lookup(|name| std::env::var_os(name).filter(|v| !v.is_empty()))
     }
 
     pub fn from_lookup<F: Fn(&str) -> Option<std::ffi::OsString>>(
         lookup: F,
-    ) -> Result<HostConfig, MissingSetting> {
+    ) -> Result<HostConfig, SettingError> {
+        if let Some((name, advice)) = REMOVED_SETTINGS.iter().find(|(n, _)| lookup(n).is_some()) {
+            return Err(SettingError::Removed(name, advice));
+        }
         let need = |name: &'static str| lookup(name).map(PathBuf::from).ok_or(MissingSetting(name));
         let text = |name: &'static str| lookup(name).and_then(|v| v.into_string().ok());
         let mut host = HostConfig::new(
@@ -123,10 +173,19 @@ impl HostConfig {
             need(ENV_KERNEL)?,
             need(ENV_INITRD)?,
         );
-        // The program that gives root is pinned. Only a build with the stand-in VM programs may be told another.
+        // The programs and paths are pinned. Only a build with the stand-in VM programs may be told others.
         if cfg!(feature = "fake-vmm") {
-            if let Some(sudo) = lookup(ENV_SUDO) {
-                host.sudo = PathBuf::from(sudo);
+            if let Some(vmmctl) = lookup(ENV_VMMCTL) {
+                host.vmmctl = PathBuf::from(vmmctl);
+            }
+            if let Some(run_dir) = lookup(ENV_RUN_DIR) {
+                host.run_dir = PathBuf::from(run_dir);
+            }
+            if let Some(vmm_dir) = lookup(ENV_VMM_DIR) {
+                host.vmm_dir = PathBuf::from(vmm_dir);
+            }
+            if let Some(env) = lookup("HAIRSPRING_DHYVE_ENV") {
+                host.env = PathBuf::from(env);
             }
             if let Some(kldstat) = lookup("HAIRSPRING_DHYVE_KLDSTAT") {
                 host.kldstat = PathBuf::from(kldstat);
@@ -245,9 +304,11 @@ mod tests {
     ];
 
     #[test]
-    fn every_setting_but_sudo_is_required() {
+    fn every_path_setting_is_required() {
         let host = HostConfig::from_lookup(lookup_of(&ALL)).unwrap();
-        assert_eq!(host.sudo, PathBuf::from("/usr/local/bin/sudo"));
+        assert_eq!(host.vmmctl, PathBuf::from("/dev/vmmctl"));
+        assert_eq!(host.run_dir, PathBuf::from("/var/run/bhyve"));
+        assert_eq!(host.vmm_dir, PathBuf::from("/dev/vmm"));
         assert_eq!(host.env, PathBuf::from("/usr/bin/env"));
         assert_eq!(host.lib_dir, PathBuf::from("/w/lib"));
         for (i, (name, _)) in ALL.iter().enumerate() {
@@ -258,7 +319,7 @@ mod tests {
                 .map(|(_, p)| *p)
                 .collect();
             let err = HostConfig::from_lookup(lookup_of(&rest)).unwrap_err();
-            assert_eq!(err, MissingSetting(name));
+            assert_eq!(err, SettingError::Missing(MissingSetting(name)));
             assert!(err.to_string().contains(name));
         }
     }
@@ -282,7 +343,7 @@ mod tests {
             pairs.push((name, bad));
             assert_eq!(
                 HostConfig::from_lookup(lookup_of(&pairs)).unwrap_err(),
-                MissingSetting(name),
+                SettingError::Missing(MissingSetting(name)),
                 "{name}={bad}"
             );
         }
@@ -291,13 +352,31 @@ mod tests {
         assert_eq!(defaults.cpuset, PathBuf::from("/usr/bin/cpuset"));
     }
 
+    #[test]
+    fn an_old_sudo_setting_is_refused_with_what_to_do_in_every_build() {
+        let mut pairs = ALL.to_vec();
+        pairs.push(("HAIRSPRING_DHYVE_SUDO", "/usr/local/bin/sudo"));
+        let err = HostConfig::from_lookup(lookup_of(&pairs)).unwrap_err();
+        assert!(matches!(
+            err,
+            SettingError::Removed("HAIRSPRING_DHYVE_SUDO", _)
+        ));
+        let text = err.to_string();
+        assert!(text.contains("remove HAIRSPRING_DHYVE_SUDO"), "{text}");
+        assert!(text.contains("kldload PATH/vmm.ko"), "{text}");
+    }
+
     #[cfg(feature = "fake-vmm")]
     #[test]
-    fn sudo_can_be_set_only_in_a_build_with_the_stand_in_programs() {
+    fn the_device_and_the_socket_directory_can_be_set_only_in_a_build_with_the_stand_in_programs() {
         let mut pairs = ALL.to_vec();
-        pairs.push((ENV_SUDO, "/opt/sudo"));
+        pairs.push((ENV_VMMCTL, "/opt/vmmctl"));
+        pairs.push((ENV_RUN_DIR, "/opt/run"));
+        pairs.push((ENV_VMM_DIR, "/opt/vmm"));
         let host = HostConfig::from_lookup(lookup_of(&pairs)).unwrap();
-        assert_eq!(host.sudo, PathBuf::from("/opt/sudo"));
+        assert_eq!(host.vmmctl, PathBuf::from("/opt/vmmctl"));
+        assert_eq!(host.run_dir, PathBuf::from("/opt/run"));
+        assert_eq!(host.vmm_dir, PathBuf::from("/opt/vmm"));
     }
 
     #[test]

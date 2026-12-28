@@ -137,7 +137,7 @@ fn the_steps_log_has_seven_fields_a_utc_time_and_a_row_for_every_root_command() 
     assert_eq!(r4[5], "running");
     assert!(r4[6].starts_with("argv="), "{}", r4[6]);
     assert!(
-        r4[6].contains(" -n /usr/bin/env -i LD_LIBRARY_PATH="),
+        r4[6].contains("/env -i LD_LIBRARY_PATH=") && !r4[6].contains("sudo"),
         "{}",
         r4[6]
     );

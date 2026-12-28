@@ -1,0 +1,27 @@
+#!/bin/sh
+# Host unit tests: framing, escaping, the seeded stream, the schedule plan and the data-file parsing. Plain C11, no
+# Linux calls, so they run on macOS and on Linux. Usage: run_unit.sh [CC]   (default cc)
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+CC=${1:-cc}
+OUT=${TMPDIR:-/tmp}/hs-unit.$$
+mkdir -p "$OUT"
+trap 'rm -rf "$OUT"' EXIT
+fail=0
+for t in frame rng args tree; do
+	case "$t" in
+	frame) srcs="$HERE/../src/hs_frame.c" ;;
+	rng) srcs="$HERE/../src/hs_rng.c" ;;
+	args) srcs="$HERE/../src/hs_args.c" ;;
+	tree) srcs="$HERE/../src/hs_tree.c" ;;
+	esac
+	libs=""
+	[ "$t" = rng ] && libs="-lm"
+	$CC -std=c11 -O1 -Wall -Wextra -Werror -o "$OUT/test_$t" "$HERE/test_$t.c" $srcs $libs
+	if [ "$t" = tree ]; then
+		"$OUT/test_$t" "$HERE/tree_fixtures.txt" || fail=1
+	else
+		"$OUT/test_$t" || fail=1
+	fi
+done
+exit $fail

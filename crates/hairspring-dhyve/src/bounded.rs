@@ -13,8 +13,6 @@ pub const COMMAND_DEADLINE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(10);
 /// How long to wait for a command that was killed to be reaped. A command that will not die is left, not waited for.
 const REAP_WAIT: Duration = Duration::from_secs(2);
-/// How long the group is given to end on SIGTERM (which `sudo` relays to the root command under it) before SIGKILL.
-const TERM_GRACE: Duration = Duration::from_millis(500);
 /// The most output kept; the commands used here print a line.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
@@ -52,8 +50,8 @@ pub struct Answer {
     pub stdout: String,
 }
 
-/// Waits for `child` to be reaped for at most `limit`, and no longer: a process that cannot be killed (a root process
-/// under `sudo`, for an unprivileged caller) must never block the caller.
+/// Waits for `child` to be reaped for at most `limit`, and no longer: a process that will not die must never block the
+/// caller.
 pub fn reap_within(child: &mut std::process::Child, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     loop {
@@ -65,13 +63,11 @@ pub fn reap_within(child: &mut std::process::Child, limit: Duration) -> bool {
     }
 }
 
-/// Ends `child` and the process group it leads: SIGTERM first (`sudo` passes it on to the root command, and cannot pass on
-/// a SIGKILL), then SIGKILL to the group and to the child, then a bounded wait. Only the group of a child this module
-/// started is signalled; the child is not reaped before the SIGKILL, so its group id cannot have been reused. A root
-/// process that refuses the signals (`EPERM` for an unprivileged caller) is left, never waited for.
+/// Ends `child` and the process group it leads: SIGKILL to the group and to the child, then a bounded wait. The command is
+/// the user's own process (`env` has replaced itself with the program), so nothing sits between it and the signal. Only the
+/// group of a child this module started is signalled; the child is not reaped before the SIGKILL, so its group id cannot
+/// have been reused. A process that is still there after the wait is left, never waited for.
 fn end_group(child: &mut std::process::Child) {
-    crate::signal::term_group_of(child);
-    thread::sleep(TERM_GRACE);
     crate::signal::kill_group_of(child);
     let _ = child.kill();
     reap_within(child, REAP_WAIT);
@@ -100,7 +96,7 @@ pub fn run_bounded(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        // Its own process group, so a deadline can end the command and whatever it started (`sudo` and the root command).
+        // Its own process group, so a deadline can end the command and whatever it started.
         .process_group(0)
         .spawn()
         .map_err(|e| BoundedError::Start(e.kind().to_string()))?;

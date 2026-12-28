@@ -1,4 +1,4 @@
-//! The fake `bhyvectl` and the fake `sudo`.
+//! The fake `bhyvectl`, `kldstat`, `env` and `cpuset`.
 //!
 //! `bhyvectl --destroy --vm=NAME` removes the name (exit 1 when it was not there, as the real one does for a VM that is
 //! not there). `bhyvectl --checkpoint=<dir>/boot --vm=NAME` exits 2 with no output when `<dir>` is missing, 1 when the VM
@@ -28,11 +28,17 @@ const MEMORY_C2_LONGER: &[u8] = b"fake memory c2, longer";
 const MEMSIZE: &str = "268435456";
 const MEMSIZE_OTHER: &str = "134217728";
 
-/// `kldstat -q -n vmm` (exit status only) and `kldstat -n vmm` (the module's line). `kld=absent` says it is not loaded.
+/// `kldstat -q -n vmm` (exit status only; the only one that is counted as an ask) and `kldstat -n vmm` (the module's line). `kld=absent` says it is not loaded.
 pub fn kldstat(fake: &Fake, args: &[String]) -> i32 {
     fake.log_call(&format!("kldstat {}", args.join(" ")));
     // `kld_after=N` and `kld_line_after=N`: the module is there for the first N asks, then gone or changed.
-    let asks = fake.count_ask();
+    // Only the question `-q` counts as an ask, so that a question for the module's line on its own (the input id asks one)
+    // does not move the count the scenarios are written against: `kld_after=N` is N pairs of questions.
+    let asks = if args.first().map(String::as_str) == Some("-q") {
+        fake.count_ask()
+    } else {
+        fake.asks_so_far()
+    };
     let after = |key: &str| {
         fake.setting(key)
             .and_then(|v| v.parse::<usize>().ok())
@@ -48,7 +54,17 @@ pub fn kldstat(fake: &Fake, args: &[String]) -> i32 {
         if after("kld_line_after") {
             line = " 9    1 0xffffffff83000000 4b000 vmm.ko".to_string();
         }
-        println!("Id Refs Address                Size Name\n{line}");
+        if args.first().map(String::as_str) == Some("-v") {
+            // The real `kldstat -v`: the file's line with the path it was loaded from, then the modules it contains.
+            let path = fake
+                .setting("kld_path")
+                .unwrap_or_else(|| "/boot/modules/vmm.ko".to_string());
+            println!(
+                "Id Refs Address                Size Name\n{line} ({path})\n\t\tContains modules:\n\t\t Id Name\n\t\t 12 vmm"
+            );
+        } else {
+            println!("Id Refs Address                Size Name\n{line}");
+        }
     }
     0
 }
@@ -66,6 +82,18 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
     if action == "--destroy" {
         if fake.setting("destroy") == Some("hang".into()) {
             sleep(Duration::from_secs(4));
+        }
+        // `destroy_fail_from=A` and `destroy_fail_to=B`: the A-th to the B-th destroy of the rig (counting this one) fail.
+        let nth = fake
+            .read("calls.log")
+            .lines()
+            .filter(|l| l.contains("--destroy"))
+            .count();
+        let number = |key: &str| fake.setting(key).and_then(|v| v.parse::<usize>().ok());
+        if let (Some(from), Some(to)) = (number("destroy_fail_from"), number("destroy_fail_to")) {
+            if (from..=to).contains(&nth) {
+                return 1;
+            }
         }
         return if fake.setting("destroy") == Some("fail".into()) || !fake.unregister(vm) {
             1
@@ -155,46 +183,33 @@ fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
     i32::from(written.is_err())
 }
 
-/// `sudo -n <program> <args...>`: runs the program, with this process's environment, in place of itself.
-pub fn sudo(fake: &Fake, args: &[String]) -> i32 {
-    fake.log_call(&format!("sudo {}", args.get(1).map_or("", String::as_str)));
+/// `env -i NAME=VALUE... <program> <args...>`: runs the program in place of itself, with only those variables, as `env`
+/// does. `env-mode` `vanish` removes the fake's own link first, so that the next start of it fails.
+pub fn env(fake: &Fake, args: &[String]) -> i32 {
+    fake.log_call("env");
     let rest = match args.split_first() {
-        Some((flag, rest)) if flag == "-n" => rest,
+        Some((flag, rest)) if flag == "-i" => rest,
         _ => return 64,
     };
-    let Some((program, program_args)) = rest.split_first() else {
+    let assignments = rest.iter().take_while(|a| a.contains('=')).count();
+    let (variables, command) = rest.split_at(assignments);
+    let Some((program, program_args)) = command.split_first() else {
         return 64;
     };
-    if fake.sudo_mode().as_deref() == Some("vanish") {
-        // After this one command the `sudo` link is gone, so the next program started through it cannot be.
+    if fake.env_mode().as_deref() == Some("vanish") {
+        // After this one command the `env` link is gone, so the next program started through it cannot be.
         let _ = std::fs::remove_file(std::env::args().next().unwrap_or_default());
     }
-    if fake.sudo_mode().as_deref() == Some("ignore_term") {
-        return sudo_that_ignores_term(program, program_args);
+    let mut run = Command::new(program);
+    run.args(program_args).env_clear();
+    for assignment in variables {
+        if let Some((name, value)) = assignment.split_once('=') {
+            run.env(name, value);
+        }
     }
-    let error = Command::new(program).args(program_args).exec();
+    let error = run.exec();
     eprintln!("could not run the program: {}", error.kind());
     127
-}
-
-extern "C" {
-    fn signal(sig: i32, handler: usize) -> usize;
-}
-
-/// A `sudo` that stays up when asked to end, and runs the program as a child in a group of its own, as a root `sudo` does
-/// to an unprivileged caller. Only SIGKILL ends it, and the program it started goes on.
-fn sudo_that_ignores_term(program: &str, args: &[String]) -> i32 {
-    const SIGTERM: i32 = 15;
-    const SIG_IGN: usize = 1;
-    // SAFETY: `signal` is given a signal number and the constant that means "ignore"; no memory is shared.
-    unsafe {
-        signal(SIGTERM, SIG_IGN);
-    }
-    let child = Command::new(program).args(args).process_group(0).spawn();
-    match child.and_then(|mut c| c.wait()) {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(_) => 127,
-    }
 }
 
 /// `cpuset -l <core> <program> <args...>`: runs the program in place of itself, as the real one does after pinning it.

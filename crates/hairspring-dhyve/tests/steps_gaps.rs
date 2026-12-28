@@ -81,7 +81,7 @@ fn a_checkpoint_that_times_out_still_writes_an_r6_row_with_rc_timeout_and_its_ar
 fn a_command_that_cannot_be_run_at_all_writes_a_row_with_rc_dash() {
     let rig = Rig::new("g-destroy-missing");
     let mut host = rig.host.clone();
-    host.sudo = rig.root.join("no-such-sudo");
+    host.env = rig.root.join("no-such-env");
     host.session_stamp = Some(Stamp::parse("20261201T0540Z").unwrap());
     let s = Session::new(host, quick(), tiny_bounds())
         .with_one_prepare()
@@ -96,7 +96,7 @@ fn a_command_that_cannot_be_run_at_all_writes_a_row_with_rc_dash() {
 #[test]
 fn a_start_whose_spawn_fails_is_closed_by_a_done_row() {
     let rig = Rig::new("g-start-fails");
-    rig.sudo_mode("vanish");
+    rig.env_mode("vanish");
     let s = session(&rig, Duration::from_secs(5));
     let summary = run_session(&s, &Plan::new(SEED, 1, 0));
     assert_eq!(summary.end, "END:PREPARE");
@@ -119,7 +119,7 @@ fn a_module_gone_before_the_prepare_ends_the_session_as_vmm_changed_and_starts_n
 
 #[test]
 fn a_module_gone_or_changed_after_the_prepare_ends_the_session_with_no_further_start() {
-    for (tag, setting) in [("gone", "kld_after=2"), ("changed", "kld_line_after=2")] {
+    for (tag, setting) in [("gone", "kld_after=1"), ("changed", "kld_line_after=1")] {
         let rig = Rig::new(&format!("g-restore-{tag}"));
         rig.ctl(&[setting]);
         let s = session(&rig, Duration::from_secs(5));

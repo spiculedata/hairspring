@@ -1,10 +1,17 @@
-//! `run` for the trial shape only: one prepare, then one restore for each seed, each judged by the engine's ladder. An
+//! `run` for the trial shape: one prepare, then one restore for each seed, each judged by the engine's ladder. An
 //! infrastructure failure ends the run with an error and is never counted as a finding. Replay, bundles that can be
 //! replayed, branching and sweeps are not part of this stage.
+//!
+//! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
+//! is judged from the program's framed output. A target with none runs the program built into the guest image.
 use crate::error::InfraError;
 use crate::fwcfg::{Inputs, GUEST_JOB};
+use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::session::Session;
+use crate::trial::TrialRun;
+use crate::user_judge::judge_user_trial;
+use crate::user_run::{set_up, Program, UserRun};
 use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
@@ -16,7 +23,7 @@ use hairspring_engine::EngineError;
 use std::time::{Duration, Instant};
 
 /// The longest a trial may run until a log write rate has been measured on a host.
-pub const MAX_TRIAL_SECS: u64 = 100;
+pub const MAX_TRIAL_SECS: u64 = hairspring_engine::config::DHYVE_MAX_TRIAL_SECS;
 const BUILD: &str = concat!("dhyve-", env!("CARGO_PKG_VERSION"));
 const CANCELLED: &str = "cancelled";
 
@@ -29,10 +36,43 @@ impl Drop for RemoveOnDrop {
     }
 }
 
+#[derive(Default)]
 struct Tally {
     trials: u64,
     inconclusive: u64,
     log: Vec<TrialReport>,
+}
+
+impl Tally {
+    /// The run's end when no trial was a finding. Trials that were all inconclusive, or none, tested nothing and are an
+    /// error, never a pass.
+    fn finish(self, started: Instant) -> RunOutcome {
+        let elapsed = started.elapsed().as_millis() as u64;
+        let nothing = match (self.trials, self.inconclusive) {
+            (0, _) => Some("no trial was judged; nothing was tested".to_string()),
+            (n, i) if n == i => Some(format!(
+                "all {n} trials were inconclusive (timed out, or their output could not be used); nothing was tested"
+            )),
+            _ => None,
+        };
+        let outcome = match nothing {
+            Some(text) => RunOutcome::error(text)
+                .with_trials_attempted(self.trials)
+                .with_inconclusive(self.inconclusive)
+                .with_elapsed_ms(elapsed),
+            None => RunOutcome::passed(self.trials, self.trials, elapsed)
+                .with_inconclusive(self.inconclusive),
+        };
+        outcome.with_trial_log(self.log)
+    }
+
+    fn errored(&self, text: impl Into<String>, started: Instant) -> RunOutcome {
+        RunOutcome::error(text)
+            .with_trials_attempted(self.trials)
+            .with_inconclusive(self.inconclusive)
+            .with_trial_log(self.log.clone())
+            .with_elapsed_ms(started.elapsed().as_millis() as u64)
+    }
 }
 
 fn reported(verdict: &Verdict) -> (ReportedVerdict, String) {
@@ -45,11 +85,33 @@ fn reported(verdict: &Verdict) -> (ReportedVerdict, String) {
     }
 }
 
-fn failure(spec: &TargetSpec, seed: u64, message: &str, checkpoint: &[String; 3]) -> FailureReport {
-    let bundle = Bundle::new(seed, BUILD, Vec::new())
+/// What a failing run's bundle records about the guest image, besides the pins of the files it was built from.
+fn bundle_params(
+    user: Option<&UserRun>,
+    image: Option<&GuestImage>,
+) -> Vec<(&'static str, String)> {
+    let mut params = user.map_or_else(Vec::new, |u| u.params.clone());
+    if let Some(image) = image {
+        params.push(("image_features", image.features.as_str().to_string()));
+        params.push(("image_launch_off", image.off_text()));
+    }
+    params
+}
+
+fn failure(
+    spec: &TargetSpec,
+    seed: u64,
+    message: &str,
+    checkpoint: &[String; 3],
+    params: &[(&'static str, String)],
+) -> FailureReport {
+    let mut bundle = Bundle::new(seed, BUILD, Vec::new())
         .with_target(spec.name.clone())
         .with_backend(BACKEND_ID)
         .with_param("checkpoint_sha256", checkpoint.join(","));
+    for (key, value) in params {
+        bundle = bundle.with_param(*key, value.clone());
+    }
     FailureReport {
         target: spec.name.clone(),
         backend: BACKEND_ID.to_string(),
@@ -61,15 +123,16 @@ fn failure(spec: &TargetSpec, seed: u64, message: &str, checkpoint: &[String; 3]
     }
 }
 
-fn errored(e: &InfraError, tally: &Tally, started: Instant) -> RunOutcome {
-    RunOutcome::error(e.to_string())
-        .with_trials_attempted(tally.trials)
-        .with_inconclusive(tally.inconclusive)
-        .with_trial_log(tally.log.clone())
-        .with_elapsed_ms(started.elapsed().as_millis() as u64)
+fn judge_for(user: bool, run: &TrialRun, timeout_secs: u64) -> Result<Judged, InfraError> {
+    if user {
+        judge_user_trial(run, timeout_secs)
+    } else {
+        judge_trial(run, timeout_secs, false)
+    }
 }
 
-/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding.
+/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
+/// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
 pub(crate) fn run_trials(
     session: &Session,
     spec: &TargetSpec,
@@ -80,7 +143,12 @@ pub(crate) fn run_trials(
     // The target's `hang_is_violation` is not passed on: a trial with no exit report before its cap is inconclusive here,
     // because what a stop that left no exit report means has not been shown on a host.
     let TargetKind::Process {
-        trial_timeout_secs, ..
+        command,
+        env,
+        cwd,
+        rootfs,
+        trial_timeout_secs,
+        ..
     } = &spec.kind
     else {
         return Err(EngineError::BackendUnavailable(
@@ -90,23 +158,94 @@ pub(crate) fn run_trials(
     let timeout_secs = trial_timeout_secs
         .unwrap_or(MAX_TRIAL_SECS)
         .min(MAX_TRIAL_SECS);
-    let session = session.with_trial_cap(Duration::from_secs(timeout_secs));
     let started = Instant::now();
-    let mut tally = Tally {
-        trials: 0,
-        inconclusive: 0,
-        log: Vec::new(),
+    let user = match rootfs {
+        Some(rootfs) => {
+            let program = Program {
+                command,
+                env,
+                cwd: cwd.as_deref(),
+                rootfs,
+            };
+            match set_up(session, &program) {
+                Ok(run) => Some(run),
+                Err(e) => return Ok(Tally::default().errored(e.to_string(), started)),
+            }
+        }
+        None => None,
     };
+    let base = user.as_ref().map_or(session, |u| &u.session);
+    let session = base.with_trial_cap(Duration::from_secs(timeout_secs));
+    Ok(run_prepared(
+        &session,
+        spec,
+        req,
+        budget,
+        user.as_ref(),
+        timeout_secs,
+        started,
+        progress,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_prepared(
+    session: &Session,
+    spec: &TargetSpec,
+    req: &RunRequest,
+    budget: Budget,
+    user: Option<&UserRun>,
+    timeout_secs: u64,
+    started: Instant,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> RunOutcome {
+    let mut tally = Tally::default();
     let inputs = Inputs::new(req.seed, GUEST_JOB);
+    // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
+    let input = crate::input_id::compute(&session.host, &crate::input_id::gather_context(session));
+    session.say(input.start_line());
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
-        Err(e) => return Ok(errored(&e, &tally, started)),
+        Err(e) => return tally.errored(e.to_string(), started),
     };
     // The checkpoint is 256 MiB, and nothing else removes it.
     let _checkpoint = (!session.keep_all).then(|| RemoveOnDrop(prepared.record.dir.clone()));
+    for line in notice_lines(prepared.image.as_ref()) {
+        eprintln!("{line}");
+    }
+    if prepared.rdrand_warning != Some(false) {
+        let e = InfraError::new(
+            crate::error::InfraKind::RdrandUnsupported,
+            if prepared.rdrand_warning.is_some() {
+                "a program that uses it would differ between trials"
+            } else {
+                "the prepare's log could not be read"
+            },
+        );
+        return tally.errored(e.to_string(), started);
+    }
+    let mut params = bundle_params(user, prepared.image.as_ref());
+    params.push(("input_id", input.id.clone()));
+    params.extend(
+        input
+            .parts
+            .iter()
+            .map(|(name, value)| (*name, value.clone())),
+    );
+    params.extend(
+        input
+            .info
+            .iter()
+            .map(|(name, value)| (*name, value.clone())),
+    );
+    params.push((
+        "checkpoint_branch_count",
+        prepared.record.keys.branch_count.to_string(),
+    ));
     let wall = Duration::from_secs(budget.wall_secs);
+    let trials_started = Instant::now();
     for ordinal in 0..budget.max_trials {
-        if started.elapsed() >= wall {
+        if trials_started.elapsed() >= wall {
             break;
         }
         let keep_going = progress(Progress {
@@ -115,29 +254,27 @@ pub(crate) fn run_trials(
             message: format!("trial {}", tally.trials + 1),
         });
         if !keep_going {
-            return Ok(RunOutcome::error(CANCELLED));
+            return RunOutcome::error(CANCELLED);
         }
         let seed = req.seed.wrapping_add(ordinal);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let trial_started = Instant::now();
         let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
             Ok(t) => t,
-            Err(e) => return Ok(errored(&e, &tally, started)),
+            Err(e) => return tally.errored(e.to_string(), started),
         };
-        let judged = judge_trial(&trial, timeout_secs, false);
-        session.clean_trial(
-            &trial,
-            !matches!(
-                &judged,
-                Ok(Judged {
-                    verdict: Verdict::Pass,
-                    ..
-                })
-            ),
+        let judged = judge_for(user.is_some(), &trial, timeout_secs);
+        let passed = matches!(
+            &judged,
+            Ok(Judged {
+                verdict: Verdict::Pass,
+                ..
+            })
         );
+        session.clean_trial(&trial, !passed);
         let judged = match judged {
             Ok(j) => j,
-            Err(e) => return Ok(errored(&e, &tally, started)),
+            Err(e) => return tally.errored(e.to_string(), started),
         };
         let (kind, reason) = reported(&judged.verdict);
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
@@ -151,20 +288,16 @@ pub(crate) fn run_trials(
         tally.trials += 1;
         match &judged.verdict {
             Verdict::Hang(_) | Verdict::Inconclusive(_) => tally.inconclusive += 1,
+            Verdict::Infra(text) => return tally.errored(text.clone(), started),
             Verdict::Violation(message) | Verdict::Deadlock(message) => {
-                let failed = failure(spec, seed, message, &prepared.record.hashes);
+                let failed = failure(spec, seed, message, &prepared.record.hashes, &params);
                 let elapsed = started.elapsed().as_millis() as u64;
-                return Ok(
-                    RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)
-                        .with_inconclusive(tally.inconclusive)
-                        .with_trial_log(tally.log),
-                );
+                return RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)
+                    .with_inconclusive(tally.inconclusive)
+                    .with_trial_log(tally.log);
             }
-            Verdict::Pass | Verdict::Infra(_) => {}
+            Verdict::Pass => {}
         }
     }
-    let elapsed = started.elapsed().as_millis() as u64;
-    Ok(RunOutcome::passed(tally.trials, tally.trials, elapsed)
-        .with_inconclusive(tally.inconclusive)
-        .with_trial_log(tally.log))
+    tally.finish(started)
 }
