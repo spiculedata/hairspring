@@ -1,3 +1,4 @@
+pub mod check;
 pub mod confirm;
 mod confirm_text;
 pub mod doctor;
@@ -47,6 +48,7 @@ pub fn dispatch(
     match cli.command {
         Command::Init => unreachable!("handled above"),
         Command::Targets => inspect::targets(&ctx, out),
+        Command::Check(a) => check::run(&ctx, &a, out, err),
         Command::Test(a) => test::run(&ctx, &a, out, err),
         Command::Replay(a) => replay::run(&ctx, &a, out),
         Command::Confirm(a) => confirm::run(&ctx, &a, out, err),

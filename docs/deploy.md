@@ -217,7 +217,7 @@ $ curl -s -X POST -H "Authorization: Bearer $ADMIN" -H 'content-type: applicatio
 Run here against a local server: that gave `{"ok":true}` and the worker list then showed `"trusted":true`. `{"trusted":false}`
 withdraws trust. A `run` token gets `403` (`this endpoint requires the admin role`), and a body without `trusted` gets `400`
 (`missing field `trusted``). The worker's id is a credential for the worker endpoints; do not paste it into chat or tickets.
-The trust state is shown on the Workers page ([quickstart](quickstart.md#the-workers-page)). A `run` token is a trust
+The trust state is shown on the Workers page ([web UI guide](web-ui.md#the-workers-page)). A `run` token is a trust
 domain: give it only to hosts you trust (SECURITY.md).
 
 ## 6. PostgreSQL

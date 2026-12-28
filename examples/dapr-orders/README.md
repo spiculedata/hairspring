@@ -12,7 +12,10 @@ Run it directly (no Hermit, so faults are seeded but thread timing is not):
 
     hairspring-dapr-sim --scenario scenario.toml --seed 3 -- python3 buggy_app.py
 
-Or let Hairspring explore seeds under Hermit (Linux x86-64). In `hairspring.toml`:
+Or let Hairspring explore seeds under Hermit (Linux x86-64). The result with this example (a duplicate delivery found
+under Hermit, recorded in [docs/determinism.md](../../docs/determinism.md)) was an earlier run on one machine. Python
+is not supported on this build: the [support matrix](../../docs/support-matrix.md) records that its probe program did
+not complete under Hermit, so this example is not covered by the matrix. In `hairspring.toml`:
 
     [target.orders-buggy]
     kind = "process"

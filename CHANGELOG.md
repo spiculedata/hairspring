@@ -10,6 +10,15 @@
   one process; separate from the `process` backend; Python's status in the support matrix is unchanged. See
   `docs/python-asyncio.md`. By default it explores only schedules the stock loop could produce; a cancel is never
   injected into a task that is already being cancelled; replay checks the program's hash before importing it.
+- `hairspring check TARGET [--max-states N] [--max-depth N] [--format json]` visits every reachable state of a
+  simulation target, breadth-first, and says one of three things: a violation exists (with a shortest trace, a bundle
+  file and `hairspring replay` on it fails), no violation exists within these limits (every reachable state was
+  visited), or a limit was reached and nothing is concluded. Exit 0 only for a completed search with no violation, 1 a
+  violation, 2 an error, 3 nothing concluded. It is about the model, not the real program. States are told apart by a
+  new opt-in `Sim::state_key` (exact bytes, default "not provided"; a target without it is refused), not by
+  `signature`, and the check stops with an error if a key is shown to leave something out (compared against the enabled
+  actions and the state text) or two enabled actions share an id. The built-in `lock-lease`, `pubsub-buggy` and
+  `pubsub-atomic` targets provide it. See `docs/check.md`.
 - `hairspring doctor --backend NAME` runs that backend's machine check and prints what is met and what is missing, with
   how to fix each. Exit 0 when nothing is missing, 4 when something is, 2 for a name no backend has (the error lists the
   names). `--backend hermit` prints exactly what `--process-backend` prints, which is unchanged. Every backend now has a
@@ -47,6 +56,21 @@
 
 ### Changed
 
+- First-run documentation. The web UI sections of `docs/quickstart.md` moved to `docs/web-ui.md`; the quickstart now
+  has a section on confirming a failure and a ready config for the C example
+  (`examples/language-fixtures/c/hairspring.toml`). The README has prerequisites, a line on who can use the `process`
+  backend, the output `hairspring test pubsub-buggy --seed 5` prints today and the missing crates in its layout.
+  `docs/testing.md` says which tests need PostgreSQL, Hermit, Docker or a language toolchain. The scripts in
+  `scripts/` are now executable. No language's support status changed.
+- wasmtime moves from 49.0.7 to 48.0.12, the long-term support line, which carries the fixes for the December 2026
+  advisories (RUSTSEC-2026-0633 to 0643, 0646 to 0648, 0691 to 0693); no fixed 49 release is listed. The `wasm` backend uses
+  only the core-module API with Cranelift, so most of them cannot be reached from it; the two Cranelift code-generation
+  advisories (RUSTSEC-2026-0634 and 0637) can, by a guest module large enough to hit them, which is why the update
+  matters. serde_json goes to 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), rustix to 1.1.6 (RUSTSEC-2026-0486), and serde,
+  serde_core, serde_derive and pin-project-lite to releases that are not yanked. A bundle does not record the wasmtime
+  version, and a bundle recorded on 49 replays on 48. One fuel difference: 48 charges fuel for the whole size of a
+  `table.grow` before trying it, so a guest asking for billions of elements now stops on fuel instead of being refused
+  with -1; a request above the table cap but within the fuel budget is still refused.
 - Replaying or confirming a bundle recorded on a different backend than the target's now runs nothing and reports a
   changed environment, instead of failing with an `invalid bundle` error. `hairspring replay` and `hairspring confirm`
   exit `3` (they exited `2`). `POST /api/replay` and the MCP `replay_bundle` tool answer with `ran` false,

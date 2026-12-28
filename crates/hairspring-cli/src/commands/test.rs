@@ -28,7 +28,7 @@ fn safe_file_stem(name: &str) -> String {
         .collect()
 }
 
-fn write_bundle(dir: &Path, target: &str, text: &str) -> CmdResult<std::path::PathBuf> {
+pub(super) fn write_bundle(dir: &Path, target: &str, text: &str) -> CmdResult<std::path::PathBuf> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let path = dir.join(format!(
         "{}-{}.hairspring",

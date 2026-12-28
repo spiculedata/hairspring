@@ -1,0 +1,29 @@
+# A ready config for the C lost-update fixture. Build the program first:
+#
+#   make -C examples/language-fixtures/c CC=gcc
+#
+# Then run from the root of the repository, because a relative `command` path is looked up from the directory
+# `hairspring` runs in (or from the target's `cwd`, which is also relative to that directory), not from this file:
+#
+#   hairspring --config examples/language-fixtures/c/hairspring.toml test at-c-buggy --seed 1
+#
+# The `process` backend needs Linux x86-64 and Hermit; see docs/quickstart.md.
+
+[target.at-c-buggy]
+kind = "process"
+description = "C lost-update race: four threads, no lock"
+command = ["examples/language-fixtures/c/build/gccO2/at-c", "buggy"]
+trial_timeout_secs = 120
+
+[target.at-c-buggy.budget]
+max_trials = 20
+
+# The same program with a mutex held across the update. It cannot lose an update, so it should pass.
+[target.at-c-fixed]
+kind = "process"
+description = "C lost-update fixture with a mutex (the fix; should pass)"
+command = ["examples/language-fixtures/c/build/gccO2/at-c", "fixed"]
+trial_timeout_secs = 120
+
+[target.at-c-fixed.budget]
+max_trials = 20
