@@ -31,7 +31,7 @@ Rust crates (direct dependencies of the workspace)
   tokio 1               MIT
   toml 1                MIT OR Apache-2.0
   ureq 3                MIT OR Apache-2.0
-  wasmtime 49           Apache-2.0 WITH LLVM-exception
+  wasmtime 48           Apache-2.0 WITH LLVM-exception
 
 Their transitive dependencies are recorded in Cargo.lock.
 

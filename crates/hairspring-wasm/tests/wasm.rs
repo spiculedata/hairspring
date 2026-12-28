@@ -532,10 +532,11 @@ fn runaway_decision_counts_are_bounded() {
 
 #[test]
 fn a_guest_cannot_exhaust_host_memory_by_growing_a_table() {
-    // One instruction used to allocate ~17 GB; tables are now capped and the grow simply fails.
+    // One instruction used to allocate ~17 GB; tables are now capped and the grow simply fails. The delta is above
+    // the cap and below the fuel budget, so the guest sees the refusal (-1) and finishes.
     let wat = r#"(module (memory (export "memory") 1) (table 1 funcref)
       (func (export "run") (result i32)
-        (if (result i32) (i32.eq (table.grow (ref.null func) (i32.const 0x7fffffff)) (i32.const -1)) (then (i32.const 0)) (else (i32.const 1)))))"#;
+        (if (result i32) (i32.eq (table.grow (ref.null func) (i32.const 50000)) (i32.const -1)) (then (i32.const 0)) (else (i32.const 1)))))"#;
     let (e, _p) = engine_for(wat, "table", budget(1));
     let started = std::time::Instant::now();
     assert_eq!(
@@ -544,6 +545,26 @@ fn a_guest_cannot_exhaust_host_memory_by_growing_a_table() {
             .status,
         RunStatus::Passed,
         "growth must be denied, not performed"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn a_huge_table_grow_is_stopped_by_fuel_before_any_memory_is_used() {
+    // wasmtime 48 charges fuel for the whole requested size before it tries the grow (49 charged only a grow that
+    // succeeded), so a request of 2^31 elements runs out of fuel instead of returning -1. Either way nothing is
+    // allocated and the run ends at once.
+    let wat = r#"(module (memory (export "memory") 1) (table 1 funcref)
+      (func (export "run") (result i32)
+        (if (result i32) (i32.eq (table.grow (ref.null func) (i32.const 0x7fffffff)) (i32.const -1)) (then (i32.const 0)) (else (i32.const 1)))))"#;
+    let (e, _p) = engine_for(wat, "table-huge", budget(1));
+    let started = std::time::Instant::now();
+    assert_eq!(
+        e.run(&RunRequest::new("w", 1), &mut |_| true)
+            .unwrap()
+            .status,
+        RunStatus::Failed,
+        "the request must stop on fuel"
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
