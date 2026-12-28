@@ -297,4 +297,5 @@ self-check).
   threads; every task of one event loop shares its thread's slot), free-threaded builds (the lock would make it correct;
   nothing has been run on one).
 * Windows.
+* Exploring asyncio schedules without Hermit: see [python-asyncio.md](python-asyncio.md) (experimental).
 * Hermit: not supported on this build; the probe program did not complete under Hermit. See the [support matrix](support-matrix.md).

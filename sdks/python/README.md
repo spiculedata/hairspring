@@ -32,3 +32,5 @@ default on Linux for Python 3.12 and 3.13): only the process that started the SD
   Python an error instead of a skip).
 * `samples/hs_sample.py` holds the programs the tests run; the planted race and its locked twin are in
   [`examples/language-fixtures/python`](../../examples/language-fixtures/python).
+* Experimental: `python -m hairspring.explore` explores asyncio schedules and cancellation on a deterministic loop
+  (no Hermit). See [docs/python-asyncio.md](../../docs/python-asyncio.md); examples in `examples/explore/`.

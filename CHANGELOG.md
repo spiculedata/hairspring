@@ -4,6 +4,12 @@
 
 ### Added
 
+- Experimental: `python -m hairspring.explore` (in `sdks/python`) explores the schedules of an asyncio scenario on a
+  deterministic event loop (virtual time, one seed), searches by seed or by cancelling a named task at each of its
+  suspension points, and writes a failure file that replays the same steps. Standard library only, no Hermit. One loop in
+  one process; separate from the `process` backend; Python's status in the support matrix is unchanged. See
+  `docs/python-asyncio.md`. By default it explores only schedules the stock loop could produce; a cancel is never
+  injected into a task that is already being cancelled; replay checks the program's hash before importing it.
 - `hairspring doctor --backend NAME` runs that backend's machine check and prints what is met and what is missing, with
   how to fix each. Exit 0 when nothing is missing, 4 when something is, 2 for a name no backend has (the error lists the
   names). `--backend hermit` prints exactly what `--process-backend` prints, which is unchanged. Every backend now has a
