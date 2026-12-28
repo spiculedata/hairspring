@@ -50,6 +50,15 @@
 
 ### Changed
 
+- wasmtime moves from 49.0.7 to 48.0.12, the long-term support line, which carries the fixes for the December 2026
+  advisories (RUSTSEC-2026-0633 to 0643, 0646 to 0648, 0691 to 0693); no fixed 49 release is listed. The `wasm` backend uses
+  only the core-module API with Cranelift, so most of them cannot be reached from it; the two Cranelift code-generation
+  advisories (RUSTSEC-2026-0634 and 0637) can, by a guest module large enough to hit them, which is why the update
+  matters. serde_json goes to 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), rustix to 1.1.6 (RUSTSEC-2026-0486), and serde,
+  serde_core, serde_derive and pin-project-lite to releases that are not yanked. A bundle does not record the wasmtime
+  version, and a bundle recorded on 49 replays on 48. One fuel difference: 48 charges fuel for the whole size of a
+  `table.grow` before trying it, so a guest asking for billions of elements now stops on fuel instead of being refused
+  with -1; a request above the table cap but within the fuel budget is still refused.
 - Replaying or confirming a bundle recorded on a different backend than the target's now runs nothing and reports a
   changed environment, instead of failing with an `invalid bundle` error. `hairspring replay` and `hairspring confirm`
   exit `3` (they exited `2`). `POST /api/replay` and the MCP `replay_bundle` tool answer with `ran` false,
