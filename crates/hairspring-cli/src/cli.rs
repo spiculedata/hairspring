@@ -37,6 +37,8 @@ pub enum Command {
     Targets,
     /// Explore targets for property violations; exit 1 if any is found.
     Test(TestArgs),
+    /// Visit every reachable state of a simulation target within stated limits; exit 1 if one violates.
+    Check(CheckArgs),
     /// Replay a bundle (file, `-` for stdin, or stored hash); exit 1 if it still fails.
     Replay(ReplayArgs),
     /// Confirm a failing seed: same-seed reruns, a bundle replay and optional controls, each recorded.
@@ -70,6 +72,32 @@ pub enum Format {
     Json,
     Junit,
     Sarif,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum CheckFormat {
+    Text,
+    Json,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Visits states breadth-first, so a violation it finds has a shortest trace. It answers about the model, not about the real program, and only for targets that provide an exact state key (`Sim::state_key`). A model with an unbounded counter does not close; a limit then ends the search with nothing concluded.\n\nExit codes:\n  0 the search completed within these limits and found no violation\n  1 a violation exists; a bundle is written and `hairspring replay` fails on it\n  2 error, including a target with no state key\n  3 a limit was reached: nothing is concluded"
+)]
+pub struct CheckArgs {
+    /// The simulation target to check.
+    pub target: String,
+    /// Most distinct states to keep. Memory is bounded by this times the size of one state and its key.
+    #[arg(long, default_value_t = hairspring_core::check::Limits::default().max_states)]
+    pub max_states: usize,
+    /// Deepest level (actions from the start) whose states are expanded.
+    #[arg(long, default_value_t = hairspring_core::check::Limits::default().max_depth)]
+    pub max_depth: usize,
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: CheckFormat,
+    /// Where to write the bundle file when a violation is found.
+    #[arg(long, default_value = ".hairspring/bundles")]
+    pub bundle_dir: PathBuf,
 }
 
 #[derive(Args)]

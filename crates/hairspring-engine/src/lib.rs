@@ -19,6 +19,7 @@ pub mod probe;
 pub mod report;
 pub mod scheduler;
 pub mod sim_backend;
+pub mod sim_check;
 mod sim_sweep;
 pub mod sweep;
 pub mod trial_log;

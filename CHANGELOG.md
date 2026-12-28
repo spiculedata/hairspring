@@ -4,6 +4,15 @@
 
 ### Added
 
+- `hairspring check TARGET [--max-states N] [--max-depth N] [--format json]` visits every reachable state of a
+  simulation target, breadth-first, and says one of three things: a violation exists (with a shortest trace, a bundle
+  file and `hairspring replay` on it fails), no violation exists within these limits (every reachable state was
+  visited), or a limit was reached and nothing is concluded. Exit 0 only for a completed search with no violation, 1 a
+  violation, 2 an error, 3 nothing concluded. It is about the model, not the real program. States are told apart by a
+  new opt-in `Sim::state_key` (exact bytes, default "not provided"; a target without it is refused), not by
+  `signature`, and the check stops with an error if a key is shown to leave something out (compared against the enabled
+  actions and the state text) or two enabled actions share an id. The built-in `lock-lease`, `pubsub-buggy` and
+  `pubsub-atomic` targets provide it. See `docs/check.md`.
 - `hairspring doctor --backend NAME` runs that backend's machine check and prints what is met and what is missing, with
   how to fix each. Exit 0 when nothing is missing, 4 when something is, 2 for a name no backend has (the error lists the
   names). `--backend hermit` prints exactly what `--process-backend` prints, which is unchanged. Every backend now has a
