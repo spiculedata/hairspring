@@ -4,7 +4,7 @@
 #   stage-python.sh <dest-dir> <listing-file>
 #
 # The acceptance run pins a package, not a single module: the fixture (at_py.py), the probe (probe_py.py) and the SDK
-# package (hairspring/*.py, py.typed), copied side by side into <dest-dir> exactly as they are put on the box. The
+# package (every .py file of hairspring/ and its subpackages, py.typed), copied side by side into <dest-dir> exactly as they are put on the box. The
 # listing has one `<sha256>  <relative path>` line per staged file, sorted by path, and ends with `tree  <sha256>`, the
 # sha256 of those lines: one value that identifies the whole package. No bytecode is staged.
 # FIXTURE_DIR and SDK_SRC override where the sources come from (the tests use that).
@@ -37,8 +37,9 @@ for f in at_py.py probe_py.py; do
 done
 (cd "$sdk_src/hairspring" && find . -type f \( -name '*.py' -o -name py.typed \) ! -path '*__pycache__*') |
   while read -r f; do
+    mkdir -p "$dest/hairspring/$(dirname "$f")" || exit 1
     cp "$sdk_src/hairspring/$f" "$dest/hairspring/$f" || exit 1
-  done
+  done || { echo "copying the SDK package failed" >&2; exit 1; }
 [ -f "$dest/hairspring/__init__.py" ] || { echo "the SDK package was not found under $sdk_src" >&2; exit 1; }
 
 body=$(cd "$dest" && find . -type f | sed 's|^\./||' | LC_ALL=C sort |
