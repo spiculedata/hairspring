@@ -262,7 +262,7 @@ fn a_run_with_a_slow_prepare_and_the_default_wall_budget_still_runs_its_trials()
     let rig = Rig::new("ub-slow");
     rig.modes(&["user slow_start=1500", "user"]);
     let timings = Timings {
-        connect_wait: Duration::from_secs(5),
+        connect_wait: common::TEST_CONNECT_WAIT,
         ..quick()
     };
     let out = DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())

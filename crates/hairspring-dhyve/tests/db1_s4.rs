@@ -4,7 +4,7 @@
 //! reports equal those in the driver's record; and the driver's code, parsed with its comments and strings removed, names
 //! none of what belongs to the backend.
 mod common;
-use common::{quick, tiny_bounds, Rig};
+use common::{tiny_bounds, Rig};
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_dhyve::driver::{records_dir, run_session, steps_log, Plan};
 use hairspring_dhyve::host::Timings;
@@ -23,11 +23,13 @@ use std::time::Duration;
 const SEED: u64 = 1007;
 const STAMP: &str = "20261201T0540Z";
 
-fn timings() -> Timings {
+/// The rig's modes decide the connect limit: short when the fake never connects, long otherwise.
+fn timings(rig: &Rig) -> Timings {
+    let modes = std::fs::read_to_string(rig.fake.join("modes")).unwrap_or_default();
     Timings {
         trial_cap: Duration::from_secs(1),
         resume_limit: Duration::from_millis(500),
-        ..quick()
+        ..common::quick_for(&[&modes])
     }
 }
 
@@ -39,13 +41,13 @@ fn host(rig: &Rig) -> hairspring_dhyve::host::HostConfig {
 
 /// The session as the driver binary builds it (the binary adds a pin check, which the fake's links cannot meet).
 fn driver_session(rig: &Rig) -> Session {
-    Session::new(host(rig), timings(), tiny_bounds())
+    Session::new(host(rig), timings(rig), tiny_bounds())
         .with_one_prepare()
         .with_keep_all()
 }
 
 fn backend(rig: &Rig) -> DhyveBackend {
-    DhyveBackend::with_settings(host(rig), timings(), tiny_bounds())
+    DhyveBackend::with_settings(host(rig), timings(rig), tiny_bounds())
 }
 
 fn spec() -> TargetSpec {

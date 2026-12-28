@@ -85,9 +85,28 @@ pub fn tiny_bounds() -> Bounds {
     }
 }
 
+/// The connect limit for every test that is not about the limit itself. A pass never waits this long; a loaded runner can need
+/// far more than a second to start the fake VM program. Tests of the limit set their own short one.
+pub const TEST_CONNECT_WAIT: Duration = Duration::from_secs(60);
+
+/// The connect limit of a test whose fake VM never connects: the limit is what is under test, so it is short and a loaded
+/// runner cannot change the outcome (nothing is waiting for a start that is slow).
+pub const SHORT_CONNECT_WAIT: Duration = Duration::from_millis(600);
+
+/// `quick()`, with the short connect limit when a mode word is `no_connect`.
+pub fn quick_for(words: &[&str]) -> Timings {
+    if words.iter().any(|w| w.contains("no_connect")) {
+        return Timings {
+            connect_wait: SHORT_CONNECT_WAIT,
+            ..quick()
+        };
+    }
+    quick()
+}
+
 pub fn quick() -> Timings {
     Timings {
-        connect_wait: Duration::from_millis(600),
+        connect_wait: TEST_CONNECT_WAIT,
         prepare_cap: Duration::from_secs(15),
         trial_cap: Duration::from_secs(8),
         ..Timings::fast()

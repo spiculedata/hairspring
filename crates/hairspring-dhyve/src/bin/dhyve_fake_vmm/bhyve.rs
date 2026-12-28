@@ -231,9 +231,12 @@ impl Vm<'_> {
     }
 }
 
+/// How long the fake keeps trying the control socket; longer than any test's connect limit that is not testing the limit.
+const CONNECT_RETRY_FOR: Duration = Duration::from_secs(60);
+
 fn connect(path: &str) -> Option<UnixStream> {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(3) {
+    while started.elapsed() < CONNECT_RETRY_FOR {
         if let Ok(s) = UnixStream::connect(path) {
             let _ = s.set_read_timeout(Some(WAIT_FOR_PEER));
             return Some(s);

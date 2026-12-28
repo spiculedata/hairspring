@@ -282,7 +282,7 @@ fn a_prepare_slower_than_the_wall_budget_still_leaves_the_trials_their_time() {
     let rig = Rig::new("b-slow-prepare");
     rig.modes(&["slow_start=1500", ""]);
     let timings = Timings {
-        connect_wait: Duration::from_secs(5),
+        connect_wait: common::TEST_CONNECT_WAIT,
         ..quick()
     };
     let out = backend(&rig, timings)

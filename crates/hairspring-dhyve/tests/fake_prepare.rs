@@ -11,7 +11,9 @@ const INPUTS: Inputs = Inputs::new(7, 0);
 
 fn failure_of(rig: &Rig, mode: &str) -> hairspring_dhyve::error::InfraError {
     rig.modes(&[mode]);
-    rig.session().prepare(INPUTS).unwrap_err()
+    rig.session_with(common::quick_for(&[mode]))
+        .prepare(INPUTS)
+        .unwrap_err()
 }
 
 #[test]

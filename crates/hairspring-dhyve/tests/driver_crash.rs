@@ -17,9 +17,13 @@ use std::time::Duration;
 const STAMP: &str = "20261201T0540Z";
 
 fn crash_session(rig: &Rig) -> Session {
+    crash_session_with(rig, common::quick())
+}
+
+fn crash_session_with(rig: &Rig, timings: hairspring_dhyve::host::Timings) -> Session {
     let mut host = rig.host.clone();
     host.session_stamp = Some(Stamp::parse(STAMP).unwrap());
-    Session::new(host, common::quick(), common::tiny_bounds())
+    Session::new(host, timings, common::tiny_bounds())
         .with_one_prepare()
         .with_keep_all()
 }
@@ -52,7 +56,8 @@ fn state(rig: &Rig) -> std::path::PathBuf {
 fn run_fixed(name: &str, slices: [&str; 3], restores: [&str; 6]) -> (Rig, Session, CrashSummary) {
     let rig = Rig::new(name);
     modes(&rig, slices, restores);
-    let session = crash_session(&rig);
+    let words: Vec<&str> = slices.iter().chain(restores.iter()).copied().collect();
+    let session = crash_session_with(&rig, common::quick_for(&words));
     let summary = run_crash_session(&session, &CrashPlan::new(1007));
     (rig, session, summary)
 }
@@ -794,7 +799,7 @@ fn a_third_slice_that_cannot_end_before_the_deadline_is_not_started_and_ends_wca
     let mut host = rig.host.clone();
     host.session_stamp = Some(Stamp::parse(STAMP).unwrap());
     let timings = hairspring_dhyve::host::Timings {
-        connect_wait: Duration::from_secs(6),
+        connect_wait: common::TEST_CONNECT_WAIT,
         ..common::quick()
     };
     let session = Session::new(host, timings, common::tiny_bounds())
