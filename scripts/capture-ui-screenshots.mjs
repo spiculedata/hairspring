@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates the web UI screenshots used in README.md, docs/quickstart.md and the wiki.
+// Regenerates the web UI screenshots used in README.md, docs/web-ui.md and the wiki.
 //
 // Not part of package.json or CI: it needs a browser download and takes about a minute.
 //

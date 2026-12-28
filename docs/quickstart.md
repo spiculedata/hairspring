@@ -1,10 +1,9 @@
-# Quick start: the `process` backend and the web UI
+# Quick start: the `process` backend
 
-This page takes a developer from nothing to running an unmodified Linux program under Hermit with Hairspring, and
-replaying what it finds. It then walks through the web UI (runs, failures, workers, search), shows how to start a run
-from the browser, and covers `hairspring replay` and `hairspring gc`. The `sim` and `wasm` backends need none of the
-Hermit steps: see the [README](../README.md). To run Hairspring in CI see [ci.md](ci.md); the HTTP API is in
-[api.md](api.md).
+This page takes a developer from nothing to running an unmodified Linux program under Hermit with Hairspring,
+confirming what it finds, and replaying it. It also covers `hairspring gc`. The `sim` and `wasm` backends need none of
+the Hermit steps: see the [README](../README.md). The web UI is described in [web-ui.md](web-ui.md); to run Hairspring
+in CI see [ci.md](ci.md); the HTTP API is in [api.md](api.md).
 
 Everything here describes what the scripts and commands do. It makes no claim about how often a bug is found or how
 fast a run is: both depend on your machine and your program. What was measured, and where, is in
@@ -26,6 +25,10 @@ the way they name it and leave the decision to you; lowering a security setting 
 machine.
 
 The measurements behind this project ran Hermit as root. Running it as an unprivileged user was not tested.
+
+Only one CPU was tested: the one Intel Xeon host named in the [support matrix](support-matrix.md). Other Intel parts,
+newer or older, and AMD parts are untested. `hairspring doctor --process-backend` can say that the prerequisites are
+met on such a machine; it does not say that machine has been tested.
 
 ## Install
 
@@ -105,35 +108,36 @@ another, expect to record again.
 
 The language fixtures in [`examples/language-fixtures`](../examples/language-fixtures/README.md) are small programs
 with a planted lost-update race, instrumented with the [C SDK](c-sdk.md). `at-c` takes its mode as the only argument:
-`buggy` (the race), `fixed` (a mutex) or `wide` (a larger window).
+`buggy` (the race), `fixed` (a mutex) or `wide` (a larger window). A ready config for it,
+[`examples/language-fixtures/c/hairspring.toml`](../examples/language-fixtures/c/hairspring.toml), defines the targets
+`at-c-buggy` and `at-c-fixed`. Run these from the root of the repository:
 
 ```bash
 make -C examples/language-fixtures/c CC=gcc          # builds build/gccO2/at-c
-mkdir -p /tmp/hs-demo && cd /tmp/hs-demo
-hairspring init                                       # writes a starter hairspring.toml
+hairspring --config examples/language-fixtures/c/hairspring.toml test at-c-buggy --seed 1
 ```
 
-Add the target to `hairspring.toml` (use the absolute path of the program you built):
+The config names the program by a path relative to the repository root, because a relative `command` is looked up from
+the directory `hairspring` runs in (or from the target's `cwd`, which is itself relative to that directory), not from the
+directory of the config file. Run the command from somewhere else and you get `program ... not found or not executable`;
+put an absolute path in `command` to run from anywhere. The target in the file is:
 
 ```toml
 [target.at-c-buggy]
 kind = "process"
-command = ["/path/to/hairspring/examples/language-fixtures/c/build/gccO2/at-c", "buggy"]
+description = "C lost-update race: four threads, no lock"
+command = ["examples/language-fixtures/c/build/gccO2/at-c", "buggy"]
 trial_timeout_secs = 120
 
 [target.at-c-buggy.budget]
 max_trials = 20
 ```
 
-Then:
-
-```bash
-hairspring test at-c-buggy --seed 1
-```
-
 Each trial runs the program under Hermit with a different scheduler seed. The program always exits 0; the verdict comes
 from the property it reports through the SDK (`c.counter_exact`, which says the final counter equals 4,000). A trial
 that does not finish within `trial_timeout_secs` is reported as inconclusive, never as a pass.
+
+To use your own program instead, run `hairspring init` for a starter `hairspring.toml` and add a target of your own.
 
 ## Read the output
 
@@ -149,397 +153,55 @@ that does not finish within `trial_timeout_secs` is reported as inconclusive, ne
   small budget says only that those seeds did not fail. Raise `max_trials`, or run the `fixed` mode for comparison
   (the same program with a mutex).
 
-## Tour of the web UI
+## Confirm a failure
 
-A walk through the web UI, from finding a failure to deciding what to trust. Every picture comes from a scratch server
-that held a few runs of the built-in simulation targets (`pubsub-buggy`, `pubsub-atomic` and `lock-lease`). Simulation
-targets declare no named properties and cannot be confirmed, so the pages show those states as they are. A populated
-property table, the coverage charts and a failure with recorded checks need the `process` backend with Hermit on Linux
-x86-64; those were not captured here, and the text below says what they would add.
-
-Start the server and open it:
-
-```bash
-hairspring test pubsub-buggy --seed 5     # something to look at
-hairspring serve                          # then open http://127.0.0.1:7878
-```
-
-With no tokens the server listens on loopback only and the UI opens at once. With tokens (`--tokens-file` or
-`HAIRSPRING_TOKENS`) the UI asks for one, keeps it for that browser tab only, and uses the token's role: a `read` token
-can look at everything, and starting a run needs the `run` role.
-
-### 1. Start from Overview
-
-![The Overview page in the light theme: failed runs and the newest failures under "Needs attention", then recent runs with status badges and a count of workers, beside a side navigation.](images/ui/overview-light.png)
-
-*Overview (light theme). The organisation name beside "Hairspring" was set with `--organisation`. Simulation data.*
-
-**Needs attention** lists runs that failed or errored among the newest 20, and the newest stored failures. It never says
-that anything is fine: when both lists are empty it says which runs it looked at. The side navigation has Overview, Runs,
-Failures, Targets and Workers. On a phone it becomes a row of links under the top bar.
-
-![The same Overview page in the dark theme.](images/ui/overview-dark.png)
-
-*The same page in the dark theme. The Colour theme switch (System, Light, Dark) is at the top right; the choice is
-saved in your browser only.*
-
-![The top bar in the dark theme: the Hairspring name and organisation, the search box, and the System, Light and Dark buttons with Dark pressed.](images/ui/theme-switch-dark.png)
-
-*The top bar close up, dark theme, with Dark chosen.*
-
-### 2. Start a run, or a sweep
-
-![The Runs page: a form with a Target menu set to pubsub-atomic, Run type set to "Measure how often (sweep)", a Trials box holding 5, the budget the server will enforce, then the filter bar and the list of runs.](images/ui/runs-start-form-light.png)
-
-*The Runs page with the Start run form filled in for a sweep. Simulation data.*
-
-"Find a failure" is a search that ends at its first failure, so it has no rate. "Measure how often" is a sweep that runs
-the whole budget and stores every trial. The form shows the budget the server will enforce before you press the button,
-and opens the run's page once the server accepts it.
-
-![The Runs page with a read token: the Start run button is greyed out and a line beside it says the read role cannot start runs or sweeps.](images/ui/runs-read-only-light.png)
-
-*With a `read` token, Start run is disabled and says why.*
-
-![The Runs page with the state filter set to Failed, listing three failed runs.](images/ui/runs-filtered-light.png)
-
-*Filters are kept in the address (here `/runs?state=failed`), so a filtered list can be bookmarked. Runs: state, run
-type and target. Failures: run id, property id prefix and state.*
-
-The list refreshes by itself every few seconds, and **Load more** adds older rows (Load more and the 100,000-row limit were checked in the web tests, not captured here). A sweep started from the form appears
-in the list, and its page opens as soon as the server accepts it:
-
-![The Runs page after a sweep started from the form: the newest run is a lock-lease run that failed, above a finished pubsub-atomic sweep of 10 trials and, below it, two failed searches and a failed sweep of pubsub-buggy.](images/ui/runs-list-light.png)
-
-*The list after a sweep was started from the form. Simulation data.*
-
-### 3. Read a run
-
-![A run page for pubsub-buggy: Failed, a panel of what the run shows and does not show, four tabs, an empty property table and a coverage section.](images/ui/run-properties-light.png)
-
-*A run page, Properties tab. Simulation data: no named properties, so the table is empty.*
-
-The panel at the top states only what the server reports for the run: how many trials ran, the first failing seed, and,
-for a finished sweep, the counts and the rate. "What it does not show" says what the numbers do not mean, for example
-that no failure of the run is confirmed. The **Properties** tab holds the property table and **Coverage over trials**,
-three small charts of what was reached and seen. For a simulation target there is nothing to count, and the page says so
-in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can be linked.
-
-![The same run page on the Failures tab, listing the run's one failure record.](images/ui/run-failures-tab-light.png)
-
-*The Failures tab lists the run's failure records; open one to see its steps.*
-
-![The run page in the dark theme at 390 pixels wide: the facts, the outcome panel and the start of the tab row, under a top bar with the theme switch and the search box.](images/ui/run-phone-dark.png)
-
-*A phone-width window (390 pixels, dark theme): the navigation is a row under the top bar and the tab row scrolls
-sideways. The light theme is [run-phone-light.png](images/ui/run-phone-light.png).*
-
-### 4. Look at the failure
-
-![The Failures page filtered to the Candidate state, listing three failures with their target, state, message, run, original and shortest step counts.](images/ui/failures-list-light.png)
-
-*The Failures page, newest first, filtered to Candidate. Simulation data.*
-
-Open a failure from Failures, from a run's Failures tab, or from the search box. The failure page shows the shortest
-failing steps and the bundle text. **Replay** runs the stored steps once more on the server and says whether this bundle
-fails again. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
-asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
-another machine.
-
-![The failure page after pressing Replay: a badge reads "Failed again on replay" with a line saying one replay is not a confirmation.](images/ui/failure-replay-light.png)
-
-*After Replay. "Failed again on replay" is one replay on this server. It is not a confirmation and does not say how
-often the failure happens or that it is fixed.*
-
-### 5. What the confirmation ladder means
-
-![The failure page for pubsub-buggy: the Confirmation section shows Candidate as the current step, with Rerun repeated, Confirmed and Verified marked Not reached, and the text "No checks recorded. This failure has not been confirmed."](images/ui/failure-confirmation-light.png)
-
-*The Confirmation section of a simulation failure: Candidate, with no checks. Simulation data.*
-
-The server works the ladder out from the checks stored for the failure: **Candidate** (no check has repeated it),
-**Rerun repeated** (same-seed reruns repeat it, no replay yet), **Confirmed** (the reruns and the replay of its bundle
-repeat it) and **Verified** (confirmed, and Hermit's strict verify agrees). No step says the failure is fixed. Two states are ends of the
-ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixed build still fails at this seed) and
-"Not reproducible" (a rerun or the replay did not repeat it on the environment it was recorded in). By default the page cannot start a confirmation: run `hairspring confirm <failure id>` for that. (A server started with
-`--max-confirmations N` adds a Run confirmation control for callers with the `run` role; it runs on the server, for up to
-120 seconds, and its checks are trusted; a confirmation whose every check is inconclusive still counts as finished and can move a confirmed failure back to candidate. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
-A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure stays a
-candidate and the page shows the command it would need. The checks table, which lists each recorded check, appears once a failure has checks. It was
-not captured here because that needs Hermit.
-
-![The failure page with the word Confirmation pressed: a box defines it as recorded checks that a failure repeats, with a Glossary link.](images/ui/failure-term-popover-light.png)
-
-*A word with a dotted underline opens its definition when pressed or activated from the keyboard.*
-
-### 6. The seed explorer and the trial page
-
-![The seed explorer for a sweep of pubsub-buggy: a strip of 20 judged trials all marked failed, a count by class and a table filter.](images/ui/seeds-explorer-light.png)
-
-*The seed explorer (the run's "Seeds and trials" tab links to it): one mark per judged trial, with filters for verdict,
-property and schedule fingerprint. In this simulation sweep all 20 trials failed.*
-
-![A trial page: "Seed 1 failed", a note that no detail was kept for this trial, and the schedule figures from its row.](images/ui/trial-light.png)
-
-*A trial page, opened from a row of the explorer. This simulation trial kept no detail, and the page says so.*
-
-### 7. Targets, workers, search and the glossary
-
-![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, budget and description.](images/ui/targets-light.png)
-
-*Targets: name, kind, budget and description, as the server lists them.*
-
-![The Workers page with a read token: a queue line, then a table with embedded-0 (Idle, Trusted) and remote-1 (Idle, Untrusted), their capabilities, what they hold and when they were last seen.](images/ui/workers-light.png)
-
-*Workers. State is Busy (a job lease that has not ended), Idle or Not seen recently. Trust is set by an administrator.
-Capabilities are the worker's own statement and are not checked. A `read` token sees no Id column, because a worker id
-is a credential for the worker endpoints.*
-
-![The search box with "run_" typed in and a list of matching runs under it.](images/ui/search-results-light.png)
-
-*The search box finds ids and names from the start of the text (at least 2 characters). Down, Up and Enter move through
-and open a match; Escape closes the list.*
-
-![The Glossary page with the first entries: Bundle, Confirmation, Control, Deterministic, Finding.](images/ui/glossary-light.png)
-
-*The Glossary page at `/glossary`.*
-
-### Regenerating the pictures
-
-`scripts/capture-ui-screenshots.mjs` rebuilds every picture here in a scratch directory. It creates its own tokens, runs
-a few simulation searches and sweeps, starts `hairspring serve` and a worker on a loopback port, drives Chromium through
-Playwright, and stops the two processes it started. It writes nothing to tracked files. The usage is in the header of
-the script; in short:
+A violation from `hairspring test` is a candidate until it has been checked. `hairspring confirm` runs recorded checks
+on a failing seed: same-seed reruns (3 by default, 1 to 10 with `--reruns`) and a replay of the bundle with its
+environment check. It can also run the fixed build at the same seed (`--control`) and Hermit's strict determinism
+verify (`--strict-verify`). The checks and what each one passes on are in
+[determinism.md](determinism.md#confirming-a-failure). `hairspring test` does not print the run id. `hairspring results` lists runs newest first, with the id in the first
+column:
 
 ```bash
-(cd web && npm ci && npm run build) && cargo build -p hairspring-cli
-mkdir -p /tmp/hs-shots/pw && (cd /tmp/hs-shots/pw && npm init -y && npm i playwright)
-node scripts/capture-ui-screenshots.mjs --port 7931 --scratch /tmp/hs-shots --out /tmp/hs-shots/shots
+hairspring results
+hairspring --config examples/language-fixtures/c/hairspring.toml confirm <run id>
+hairspring --config examples/language-fixtures/c/hairspring.toml confirm <run id> --control at-c-fixed
 ```
 
-Look at each picture for paths, names and tokens before you commit it, and shrink the files (`pngquant` or `oxipng`)
-if they are large.
+`hairspring show <run id>` shows the stored checks afterwards. A search stops at its first failure. To count failures
+and confirm each one the sweep stored, run a sweep with `--confirm`. `--confirm` needs `--sweep`, and `--trials N` also
+needs `--sweep`:
 
-## The Overview page
+```bash
+hairspring --config examples/language-fixtures/c/hairspring.toml test at-c-buggy --sweep --trials 100 --seed 1 --budget-secs 600 --confirm
+```
 
-With `hairspring serve` running, the web UI opens on the Overview page (the address `/`). The list of runs, with the form
-that starts one, is the Runs page at `/runs`. Overview shows only what the server sends:
+The default wall-clock budget is 60 seconds, so a sweep of 100 trials may be cut short. `--budget-secs` raises it, to at
+most 600, and the sweep ends when that time is used, whatever trials are left. The sweep's own exit status is kept (1 when
+any trial was a violation), except that it is 2 if the confirmation could not be carried out (the sweep itself stays
+stored). Read the confirmation lines it prints, not the exit status, to see whether the failures held. `hairspring confirm` exits:
 
-- **Needs attention**: runs whose state is `failed` or `error` among the newest 20 runs, and the newest stored failures.
-  When neither list has an entry it says which runs it looked at; it does not say that anything is fine.
-- **Recent runs**: the newest five runs, each with its status badge.
-- **Workers**: how many workers the server lists and when one was last heard from. It does not say what they are doing;
-  the Workers page (see "The Workers page" below) does.
-- **No runs yet**: when the server has no stored runs, the page lists the next steps from this guide
-  (`hairspring targets`, `hairspring init`, `hairspring test <target> --seed 1`, `hairspring replay`). A list or a count
-  that could not be loaded is reported by name and is never shown as empty.
+| Exit | Meaning |
+|---|---|
+| 1 | confirmed or verified: the failure repeats |
+| 0 | not reproducible: it did not repeat on the environment it was recorded in |
+| 2 | error, including a request over the limits |
+| 3 | inconclusive: only the reruns repeated it, a check could not run, the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed. None of these shows the bug is fixed |
 
-The page loads again by itself every few seconds. This holds for every page that follows a live run, including the
-property table, the seed explorer's trial table and its strip: no request is made while the browser tab is hidden, the
-page refreshes as soon as the tab is shown again, and when requests keep failing a banner says the server cannot be
-reached.
-
-## Filtering and paging the Runs and Failures pages
-
-The Runs page and the Failures page show the newest 50 rows and load the newest page again every few seconds (two for
-runs, five for failures), so a run's state stays current. When older rows exist, **Load more** adds the next page below;
-it makes one request at a time, and if it fails the rows already shown stay, with the reason, and pressing it again tries
-again. When the last page arrives the button is replaced by a note saying all rows are shown, and a list can be read
-down to position 100000, after which the note says to narrow the list with a filter. Both pages read `GET /api/runs` and `GET /api/failures`, which page with `cursor` (see "Paging and filters on
-the runs and failures lists" in [architecture.md](architecture.md)).
-
-Each page has a filter bar. The state and run type (Runs) and the state (Failures) apply when you choose them; the
-target, the run id and the property id prefix apply when you press Enter or leave the box, and a value the server would
-refuse is explained next to the box and not sent. **Clear filters** appears while any filter is set. The filters are in
-the address (for example `/runs?state=failed&mode=sweep`), so a filtered list can be bookmarked or shared; anything in
-the address that is not a valid filter is ignored.
-
-A target name is at most 64 bytes, as the server counts them, so a name with characters outside ASCII may be shorter
-in characters. While a state is chosen, a row that stops matching (for example a run that finishes under the Running
-state) is dropped at the next refresh, and rows read with **Load more** are shown as they were when they were read.
-
-- **Runs**: state (a run the server stores as `passed` is listed as Finished, as in the table), run type (search or
-  sweep, as stored) and an exact target name.
-- **Failures**: a run id, a property id prefix (failures of the 1000 newest runs in which a property whose id starts
-  with it is stored as failed; to look at an older run, give its run id as well) and a state (Candidate, Rerun repeated, Confirmed, Verified, Not reproducible or Control failed). The state
-  is worked out from each failure's stored checks, so the server reads a bounded number of failures per request: a
-  page can hold fewer failures than usual, or none, with **Load more** still offered to read further back. When a state
-  is chosen the table has a State column.
-- There is no "mine" filter: a run does not record who started it.
-While that banner is showing, a section whose request got no answer says "Could not load X until the connection
-returns" and leaves the announcing to the banner. A section whose request was answered with an error by the server (a
-500, say) still shows that error, because the connection is not what failed for it.
-
-The copy buttons on a page (Copy link, Copy summary and, on the failure page, Copy bundle) share one status message: it
-says **Copied**, or says the copy did not work and to select the text and copy it yourself. Text too wide for the
-window scrolls inside its own box; click or tab into the box to scroll it from the keyboard.
-
-A Glossary page at `/glossary` defines the words the pages use (seed, trial, sweep, bundle and so on). On the failure
-page, a word with a dotted underline, such as Confirmation, opens its definition when pressed or activated from the
-keyboard, with a link to the glossary entry. The definitions are shortened from the wiki Glossary.
-
-## Tabs on the run page
-
-A run page shows the run's facts, its Cancel button and the "what this run shows" panel at the top, and below them four
-tabs: **Properties** (the property table and the coverage chart), **Seeds and trials** (a link to the seed explorer),
-**Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
-arrive). The chosen tab is kept in the address as `?tab=seeds`, `?tab=failures` or `?tab=activity`; the Properties tab
-is the plain address `/runs/<run id>`, which also opens on it. An address with an unknown tab name opens Properties.
-Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
-Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
-keeps its own address, `/runs/<run id>/seeds`, with its filters. The selected tab is marked by a bold label and a thicker
-underline as well as by colour, and on a phone the tab row scrolls sideways instead of wrapping.
-
-The run page also shows the coverage chart (below), so opening a run page makes a request to
-`GET /api/runs/{id}/coverage`; it is repeated while the run is live and only while the Properties tab is showing. The
-page's event stream (`/api/runs/{id}/events`) stays open for as long as the page is, whichever tab is selected, so the
-lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
-tab is hidden.
-
-## Coverage chart on the run page
-
-A run page has a **Coverage over trials** section, on the Properties tab, drawn from `GET /api/runs/{id}/coverage`. It has three small charts
-that share one axis, the trial number: property ids reached, property ids seen true, and distinct schedules. Each is a
-cumulative count of distinct things seen so far, so a line never falls, and each has its own scale starting at zero
-because the units differ; the label at the top of each y-axis is the round value the top edge stands for, and the line is
-drawn to that scale. A flat stretch means nothing new was seen there; it does not mean nothing is left to find.
-Under the charts, **Show as a table** lists the same points as figures.
-
-- The chart draws at most 2,000 points. A longer series is thinned evenly, keeping the first and the last point, and the
-  page says **Downsampled** with how many points it shows of how many it received. The figure under each heading (final value and the trial it last rose at) comes from every
-  point, so that trial may not be one of the points drawn. The server may already have thinned a
-  very long series; the page says that too.
-- A run that is still going is refreshed every few seconds, and loaded once more when it ends.
-- A run with no judged trial says so instead of drawing an empty chart.
-- A run whose three counts all stayed at zero shows one sentence instead of three flat charts: "Every count stayed at
-  zero over N trials: no property ids reached, no property ids seen true and no distinct schedules. This records that
-  none were counted, not that none exist."
-
-## The Workers page
-
-The Workers page (the address `/workers`) reads [`GET /api/workers`](api.md#get-apiworkers) and shows what
-the server sends, and nothing else. It needs the `read` role. Above the table it says how many jobs are waiting for a
-worker and how many are held by workers. Each row of the table is one worker:
-
-- **State**: Busy when the worker holds a job lease that has not ended, Idle when it holds none and the server heard
-  from it within one lease length (two minutes by default), Not seen recently when it was last heard from longer ago.
-  The state is worked out each time the page loads.
-- **Trust**: Trusted or Untrusted, as set by an administrator. Claims need trusted workers; data from an untrusted
-  worker is shown, labelled as unverified. The page does not change trust. An administrator does that with
-  [`POST /api/workers/{id}/trust`](api.md#post-apiworkersidtrust).
-- **Capabilities**: what the worker said about itself when it registered, one line per key. The server does not check
-  it. Text that was not JSON is reported as unreadable, and long values are cut to 120 characters and at most 8 lines are shown.
-- **Holding**: the runs the worker holds a job for, as links to the run page, and how many more it holds if there are
-  more than three.
-- **Last seen**: when the server last heard from the worker.
-- **Id**: the worker's id, shown only when the server sent it, which is from the `run` role. The id is a credential for
-  the worker endpoints, so a `read` caller sees no Id column, and the page says so.
-
-The page loads again every three seconds, stops while the browser tab is hidden, and says when a load fails while
-keeping the rows it already has. With no workers it says so and says how one starts: `hairspring serve` runs one inside
-the server unless given `--workers 0`, and `hairspring worker` registers a remote one. Against an older server that does
-not send the new fields (`state`, `capabilities`, `current_jobs`, `leased_jobs` and the queue), State and Holding read
-"Not reported by this server" and there is no queue line; a worker that is busy is not shown as idle. Trust and
-Capabilities still show from the fields such a server does send: Trust from `trusted`, and Capabilities as the
-`caps_json` text, cut to 8 lines of 120 characters, or "Not reported by this server" when there is none. If the
-response has no list of workers, the page says it could not load them. The
-table is inside a scroll region, so on a narrow screen it scrolls sideways and the page does not.
-
-## Side navigation and colour theme
-
-The web UI has a side navigation column with links to Overview, Runs, Failures, Targets and Workers; the link for the
-section you are in is marked. On a narrow window (860 pixels wide or less) it becomes a row of links under the top bar.
-The top bar has a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
-the default), Light and Dark. The choice is saved in your browser's local storage, so it is remembered per browser and
-is not shared between browsers or machines. If the browser blocks storage (some private windows do), the choice still
-works but lasts only until you close or reload the page.
-
-To show your organisation's name in the top bar, start the server with `hairspring serve --organisation "Acme Ltd"` or
-set `HAIRSPRING_ORGANISATION`. It is plain text of at most 80 characters (no logo, no markup); an empty value, or no
-setting, shows nothing, and a name with a line break, another control character or an invisible formatting character
-is refused when the server starts. The browser reads it from `GET /api/health`, which adds an `organisation` field
-only for a caller with a valid token (or any caller when the server has no tokens), so a probe without a token still
-gets just `status` and `version`. A health request that carries a token is counted against the per-client rate limit
-as the other endpoints count it: with a valid token it counts against that token's own allowance, and with a wrong
-token against your address's allowance. The `organisation` field is left out (the answer is still 200) once the
-token's own allowance is used up, or while your address's allowance is, so health cannot be used to guess tokens. A
-request without a token is never limited.
-
-## The search box
-
-The top bar of the web UI has a search box (shown only when the server has `GET /api/search`; an older server hides it).
-Type at least 2 characters of a run id, failure id, target name, property id, seed or schedule fingerprint. It waits for
-a short pause in typing, then lists matches in groups. Down and Up move through them, Enter opens the highlighted one (or
-the first), and Escape closes the list; a second Escape clears the text. Only ASCII letters, digits and `_ - . : /` are
-accepted, up to 64 characters; the box says so rather than sending anything else. Property ids come from the program
-under test and are shown as escaped text. "No matches." means none among the recent runs the search looks in, and the
-box says how many; see [`GET /api/search?q=...`](api.md#get-apisearchq) for what is looked at. A hit whose id the page cannot
-link to (for example a run id containing `.` or `:`, which the server accepts) is left out, and the box says "Some
-results could not be shown." instead of "No matches." when that leaves nothing. When the page loads, the box asks the
-server once whether search exists, using a text the server refuses before looking anything up; that costs no database
-query but does count as one request towards your address's rate limit. After the server answers 429 the box stops
-searching until the time it gave has passed, then clears the message and searches the text still typed. If the server
-cannot be reached it says "Search is unavailable until the connection returns."
-
-## Accessibility
-
-The web UI is meant to work with a keyboard and a screen reader. A "Skip to content" link is the first stop on every
-page. Each page has one level 1 heading and the levels below it follow on from it; a page, run, trial or failure that
-does not exist has its own heading ("No such page", "No such run", "No stored trial") above the explanation. The
-navigation, the main content and each named section are landmarks, and a name is used by one landmark per page. A table
-too wide for the window scrolls inside a box with a name that you can reach with Tab; the raw event text, the failure
-bundle and the output tail are such boxes too. A change of page is announced by title in a polite live region, an error
-that stops a page loading is announced as an alert, and the colour theme switch marks the chosen button as pressed. The
-colour pairs the pages use are checked against WCAG contrast ratios, in both themes, by `web/src/contrast.test.ts`.
-
-The test suite in `web/` runs axe-core over the main pages (`npm test` in `web/`, file `src/a11y.dom.test.tsx`). It
-checks what can be read from the markup: names, roles, heading levels, landmarks, tables and ids. happy-dom has no
-layout, so colour contrast and target size are not checked there. To check those in a real browser, build the UI,
-serve it from a scratch `hairspring serve` on a loopback address and run axe-core in Chromium (for example through
-Playwright) against each page in both themes and at 1280 and 390 pixels wide. That check is not part of the
-automated tests, because it needs a browser download and seeded data and would make the build slower and less steady.
-
-## HTTP API
-
-Everything the web UI shows comes from the server's REST API, which you can call from a script or CI. The reference is
-in [api.md](api.md): who may call each endpoint (`read`, `run` or `admin`), the error shapes, the rate limits, and the
-endpoints listed here:
-
-- [`GET /api/me`](api.md#get-apime);
-- [`GET /api/workers`](api.md#get-apiworkers), and trusting a worker, [`POST /api/workers/{id}/trust`](api.md#post-apiworkersidtrust);
-- [`GET /api/search?q=...`](api.md#get-apisearchq);
-- paging and filters on `/api/runs` and `/api/failures`, in [api.md](api.md#paging-and-filters), with the detail in
-  [architecture.md](architecture.md#paging-and-filters-on-the-runs-and-failures-lists); lists can also be read as
-  [NDJSON](ndjson.md).
-
-To run Hairspring in CI, see [ci.md](ci.md).
-
-## Start a run or a sweep from the web UI
-
-With `hairspring serve` running, the Runs page of the web UI has a form that starts a run through [`POST /api/runs`](api.md#post-apiruns). Pick
-a target and a run type. A search (`Find a failure`) ends at its first confirmed failure, so it has no rate. A sweep
-(`Measure how often`) runs every trial of its budget, continues after a failure and stores every trial, so a rate can
-be stated for the trials it ran; a sweep with no failure says only that those trials did not fail.
-
-- The form shows the budget the server will enforce before you start: the target's trial and wall-clock budgets, and,
-  for a simulation (`sim`) target only, its step budget. A sweep can take a long time. It is bounded by those budgets,
-  and a cancel, or three host failures in a row, ends it early.
-- A sweep takes an optional number of trials, from 1 to 10,000 (the server clamps larger values to 10,000). The form
-  sends it inside the target's whole budget, so the target's steps and seconds are unchanged. It cannot change the
-  step or wall-clock budget.
-- The seed is optional, as on the command line.
-- Starting a run needs a token with the `run` role. The page asks the server for your role ([`GET /api/me`](api.md#get-apime)) when it
-  loads, and again after you save or clear a token. With the `read` role, Start run is disabled and a line beside it
-  says your role cannot start runs and to ask an administrator for the run role. If the server cannot say what your
-  role is (an older server, an error, or no answer within 5 seconds), the button stays available and the server
-  decides: it answers 403 ("this endpoint requires the run role") and the form says the token cannot start runs.
-- Once the server accepts the run, the browser opens its page. Confirming a failure is not started from the browser unless the server was started with `--max-confirmations`.
+Only `process` targets can be confirmed. For a simulation target the command stops with exit 2. The confirm and sweep
+commands above need Hermit on Linux x86-64: they were not run on macOS when this page was written, and their output is
+not shown here.
 
 ## Replay a bundle
 
 ```bash
 hairspring replay .hairspring/bundles/<bundle>.hairspring
 ```
+
+If the target is not in the default `hairspring.toml`, add `--config` before the command, as the C example does:
+`hairspring --config examples/language-fixtures/c/hairspring.toml replay .hairspring/bundles/<bundle>.hairspring`. The
+`replay with ...` hint that `hairspring test` prints does not include `--config`; add it yourself, or replay stops with
+`unknown target` and exit 2.
 
 Replay re-runs the recorded seed under Hermit and compares the host with the environment written into the bundle (kernel,
 CPU flags, loader files, Hermit executable hash, the target program's hash). The exit code says what happened:
@@ -635,6 +297,8 @@ An SDK adds named properties (`always`, `sometimes`, `reachable`) that are track
 - **Linux x86-64 only** for the `process` backend, on hardware that exposes performance counters. macOS and Apple
   silicon cannot run it. Only bare metal was tested; ordinary cloud VMs and containers were not, and often do not
   expose counters. The CLI itself, and the `sim` and `wasm` backends, run on macOS and Linux.
+- **One CPU tested.** The results in the [support matrix](support-matrix.md) come from one Intel Xeon host. Other
+  Intel and AMD CPUs are untested. Languages the matrix does not list were not tested.
 - **Hermit is a third-party project** that Hairspring does not control, and a young one. The installer builds a pinned
   fork at a pinned commit with a small backport patch. Read what it builds before running it on anything important.
 - **The guest sees the host.** Files, environment and timestamps are inputs. The backend starts the program from a

@@ -41,6 +41,12 @@
 
 ### Changed
 
+- First-run documentation. The web UI sections of `docs/quickstart.md` moved to `docs/web-ui.md`; the quickstart now
+  has a section on confirming a failure and a ready config for the C example
+  (`examples/language-fixtures/c/hairspring.toml`). The README has prerequisites, a line on who can use the `process`
+  backend, the output `hairspring test pubsub-buggy --seed 5` prints today and the missing crates in its layout.
+  `docs/testing.md` says which tests need PostgreSQL, Hermit, Docker or a language toolchain. The scripts in
+  `scripts/` are now executable. No language's support status changed.
 - Replaying or confirming a bundle recorded on a different backend than the target's now runs nothing and reports a
   changed environment, instead of failing with an `invalid bundle` error. `hairspring replay` and `hairspring confirm`
   exit `3` (they exited `2`). `POST /api/replay` and the MCP `replay_bundle` tool answer with `ran` false,
