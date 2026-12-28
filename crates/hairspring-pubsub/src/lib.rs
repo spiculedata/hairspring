@@ -222,4 +222,24 @@ impl Sim for PubSub {
     fn violated(&self) -> bool {
         self.violated
     }
+
+    /// Every field that changes: the mode and order are fixed for the life of one instance, so they are left out.
+    fn state_key(&self) -> Option<Vec<u8>> {
+        let mut key = Vec::with_capacity(32);
+        key.extend(self.time.to_le_bytes());
+        for b in &self.broker {
+            key.push(b.acked as u8);
+            key.extend(b.visible_at.to_le_bytes());
+        }
+        for c in &self.consumers {
+            match c {
+                Consumer::Idle => key.extend([0, 0, 0]),
+                Consumer::Busy { msg, stage } => key.extend([1, *msg, *stage as u8]),
+            }
+        }
+        key.extend(self.processed.iter().map(|&p| p as u8));
+        key.extend(self.effects);
+        key.push(self.violated as u8);
+        Some(key)
+    }
 }

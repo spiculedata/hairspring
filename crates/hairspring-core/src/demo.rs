@@ -134,4 +134,22 @@ impl Sim for LockLease {
     fn violated(&self) -> bool {
         self.violated
     }
+
+    /// Every field, with the absolute time and lease expiry (unlike `signature`, which keeps only the time left).
+    fn state_key(&self) -> Option<Vec<u8>> {
+        let mut key = Vec::with_capacity(20);
+        key.extend(self.time.to_le_bytes());
+        for c in &self.clients {
+            key.extend([c.phase as u8, c.paused as u8]);
+        }
+        match self.holder {
+            None => key.push(0),
+            Some((h, exp)) => {
+                key.extend([1, h]);
+                key.extend(exp.to_le_bytes());
+            }
+        }
+        key.push(self.violated as u8);
+        Some(key)
+    }
 }

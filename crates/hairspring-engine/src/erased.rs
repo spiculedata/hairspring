@@ -12,7 +12,9 @@ trait DynSim: Send + Sync {
     fn apply_id(&self, id: ActionId) -> Option<Box<dyn DynSim>>;
     fn signature(&self) -> u64;
     fn violated(&self) -> bool;
+    fn state_key(&self) -> Option<Vec<u8>>;
     fn state_debug(&self) -> String;
+    fn state_text(&self) -> Option<String>;
 }
 
 struct Wrapper<S>(S);
@@ -45,8 +47,15 @@ impl<S: Sim + Debug + Send + Sync + 'static> DynSim for Wrapper<S> {
     fn violated(&self) -> bool {
         self.0.violated()
     }
+    fn state_key(&self) -> Option<Vec<u8>> {
+        self.0.state_key()
+    }
     fn state_debug(&self) -> String {
         format!("{:?}", self.0)
+    }
+    /// The model's own text, and `Debug` only when it gives none.
+    fn state_text(&self) -> Option<String> {
+        self.0.state_text().or_else(|| Some(self.state_debug()))
     }
 }
 
@@ -103,6 +112,12 @@ impl Sim for Erased {
     }
     fn violated(&self) -> bool {
         self.0.violated()
+    }
+    fn state_key(&self) -> Option<Vec<u8>> {
+        self.0.state_key()
+    }
+    fn state_text(&self) -> Option<String> {
+        self.0.state_text()
     }
 }
 

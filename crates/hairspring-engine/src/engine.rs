@@ -17,6 +17,7 @@ pub use crate::backend::RunRequest;
 
 #[derive(Clone)]
 pub struct Engine {
+    registry: Arc<Registry>,
     config: Arc<Config>,
     backends: Vec<Arc<dyn Backend>>,
 }
@@ -25,7 +26,8 @@ impl Engine {
     pub fn new(registry: Arc<Registry>, config: Config) -> Engine {
         Engine {
             config: Arc::new(config),
-            backends: vec![Arc::new(SimBackend::new(registry))],
+            backends: vec![Arc::new(SimBackend::new(registry.clone()))],
+            registry,
         }
     }
 
@@ -33,9 +35,14 @@ impl Engine {
         let mut backends = self.backends;
         backends.push(backend);
         Engine {
+            registry: self.registry,
             config: self.config,
             backends,
         }
+    }
+
+    pub(crate) fn registry(&self) -> &Registry {
+        &self.registry
     }
 
     pub fn config(&self) -> &Config {
