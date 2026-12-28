@@ -62,6 +62,28 @@ class CancelDeliveryTests(unittest.TestCase):
 
         self.assertEqual(explore_cancel(scenario, "t", range(10)).outcome, "pass")
 
+    def test_a_second_cancel_by_the_program_is_not_reported_when_the_run_then_reaches_a_cap(self) -> None:
+        async def scenario() -> None:
+            closed: list[int] = []
+
+            async def worker() -> None:
+                try:
+                    await asyncio.sleep(100)
+                finally:
+                    await asyncio.sleep(1)
+                    closed.append(1)
+
+            task = asyncio.create_task(worker(), name="t")
+            await asyncio.sleep(0.5)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            hs.always(closed == [1], "cleanup", "cleanup finished")
+            while not closed:  # never ends once the second cancel has cut the cleanup short
+                await asyncio.sleep(1)
+
+        found = explore_cancel(scenario, "t", range(10), Limits(max_steps=2000, max_virtual_seconds=300.0))
+        self.assertEqual(found.outcome, "inconclusive", found.failing.failure if found.failing else "")
+
     def test_nothing_is_injected_while_the_run_is_shutting_down(self) -> None:
         async def scenario() -> None:
             async def background() -> None:

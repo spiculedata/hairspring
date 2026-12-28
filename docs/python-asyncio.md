@@ -144,17 +144,19 @@ step. The search delivers it the same way, at the k-th suspension:
 
 * If the task is waiting on something that is still pending (a timer, a future, a lock), the cancel is a callback queued
   at the back of the ready queue. This is reachable in any program that has something able to cancel at that moment.
-* If the task's next step is already queued (after `sleep(0)`, or after the future it awaits has completed), the cancel
-  runs immediately before that step, as it would if the canceller had been queued ahead of the task's wake-up. This is the
+* If the task's next step is already queued when it suspends (after `sleep(0)`, or when the future it awaits was already
+  done at that moment), the cancel runs immediately before that step, as it would if the canceller had been queued ahead of the task's wake-up. This is the
   "timeout and completion in the same iteration" case. It needs a canceller that is already queued at that point.
 
 Not explored: a cancel before the task's first step, a cancel after it finishes, more than one cancel, a cancel that
-arrives later than the next callback while the task is still waiting, and cancels the program itself does not allow. In
-particular nothing is injected into a task that is already being cancelled (the program cancelled it, and it is now in
+arrives later than the next callback while the task is still waiting, and cancels the program itself does not allow.
+That leaves out one common kind of bug: the task waits on a future that is still pending, the future then completes, and
+the cancel arrives before the task has run again. A pool that loses a connection handed over at that moment is an
+example, and `--cancel` does not find it. Nothing is injected into a task that is already being cancelled (the program cancelled it, and it is now in
 its clean-up: a second cancel there needs a second canceller on a stock loop), and nothing is injected while the run is
 shutting down the leftover tasks. If the program cancels the target again after the injected cancel (a timeout, a
-`TaskGroup` abort, its own `cancel()`), a failure in that run is **not reported, so that run counts as a pass**: a missed bug is accepted, a false alarm
-is not. A found failure shows which of the two deliveries was used. Whether your system really has a canceller at that moment is
+`TaskGroup` abort, its own `cancel()`), a failure in that run is **not reported, so that run counts as a pass**, or as
+inconclusive if it reached a limit: a missed bug is accepted, a false alarm is not. A found failure shows which of the two deliveries was used. Whether your system really has a canceller at that moment is
 for you to judge.
 
 ## What is refused, and what is pinned

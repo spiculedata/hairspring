@@ -193,7 +193,7 @@ def run_once(
             None,
             "not explored: the program cancelled the task again after the injected cancel",
         )
-    elif props.violations and outcome != "error":
+    elif props.violations and outcome != "error" and not loop.second_cancel:
         id_, text = props.violations[0]
         outcome, failure, detail = "violation", Failure("property", f"property:{id_}", text), ""
     return RunResult(
