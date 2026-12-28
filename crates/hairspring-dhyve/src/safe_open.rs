@@ -1,6 +1,6 @@
 //! Opening a file the guest or the VM program leaves in a directory anyone with access may write to.
 //!
-//! The serial log is created by the VM program running as root, in a directory the backend's user can also write. A
+//! The serial log is created by the VM program, in a directory other processes may also write. A
 //! symbolic link planted at its path would redirect the read, and a FIFO would block it. So the file is opened with
 //! `O_NOFOLLOW | O_NONBLOCK` and the open handle is then checked to be a regular file. The flag values are per platform
 //! because the workspace has no `libc` dependency; a platform with no row fails closed. This follows the Hermit

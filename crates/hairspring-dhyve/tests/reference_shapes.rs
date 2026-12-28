@@ -1,6 +1,6 @@
 //! The root commands, byte for byte against the argument lists a reference harness (written in Python) builds for one
 //! stamp. The fixture was generated once from that harness; its hash is pinned here so it cannot drift unseen. The one
-//! deviation from the reference is that `sudo` is named by its absolute path.
+//! deviation from the reference is the `sudo -n` prefix it recorded, which is no longer part of a command.
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_dhyve::commands::{Approved, Commands, Refusal};
 use hairspring_dhyve::host::HostConfig;
@@ -10,6 +10,26 @@ use std::path::PathBuf;
 
 const FIXTURE: &str = include_str!("fixtures/reference_shapes.json");
 const FIXTURE_SHA256: &str = "100631b39d3a15a6c5e18e3e21c001e3ef42b7fc3100a7a6a05b857a267e98d1";
+
+/// The reference commands were recorded when VM commands went through `sudo -n`, which this backend no longer uses, and the
+/// fixture is history that is not rewritten. A recorded command is compared from after that prefix: everything after it,
+/// the clean environment, the core, the programs, the options and the names, must still be equal byte for byte.
+const REMOVED_PREFIX: [&str; 2] = ["/usr/local/bin/sudo", "-n"];
+
+fn without_removed_prefix(mut all: Vec<String>) -> Vec<String> {
+    assert_eq!(
+        all[..2],
+        REMOVED_PREFIX,
+        "the recorded command starts with the removed prefix"
+    );
+    all.drain(..2);
+    all
+}
+
+/// A recorded command as it is now: the list in the fixture under `key`, without the removed prefix.
+fn recorded(fixture: &Value, key: &str) -> Vec<String> {
+    without_removed_prefix(list(&fixture[key]))
+}
 
 fn list(v: &Value) -> Vec<String> {
     v.as_array()
@@ -58,16 +78,16 @@ fn r4_r5_and_r6_equal_the_reference_argument_lists_byte_for_byte() {
         reference
             .commands
             .bhyve(&list(&reference.fixture["start_args"])),
-        list(&reference.fixture["r4"])
+        recorded(&reference.fixture, "r4")
     );
     assert_eq!(
         reference.commands.destroy(&name),
-        list(&reference.fixture["r5"])
+        recorded(&reference.fixture, "r5")
     );
     let source = VmName::new(&reference.stamp, 1).unwrap();
     assert_eq!(
         reference.commands.checkpoint(&source),
-        list(&reference.fixture["r6"])
+        recorded(&reference.fixture, "r6")
     );
 }
 
@@ -77,15 +97,21 @@ fn the_reference_accepted_its_own_r4_and_r5_and_so_does_the_allow_list() {
     assert_eq!(reference.fixture["reference_accepted"]["R4"], "R4");
     assert_eq!(reference.fixture["reference_accepted"]["R5"], "R5");
     assert_eq!(
-        reference.commands.check(&list(&reference.fixture["r4"])),
+        reference
+            .commands
+            .check(&recorded(&reference.fixture, "r4")),
         Ok(Approved::Bhyve)
     );
     assert_eq!(
-        reference.commands.check(&list(&reference.fixture["r5"])),
+        reference
+            .commands
+            .check(&recorded(&reference.fixture, "r5")),
         Ok(Approved::Destroy)
     );
     assert_eq!(
-        reference.commands.check(&list(&reference.fixture["r6"])),
+        reference
+            .commands
+            .check(&recorded(&reference.fixture, "r6")),
         Ok(Approved::Checkpoint)
     );
 }
@@ -109,14 +135,14 @@ fn what_the_reference_refused_the_allow_list_refuses() {
             .check(&reference.commands.checkpoint(&foreign)),
         Err(Refusal::NotAllowed)
     );
-    let mut core_zero = list(&reference.fixture["r4"]);
-    core_zero[7] = "0".to_string();
+    let mut core_zero = recorded(&reference.fixture, "r4");
+    core_zero[5] = "0".to_string();
     assert_eq!(
         reference.commands.check(&core_zero),
         Err(Refusal::NotAllowed)
     );
-    let mut elsewhere = list(&reference.fixture["r6"]);
-    elsewhere[6] = "--checkpoint=/var/tmp/elsewhere/boot".to_string();
+    let mut elsewhere = recorded(&reference.fixture, "r6");
+    elsewhere[4] = "--checkpoint=/var/tmp/elsewhere/boot".to_string();
     assert_eq!(
         reference.commands.check(&elsewhere),
         Err(Refusal::NotAllowed)

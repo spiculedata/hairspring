@@ -1,0 +1,16 @@
+/* 1b: seeded preemption and demotion of the program's threads. Linux only.
+ * The launcher parent runs SCHED_FIFO; at each change point it puts back every thread it demoted, then with the
+ * plan's coin demotes one live user thread to SCHED_IDLE until the next point. */
+#ifndef HS_PREEMPT_H
+#define HS_PREEMPT_H
+
+#include "hs_rng.h"
+
+/* Make the calling thread SCHED_FIFO at priority 1. Returns 0, or -1 with errno set. */
+int hs_preempt_enter(void);
+
+/* Apply one change point. User threads are every task except PID 1, kernel threads and the caller. Returns 0, or -1
+ * with errno set (a thread that has already gone is not an error). */
+int hs_preempt_point(const hs_point *point);
+
+#endif

@@ -1,0 +1,509 @@
+//! A run of a user's program through the backend, against the fake VM programs: the image it builds, what it refuses
+//! before any VM starts, and how it ends.
+mod common;
+use common::{quick, tiny_bounds, user_spec, Rig};
+use hairspring_core::bundle::Bundle;
+use hairspring_core::environment::sha256_file;
+use hairspring_dhyve::host::Timings;
+use hairspring_dhyve::vmname::Stamp;
+use hairspring_dhyve::DhyveBackend;
+use hairspring_engine::backend::{Backend, RunRequest};
+use hairspring_engine::config::{Budget, TargetKind};
+use hairspring_engine::report::{RunOutcome, RunStatus};
+use hairspring_engine::trial_log::ReportedVerdict;
+use std::time::Duration;
+
+const BANNED: [&str; 8] = [
+    "deterministic",
+    "reproduced",
+    "proves",
+    "dhyve.director",
+    "because",
+    "due to",
+    "caused",
+    "triggered",
+];
+
+fn run_with(
+    rig: &Rig,
+    trials: u64,
+    timings: Timings,
+    spec: hairspring_engine::config::TargetSpec,
+) -> RunOutcome {
+    DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
+        .run(
+            &spec,
+            &RunRequest::new("demo", 100),
+            Budget {
+                max_trials: trials,
+                ..Budget::default()
+            },
+            &mut |_| true,
+        )
+        .unwrap()
+}
+
+fn run(rig: &Rig, trials: u64) -> RunOutcome {
+    run_with(rig, trials, quick(), user_spec(rig, 2))
+}
+
+fn plain(text: &str) {
+    for word in BANNED {
+        assert!(!text.contains(word), "`{word}` in `{text}`");
+    }
+}
+
+fn images_left(rig: &Rig) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(rig.host.state_dir.join("images"))
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_image_holds_what_the_target_says_and_is_gone_when_the_run_ends() {
+    let rig = Rig::new("ub-image");
+    rig.modes(&["user"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(out.trials, 2);
+    let lines = rig.user_image();
+    let has = |want: &str| lines.iter().any(|l| l == want);
+    assert!(has("hs/argv: /bin/app\\0--x\\0"), "{lines:?}");
+    assert!(has("hs/cwd: /work\\0"), "{lines:?}");
+    let env = lines.iter().find(|l| l.starts_with("hs/env: ")).unwrap();
+    assert!(
+        env.contains("K=v\\0") && env.contains("HAIRSPRING_PROC=p1\\0"),
+        "{env}"
+    );
+    assert!(
+        env.contains("HOME=/\\0") && !env.contains("HAIRSPRING_SEED"),
+        "{env}"
+    );
+    for name in [
+        "hs/root/bin/app",
+        "hs/root/etc/conf",
+        "hs/root/proc",
+        "hs/root/tmp",
+    ] {
+        assert!(
+            lines.iter().any(|l| l.starts_with(&format!("{name} "))),
+            "{name}: {lines:?}"
+        );
+    }
+    assert!(images_left(&rig).is_empty(), "the image is removed");
+}
+
+#[test]
+fn the_vm_is_started_with_the_built_image_in_place_of_the_base_and_the_start_checks_accept_it() {
+    let rig = Rig::new("ub-args");
+    rig.modes(&["user"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let first = &rig.start_words()[0];
+    let initrd = first
+        .iter()
+        .find(|a| a.starts_with("linux.initrd="))
+        .unwrap();
+    assert!(
+        initrd.starts_with("linux.initrd=ROOT/st/images/"),
+        "{initrd}"
+    );
+    assert!(initrd.ends_with(".cpio"), "{initrd}");
+}
+
+#[test]
+fn a_finding_records_the_hashes_of_the_base_the_kernel_and_the_built_image() {
+    let rig = Rig::new("ub-bundle");
+    rig.modes(&["user", "", "exit=3"]);
+    let out = run(&rig, 4);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    let base = sha256_file(&rig.root.join("img/initrd")).unwrap();
+    let kernel = sha256_file(&rig.root.join("img/kernel")).unwrap();
+    assert_eq!(bundle.params["base_initrd_sha256"], base);
+    assert_eq!(bundle.params["kernel_sha256"], kernel);
+    assert_eq!(bundle.params["image_sha256"].len(), 64);
+    assert_ne!(bundle.params["image_sha256"], base);
+    assert!(bundle.params.contains_key("checkpoint_sha256"));
+}
+
+#[test]
+fn a_base_image_that_is_not_a_user_guest_is_refused_at_the_prepare() {
+    let rig = Rig::new("ub-wrong");
+    rig.modes(&[""]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(out.trials, 0);
+    let text = out.error.unwrap();
+    assert!(
+        text.starts_with("the guest image does not run user programs"),
+        "{text}"
+    );
+    plain(&text);
+    assert!(images_left(&rig).is_empty());
+}
+
+#[test]
+fn a_program_the_guest_cannot_start_is_told_at_the_prepare_with_no_trial_run() {
+    let rig = Rig::new("ub-launch-prepare");
+    rig.modes(&["launch_fail"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.failure.is_none());
+    let text = out.error.unwrap();
+    assert_eq!(
+        text,
+        "the program could not be started in the guest (stage check, error 2)"
+    );
+    assert_eq!(rig.starts().len(), 1, "no restore was started");
+}
+
+#[test]
+fn a_launch_failure_in_a_trial_is_a_run_error_and_not_a_finding() {
+    let rig = Rig::new("ub-launch-trial");
+    rig.modes(&["user", "no_exit"]);
+    rig.events(&["HS_LAUNCH_FAIL exec 8"]);
+    let out = run(&rig, 3);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.failure.is_none());
+    assert!(out.error.unwrap().contains("stage exec, error 8"));
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Infra);
+}
+
+#[test]
+fn using_up_the_branch_limit_ends_that_trial_as_inconclusive_and_the_next_trial_still_runs() {
+    let rig = Rig::new("ub-limit");
+    rig.modes(&["user", "limit_log", ""]);
+    let timings = Timings {
+        trial_cap: Duration::from_millis(900),
+        ..quick()
+    };
+    let out = run_with(&rig, 2, timings, user_spec(&rig, 1));
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!((out.trials, out.inconclusive), (2, 1));
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Unusable);
+    assert_eq!(
+        out.trial_log[0].reason,
+        "the program used its instruction budget"
+    );
+    assert_eq!(out.trial_log[1].verdict, ReportedVerdict::Pass);
+}
+
+#[test]
+fn a_cpu_that_cannot_trap_the_random_number_instruction_ends_the_run_before_any_trial() {
+    let rig = Rig::new("ub-rdrand");
+    rig.modes(&["user rdrand_warning"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(
+        text.starts_with("the CPU cannot trap the random-number instruction"),
+        "{text}"
+    );
+    plain(&text);
+    assert_eq!(rig.starts().len(), 1);
+}
+
+#[test]
+fn a_root_filesystem_that_cannot_be_used_is_refused_before_any_vm_starts() {
+    let rig = Rig::new("ub-badroot");
+    rig.modes(&["user"]);
+    let mut spec = user_spec(&rig, 2);
+    if let TargetKind::Process { rootfs, .. } = &mut spec.kind {
+        *rootfs = Some(rig.root.join("missing").display().to_string());
+    }
+    let out = run_with(&rig, 1, quick(), spec);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(
+        text.starts_with("the program's root filesystem cannot be used"),
+        "{text}"
+    );
+    assert!(
+        rig.calls().is_empty(),
+        "nothing was started: {:?}",
+        rig.calls()
+    );
+    assert!(images_left(&rig).is_empty());
+}
+
+#[test]
+fn a_command_with_a_nul_byte_is_refused_before_any_vm_starts() {
+    let rig = Rig::new("ub-nul");
+    let mut spec = user_spec(&rig, 2);
+    if let TargetKind::Process { command, .. } = &mut spec.kind {
+        command.push("a\0b".into());
+    }
+    let out = run_with(&rig, 1, quick(), spec);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.error.unwrap().contains("NUL"));
+    assert!(rig.calls().is_empty());
+}
+
+#[test]
+fn an_image_left_by_an_earlier_run_is_refused_and_left_alone() {
+    let mut rig = Rig::new("ub-leftover");
+    let stamp = "20261201T0540Z";
+    rig.host.session_stamp = Some(Stamp::parse(stamp).unwrap());
+    let dir = rig.host.state_dir.join("images");
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join(format!("{stamp}.cpio"));
+    std::fs::write(&old, b"old").unwrap();
+    rig.modes(&["user"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.error.unwrap().contains("earlier run"));
+    assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    assert!(rig.calls().is_empty());
+}
+
+#[test]
+fn a_run_with_a_slow_prepare_and_the_default_wall_budget_still_runs_its_trials() {
+    let rig = Rig::new("ub-slow");
+    rig.modes(&["user slow_start=1500", "user"]);
+    let timings = Timings {
+        connect_wait: Duration::from_secs(5),
+        ..quick()
+    };
+    let out = DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
+        .run(
+            &user_spec(&rig, 2),
+            &RunRequest::new("demo", 100),
+            Budget {
+                wall_secs: 1,
+                max_trials: 2,
+                ..Budget::default()
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(out.trials >= 1);
+}
+
+#[test]
+fn a_guest_that_does_not_say_which_features_it_has_is_refused_at_the_prepare() {
+    let rig = Rig::new("ub-noimage");
+    rig.modes(&["user no_image_line"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(
+        text.starts_with("the guest image does not run user programs"),
+        "{text}"
+    );
+    assert!(text.contains("does not say which features"), "{text}");
+    assert_eq!(rig.starts().len(), 1);
+}
+
+#[test]
+fn a_kernel_that_could_not_unpack_the_archive_ends_the_run_before_any_trial() {
+    let rig = Rig::new("ub-unpack");
+    rig.modes(&["user unpack_fail"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(out.trials, 0);
+    let text = out.error.unwrap();
+    assert!(
+        text.starts_with("the program's root filesystem cannot be used"),
+        "{text}"
+    );
+    assert!(text.contains("could not unpack"), "{text}");
+    assert_eq!(rig.starts().len(), 1);
+}
+
+#[test]
+fn a_launch_failure_for_a_tree_that_did_not_unpack_whole_is_an_error_and_never_a_finding() {
+    // The guest's own recount, `HS_LAUNCH_FAIL unpack 0`, at the prepare: the run is an error before any trial.
+    let rig = Rig::new("ub-unpack-count");
+    rig.modes(&["launch_fail_unpack"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.failure.is_none());
+    assert_eq!(
+        out.error.unwrap(),
+        "the program could not be started in the guest (stage unpack, error 0)"
+    );
+}
+
+#[test]
+fn a_failing_run_records_which_features_the_image_has_and_which_a_test_build_switched_off() {
+    let rig = Rig::new("ub-features");
+    rig.modes(&["user img_features=1a img_off=rng,phase", "exit=3"]);
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(bundle.params["image_features"], "1a");
+    assert_eq!(bundle.params["image_launch_off"], "rng,phase");
+    let rig = Rig::new("ub-features-normal");
+    rig.modes(&["user img_features=both", "exit=3"]);
+    let bundle = Bundle::decode(&run(&rig, 2).failure.unwrap().bundle).unwrap();
+    assert_eq!(bundle.params["image_features"], "both");
+    assert_eq!(bundle.params["image_launch_off"], "-");
+}
+
+#[test]
+fn the_notices_are_the_ones_that_match_the_image() {
+    use hairspring_dhyve::{NOTICE_1A, NOTICE_PREEMPT};
+    assert!(NOTICE_1A.starts_with("Experimental. Seeds do not directly choose thread switches"));
+    assert!(NOTICE_1A.contains("HAIRSPRING_SEED"));
+    assert!(NOTICE_PREEMPT.contains("preempts threads at seeded points"));
+    assert!(hairspring_dhyve::RDRAND_NOTICE.contains("RDRAND"));
+}
+
+/// The guest prints its failure line and the VM goes on running: the prepare must not wait for its whole cap.
+#[test]
+fn a_launch_failure_line_ends_the_prepare_even_when_the_vm_does_not_exit() {
+    let rig = Rig::new("ub-launch-hang");
+    rig.modes(&["launch_fail launch_hang"]);
+    let started = std::time::Instant::now();
+    let out = run(&rig, 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(
+        out.error.unwrap(),
+        "the program could not be started in the guest (stage check, error 2)"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "took {:?}, against a cap of 20 s",
+        started.elapsed()
+    );
+    assert!(rig.vm_nodes().is_empty(), "the VM was destroyed");
+}
+
+/// A finding names the input it was made with, as one id and the parts the id was made from, and the checkpoint's branch
+/// count beside it. The same program with other permissions is another input.
+#[test]
+fn a_finding_carries_the_input_id_and_a_change_of_permissions_changes_it() {
+    let ids: Vec<(String, String, String)> = [0o755, 0o555]
+        .iter()
+        .map(|mode| {
+            use std::os::unix::fs::PermissionsExt;
+            let rig = Rig::new("ub-input");
+            rig.modes(&["user", "", "exit=3"]);
+            std::fs::set_permissions(
+                rig.rootfs().join("bin/app"),
+                std::fs::Permissions::from_mode(*mode),
+            )
+            .unwrap();
+            let out = run(&rig, 4);
+            assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+            let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+            let p = &bundle.params;
+            assert_eq!(p["input_id"].len(), 64);
+            assert_eq!(p["vm_memory"], "256M");
+            assert_eq!(p["branch_limit"], "4000000000");
+            assert!(p["checkpoint_branch_count"].parse::<u64>().is_ok());
+            (
+                p["input_id"].clone(),
+                p["image_sha256"].clone(),
+                p["kernel_sha256"].clone(),
+            )
+        })
+        .collect();
+    assert_ne!(ids[0].0, ids[1].0, "the id follows the permissions");
+    assert_ne!(ids[0].1, ids[1].1);
+}
+
+/// The run says its input at the start, on standard error and in the backend's notices: one line with twelve digits that
+/// are the first twelve of the id in the finding's bundle.
+#[test]
+fn the_start_of_a_run_says_the_input_and_it_is_the_one_in_the_finding() {
+    let rig = Rig::new("ub-startline");
+    rig.modes(&["user", "", "exit=3"]);
+    let backend =
+        hairspring_dhyve::DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let spec = user_spec(&rig, 3);
+    let out = hairspring_engine::backend::Backend::run(
+        &backend,
+        &spec,
+        &hairspring_engine::backend::RunRequest::new("demo", 4),
+        Default::default(),
+        &mut |_| true,
+    )
+    .unwrap();
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    let said = backend.notices();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let id = &bundle.params["input_id"];
+    assert!(
+        said[0].starts_with(&format!("dhyve input {}:", &id[..12])),
+        "{said:?}"
+    );
+    // The parts and what is beside the id are in the bundle, and the checkpoint is not among the parts.
+    for key in [
+        "vmm_module_sha256",
+        "vm_args_sha256",
+        "hairspring_build",
+        "cpu_model",
+        "os_release",
+        "lib_manifest_sha256",
+    ] {
+        assert!(bundle.params.contains_key(key), "{key}");
+    }
+}
+
+/// The module part of the id is the file the loaded module came from, by the path `kldstat -v` gives, and not the stock
+/// module of a module folder: another loaded file is another id.
+#[test]
+fn the_id_holds_the_hash_of_the_loaded_module_file_whatever_else_is_in_a_module_folder() {
+    let ids: Vec<(String, String)> = ["ours", "theirs"]
+        .iter()
+        .map(|body| {
+            let rig = Rig::new("ub-module");
+            rig.modes(&["user", "", "exit=3"]);
+            let loaded = rig.root.join("loaded-vmm.ko");
+            std::fs::write(&loaded, body).unwrap();
+            // The stock module is the same in both runs.
+            std::fs::create_dir_all(rig.root.join("boot")).unwrap();
+            std::fs::write(rig.root.join("boot/vmm.ko"), "stock").unwrap();
+            rig.ctl(&[&format!("kld_path={}", loaded.display())]);
+            let out = run(&rig, 4);
+            let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+            (
+                bundle.params["vmm_module_sha256"].clone(),
+                bundle.params["input_id"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ids[0].0,
+        hairspring_core::point::encoding::sha256_hex(b"ours")
+    );
+    assert_eq!(
+        ids[1].0,
+        hairspring_core::point::encoding::sha256_hex(b"theirs")
+    );
+    assert_ne!(ids[0].1, ids[1].1);
+}
+
+/// The build the backend was given is the build in the input: without one it is the backend's own version, which says so.
+#[test]
+fn the_build_the_backend_is_given_is_the_one_in_the_finding() {
+    let builds: Vec<String> = [Some("abc1234 2026-12-28"), None]
+        .iter()
+        .map(|build| {
+            let rig = Rig::new("ub-build");
+            rig.modes(&["user", "", "exit=3"]);
+            let mut backend = hairspring_dhyve::DhyveBackend::with_settings(
+                rig.host.clone(),
+                quick(),
+                tiny_bounds(),
+            );
+            if let Some(build) = build {
+                backend = backend.with_build(build);
+            }
+            let out = Backend::run(
+                &backend,
+                &user_spec(&rig, 3),
+                &RunRequest::new("demo", 4),
+                Default::default(),
+                &mut |_| true,
+            )
+            .unwrap();
+            Bundle::decode(&out.failure.unwrap().bundle).unwrap().params["hairspring_build"].clone()
+        })
+        .collect();
+    assert_eq!(builds[0], "abc1234 2026-12-28");
+    assert!(builds[1].starts_with("dhyve-"), "{}", builds[1]);
+}

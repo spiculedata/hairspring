@@ -32,6 +32,11 @@ const PREPARE_WORST: Duration = Duration::from_secs(445);
 /// ladder of 15 s) plus the 300 s of host steps before the VM start (the lock, the free-space check, a destroy and two module
 /// questions, 60 s each at most). The wall-clock cap is 2,015 s (the `END:WCAP` rule), under which
 /// the twelve restores of the plan fit with no spare (the twelfth starts at 2,220 s, the last start the rule allows).
+///
+/// The figure is the design's and counts one destroy after the VM. A destroy that fails is tried once more (see
+/// `Session::end_vm`), which can add up to 60 s to a slice and to each restore (`RUN_WORST`, `PREPARE_WORST`) in the worst
+/// case. The figures are not changed here, because the twelve-restore fit above is a rule of the design; a session whose
+/// destroys fail can therefore run past its start rule by that much.
 const SLICE_WORST: Duration = Duration::from_secs(575);
 const RUN_WORST: Duration = Duration::from_secs(95);
 
@@ -220,6 +225,17 @@ pub fn run_chain_session(session: &Session, plan: &ChainPlan) -> ChainSummary {
             control: Group::default(),
             other_seed: Group::default(),
             end: "END:PLAN".to_string(),
+            names: Vec::new(),
+        };
+    }
+    if let Err(e) = session.check_access() {
+        // Before the records directory or the steps log is made: a refused session leaves nothing.
+        return ChainSummary {
+            prepare: Err(e.to_string()),
+            chain: Err("not run".to_string()),
+            control: Group::default(),
+            other_seed: Group::default(),
+            end: crate::driver::refusal_end(&e).to_string(),
             names: Vec::new(),
         };
     }

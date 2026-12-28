@@ -27,7 +27,7 @@ unloads a kernel module, never starts a virtual machine and never changes a sett
 - On a machine that is not FreeBSD on x86-64 it runs no command, prints that the machine is not supported, and exits 4.
 - On FreeBSD on x86-64 it checks the CPU's virtualisation features, that a `vmm` kernel module is loaded, that the two
   programs named by `HAIRSPRING_DHYVE_BHYVE` and `HAIRSPRING_DHYVE_BHYVECTL` exist (with their SHA-256), that no
-  virtual machine from an earlier run is left, and the `machdep.panic_on_nmi` setting.
+  virtual machine from an earlier run is left, that this account may use `/dev/vmmctl` and `/var/run/bhyve` (see "Running without root"), and the `machdep.panic_on_nmi` setting.
 - Exit 0 means the prerequisites it can read are met. It does not show that the backend works.
 
 A build without the feature answers `unknown backend` for this name, as for any other name it does not have.
@@ -42,7 +42,8 @@ run on FreeBSD as part of this change.
 - **One restore for each trial.** The checkpoint is restored under a new VM name, given its own input files (one of them
   holds the trial's seed), resumed through a control socket this process listens on, and read until the guest reports how
   its program ended on the serial log.
-- **The program that runs** is the one built into the guest image. The target's `command` is not passed to the guest yet.
+- **The program that runs** is the one built into the guest image, unless the target has a `rootfs` (see "Running your own
+  program", below).
 - **Faults of the host or the tooling are never findings.** A trial that meets one ends the run with an error and is
   never counted as a finding. The faults are: another run holds the host; a program could not be started; no `vmm` module
   is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
@@ -59,8 +60,9 @@ run on FreeBSD as part of this change.
   `kldstat` is asked, under the lock, just before each start. The start is refused unless the module is loaded and is the
   one seen at the prepare.
 - **Every wait has a deadline.** A VM that is still there after it is destroyed is asked to end through its process group,
-  then killed, and a VM that will not go is an error, not a wait. A VM, its starting process and its control socket are
-  ended on every path, a panic included.
+  then killed, and destroyed once more; a VM that will not go is an error, not a wait. If Hairspring returns, errors or panics, it
+  ends the VM, its starting process and its control socket first. If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine
+  loses power) nothing can clean up, and a VM may be left running: see "Running without root" for how to find and remove it.
 - **Bounded logs.** The size of the VM's log and of the serial log is looked at while a trial runs. A trial that passes a
   bound is ended. Until a write rate has been measured on a host the bounds are 256 MiB and 16 MiB, a trial is cut off
   after 100 seconds at most, and at least 2 GiB must be free under the state directory. The last megabyte of a log is
@@ -68,9 +70,9 @@ run on FreeBSD as part of this change.
 - **A VM that stops again after it was resumed** is reported as that, and the kind of the stop is recorded. A branch limit
   of 4,000,000,000 applies to every trial; this page does not say that a limit is what stopped a VM.
 
-The backend never loads or unloads a kernel module; an operator does that. It runs unprivileged. The three commands that
-need root (start a VM, destroy a VM, checkpoint a VM) run as `sudo -n env -i LD_LIBRARY_PATH=<lib> <program> ...` with the
-pinned program and library directory, and the host's `sudoers` must allow exactly those. The only other programs it runs
+The backend never loads or unloads a kernel module; an operator does that. It runs as an ordinary user and never uses
+`sudo` (see "Running without root"). The three commands that drive a VM (start a VM, destroy a VM, checkpoint a VM) run as
+`env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned program and library directory. The only other programs it runs
 are the read-only questions of the machine check, `kldstat` and `df -Pk <state directory>`. A start runs under
 `cpuset -l <core>` (core 1 unless the settings say 2 or 3). Anything else is refused before it is started: a name of
 another stamp, a checkpoint anywhere but the session's checkpoint directory, an option the start does not use, a value
@@ -93,22 +95,208 @@ later, so this is not a guarantee against someone who can write to the state dir
 only by the backend's user. A plain restore approves no checkpoint command at all.
 
 Every capability flag is `false`, including replay. Sweeps, replay, branching, bundles that can be replayed, workers and
-`hairspring gc` do not use this backend, and a config that names `backend = "dhyve"` is not accepted yet, so the run path
-is reached only through the session driver below or through the Rust API. Runs on this backend are never used to back a
-claim.
+`hairspring gc` do not use this backend. A config may name `backend = "dhyve"` (below); a run is reached through
+`hairspring test`, through the session driver below, or through the Rust API. Runs on this backend are never used to back
+a claim.
+
+### Running your own program
+
+A `process` target with `backend = "dhyve"` and a `rootfs` runs a Linux program of your own in the guest:
+
+```toml
+[target.myapp]
+kind = "process"
+backend = "dhyve"
+command = ["/usr/bin/myapp", "--check"]   # command[0] is an absolute path inside the rootfs
+rootfs = "/srv/myapp-root"                # a directory on the host that holds the whole tree the program needs
+env = { MODE = "test" }
+cwd = "/work"                             # optional, defaults to /
+trial_timeout_secs = 30                   # at most 100
+```
+
+Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
+above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
+is refused on any other backend and on any other kind. A default build (without the `dhyve` feature) still loads a file
+that has such a target and runs its other targets; running the dhyve target says the backend is not available in that
+build.
+
+**What the run builds.** Before the prepare, the run reads the tree under `rootfs` and writes one archive (newc cpio) of it
+into `<state>/images/<stamp>.cpio`, appended to the base initial RAM disk, which is left as it is. The archive holds
+`hs/argv`, `hs/env`, `hs/cwd`, `hs/tree` (the entry and byte totals the host counted) and the tree as `hs/root/...`; the tree is never merged into the guest's own `/`. The same
+tree gives the same bytes. The image is removed when the run ends, on every path, and an image left by an earlier run is
+refused and left alone. A run's bundle records the SHA-256 of the base image, the kernel and the built image.
+
+**A seed repeats only with the same input.** The same seed gives the same execution only with the same files, the same
+permissions (copying a folder can change them), the same command and environment, and the same guest image. At the start of
+a run, before any VM starts, the backend prints one line on standard error, `dhyve input <12 hex digits>: ...`, and every
+finding's bundle records the full `input_id` with the parts it was made from: `image_sha256` (the built image, which holds
+the program's files, their permissions, the command, the environment and the directory), `kernel_sha256`, `bhyve_sha256`,
+`bhyvectl_sha256`, `lib_manifest_sha256` (a link in the library directory is recorded with its target and the hash of the contents it resolves to; an entry that cannot be read makes the part read `unknown: <names>; the others <hash>`),
+`vmm_module_sha256`, `vm_args_sha256` (the VM program's arguments and the guest's kernel command line, with the VM's name,
+the socket and run paths, the stamp and the files of the run replaced by fixed values), `vm_cpus`, `vm_memory`,
+`branch_limit` and `hairspring_build` (what `hairspring --version` prints). Beside them, as information that is not in the
+id: `cpu_model`, `os_release` and `checkpoint_branch_count`.
+
+**An equal id says that those parts are equal. It does not guarantee an equal run.** It does not cover the checkpoint files
+(they can differ from one prepare to the next, and are left out on purpose), the host's CPU and release (recorded, not in the
+id), libraries the VM programs load from outside the VM library directory, the seed of the prepare, or the state of the machine. `vmm_module_sha256` is the hash of the file the loaded module came from, taken from the path
+`kldstat -v` gives for it (`unknown` when there is no such path or the file cannot be read); the file could have been replaced after
+the module was loaded. A part that
+could not be read is recorded as `unknown`, and the run goes on; two `unknown` parts compare equal whatever was behind them.
+`hairspring_build` is the commit and its date, or `unknown` when the build had no git information; it does not mark
+uncommitted changes, so two builds of one commit with local edits have the same value.
+
+Nothing compares a new run with an earlier finding: to check that a seed is run against the same input, compare the
+`input_id` of the two bundles, and look at the parts to see which one differs. This is recorded in the bundle and printed
+on standard error only; the run's JSON output has no field for it.
+
+The tree is read without following links (a link is stored as a link, verbatim), refuses a device, FIFO or socket outside
+`dev/`, keeps the setuid bits, and does not keep owners (every entry is owned by root in the guest, so a program that
+refuses to run as root will not work). `proc`, `sys` and `dev` (mode 0755) and `tmp` (mode 1777) are added when the tree
+lacks them. `hs/argv` and `hs/env` hold NUL-terminated strings and `hs/cwd` one absolute path with a closing NUL, 128 KiB at most between them. A target that sets `HAIRSPRING_SEED` or `HAIRSPRING_PROC` in its `env` is refused, because the launcher sets both itself. A relative `command[0]`, a tree over 48 MiB or 15,000 entries, a name over 4,095 bytes, or a NUL in the command, an
+environment name or value, or the directory is refused before any virtual machine starts (and a relative `command[0]` is
+refused when the configuration is loaded).
+
+**The program is checked in the tree first.** Before a lock is taken or a VM starts, the host looks for `command[0]` in the
+tree it is about to pack, following links only inside the tree. It refuses at once, with the program and the rootfs named,
+only what certainly cannot start. In any doubtful case (a damaged header, a relative `#!` interpreter, a script that names
+another script, a file of no known kind) it says nothing and the guest decides. It refuses when the program:
+
+- is not there: `/no-such-program is not in the rootfs DIR, so the program cannot start`;
+- is not a regular file (a directory, a link loop, a link that leads nowhere in the tree);
+- has no execute permission at all: `... has no execute permission (mode 0644); run chmod +x on it`;
+- is an ELF file for another processor (anything but x86-64 and 32-bit x86, which the guest kernel runs; only the machine field decides), or is a Mach-O or Windows executable;
+- needs an interpreter that the tree does not hold, whether the dynamic loader of a dynamically linked program or the
+  interpreter of a `#!` line: `/bin/app needs /lib64/ld-linux-x86-64.so.2, which is not in the rootfs DIR`. When a script's
+  interpreter is there but needs a loader that is not, the message names the loader and who needs it;
+- is a script whose `#!` line ends in a carriage return (Windows line endings), because the guest looks for an interpreter
+  with that character in its name (unless the tree really holds a file of that name). A program or interpreter under `/proc`, `/sys` or `/dev` is left to the guest, which mounts those.
+
+The check reads only the first bytes of the program and its program headers, and does not run anything. It does not look at
+the libraries a program loads later. A program the host accepts can still fail in the guest; that is reported as
+`the program could not be started in the guest (stage exec, error N)`, and the prepare ends as soon as the guest's console
+holds that complete line, instead of waiting out its time limit.
+
+**What is counted.** The guest's RAM disk has to hold the archive and the unpacked tree at once, so the caps are what the
+guest can unpack, counted the way the guest counts them. Entries: every directory, regular file, symbolic link and every
+name of a hard link below the root, including the `proc`, `sys`, `dev` and `tmp` directories the host adds; not the root
+itself. Bytes: each regular file's size rounded up to whole 4,096-byte pages (an empty file counts nothing), each symbolic
+link one page, a directory nothing, and each name of a hard link in full. A tree of many small files is therefore counted
+by pages, not by its sizes. `hs/tree` holds `entries=<n> bytes=<m>`. Before it mounts anything the guest counts `hs/root`
+again and ends the prepare with `HS_LAUNCH_FAIL unpack 0` if the two differ, and the prepare refuses a kernel that says
+"Initramfs unpacking failed". So a tree the guest could not unpack whole is never run as if it were whole.
+
+**What the guest does.** A launcher in the guest image (`hs-launch`) changes root into `hs/root`, mounts `proc`, `sys` and
+`dev`, sets the environment and directory, and runs `command` with the guest's seed in `HAIRSPRING_SEED`; there is no
+`PATH` search, so `command[0]` must be absolute. The environment is the one the Hermit backend gives (`PATH`, `LANG`,
+`LC_ALL`, `TZ`, the Python pins) plus `HAIRSPRING_PROC=p1` and `HOME=/` when unset, and the target's own `env`.
+
+**What a trial reports.** The program's standard output and standard error come back on the guest's console as frames
+(`O text` and `E text`, longer lines split into `O+`/`E+` chunks and a final `O`/`E`; a backslash, a byte outside printable
+ASCII and the `_` of the guest's own ready mark are escaped). The launcher's own lines are never framed, so output the
+program prints cannot be mistaken for them: `HS_USER_GUEST 1` (the image can run user programs; its absence at the prepare
+refuses the run), `HS_IMAGE features=<1a|1b|both> off=<list|->` (what the image has; see the notices below; its absence refuses
+the run), `HS_EXIT <code> <signal>` (last), `HS_LAUNCH_FAIL <stage> <errno>` (the program could not be started;
+an error of the run and never a finding), `HS_CUT` (output past the 512 KiB the guest keeps was dropped, or a pipe was still open when the guest stopped waiting for it) and `HS_OOM` (the
+guest ran out of memory). An exit code, a signal, or a `HAIRSPRING_VIOLATION:` or property failure in the output is a
+finding; a clean exit with output that was cut or could not be decoded, an out-of-memory end, or a trial that used its
+branch limit is inconclusive. After the program ends the launcher kills what it left behind and reads each output pipe to
+its end however long that takes; only quiet time counts against the wait.
+
+**How a trial is judged.** The judge asks for exactly one unframed `HS_EXIT` line. A trial that ended at its time limit
+is a hang whatever the console holds, so a program that writes `HS_EXIT 0 0` to the console itself (a root program can
+open it through `/proc/1/fd/1`) and then hangs is not a pass. Two unframed exit lines, or any unframed line after the job
+line that the guest does not write, make a clean exit inconclusive (a finding is still a finding). Denying the program
+access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A branch limit trial is not cut short: it ends at the trial's time limit. Roughly 3.57
+billion branches remain after the prepare, about 14 seconds of guest time.
+
+**What a run prints and what it does not do.** The default guest image has the random-number stream and start timing
+(feature 1a) and not seeded preemption (1b), which has not been shown to work on FreeBSD. The image says which it has on a
+console line and the run prints the notice that matches: for 1a, "Experimental. Seeds do not directly choose thread
+switches on this backend. Trials differ only in HAIRSPRING_SEED, the guest's random numbers and start timing."; for an
+image that also preempts, a notice that says so and that this has not been shown to work on the target machine. An image
+built for a control run (`--launch-off`, below) prints a `TEST IMAGE:` line instead of either notice and its failure bundles record `image_features` and `image_launch_off`. A program that reads the random-number instruction itself
+(`RDRAND`) gets the same values in every trial. If the prepare's log says the CPU cannot trap that instruction, the run ends
+with an error before any trial. A bundle from this backend cannot be replayed, so a failure says to run the seed again
+(`hairspring test TARGET --seed SEED --trials 1`) and not to replay it. The default wall budget is 60 seconds and starts
+after the prepare, which is one trial at the longest trial time (100 seconds), and as many as fit when trials are shorter. A run that judged no trial, or only inconclusive
+trials, is an error, never a pass. The host warnings for Hermit are not printed for a target of this backend. This is for
+`hairspring test` on the FreeBSD host only; a mixed deployment (a server that dispatches runs to other machines) is not
+covered.
+
+Known gaps: a program running as root in the guest can still use the hypercall that reaches the VM and can write to the
+console (see above). Children the program leaves behind are killed as soon as the program ends, before the output is read
+to its end. A child that is still writing when the program exits can therefore lose its output, and the run can then
+still pass.
+
+**Building the guest image.** `guest/dhyve/build_image.sh --base BASE.cpio --cc x86_64-linux-musl-gcc --out DIR` compiles
+the launcher and the init script with a static x86-64 musl compiler, appends them to the base initial RAM disk with the
+small newc writer in `guest/dhyve/tools/cpio_newc.py` (standard library only; byte for byte the same archive as the
+earlier tool, which `guest/dhyve/tests/test_cpio_newc.py` checks when `HS_REFERENCE_CPIO_TOOL` names it), and writes
+`MANIFEST.txt`. `--features` is `1a` (default), `1b` or `both`. `--launch-off LIST` (`rng`, `phase`, `preempt`, `all`) is
+for a control run only: it builds the launcher with those mechanisms off, records `launch-off:` in the manifest, and the
+image says so on the console, so a run prints the `TEST IMAGE:` line and a normal run can never be a control by mistake.
+`guest/dhyve/tests/qemu_e2e.py` builds a target image with the backend's own code (`dhyve-user-tool`, built with the
+`driver` feature), boots it in QEMU and judges the real console log with the backend's own judge. It tests function only,
+not dhyve, and skips with a message naming what is missing when QEMU, a kernel, a base image or a compiler is absent.
 
 ### Settings
 
 | Variable | Meaning |
 |---|---|
 | `HAIRSPRING_DHYVE_BHYVE`, `HAIRSPRING_DHYVE_BHYVECTL` | The two VM programs, by absolute path. |
-| `HAIRSPRING_DHYVE_SUDO` | The program that gives them root. Fixed at `/usr/local/bin/sudo` except in a build with the stand-in programs. |
 | `HAIRSPRING_DHYVE_STAMP` | The session's stamp, for example `20261201T0540Z`. With none, a stamp is taken from the counter. |
 | `HAIRSPRING_DHYVE_CORE` | The host core a VM is pinned to: 1, 2 or 3. Defaults to 1. |
 | `HAIRSPRING_DHYVE_PIN_BHYVE`, `HAIRSPRING_DHYVE_PIN_BHYVECTL`, `HAIRSPRING_DHYVE_PIN_LIB` | SHA-256 of each program, and of the library directory's manifest (one `<sha256>  <name>` line for each file, sorted by name). |
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
 | `HAIRSPRING_DHYVE_KERNEL`, `HAIRSPRING_DHYVE_INITRD` | The guest's kernel and initial RAM disk. |
+
+`HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
+(`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
+others.
+
+### Running without root
+
+The backend runs as an ordinary user, with no `sudo`. A VM program is started directly by that user, so the VM, its
+checkpoint files and its control socket all belong to that user. Setting up the host is a job for an operator, and it has to be done again after every restart of the machine, because the
+module is not loaded at boot. As root, run `kldload PATH/vmm.ko`, where `PATH/vmm.ko` is the full path of the patched `vmm.ko` that belongs to this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first), then hand the device to the account that will run Hairspring (NAME):
+`chown NAME /dev/vmmctl` and `chmod 0600 /dev/vmmctl`, and `mkdir -p /var/run/bhyve`, `chown NAME /var/run/bhyve` and
+`chmod 0700 /var/run/bhyve` (a link at `/var/run/bhyve` is removed first). A setup script for this is not yet included.
+Hairspring never does any of this.
+
+**An account that can open `/dev/vmmctl` can create and control virtual machines on that machine,** and so reaches the
+kernel's virtual machine interface directly. Use a dedicated account on a machine that nobody else uses.
+
+Before it takes the host lock, writes a file or starts or destroys anything, for a prepare, each trial and each slice, the
+backend refuses, with a message that names the path and the fix, and leaves nothing behind, when:
+
+- it is running as root;
+- the `vmm` module is not loaded;
+- `/dev/vmmctl` is missing, is not owned by this account, or cannot be opened for reading and writing by it;
+- `/var/run/bhyve` is missing, is a link, is not a directory, is not owned by this account, can be written to by a
+  group or by others, or lacks write and search permission for its owner.
+
+Group membership never makes one of these checks pass. The machine check has an `access` row for the same conditions, except the module, which has its own row.
+
+Each VM leaves a socket named for it in `/var/run/bhyve`. One routine ends every VM, on every path: it destroys the VM, ends
+its process (waiting, then SIGTERM, then SIGKILL, each wait bounded), destroys once more if the first destroy failed, and then
+decides from the facts whether the VM is gone: its process has ended, and a destroy succeeded or `/dev/vmm/<name>` no longer
+exists. Only then is the socket of that exact name removed, if it is a socket and belongs to this user; nothing else in the
+directory is touched. If the VM may still exist, its socket is left and a warning on standard error (the output of
+`hairspring test`; this backend has no replay) names the VM and gives the exact `bhyvectl --destroy --vm=<name>` command. A warning never
+changes a verdict, and never hides one. A failure to remove a socket is also a warning.
+
+A VM can be left running if Hairspring is killed with SIGKILL, if a second Ctrl-C ends it at once (the first Ctrl-C asks it
+to stop; the second ends the process the usual way, and it does not name the VM, because the handler is shared with other backends and
+can only do what is safe in a signal handler), or if a VM will not end. List the VMs with `ls /dev/vmm`; the
+names look like `vmvx_<stamp>_XB_r<nn>`. Remove one as the account that runs Hairspring with
+`env -i LD_LIBRARY_PATH=<lib> <bhyvectl> --destroy --vm=<name>`, where `<lib>` is `HAIRSPRING_DHYVE_LIB` and `<bhyvectl>` is
+`HAIRSPRING_DHYVE_BHYVECTL`. If its `bhyve` process is still there, end it by its process id (`ps`, then `kill <pid>`), and
+remove its socket `/var/run/bhyve/<name>` yourself if it is left.
+
+An unprivileged `bhyve` writes sixty-four `bhyve: failed to open /dev/pci: Permission denied` lines and one
+`bhyve: pci_lpc_get_sel: Unable to find host selector of LPC bridge.` line to its standard error. They are in the VM's log, are not treated as a failure, and are far below the log bound.
 
 ### The session driver
 
@@ -201,8 +389,8 @@ run on a real machine; the fake VM programs encode this reading of the source, s
 
 ### Testing it on any machine
 
-`cargo test -p hairspring-dhyve` runs the run path against a fake `bhyve`, `bhyvectl` and `sudo` (one small program started
-through three links) that speaks the control protocol and can be scripted to misbehave: a stale stop sequence, a dropped
+`cargo test -p hairspring-dhyve` runs the run path against a fake `bhyve`, `bhyvectl`, `env`, `kldstat` and `cpuset` (one small program started
+through links) that speaks the control protocol and can be scripted to misbehave: a stale stop sequence, a dropped
 socket, a name that already exists, a resume that is not taken, a stop after the resume, a VM that does not go when it
-is destroyed, a `sudo` that cannot be signalled, a destroy that never answers, a module that is not loaded, a panic, a log
+is destroyed, a VM that ignores SIGTERM, a destroy that never answers, a module that is not loaded, a panic, a log
 that grows past its bound, and more. Those tests show how this crate reacts to each scripted case. They say nothing about a real VM.

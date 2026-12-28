@@ -1,0 +1,107 @@
+#!/bin/bash
+# Build the guest base image for running a user's own program: the base initrd followed by one appended cpio archive
+# holding the generic init and hs-launch. The kernel unpacks the two concatenated archives in order, and the later
+# "init" replaces the earlier one. Offline, no root, no Linux binary is run. Nothing is committed: outputs go to --out.
+#
+#   build_image.sh --base BASE.cpio --cc x86_64-linux-musl-gcc --out DIR
+#                  [--cpio-tool cpio_newc.py] [--base-sha SHA256] [--tool-sha SHA256] [--features 1a|1b|both]
+#                  [--launch-off LIST] [--test-programs]
+#
+# --base       the base initrd (busybox, hsctl3, an old init). Read only.
+# --cpio-tool  the deterministic newc writer (python3), used as: cpio_newc.py write ROOT OUT --policy canonical.
+#              Defaults to tools/cpio_newc.py next to this script.
+# --cc         the cross compiler (static musl, x86-64). Its --version line goes in the manifest.
+# --base-sha, --tool-sha   when given, the build stops before assembling anything if an input does not match.
+# --features   1a (default): random stream and start phase only. 1b: seeded preemption only. both: 1a and 1b. Seeded
+#              preemption (1b) is not on by default: it has not been shown to work on the target machine. The image says
+#              which it has on a console line (HS_IMAGE features=...), and a run prints the notice that matches.
+# --launch-off LIST   TEST ONLY: build the launcher with the named seeded mechanisms switched off (rng, phase, preempt, all;
+#              comma separated), for a control run. The kernel command line is fixed on the target machine, so a
+#              control image has to carry this itself. It is written in MANIFEST.txt as `launch-off:`, and the image says
+#              so on the console (HS_IMAGE ... off=LIST), so a run prints a TEST IMAGE line and records it in its bundle.
+# --test-programs   also build hs-case and lost-update into DIR/bin/test (for test targets; never in the image).
+# Writes DIR/bin/hs-launch, DIR/root/, DIR/extra.cpio, DIR/initrd.cpio, DIR/MANIFEST.txt (sha-256 of every input and
+# output). Two builds with the same inputs, compiler and options give byte-equal files, whatever the output path.
+set -euo pipefail
+
+BASE="" TOOL="" CC="" OUT="" BASE_SHA="" TOOL_SHA="" FEATURES=1a TESTPROGS=0 LAUNCH_OFF=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--base) BASE=$2; shift 2 ;;
+	--cpio-tool) TOOL=$2; shift 2 ;;
+	--cc) CC=$2; shift 2 ;;
+	--out) OUT=$2; shift 2 ;;
+	--base-sha) BASE_SHA=$2; shift 2 ;;
+	--tool-sha) TOOL_SHA=$2; shift 2 ;;
+	--features) FEATURES=$2; shift 2 ;;
+	--launch-off) LAUNCH_OFF=$2; shift 2 ;;
+	--test-programs) TESTPROGS=1; shift ;;
+	*) echo "unknown argument: $1" >&2; exit 2 ;;
+	esac
+done
+HERE=$(cd "$(dirname "$0")" && pwd)
+[ -n "$TOOL" ] || TOOL="$HERE/tools/cpio_newc.py"
+for v in BASE TOOL CC OUT; do [ -n "${!v}" ] || { echo "missing --$(echo "$v" | tr 'A-Z' 'a-z')" >&2; exit 2; }; done
+case "$FEATURES" in both) DEFS=(-DHS_RNG_PHASE=1 -DHS_PREEMPT=1) ;; 1a) DEFS=(-DHS_RNG_PHASE=1 -DHS_PREEMPT=0) ;;
+1b) DEFS=(-DHS_RNG_PHASE=0 -DHS_PREEMPT=1) ;; *) echo "bad --features" >&2; exit 2 ;; esac
+
+sha() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
+[ -f "$BASE" ] || { echo "MISSING base $BASE" >&2; exit 2; }
+[ -f "$TOOL" ] || { echo "MISSING cpio tool $TOOL" >&2; exit 2; }
+command -v "$CC" >/dev/null || { echo "MISSING compiler $CC" >&2; exit 2; }
+[ -z "$BASE_SHA" ] || [ "$(sha "$BASE")" = "$BASE_SHA" ] || { echo "PIN MISMATCH base" >&2; exit 2; }
+[ -z "$TOOL_SHA" ] || [ "$(sha "$TOOL")" = "$TOOL_SHA" ] || { echo "PIN MISMATCH cpio tool" >&2; exit 2; }
+
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+export SOURCE_DATE_EPOCH=1767225600 TZ=UTC LC_ALL=C
+umask 022
+rm -rf "$OUT/bin" "$OUT/root" "$OUT/extra.cpio" "$OUT/initrd.cpio" "$OUT/MANIFEST.txt"
+mkdir -p "$OUT/bin" "$OUT/root"
+
+CFLAGS=(-std=c11 -O2 -Wall -Wextra -Werror -static -fno-ident "-ffile-prefix-map=$HERE=/src" -D_GNU_SOURCE)
+LDFLAGS=(-Wl,--build-id=none -s)
+case "$LAUNCH_OFF" in
+*[!a-z,]*) echo "bad --launch-off (rng, phase, preempt, all; comma separated)" >&2; exit 2 ;;
+esac
+if [ -n "$LAUNCH_OFF" ]; then DEFS+=("-DHS_BUILD_OFF=\"$LAUNCH_OFF\""); fi
+SRC=(hs_launch.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c)
+[ "$FEATURES" = 1a ] || SRC+=(hs_preempt.c)
+SRCPATHS=(); for s in "${SRC[@]}"; do SRCPATHS+=("$HERE/src/$s"); done
+"$CC" "${CFLAGS[@]}" "${DEFS[@]}" -o "$OUT/bin/hs-launch" "${SRCPATHS[@]}" "${LDFLAGS[@]}"
+if [ "$TESTPROGS" = 1 ]; then
+	mkdir -p "$OUT/bin/test"
+	"$CC" "${CFLAGS[@]}" -pthread -o "$OUT/bin/test/hs-case" "$HERE/programs/hs_case.c" "${LDFLAGS[@]}"
+	"$CC" "${CFLAGS[@]}" -pthread -o "$OUT/bin/test/lost-update" "$HERE/programs/lost_update.c" "${LDFLAGS[@]}"
+fi
+
+install -m 0755 "$HERE/init/init.sh" "$OUT/root/init"
+install -m 0755 "$OUT/bin/hs-launch" "$OUT/root/hs-launch"
+chmod 0755 "$OUT/root"
+python3 -B "$TOOL" write "$OUT/root" "$OUT/extra.cpio" --policy canonical >/dev/null
+python3 -B "$TOOL" verify "$OUT/extra.cpio" "$OUT/root" > "$OUT/extra.verify.txt"
+cat "$BASE" "$OUT/extra.cpio" > "$OUT/initrd.cpio"
+BASE_BYTES=$(wc -c < "$BASE" | tr -d ' ')
+cmp <(head -c "$BASE_BYTES" "$OUT/initrd.cpio") "$BASE"
+cmp <(tail -c +"$((BASE_BYTES + 1))" "$OUT/initrd.cpio") "$OUT/extra.cpio"
+
+{
+	echo "# guest/dhyve image manifest (sha-256, bytes, name)"
+	echo "compiler: $("$CC" --version | head -1)"
+	echo "features: $FEATURES"
+	echo "launch-off: ${LAUNCH_OFF:--}"
+	echo "cflags: ${CFLAGS[*]} ${DEFS[*]} ${LDFLAGS[*]}"
+	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
+	for f in "$BASE" "$TOOL" "$HERE/init/init.sh" "${SRCPATHS[@]}" "$HERE"/src/*.h; do
+		echo "input  $(sha "$f") $(wc -c < "$f" | tr -d ' ') ${f#"$HERE"/}"
+	done
+	for f in bin/hs-launch root/init extra.cpio initrd.cpio; do
+		echo "output $(sha "$OUT/$f") $(wc -c < "$OUT/$f" | tr -d ' ') $f"
+	done
+	if [ "$TESTPROGS" = 1 ]; then
+		for f in bin/test/hs-case bin/test/lost-update; do
+			echo "output $(sha "$OUT/$f") $(wc -c < "$OUT/$f" | tr -d ' ') $f"
+		done
+	fi
+} > "$OUT/MANIFEST.txt"
+cat "$OUT/MANIFEST.txt"

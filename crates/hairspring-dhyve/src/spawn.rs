@@ -1,16 +1,18 @@
 //! Starting programs. Every program this backend starts goes through here and through the allow-list in `commands`: a
 //! command that is not one of the allowed shapes is refused before anything is spawned. The environment of a started
-//! program is cleared (the root commands set their own library path through `env`), nothing is read from standard input,
+//! program is cleared (the VM commands set their own library path through `env`), nothing is read from standard input,
 //! and a VM is started in its own process group.
+use crate::access::effective_uid;
 use crate::bounded::{run_bounded, BoundedError};
 use crate::commands::{Approved, Commands, SaveBudget};
 use crate::error::{InfraError, InfraKind};
 use crate::host::{HostConfig, Timings};
+use crate::leftover::remove_own_socket;
 use crate::logs::parse_free_kib;
 use crate::vmname::{Stamp, VmName};
 use std::fs::File;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 /// What a short helper command said.
@@ -20,7 +22,7 @@ pub struct Said {
     pub stdout: String,
 }
 
-/// Told of each root command as it is run: a VM start and its end, a destroy and a checkpoint. The words are
+/// Told of each VM command as it is run: a VM start and its end, a destroy and a checkpoint. The words are
 /// the steps log's: `kind`, `state` (`start` or `done`), the VM name, the exit status (`running` for a start that has
 /// not ended) and the command's argument list.
 pub trait SpawnLog: Send + Sync + std::fmt::Debug {
@@ -31,6 +33,10 @@ pub trait SpawnLog: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone)]
 pub struct Spawner {
     commands: Commands,
+    /// Where each VM leaves a socket named for it.
+    run_dir: PathBuf,
+    /// The directory with an entry for each VM that exists.
+    vmm_dir: PathBuf,
     timings: Timings,
     log: Option<std::sync::Arc<dyn SpawnLog>>,
 }
@@ -52,6 +58,8 @@ impl Spawner {
     pub fn new(host: &HostConfig, timings: Timings, stamp: &Stamp) -> Spawner {
         Spawner {
             commands: Commands::new(host, stamp),
+            run_dir: host.run_dir.clone(),
+            vmm_dir: host.vmm_dir.clone(),
             timings,
             log: None,
         }
@@ -68,7 +76,7 @@ impl Spawner {
         }
     }
 
-    /// The same spawner telling `log` of each root command.
+    /// The same spawner telling `log` of each VM command.
     pub fn with_log(self, log: Option<std::sync::Arc<dyn SpawnLog>>) -> Spawner {
         Spawner { log, ..self }
     }
@@ -147,7 +155,7 @@ impl Spawner {
         })
     }
 
-    /// Runs the root command `argv` of kind `kind` (a destroy or the save) for `name`, and tells the log a row for it whatever came of
+    /// Runs the VM command `argv` of kind `kind` (a destroy or the save) for `name`, and tells the log a row for it whatever came of
     /// it: its exit status, `timeout` when it did not answer in time, or `-` when it could not be run.
     fn run_told(
         &self,
@@ -187,6 +195,34 @@ impl Spawner {
     pub fn destroy(&self, name: &VmName) -> Result<Option<i32>, InfraError> {
         let argv = self.commands.destroy(name);
         Ok(self.run_told("R5", name, &argv, Approved::Destroy)?.code)
+    }
+
+    /// Whether the kernel still has a VM of this name: its entry is in the VM directory. A directory that cannot be read
+    /// says nothing, and is taken to mean the VM is still there.
+    pub fn vm_exists(&self, name: &VmName) -> bool {
+        match std::fs::symlink_metadata(self.vmm_dir.join(name.as_str())) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// The command a person runs, as this user, to destroy the VM `name` by hand.
+    pub fn manual_destroy_command(&self, name: &VmName) -> String {
+        self.commands.destroy(name).join(" ")
+    }
+
+    /// The path of the socket of `name`, for a message.
+    pub fn socket_path(&self, name: &VmName) -> PathBuf {
+        self.run_dir.join(name.as_str())
+    }
+
+    /// Removes the socket a VM left in the socket directory, if it is ours. Call it only when the VM is certainly gone: a
+    /// destroy that succeeded, or its process reaped. A failure is a warning only.
+    pub(crate) fn remove_leftover_socket(&self, name: &VmName) {
+        let outcome = remove_own_socket(&self.run_dir, name, effective_uid());
+        if let Some(warning) = outcome.warning(name, &self.run_dir) {
+            eprintln!("warning: {warning}");
+        }
     }
 
     /// Checkpoints the running VM `name` into this session's checkpoint directory.
@@ -236,7 +272,11 @@ impl Spawner {
         if loaded.code != Some(0) {
             return Err(InfraError::new(
                 InfraKind::VmmNotLoaded,
-                format!("the module list answered with status {:?}", loaded.code),
+                format!(
+                    "the module list answered with status {:?}; {}",
+                    loaded.code,
+                    crate::access::LOAD_FIX
+                ),
             ));
         }
         let said = self.run_helper(&self.commands.kldstat_identity(), Approved::KldstatIdentity)?;
@@ -247,6 +287,30 @@ impl Spawner {
             .find(|l| !l.is_empty())
             .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
             .ok_or_else(|| InfraError::new(InfraKind::VmmNotLoaded, "the module list was empty"))
+    }
+
+    /// What `kldstat -v -n vmm` says about the loaded module, asked once as a question only (the pair of asks that checks
+    /// the module against the prepare's is not touched). `None` when it cannot be read.
+    pub(crate) fn module_listing(&self) -> Option<String> {
+        let said = self
+            .run_helper(&self.commands.kldstat_verbose(), Approved::KldstatVerbose)
+            .ok()?;
+        (said.code == Some(0)).then_some(said.stdout)
+    }
+
+    /// One line of a read-only setting, or `None` when it cannot be read.
+    pub(crate) fn sysctl_line(&self, name: &str) -> Option<String> {
+        let said = self
+            .run_helper(&Commands::sysctl(name), Approved::Sysctl)
+            .ok()?;
+        if said.code != Some(0) {
+            return None;
+        }
+        said.stdout
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_string)
     }
 
     /// The free space under `dir`, in KiB.
@@ -293,7 +357,7 @@ mod tests {
 
     fn host() -> HostConfig {
         HostConfig {
-            sudo: "/nonexistent/sudo".into(),
+            env: "/nonexistent/env".into(),
             kldstat: "/nonexistent/kldstat".into(),
             ..HostConfig::new(
                 "/nonexistent/bhyve".into(),

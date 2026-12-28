@@ -71,14 +71,25 @@ pub enum TargetKind {
         /// config written before the key existed means what it always did.
         #[serde(skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
+        /// The directory holding the program's Linux root filesystem, for the `dhyve` backend only. `None` for every
+        /// other backend.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rootfs: Option<String>,
     },
     Wasm {
         module: String,
     },
 }
 
-/// The backends that can run a `process` target. A config may name one of these as `backend`.
-pub const PROCESS_BACKENDS: [BackendKind; 1] = [BackendKind::Hermit];
+/// The id of the experimental backend that runs a program from a root filesystem inside a virtual machine. It is not a
+/// [`BackendKind`]: it records no identity, so no identity scheme names it.
+pub const DHYVE_BACKEND_ID: &str = "dhyve";
+/// The longest a trial of the `dhyve` backend may run, in seconds. The backend cuts a longer one short, so a config that
+/// asks for more is refused.
+pub const DHYVE_MAX_TRIAL_SECS: u64 = 100;
+
+/// The backends that can run a `process` target, by id. A config may name one of these as `backend`.
+pub const PROCESS_BACKENDS: [&str; 2] = [BackendKind::Hermit.as_str(), DHYVE_BACKEND_ID];
 
 /// The backend a process target uses when its config names none.
 pub const DEFAULT_PROCESS_BACKEND: BackendKind = BackendKind::Hermit;
@@ -166,6 +177,7 @@ struct RawTarget {
     parallelism: Option<u32>,
     pass_env: Option<bool>,
     backend: Option<String>,
+    rootfs: Option<String>,
     module: Option<String>,
     #[serde(default)]
     budget: Budget,
@@ -227,14 +239,49 @@ fn process_backend(target: &str, backend: Option<String>) -> Result<Option<Strin
     let Some(id) = backend else {
         return Ok(None);
     };
-    if PROCESS_BACKENDS.iter().any(|known| known.as_str() == id) {
+    if PROCESS_BACKENDS.contains(&id.as_str()) {
         return Ok(Some(id));
     }
-    let known: Vec<&str> = PROCESS_BACKENDS.iter().map(|b| b.as_str()).collect();
     Err(ConfigError::Invalid(format!(
         "target `{target}`: unknown `backend` for a process target; known: {}",
-        known.join(", ")
+        PROCESS_BACKENDS.join(", ")
     )))
+}
+
+/// What a target of the `dhyve` backend needs and does not take. The keys that only Hermit reads are refused rather than
+/// ignored, so a config never says something the run does not do. Messages never repeat a value from the file.
+fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result<(), ConfigError> {
+    let refuse = |why: &str| Err(ConfigError::Invalid(format!("target `{name}`: {why}")));
+    if raw.rootfs.as_deref().is_none_or(str::is_empty) {
+        return refuse("the `dhyve` backend needs `rootfs`, the directory that holds the program's root filesystem");
+    }
+    if raw
+        .command
+        .as_ref()
+        .and_then(|c| c.first())
+        .is_some_and(|program| !program.starts_with('/'))
+    {
+        return refuse("the `dhyve` backend needs the first item of `command` to be an absolute path in the guest");
+    }
+    if raw.parallelism.is_some_and(|n| n > 1) {
+        return refuse("the `dhyve` backend runs one trial at a time, so `parallelism` must be 1");
+    }
+    let hermit_only = !raw.hermit_args.is_empty()
+        || !scheduler.is_default()
+        || raw.pass_env.is_some()
+        || raw.hang_is_violation.is_some();
+    if hermit_only {
+        return refuse("`hermit_args`, scheduler options, `pass_env` and `hang_is_violation` are not used by the `dhyve` backend");
+    }
+    if raw
+        .trial_timeout_secs
+        .is_some_and(|secs| secs > DHYVE_MAX_TRIAL_SECS)
+    {
+        return refuse(&format!(
+            "`trial_timeout_secs` for the `dhyve` backend may be at most {DHYVE_MAX_TRIAL_SECS}"
+        ));
+    }
+    Ok(())
 }
 
 fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
@@ -260,6 +307,11 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             "target `{name}`: `backend` is only valid for kind = \"process\""
         )));
     }
+    if !matches!(raw.kind, RawKind::Process) && raw.rootfs.is_some() {
+        return Err(ConfigError::Invalid(format!(
+            "target `{name}`: `rootfs` is only valid for kind = \"process\""
+        )));
+    }
     let kind = match raw.kind {
         RawKind::Sim => TargetKind::Sim {
             sim: raw
@@ -268,6 +320,14 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 .ok_or_else(|| missing("sim"))?,
         },
         RawKind::Process => {
+            let backend = process_backend(&name, raw.backend.clone())?;
+            if backend.as_deref() == Some(DHYVE_BACKEND_ID) {
+                check_dhyve(&name, &raw, &scheduler)?;
+            } else if raw.rootfs.is_some() {
+                return Err(ConfigError::Invalid(format!(
+                    "target `{name}`: `rootfs` is only valid with backend = \"{DHYVE_BACKEND_ID}\""
+                )));
+            }
             let command = raw
                 .command
                 .filter(|c| !c.is_empty() && !c[0].is_empty())
@@ -276,7 +336,6 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 .validate()
                 .and_then(|()| check_hermit_args(&raw.hermit_args))
                 .map_err(|m| ConfigError::Invalid(format!("target `{name}`: {m}")))?;
-            let backend = process_backend(&name, raw.backend)?;
             let pass_env = raw.pass_env.unwrap_or(true);
             check_env(&name, &raw.env, &raw.hermit_args, pass_env)?;
             let parallelism = raw.parallelism.unwrap_or(1);
@@ -296,6 +355,7 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 parallelism,
                 pass_env,
                 backend,
+                rootfs: raw.rootfs,
             }
         }
         RawKind::Wasm => TargetKind::Wasm {

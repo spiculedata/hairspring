@@ -45,6 +45,7 @@ fn spec(timeout_secs: u64) -> TargetSpec {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: false,
+            rootfs: None,
             backend: Some(BACKEND_ID.into()),
         },
         budget: Budget::default(),
@@ -267,9 +268,60 @@ fn a_target_that_says_a_hang_is_the_bug_still_gets_an_inconclusive_trial() {
             true
         })
         .unwrap();
-    assert_eq!(out.status, RunStatus::Passed);
+    // Every trial was inconclusive, so nothing was tested: an error, never a pass.
+    assert_eq!(out.status, RunStatus::Error);
     assert!(out.failure.is_none());
     assert_eq!((out.trials, out.inconclusive), (1, 1));
+    let text = out.error.unwrap();
+    assert!(text.contains("nothing was tested"), "{text}");
+    assert_plain(&text);
+}
+
+#[test]
+fn a_prepare_slower_than_the_wall_budget_still_leaves_the_trials_their_time() {
+    let rig = Rig::new("b-slow-prepare");
+    rig.modes(&["slow_start=1500", ""]);
+    let timings = Timings {
+        connect_wait: Duration::from_secs(5),
+        ..quick()
+    };
+    let out = backend(&rig, timings)
+        .run(
+            &spec(2),
+            &RunRequest::new("demo", 100),
+            Budget {
+                wall_secs: 1,
+                ..budget(2)
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(out.trials >= 1, "the wall clock ran during the prepare");
+}
+
+#[test]
+fn a_run_that_judged_no_trial_is_an_error_and_never_a_pass() {
+    for (name, trials, wall_secs) in [("b-zero-wall", 3, 0), ("b-zero-trials", 0, 60)] {
+        let rig = Rig::new(name);
+        rig.modes(&[""]);
+        let out = backend(&rig, quick())
+            .run(
+                &spec(2),
+                &RunRequest::new("demo", 100),
+                Budget {
+                    wall_secs,
+                    ..budget(trials)
+                },
+                &mut |_| true,
+            )
+            .unwrap();
+        assert_eq!(out.status, RunStatus::Error, "{name}");
+        assert_eq!(out.trials, 0);
+        let text = out.error.unwrap();
+        assert!(text.contains("nothing was tested"), "{text}");
+        assert_plain(&text);
+    }
 }
 
 #[test]

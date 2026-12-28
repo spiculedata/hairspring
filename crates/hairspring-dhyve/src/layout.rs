@@ -5,6 +5,7 @@
 //! <state>/ckpt/<stamp>/boot*            the checkpoint of one prepare
 //! <state>/ckpt-c2/<stamp>/boot*         the checkpoint of a chained slice, beside the prepare's and never inside it
 //! <state>/ckpt-p<k>/<stamp>/boot*       the checkpoint of crash-point slice k (1 to 3), each its own sibling directory
+//! <state>/images/<stamp>.cpio          the image built for a user's program, removed when the run ends
 //! <state>/runs/<stamp>/<rNN>/...        one VM's files: control socket, logs, fw_cfg files, state files
 //! ```
 use crate::vmname::{Stamp, VmName};
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_SOCKET_PATH_BYTES: usize = 100;
 pub const CHECKPOINT_FILES: [&str; 3] = ["boot", "boot.kern", "boot.meta"];
 const CHAIN_DIR: &str = "ckpt-c2";
+const IMAGE_DIR: &str = "images";
 const POINT_DIR_PREFIX: &str = "ckpt-p";
 /// The crash points of a crash-point session, and so the slices and the checkpoint directories.
 pub const POINTS: u8 = 3;
@@ -84,6 +86,14 @@ impl StateLayout {
         } else {
             dir.join(stamp.as_str())
         })
+    }
+
+    /// Where the image built for a user's program is, from the stamp and nothing else: no target name and no text from a
+    /// config is ever in it, so it is a path the start checks accept.
+    pub fn image_path(&self, stamp: &Stamp) -> PathBuf {
+        self.root
+            .join(IMAGE_DIR)
+            .join(format!("{}.cpio", stamp.as_str()))
     }
 
     /// Whether any of a checkpoint's three files is already in `dir` (a link counts).
@@ -201,6 +211,16 @@ mod tests {
             assert_eq!(layout.point_checkpoint_dir(&stamp, 0), None);
             assert_eq!(layout.point_checkpoint_dir(&stamp, POINTS + 1), None);
         }
+    }
+
+    #[test]
+    fn an_image_path_is_built_from_the_stamp_alone() {
+        let stamp = Stamp::parse("20261123T1530Z").unwrap();
+        let layout = StateLayout::new(Path::new("/s"), false);
+        assert_eq!(
+            layout.image_path(&stamp),
+            Path::new("/s/images/20261123T1530Z.cpio")
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! A row that is `Fail` means the backend cannot run here, and says how to fix it. A `Note` is worth knowing and does
 //! not block. Nothing here changes the host: the report names a missing kernel module and leaves loading it to an
 //! operator.
-use crate::facts::{BinaryFact, CpuFact, DhyveFacts, ModuleFact};
+use crate::facts::{AccessFact, BinaryFact, CpuFact, DhyveFacts, ModuleFact};
 use hairspring_engine::probe::{ProbeReport, ProbeRow, ProbeStatus};
 
 /// What the report is about.
@@ -65,10 +65,7 @@ pub fn assess(facts: &DhyveFacts) -> ProbeReport {
         ),
         judge_binary("bhyve", "HAIRSPRING_DHYVE_BHYVE", &facts.bhyve),
         judge_binary("bhyvectl", "HAIRSPRING_DHYVE_BHYVECTL", &facts.bhyvectl),
-        note(
-            "access",
-            "not checked: whether this user may create virtual machines is not read yet",
-        ),
+        judge_access(facts),
         judge_leftovers(facts),
         note(
             "space",
@@ -130,14 +127,28 @@ fn judge_module(f: &DhyveFacts) -> Judged {
         ModuleFact::NotLoaded => fail(
             "module",
             "no vmm module loaded",
-            "no vmm module is loaded. An operator loads the pinned dhyve module (`kldload <path>`); Hairspring never \
-             loads one.",
+            concat!(
+                "no vmm module is loaded. ",
+                crate::access::setup_advice!(),
+                "; Hairspring never loads one."
+            ),
         ),
         ModuleFact::Unanswered(why) => fail(
             "module",
             "not answered",
             format!("whether a vmm module is loaded could not be found out: {why}. Hairspring never loads one."),
         ),
+    }
+}
+
+fn judge_access(f: &DhyveFacts) -> Judged {
+    match &f.access {
+        AccessFact::Usable => pass(
+            "access",
+            "this account can open /dev/vmmctl, and /var/run/bhyve is private to it",
+        ),
+        AccessFact::Refused { text, .. } => fail("access", text.clone(), text.clone()),
+        AccessFact::NotChecked => note("access", "not checked"),
     }
 }
 

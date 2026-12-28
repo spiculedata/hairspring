@@ -13,6 +13,7 @@ pub mod format;
 mod format_props;
 mod format_rate;
 mod format_sweep;
+pub mod guest_env;
 pub mod hermit_args;
 pub mod mode;
 pub mod probe;

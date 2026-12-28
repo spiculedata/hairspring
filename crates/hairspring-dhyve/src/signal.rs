@@ -1,6 +1,9 @@
 //! Asking a process, or the process group a VM was started in, to end. The workspace has no `libc` dependency, so the one
-//! system call needed is declared here. A VM runs as root under `sudo` and the backend does not, so the system may refuse
-//! (`EPERM`): a refusal is an answer, never an error that stops the cleanup.
+//! system call needed is declared here. A VM runs as the user that runs the backend, started in a process group of its own;
+//! the started process is the VM program itself (`env` and `cpuset` replace themselves with the next program). The only
+//! processes ever signalled are children this crate started, by exact pid or by the group such a child leads, never by name.
+//! The system may still refuse (the process has gone, or its group has): a refusal is an answer, never an error that stops
+//! the cleanup.
 use std::process::Child;
 
 const SIGTERM: i32 = 15;
@@ -17,8 +20,8 @@ pub enum Sent {
     Refused,
 }
 
-/// How the backend ends the process it started. Tests can stand in a version that always refuses, which is what a root
-/// process under `sudo` does to an unprivileged caller.
+/// How the backend ends the process it started. Tests can stand in a version that always refuses, as a process that cannot
+/// be signalled any more does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Terminator {
     #[default]
@@ -53,11 +56,6 @@ impl Terminator {
             Err(_) => Sent::Refused,
         }
     }
-}
-
-/// Sends SIGTERM to the process group `leader` leads. `sudo` relays it to the command it runs, which a SIGKILL it cannot do.
-pub fn term_group_of(leader: &Child) -> bool {
-    signal_group(leader, SIGTERM)
 }
 
 /// Sends SIGKILL to the process group `leader` leads: everything the backend started under it that is its own to end.
@@ -106,6 +104,50 @@ mod tests {
         let mut child = sleeper();
         assert_eq!(Terminator::System.terminate_group(&child), Sent::Delivered);
         assert!(reaped_within(&mut child, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_group_signal_reaches_what_the_child_started_and_not_only_the_child() {
+        let file = std::env::temp_dir().join(format!("hs-signal-kids-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let script = format!("sleep 30 & echo $! > {}; wait", file.display());
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let grandchild = loop {
+            if let Some(pid) = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| t.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the child never started its own");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(Terminator::System.terminate_group(&child), Sent::Delivered);
+        assert!(reaped_within(&mut child, Duration::from_secs(5)));
+        let gone = {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                // SAFETY: signal 0 only checks that the process exists.
+                if unsafe { kill(grandchild, 0) } != 0 {
+                    break true;
+                }
+                if Instant::now() >= until {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        if !gone {
+            // SAFETY: ends the sleeper this test started.
+            unsafe { kill(grandchild, SIGKILL) };
+        }
+        let _ = std::fs::remove_file(&file);
+        assert!(gone, "the group signal did not reach the grandchild");
     }
 
     #[test]

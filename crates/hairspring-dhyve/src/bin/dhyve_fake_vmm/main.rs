@@ -1,9 +1,10 @@
-//! A stand-in for `bhyve`, `bhyvectl` and `sudo` that lets the run path be exercised on any machine. It is one program,
+//! A stand-in for `bhyve`, `bhyvectl`, `env`, `kldstat` and `cpuset` that lets the run path be exercised on any machine. It is one program,
 //! started through three symlinks named for the programs it stands in for, and it behaves as scripted by the files
 //! next to the symlinks (see `scenario`). Nothing here is part of a product build.
 mod bhyve;
 mod ctl;
 mod scenario;
+mod user;
 
 fn main() {
     let mut args = std::env::args();
@@ -17,7 +18,7 @@ fn main() {
     let code = match program {
         "bhyve" => bhyve::run(&fake, &rest),
         "bhyvectl" => ctl::bhyvectl(&fake, &rest),
-        "sudo" => ctl::sudo(&fake, &rest),
+        "env" => ctl::env(&fake, &rest),
         "kldstat" => ctl::kldstat(&fake, &rest),
         "cpuset" => ctl::cpuset(&fake, &rest),
         _ => 64,

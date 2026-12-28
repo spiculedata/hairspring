@@ -169,6 +169,7 @@ fn a_backend_that_does_not_support_the_kind_is_refused() {
             hang_is_violation,
             parallelism,
             pass_env,
+            rootfs: None,
             backend: Some("sim".to_string()),
         },
         other => other,

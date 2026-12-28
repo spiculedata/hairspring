@@ -4,6 +4,7 @@
 use hairspring_dhyve::host::{HostConfig, Timings};
 use hairspring_dhyve::logs::Bounds;
 use hairspring_dhyve::session::Session;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -14,13 +15,21 @@ pub const DRIVER_STAMP: &str = "20261201T0540Z";
 
 /// The session driver binary with every setting a session needs, run against this rig's fake programs.
 pub fn drive_binary(rig: &Rig, args: &[&str]) -> std::process::Output {
+    drive_binary_with(rig, args, &[])
+}
+
+/// The same with more variables set.
+pub fn drive_binary_with(rig: &Rig, args: &[&str], extra: &[(&str, &str)]) -> std::process::Output {
     use hairspring_dhyve::host::{
         ENV_BHYVE, ENV_BHYVECTL, ENV_INITRD, ENV_KERNEL, ENV_LIB, ENV_PIN_BHYVE, ENV_PIN_BHYVECTL,
-        ENV_PIN_LIB, ENV_STAMP, ENV_STATE, ENV_SUDO,
+        ENV_PIN_LIB, ENV_RUN_DIR, ENV_STAMP, ENV_STATE, ENV_VMMCTL, ENV_VMM_DIR,
     };
     let pin = |p: &Path| hairspring_core::environment::sha256_file(p).unwrap();
     let vars: Vec<(&str, String)> = vec![
-        (ENV_SUDO, rig.host.sudo.display().to_string()),
+        (ENV_RUN_DIR, rig.host.run_dir.display().to_string()),
+        (ENV_VMMCTL, rig.host.vmmctl.display().to_string()),
+        (ENV_VMM_DIR, rig.host.vmm_dir.display().to_string()),
+        ("HAIRSPRING_DHYVE_ENV", rig.host.env.display().to_string()),
         (
             "HAIRSPRING_DHYVE_KLDSTAT",
             rig.host.kldstat.display().to_string(),
@@ -46,6 +55,9 @@ pub fn drive_binary(rig: &Rig, args: &[&str]) -> std::process::Output {
     let mut command = std::process::Command::new(DRIVER);
     command.args(args).arg("--allow-fake").env_clear();
     for (name, value) in vars {
+        command.env(name, value);
+    }
+    for (name, value) in extra {
         command.env(name, value);
     }
     command.output().unwrap()
@@ -92,14 +104,28 @@ impl Rig {
         for dir in [&fake, &lib, &root.join("img")] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        for program in ["bhyve", "bhyvectl", "sudo", "kldstat", "cpuset"] {
+        for program in ["bhyve", "bhyvectl", "env", "kldstat", "cpuset"] {
             std::os::unix::fs::symlink(FAKE, fake.join(program)).unwrap();
         }
         std::fs::write(fake.join("lib"), lib.display().to_string()).unwrap();
+        // What the account that runs Hairspring has been given: a device it owns and a socket directory private to it.
+        let vmmctl = root.join("vmmctl");
+        let run_dir = root.join("bhyve-run");
+        std::fs::write(&vmmctl, b"").unwrap();
+        std::fs::set_permissions(&vmmctl, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::create_dir(&run_dir).unwrap();
+        std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(fake.join("run-dir"), run_dir.display().to_string()).unwrap();
+        let vmm_dir = root.join("vmm");
+        std::fs::create_dir(&vmm_dir).unwrap();
+        std::fs::write(fake.join("vm-dir"), vmm_dir.display().to_string()).unwrap();
         std::fs::write(root.join("img/kernel"), b"kernel").unwrap();
         std::fs::write(root.join("img/initrd"), b"initrd").unwrap();
         let host = HostConfig {
-            sudo: fake.join("sudo"),
+            env: fake.join("env"),
+            vmmctl,
+            run_dir,
+            vmm_dir,
             kldstat: fake.join("kldstat"),
             cpuset: fake.join("cpuset"),
             // The stand-ins are links to one program.
@@ -147,12 +173,35 @@ impl Rig {
         std::fs::write(self.fake.join("lib"), value).unwrap();
     }
 
-    pub fn sudo_mode(&self, mode: &str) {
-        self.put("sudo-mode", &[mode]);
+    pub fn env_mode(&self, mode: &str) {
+        self.put("env-mode", &[mode]);
+    }
+
+    /// The names of the VMs the fake kernel has, sorted.
+    pub fn vm_nodes(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.host.vmm_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The names of the entries in the socket directory, sorted.
+    pub fn sockets(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.host.run_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
     }
 
     pub fn seed_vm(&self, name: &str) {
         self.put("vms", &[name]);
+        std::fs::write(self.host.vmm_dir.join(name), b"").unwrap();
     }
 
     fn read_lines(&self, file: &str) -> Vec<String> {
@@ -207,9 +256,12 @@ impl Rig {
             "restored",
             "starts.log",
             "kld.count",
+            "user_image.log",
+            "groups.log",
         ] {
             let _ = std::fs::remove_file(self.fake.join(f));
         }
+        self.clear_vm_nodes();
         let _ = std::fs::remove_dir_all(&self.host.state_dir);
     }
 
@@ -228,11 +280,40 @@ impl Rig {
         ] {
             let _ = std::fs::remove_file(self.fake.join(f));
         }
+        self.clear_vm_nodes();
+    }
+
+    fn clear_vm_nodes(&self) {
+        for name in self.vm_nodes() {
+            let _ = std::fs::remove_file(self.host.vmm_dir.join(name));
+        }
     }
 
     /// One line for every start of the fake `bhyve`, the prepare and the slice included: `<name> seed=<n> job=<n>`.
     pub fn starts(&self) -> Vec<String> {
         self.read_lines("starts.log")
+    }
+
+    /// One line for every start of the fake `bhyve`: `<name> leader=<true|false>`, whether it led its own process group.
+    pub fn groups(&self) -> Vec<String> {
+        self.read_lines("groups.log")
+    }
+
+    /// What the fake found in the image its prepare was given: one line per entry of the appended archive.
+    pub fn user_image(&self) -> Vec<String> {
+        self.read_lines("user_image.log")
+    }
+
+    /// A small root filesystem for a user's program, in this rig's directory: `bin/app` and `etc/conf`.
+    pub fn rootfs(&self) -> PathBuf {
+        let root = self.root.join("rootfs");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        if !root.join("bin/app").exists() {
+            write_program(&root.join("bin/app"));
+        }
+        std::fs::write(root.join("etc/conf"), b"x=1").unwrap();
+        root
     }
 
     pub fn trials(&self) -> Vec<String> {
@@ -267,5 +348,41 @@ impl Rig {
 impl Drop for Rig {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The target of a run of a user's program: `/bin/app --x`, one variable, a directory, and the rig's small root filesystem.
+/// A file that passes the host's check of a program: a static x86-64 ELF header with an execute bit.
+pub fn write_program(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut header = vec![0u8; 64];
+    header[..4].copy_from_slice(b"\x7fELF");
+    header[4] = 2;
+    header[5] = 1;
+    header[6] = 1;
+    header[18..20].copy_from_slice(&62u16.to_le_bytes());
+    std::fs::write(path, header).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+pub fn user_spec(rig: &Rig, timeout_secs: u64) -> hairspring_engine::config::TargetSpec {
+    use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+    TargetSpec {
+        name: "demo".into(),
+        description: String::new(),
+        kind: TargetKind::Process {
+            command: vec!["/bin/app".into(), "--x".into()],
+            env: std::collections::BTreeMap::from([("K".to_string(), "v".to_string())]),
+            cwd: Some("/work".into()),
+            hermit_args: vec![],
+            trial_timeout_secs: Some(timeout_secs),
+            scheduler: hairspring_engine::scheduler::SchedulerSpec::default(),
+            hang_is_violation: false,
+            parallelism: 1,
+            pass_env: true,
+            backend: Some("dhyve".into()),
+            rootfs: Some(rig.rootfs().display().to_string()),
+        },
+        budget: Budget::default(),
     }
 }

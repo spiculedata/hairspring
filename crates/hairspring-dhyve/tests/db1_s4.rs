@@ -62,6 +62,7 @@ fn spec() -> TargetSpec {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: false,
+            rootfs: None,
             backend: Some(BACKEND_ID.into()),
         },
         budget: Budget::default(),
@@ -189,8 +190,8 @@ fn class_of_driver(record: &Value) -> (String, String) {
 }
 
 fn class_of_run(outcome: &RunOutcome) -> (String, String) {
+    // A run whose only trial was inconclusive is an error now ("nothing was tested"), so the trial log is read first.
     match (outcome.status, outcome.trial_log.first()) {
-        (RunStatus::Error, _) => ("infra".into(), outcome.error.clone().unwrap_or_default()),
         (RunStatus::Failed, Some(t)) => ("finding".into(), t.reason.clone()),
         (_, Some(t)) if t.verdict == ReportedVerdict::Inconclusive => {
             ("hang".into(), t.reason.clone())
@@ -198,6 +199,7 @@ fn class_of_run(outcome: &RunOutcome) -> (String, String) {
         (_, Some(t)) if t.verdict == ReportedVerdict::Unusable => {
             ("unusable".into(), t.reason.clone())
         }
+        (RunStatus::Error, _) => ("infra".into(), outcome.error.clone().unwrap_or_default()),
         (_, Some(_)) => ("pass".into(), String::new()),
         (status, None) => (format!("{status:?}"), String::new()),
     }
@@ -241,7 +243,7 @@ fn run_and_the_driver_give_the_same_class_and_reason_for_every_way_a_restore_can
 
 #[test]
 fn run_and_the_driver_agree_when_the_module_is_gone_or_changed_after_the_prepare() {
-    for (tag, setting) in [("gone", "kld_after=2"), ("changed", "kld_line_after=2")] {
+    for (tag, setting) in [("gone", "kld_after=1"), ("changed", "kld_line_after=1")] {
         let rig = Rig::new(&format!("s4-kld-{tag}"));
         rig.ctl(&[setting]);
         let session = driver_session(&rig);

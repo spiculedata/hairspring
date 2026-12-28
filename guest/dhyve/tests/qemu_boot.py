@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Boot the built image under QEMU (TCG, no network, no disk) with small test targets, for FUNCTION ONLY.
+QEMU shows that init, hs-launch, the framing, the exit status and the leftover-process kill work in a real Linux kernel.
+It says NOTHING about dhyve: no deterministic time, no checkpoint, no restore, not the same kernel behaviour for the random
+stream, timers or scheduling. QEMU here is also not one-CPU-deterministic: results on thread timing are not evidence.
+
+  qemu_boot.py --image-dir DIR --kernel VMLINUZ --qemu QEMU --cpio-tool cpio_newc.py --scratch SCRATCH [--only CASE,...]
+DIR is the output of build_image.sh run with --test-programs. Each boot is capped by a timeout and stops only its own process."""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import hsframe  # noqa: E402
+import hstree  # noqa: E402
+
+D20 = lambda n: "%020d" % n
+CMDLINE = "console=ttyS0 nokaslr norandmaps rdinit=/init quiet"
+OVERRIDE = "k=0000000000v=00000000000000000000"
+
+
+def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, break_exec=False):
+    """A per-target archive: hs/argv, hs/env, hs/cwd, hs/root/** (the test programs and any extra files)."""
+    root = os.path.join(scratch, "target-" + name)
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(os.path.join(root, "hs", "root"))
+    for prog in ("hs-case", "lost-update"):
+        dst = os.path.join(root, "hs", "root", prog)
+        shutil.copy(os.path.join(image_dir, "bin", "test", prog), dst)
+        os.chmod(dst, 0o755)
+    for rel, data, mode in (files or []):
+        p = os.path.join(root, "hs", "root", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+        os.chmod(p, mode)
+    with open(os.path.join(root, "hs", "argv"), "wb") as f:
+        f.write(b"".join(a.encode() + b"\0" for a in argv))
+    with open(os.path.join(root, "hs", "env"), "wb") as f:
+        f.write(b"".join(e.encode() + b"\0" for e in env))
+    with open(os.path.join(root, "hs", "cwd"), "wb") as f:
+        f.write(cwd.encode() + b"\0")
+    hstree.write_tree_file(root)
+    return root
+
+
+def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120, extra_cmdline="", memory="256M"):
+    """Boots INITRD once and returns what the console held. A boot that is still running at TIMEOUT is killed by its own
+    handle and reported as timed out."""
+    d = os.path.join(scratch, "boot-" + name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    fw = {"runner": D20(1), "seed": D20(seed), "job": D20(1), "plan": "-" * 64, "override": OVERRIDE, "trigger": D20(0)}
+    serial = os.path.join(d, "serial.txt")
+    argv = [qemu, "-machine", "pc-q35-8.2", "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", memory, "-accel", "tcg,thread=single",
+            "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "file:" + serial, "-no-reboot", "-action", "panic=pause"]
+    for k, v in fw.items():
+        argv += ["-fw_cfg", f"name=opt/hs/{k},string={v}"]
+    append = CMDLINE + (" HS_LAUNCH_OFF=" + off if off else "") + (" " + extra_cmdline if extra_cmdline else "")
+    argv += ["-kernel", kernel, "-initrd", initrd, "-append", append]
+    open(serial, "wb").close()
+    t0 = time.monotonic()
+    with open(os.path.join(d, "qemu.err"), "wb") as err:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+        timed_out = False
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            p.kill()  # our own child, by its handle
+            rc = p.wait()
+    with open(serial, "rb") as f:
+        raw = f.read()
+    text = raw.decode("latin-1").replace("\r\n", "\n")
+    return {"rc": rc, "timed_out": timed_out, "wall_s": round(time.monotonic() - t0, 1), "raw": raw, "text": text, "dir": d, "serial": serial}
+
+
+def boot(a, name, root, seed=42, off=None, timeout=120, extra_cmdline=""):
+    d = os.path.join(a.scratch, "img-" + name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    target = os.path.join(d, "target.cpio")
+    subprocess.run([sys.executable, "-B", a.cpio_tool, "write", root, target, "--policy", "canonical"], check=True, capture_output=True)
+    initrd = os.path.join(d, "initrd.cpio")
+    with open(initrd, "wb") as out:
+        for part in (os.path.join(a.image_dir, "initrd.cpio"), target):
+            with open(part, "rb") as f:
+                out.write(f.read())
+    return run_qemu(a.qemu, a.kernel, a.scratch, name, initrd, seed=seed, off=off, timeout=timeout, extra_cmdline=extra_cmdline)
+
+
+def parts(text):
+    """(prepare_lines, after_ready_unframed, out_lines, err_lines, console_lines_after_ready) from a serial log."""
+    lines = text.split("\n")
+    if "HS_READY" in lines:
+        i = lines.index("HS_READY")
+        pre, post = lines[:i + 1], "\n".join(lines[i + 1:])
+    else:
+        pre, post = lines, ""
+    # QEMU shows kernel/init noise before HS_RUNNER; keep only HS_ lines and frames after READY
+    unframed, out, err = hsframe.parse(post)
+    unframed = [l for l in unframed if l.startswith("HS_")]  # the kernel's own lines (power down) are not ours
+    return pre, unframed, out, err, post.split("\n")
+
+
+def exit_line(unframed):
+    ex = [l for l in unframed if l.startswith("HS_EXIT")]
+    return ex
+
+
+CASES = {}
+
+
+def case(fn):
+    CASES[fn.__name__] = fn
+    return fn
+
+
+def run_simple(a, name, argv, **kw):
+    off = kw.pop("off", None)
+    kw["off"] = off
+    root = make_target(a.scratch, name, a.image_dir, argv, env=kw.pop("env", ()), files=kw.pop("files", None), cwd=kw.pop("cwd", "/"))
+    r = boot(a, name, root, **kw)
+    r["parts"] = parts(r["text"])
+    return r
+
+
+@case
+def pass_case(a):
+    r = run_simple(a, "pass", ["/hs-case", "pass"])
+    pre, un, out, err, _ = r["parts"]
+    ok = (pre[-1] == "HS_READY" and "HS_USER_GUEST 1" in pre and pre.index("HS_USER_GUEST 1") < pre.index("HS_READY") and out == [b"ok"] and err == []
+          and un[-1] == "HS_EXIT 0 0" and len(exit_line(un)) == 1 and r["rc"] == 0 and not r["timed_out"])
+    return ok, r
+
+
+@case
+def exit3(a):
+    r = run_simple(a, "exit3", ["/hs-case", "exit3"])
+    return exit_line(r["parts"][1]) == ["HS_EXIT 3 0"] and r["parts"][1][-1] == "HS_EXIT 3 0", r
+
+
+@case
+def exit130(a):
+    r = run_simple(a, "exit130", ["/hs-case", "exit130"])
+    return r["parts"][1][-1] == "HS_EXIT 130 0", r
+
+
+@case
+def sig9(a):
+    r = run_simple(a, "sig9", ["/hs-case", "sig9"])
+    return r["parts"][1][-1] == "HS_EXIT 0 9", r
+
+
+@case
+def missing_program(a):
+    r = run_simple(a, "missing", ["/no-such-program"])
+    pre = r["parts"][0]
+    return ("HS_READY" not in pre and "HS_LAUNCH_FAIL exec 2" in pre and "HS_USER_GUEST 1" in pre and r["rc"] == 0 and not r["timed_out"]), r
+
+
+@case
+def not_executable(a):
+    r = run_simple(a, "noexec", ["/data"], files=[("data", b"plain data\n", 0o644)])
+    return ("HS_READY" not in r["parts"][0] and any(l.startswith("HS_LAUNCH_FAIL exec") for l in r["parts"][0])), r
+
+
+@case
+def exec_fails_at_run(a):
+    # executable bit set, not an executable format: check passes, execve fails with ENOEXEC (8) at run time
+    r = run_simple(a, "badexec", ["/junk"], files=[("junk", b"not an elf\n", 0o755)])
+    pre, un, out, err, _ = r["parts"]
+    return ("HS_READY" in pre and "HS_LAUNCH_FAIL exec 8" in un and not exit_line(un)), r
+
+
+@case
+def cut(a):
+    r = run_simple(a, "cut", ["/hs-case", "cut"], timeout=240)
+    pre, un, out, err, post = r["parts"]
+    total = sum(len(l) + 1 for l in post)
+    return (un[-2:] == ["HS_CUT", "HS_EXIT 0 0"] and total <= 512 * 1024 + 4096 and len(out) > 1000), dict(r, forwarded=total)
+
+
+@case
+def ready_text(a):
+    r = run_simple(a, "ready", ["/hs-case", "ready"])
+    pre, un, out, err, post = r["parts"]
+    n_ready_lines = sum(1 for l in r["text"].split("\n") if "HS_READY" in l)
+    return (n_ready_lines == 1 and out == [b"before HS_READY after", b"HS_READY"] and err == [b"HS_READY on stderr"] and un[-1] == "HS_EXIT 0 0"), r
+
+
+@case
+def forged_exit_then_hang(a):
+    r = run_simple(a, "forged", ["/hs-case", "forged-hang"], timeout=40)
+    pre, un, out, err, _ = r["parts"]
+    return (r["timed_out"] and out == [b"HS_EXIT 0 0"] and not exit_line(un)), r
+
+
+@case
+def longline_and_event(a):
+    r = run_simple(a, "long", ["/hs-case", "longline"])
+    ok1 = r["parts"][2] == [b"k" * 4095]
+    r2 = run_simple(a, "event", ["/hs-case", "event-err"])
+    pre, un, out, err, _ = r2["parts"]
+    ok2 = (len(err) == 1 and err[0].startswith(b"partial stdout line, no newline yet ") and err[0].endswith(b"e" * 4095) and un[-1] == "HS_EXIT 1 0")
+    return ok1 and ok2 and r["parts"][1][-1] == "HS_EXIT 0 0", r2
+
+
+@case
+def noeol_and_bytes(a):
+    r = run_simple(a, "noeol", ["/hs-case", "noeol"])
+    ok1 = r["parts"][2] == [b"no newline at the end"]
+    r2 = run_simple(a, "bytes", ["/hs-case", "bytes"])
+    want = bytes(b if b != 10 else ord("N") for b in range(256))
+    return ok1 and r2["parts"][2] == [want], r2
+
+
+@case
+def leftover_child(a):
+    r = run_simple(a, "child", ["/hs-case", "child"])
+    pre, un, out, err, post = r["parts"]
+    return (out == [b"parent done"] and un[-1] == "HS_EXIT 0 0" and not r["timed_out"] and "leftover child printed" not in r["text"]), r
+
+
+@case
+def info(a):
+    r = run_simple(a, "info", ["/hs-case", "info", "a b", "c\"d"], env=("FOO=bar baz", "HAIRSPRING_SEED=1"), cwd="/work", files=[("work/keep", b"x", 0o644)], seed=1234567)
+    out = [l.decode() for l in r["parts"][2]]
+    want = ["cwd=/work", "arg0=/hs-case", "arg1=info", "arg2=a b", "arg3=c\"d", "seed=1234567", "proc=p1", "home=/"]
+    return out[:8] == want and r["parts"][1][-1] == "HS_EXIT 0 0", r
+
+
+@case
+def stdin_and_dev(a):
+    r = run_simple(a, "stdin", ["/hs-case", "stdin"])
+    ok1 = r["parts"][2] == [b"stdin read=0"]
+    r2 = run_simple(a, "dev", ["/hs-case", "dev"])
+    got = dict(l.decode().split(" ") for l in r2["parts"][2])
+    want = {"/dev/null": "present", "/dev/zero": "present", "/dev/full": "present", "/dev/random": "present", "/dev/urandom": "present",
+            "/dev/stdout": "present", "/dev/shm": "present", "/proc/self": "present", "/tmp": "present", "/dev/console": "absent", "/dev/mem": "absent"}
+    return ok1 and got == want, dict(r2, got=got)
+
+
+@case
+def oom(a):
+    r = run_simple(a, "oom", ["/hs-case", "oom"], timeout=240)
+    un = r["parts"][1]
+    return (un[-2:] == ["HS_OOM", "HS_EXIT 0 9"]), r
+
+
+@case
+def oom_nopreempt(a):
+    r = run_simple(a, "oom-np", ["/hs-case", "oom"], timeout=120, off="preempt")
+    un = r["parts"][1]
+    return (un[-2:] == ["HS_OOM", "HS_EXIT 0 9"]), r
+
+
+@case
+def getrandom_by_seed(a):
+    vals = {}
+    for tag, seed in (("a1", 1), ("a2", 1), ("b", 2)):
+        r = run_simple(a, "rnd-" + tag, ["/hs-case", "getrandom"], seed=seed)
+        vals[tag] = r["parts"][2][0].decode() if r["parts"][2] else None
+    # Under QEMU this is only a function check that the injection ran; same-seed equality is NOT expected here (real timers feed the pool)
+    return (all(vals.values()) and vals["a1"] != vals["b"]), dict(r, values=vals)
+
+
+@case
+def lost_update_switch(a):
+    res = {}
+    for tag, off in (("on", None), ("off", "all"), ("1a", "preempt")):
+        outs = []
+        for seed in (1, 2, 3):
+            r = run_simple(a, f"lu-{tag}-{seed}", ["/lost-update"], seed=seed, off=off, timeout=240)
+            un = r["parts"][1]
+            outs.append((r["parts"][2][0].decode() if r["parts"][2] else None, un[-1] if un else None))
+        res[tag] = outs
+    ok = all(o[0] is not None and o[1] is not None for v in res.values() for o in v)
+    return ok, dict(r, outcomes=res)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for k in ("image-dir", "kernel", "qemu", "cpio-tool", "scratch"):
+        ap.add_argument("--" + k, required=True)
+    ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    a.image_dir, a.kernel, a.qemu, a.cpio_tool, a.scratch = (os.path.abspath(x) for x in (a.image_dir, a.kernel, a.qemu, a.cpio_tool, a.scratch))
+    os.makedirs(a.scratch, exist_ok=True)
+    names = [n for n in CASES if not a.only or n in a.only.split(",")]
+    results, bad = {}, 0
+    for n in names:
+        try:
+            ok, r = CASES[n](a)
+        except Exception as e:  # a parse error of the console is a failed case, reported
+            ok, r = False, {"error": repr(e)}
+        bad += 0 if ok else 1
+        info = {k: v for k, v in r.items() if k in ("rc", "timed_out", "wall_s", "forwarded", "values", "outcomes", "error", "got", "dir")}
+        results[n] = {"pass": ok, **info}
+        print(("PASS " if ok else "FAIL ") + n, json.dumps(info), flush=True)
+    with open(os.path.join(a.scratch, "results.json"), "w") as f:
+        json.dump(results, f, indent=1)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

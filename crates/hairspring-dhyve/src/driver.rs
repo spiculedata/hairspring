@@ -1,7 +1,7 @@
 //! The session driver's logic: a probe, one prepare, then restores in a fixed literal order, some given the checkpointed
 //! run's own input files (group C) and some given another seed file (group S), each read and counted. It runs the backend's
 //! own prepare, restore and judge functions and adds only counting, the run order, the start rule, the gates and stops the
-//! session's rules name, and its two private records: a steps log in the evaluator's form (with a row for each root command
+//! session's rules name, and its two private records: a steps log in the evaluator's form (with a row for each VM command
 //! the backend runs) and a record for each run. It compares nothing but equality of serial output and of event lines among
 //! the C restores.
 use crate::error::{InfraError, InfraKind};
@@ -120,6 +120,15 @@ pub fn order(control: u32, other: u32) -> String {
         }
     }
     out
+}
+
+/// The code a session that was refused by the host check ends with: an unloaded module is the stop rule's, any other
+/// refusal is a prepare that did not start.
+pub fn refusal_end(e: &InfraError) -> &'static str {
+    match e.kind {
+        InfraKind::VmmNotLoaded => "END:VMM-CHANGED",
+        _ => end_code(e).unwrap_or("END:PREPARE"),
+    }
 }
 
 /// The code of the stop a fault of this kind ends a session with, or `None` when the fault is only that run's.
@@ -525,6 +534,16 @@ fn summary(steps: &Steps, ended: Ended, end: &str) -> Summary {
 /// Runs the plan. The session should be one that allows a single prepare and keeps everything; the driver binary makes it
 /// so.
 pub fn run_session(session: &Session, plan: &Plan) -> Summary {
+    // A host this account may not use is refused before the records directory or the steps log is made: nothing is left.
+    if let Err(e) = session.check_access() {
+        return Summary {
+            prepare: Err(e.to_string()),
+            control: Group::default(),
+            other_seed: Group::default(),
+            end: refusal_end(&e).to_string(),
+            names: Vec::new(),
+        };
+    }
     let dir = records_dir(session);
     let _ = std::fs::create_dir_all(&dir);
     let steps = Arc::new(Steps::new(&steps_log(&dir), session.layout.root()));

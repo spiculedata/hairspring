@@ -152,7 +152,7 @@ fn classify(
         // The shutdown was sent and the VM did not go: that is the VM's own end, not the cap.
         Ended::Cap if shut_down => return Some(ChainEnd::ShutdownFailed),
         Ended::Cap => return Some(ChainEnd::of_cap(saving)),
-        Ended::Exited(_) | Ended::EndpointFailed => {}
+        Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed => {}
     }
     if refused {
         return Some(ChainEnd::ThirdSave);
@@ -268,6 +268,7 @@ impl Session {
                 "the slice's job is not the prepare's",
             )));
         }
+        self.check_access().map_err(ChainError::infra)?;
         verify(&self.host).map_err(ChainError::infra)?;
         let lock = self.lock().map_err(ChainError::infra)?;
         let stamp = prepared.stamp.clone();
@@ -386,6 +387,7 @@ impl Session {
             uart_log: &run.uart_log,
             every: self.timings.watch_every,
             stop_on_failure: true,
+            stop_on_launch_failure: false,
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);

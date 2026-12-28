@@ -54,6 +54,26 @@ fn write_failure_bundles(
         .collect()
 }
 
+/// What follows "bundle written": how to see the failure again. A backend that cannot replay a bundle says how to run the
+/// failing seed again instead of naming a command that would refuse.
+fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str) -> String {
+    if replayable {
+        return format!(
+            "bundle written: {}  (replay with `hairspring replay {}`)",
+            path.display(),
+            path.display()
+        );
+    }
+    match hairspring_core::bundle::Bundle::decode(bundle) {
+        Ok(b) => format!(
+            "bundle written: {}  (run again with: hairspring test {target} --seed {} --trials 1)",
+            path.display(),
+            b.seed
+        ),
+        Err(_) => format!("bundle written: {}", path.display()),
+    }
+}
+
 /// Confirms each failure row the sweep stored, with the defaults of `hairspring confirm`, and prints the results.
 /// `Ok(None)` means Ctrl-C ended it; `Ok(Some(false))`, that the sweep stored no failure.
 fn confirm_sweep_failures(
@@ -181,12 +201,13 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         if text_mode {
             write!(out, "{}", to_text(name, &outcome))?;
         }
-        for path in &bundles {
-            let note = format!(
-                "bundle written: {}  (replay with `hairspring replay {}`)",
-                path.display(),
-                path.display()
-            );
+        let replayable = ctx
+            .engine
+            .backend_info(spec)
+            .is_none_or(|info| info.capabilities.replay);
+        let failures = outcome.failure.iter().chain(&outcome.more_failures);
+        for (path, failure) in bundles.iter().zip(failures) {
+            let note = follow_up(replayable, name, path, &failure.bundle);
             if text_mode {
                 writeln!(out, "  {note}")?;
             } else {
@@ -277,6 +298,29 @@ mod tests {
             "hairspring-cli-bundles-{name}-{}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn a_backend_that_can_replay_gets_the_replay_command() {
+        let bundle = Bundle::new(5, "t", vec![]).encode();
+        let note = follow_up(true, "svc", Path::new("b.hairspring"), &bundle);
+        assert_eq!(
+            note,
+            "bundle written: b.hairspring  (replay with `hairspring replay b.hairspring`)"
+        );
+    }
+
+    #[test]
+    fn a_backend_that_cannot_replay_is_told_to_run_the_seed_again_instead() {
+        let bundle = Bundle::new(5, "t", vec![]).encode();
+        let note = follow_up(false, "svc", Path::new("b.hairspring"), &bundle);
+        assert_eq!(
+            note,
+            "bundle written: b.hairspring  (run again with: hairspring test svc --seed 5 --trials 1)"
+        );
+        assert!(!note.contains("replay"));
+        let plain = follow_up(false, "svc", Path::new("b.hairspring"), "not a bundle");
+        assert_eq!(plain, "bundle written: b.hairspring");
     }
 
     #[test]

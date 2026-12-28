@@ -16,7 +16,7 @@ pub fn gather() -> DhyveFacts {
 mod freebsd {
     use crate::bounded::{run_read_only, COMMAND_DEADLINE};
     use crate::commands::Commands;
-    use crate::facts::{DhyveFacts, ModuleFact};
+    use crate::facts::{AccessFact, DhyveFacts, ModuleFact};
     use crate::read::{
         binary_fact, cpu_from_boot_messages, first_line, leftover_names, parse_whole_number,
     };
@@ -34,10 +34,25 @@ mod freebsd {
                     cpu_from_boot_messages(&t)
                 }),
             module: module(),
+            access: access(),
             bhyve: binary_fact(std::env::var_os("HAIRSPRING_DHYVE_BHYVE")),
             bhyvectl: binary_fact(std::env::var_os("HAIRSPRING_DHYVE_BHYVECTL")),
             leftover_vms: leftovers(),
             panic_on_nmi: sysctl("machdep.panic_on_nmi").and_then(|t| parse_whole_number(&t)),
+        }
+    }
+
+    /// Reads the device and the socket directory the backend uses on a real host, where they are not configurable.
+    fn access() -> AccessFact {
+        match crate::access::check(
+            std::path::Path::new(crate::host::VMMCTL_DEVICE),
+            std::path::Path::new(crate::host::BHYVE_RUN_DIR),
+        ) {
+            Ok(()) => AccessFact::Usable,
+            Err(e) => AccessFact::Refused {
+                text: e.text,
+                module_missing: e.module_missing,
+            },
         }
     }
 

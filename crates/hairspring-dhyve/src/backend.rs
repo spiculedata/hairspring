@@ -29,11 +29,31 @@ struct Settings {
 #[derive(Debug, Default, Clone)]
 pub struct DhyveBackend {
     settings: Option<Settings>,
+    build: Option<String>,
+    /// What this backend's runs said at their start, shared with every session it makes.
+    notices: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl DhyveBackend {
     pub fn new() -> DhyveBackend {
         DhyveBackend::default()
+    }
+
+    /// The plain lines this backend's runs have said at their start (each also went to standard error): the line that names
+    /// the run's input.
+    pub fn notices(&self) -> Vec<String> {
+        self.notices
+            .lock()
+            .map_or_else(|_| Vec::new(), |n| n.clone())
+    }
+
+    /// The same backend, naming the build of Hairspring it is part of (what `hairspring --version` prints), which goes into
+    /// the input id of every run.
+    pub fn with_build(self, build: &str) -> DhyveBackend {
+        DhyveBackend {
+            build: Some(build.to_string()),
+            ..self
+        }
     }
 
     /// A backend with its settings given, for a host session and for tests against the fake.
@@ -44,6 +64,8 @@ impl DhyveBackend {
                 timings,
                 bounds,
             }),
+            build: None,
+            notices: Default::default(),
         }
     }
 
@@ -60,11 +82,12 @@ impl DhyveBackend {
                 bounds: Bounds::interim(),
             },
         };
-        Ok(Session::new(
-            settings.host,
-            settings.timings,
-            settings.bounds,
-        ))
+        let session = Session::new(settings.host, settings.timings, settings.bounds)
+            .with_notices(self.notices.clone());
+        Ok(match &self.build {
+            Some(build) => session.with_build(build),
+            None => session,
+        })
     }
 }
 
@@ -143,6 +166,7 @@ mod tests {
             hang_is_violation: false,
             parallelism: 1,
             pass_env: false,
+            rootfs: None,
             backend: backend.map(String::from),
         }
     }

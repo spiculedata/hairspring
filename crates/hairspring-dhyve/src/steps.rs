@@ -1,6 +1,6 @@
-//! The session steps log, in the form the session's evaluator reads: one row for each step and each root command, seven TAB
+//! The session steps log, in the form the session's evaluator reads: one row for each step and each VM command, seven TAB
 //! separated fields, `UTC WRITER KIND STATE REF RC DETAIL`. The driver writes its own rows and, through [`SpawnLog`], the
-//! rows of every start, destroy and checkpoint the backend runs. A row for a root command ends in `argv=` and the
+//! rows of every start, destroy and checkpoint the backend runs. A row for a VM command ends in `argv=` and the
 //! command's argument list, with the state directory shown as `<W>`.
 use crate::spawn::SpawnLog;
 use std::io::Write;
@@ -142,8 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_have_seven_fields_and_a_root_command_ends_in_its_argv_with_the_state_directory_masked()
-    {
+    fn rows_have_seven_fields_and_a_vm_command_ends_in_its_argv_with_the_state_directory_masked() {
         let dir = std::env::temp_dir().join(format!("hs-dhyve-steps-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("steps.tsv");
@@ -156,7 +155,7 @@ mod tests {
             "vmvx_x",
             "0",
             &[
-                "sudo".to_string(),
+                "env".to_string(),
                 format!("--checkpoint={}/ckpt/boot", dir.display()),
             ],
         );
@@ -167,7 +166,7 @@ mod tests {
             "{text}"
         );
         assert_eq!(&rows[0][2..], ["PREPARE", "start", "-", "-", "-"]);
-        assert_eq!(rows[1][6], "argv=sudo --checkpoint=<W>/ckpt/boot");
+        assert_eq!(rows[1][6], "argv=env --checkpoint=<W>/ckpt/boot");
         assert_eq!(rows[0][0].len(), 20);
     }
 }

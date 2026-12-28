@@ -1,6 +1,6 @@
-//! What a VM start may be given, option by option and value by value. A start runs as root, so an option that names a
+//! What a VM start may be given, option by option and value by value. A start gives the VM program this user's device, so an option that names a
 //! network backend, a disk, a console device, or a path outside this run's own directory is refused, whatever its name: a
-//! network backend may make a library load a kernel module, and a device or a path hands the guest or the root program a
+//! network backend may make a library load a kernel module, and a device or a path hands the guest or the VM program a
 //! host resource. Every option is allowed once, with the one value the builder gives it, or a plain number where the value
 //! is a number, or a path that is exactly one of this run's own files.
 use crate::fwcfg::FIELDS;

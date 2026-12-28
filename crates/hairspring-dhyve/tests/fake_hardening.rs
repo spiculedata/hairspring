@@ -1,5 +1,5 @@
 //! The run path against a fake that misbehaves in the ways a real host can: a VM that does not go when it is destroyed, a
-//! `sudo` that cannot be signalled, a destroy that never answers, a module that is not loaded, and a panic. None of them
+//! VM that ignores SIGTERM, a destroy that never answers, a module that is not loaded, and a panic. None of them
 //! may leave the backend waiting for ever, or leave a VM, a child process or a control socket behind.
 mod common;
 use common::{quick, Rig, FIRST_NAME};
@@ -77,16 +77,19 @@ fn a_vm_that_ignores_destroy_and_a_kill_that_is_refused_end_in_an_error_within_a
 }
 
 #[test]
-fn a_sudo_that_ignores_term_is_ended_by_the_kill_and_a_destroy_that_failed_is_an_error() {
-    let rig = Rig::new("h-sudo");
+fn a_vm_that_ignores_term_is_ended_by_the_kill_and_a_destroy_that_failed_is_an_error() {
+    let rig = Rig::new("h-ignore-term");
     let session = rig.session_with(short_cap());
-    let prepared = prepared(&rig, &session);
-    rig.sudo_mode("ignore_term");
+    let prepared = session.prepare(INPUTS).unwrap();
+    rig.modes(&["", "hang ignore_destroy ignore_term"]);
     rig.ctl(&["destroy=fail"]);
+    let before = destroys(&rig);
     let started = Instant::now();
     let err = session.restore_trial(&prepared, 0, INPUTS).unwrap_err();
     assert_eq!(err.kind, InfraKind::VmDidNotExit, "{err}");
     assert!(err.detail.contains("destroy"), "{err}");
+    // One before the start, one after, and one more once the VM was killed, so that it does not stay registered.
+    assert_eq!(destroys(&rig) - before, 3, "{:?}", rig.calls());
     assert!(
         started.elapsed() < Duration::from_secs(4),
         "{:?}",

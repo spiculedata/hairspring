@@ -37,6 +37,11 @@ pub struct Prepared {
     pub prepare_run: RunPaths,
     /// SHA-256 of the VM program's arguments with the VM name and the run directory masked.
     pub argv_masked_sha256: String,
+    /// Whether the prepare's standard error held the warning that the CPU cannot trap the random-number instruction;
+    /// `None` when it could not be read. Read before the run files are removed.
+    pub rdrand_warning: Option<bool>,
+    /// What a user-program guest image said about itself; `None` for a guest whose program is built in.
+    pub image: Option<crate::image_info::GuestImage>,
 }
 
 const PREPARE_RUN: u32 = 1;
@@ -143,6 +148,8 @@ impl Session {
     /// Boots the guest to its ready stop, checkpoints it there and shuts it down.
     pub fn prepare(&self, inputs: Inputs) -> Result<Prepared, InfraError> {
         let started = Instant::now();
+        // Before the lock, the stamp, the counter or any file: a refused run leaves nothing behind.
+        self.check_access()?;
         self.count_prepare()?;
         verify(&self.host)?;
         let lock = self.lock()?;
@@ -232,11 +239,14 @@ impl Session {
             uart_log: &run.uart_log,
             every: self.timings.watch_every,
             stop_on_failure: true,
+            stop_on_launch_failure: self.user_guest,
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);
         let (exit, report) = guard.finish()?;
-        self.check_prepare_end(ended, &report, exit)?;
+        let end = self.check_prepare_end(ended, &report, exit);
+        let logs = self.read_prepare_logs(run, end.is_ok())?;
+        end?;
         let ready = report
             .ready_event
             .ok_or_else(|| InfraError::bare(InfraKind::NoReady))?;
@@ -258,6 +268,8 @@ impl Session {
             vmm: vmm.clone(),
             prepare_run: run.clone(),
             argv_masked_sha256,
+            rdrand_warning: logs.rdrand,
+            image: logs.image,
         })
     }
 
@@ -281,7 +293,8 @@ impl Session {
                 }
                 return Err(InfraError::bare(InfraKind::PrepareTimeout));
             }
-            Ended::Exited(_) | Ended::EndpointFailed => {}
+            // The log's verdict, read next, says what the launcher could not do.
+            Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed => {}
         }
         match failure_of(report, exit) {
             Some(e) => Err(e),

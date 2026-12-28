@@ -12,7 +12,9 @@
 //! * `ctl`        `key=value` lines for the checkpoint, destroy and `kldstat` commands; `checkpoint_c2=` is the checkpoint
 //!   word for a VM that was started with `-r`.
 //! * `restored`   the names of the VMs started with `-r`, one per line.
-//! * `sudo-mode`  `ignore_term`: the fake `sudo` ignores SIGTERM and runs the program as a child in a group of its own.
+//! * `env-mode`   `vanish`: the fake `env` removes its own link after the first command, so a later start of it fails.
+//! * `vm-dir`     the directory with an entry for each VM that exists, as the real kernel's `/dev/vmm` has; none when absent.
+//! * `run-dir`    the directory each `bhyve` start leaves a socket named for the VM in, as the real one does; none when absent.
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,7 +32,7 @@ impl Fake {
         Fake { dir }
     }
 
-    fn read(&self, file: &str) -> String {
+    pub fn read(&self, file: &str) -> String {
         std::fs::read_to_string(self.dir.join(file)).unwrap_or_default()
     }
 
@@ -58,9 +60,9 @@ impl Fake {
         line.split_whitespace().map(String::from).collect()
     }
 
-    /// How the fake `sudo` behaves: the first word of the `sudo` file.
-    pub fn sudo_mode(&self) -> Option<String> {
-        self.read("sudo-mode")
+    /// How the fake `env` behaves: the first word of the `env-mode` file.
+    pub fn env_mode(&self) -> Option<String> {
+        self.read("env-mode")
             .split_whitespace()
             .next()
             .map(String::from)
@@ -72,6 +74,25 @@ impl Fake {
         let n: usize = self.read("kld.count").trim().parse().unwrap_or(0) + 1;
         let _ = std::fs::write(self.dir.join("kld.count"), n.to_string());
         n
+    }
+
+    /// How many module-list questions (`kldstat -q`) have been asked so far.
+    pub fn asks_so_far(&self) -> usize {
+        self.read("kld.count").trim().parse().unwrap_or(0)
+    }
+
+    /// The directory a started VM leaves its socket in, when the rig says one.
+    pub fn run_dir(&self) -> Option<PathBuf> {
+        let text = self.read("run-dir");
+        let text = text.trim();
+        (!text.is_empty()).then(|| PathBuf::from(text))
+    }
+
+    /// The directory with an entry for each VM that exists, when the rig says one.
+    pub fn vm_dir(&self) -> Option<PathBuf> {
+        let text = self.read("vm-dir");
+        let text = text.trim();
+        (!text.is_empty()).then(|| PathBuf::from(text))
     }
 
     pub fn expected_lib(&self) -> Option<String> {
@@ -113,6 +134,9 @@ impl Fake {
         if !existed {
             names.push(name.to_string());
             self.write_registry(&names);
+            if let Some(dir) = self.vm_dir() {
+                let _ = std::fs::write(dir.join(name), b"");
+            }
         }
         existed
     }
@@ -124,6 +148,9 @@ impl Fake {
         let was_there = kept.len() != names.len();
         if was_there {
             self.write_registry(&kept);
+            if let Some(dir) = self.vm_dir() {
+                let _ = std::fs::remove_file(dir.join(name));
+            }
         }
         was_there
     }
@@ -138,7 +165,7 @@ impl Fake {
     }
 }
 
-/// Whether the environment is exactly the one variable the root commands are given.
+/// Whether the environment is exactly the one variable the VM commands are given.
 pub fn environment_ok(fake: &Fake) -> Result<(), String> {
     // A build instrumented for coverage adds one variable of its own at start-up; it is not the caller's.
     let vars: Vec<(String, String)> = std::env::vars()

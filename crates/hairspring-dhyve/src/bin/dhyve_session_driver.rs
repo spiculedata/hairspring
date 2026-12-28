@@ -33,8 +33,8 @@
 //!
 //! The settings are the `HAIRSPRING_DHYVE_*` variables the backend reads. A session needs its stamp and all three pins
 //! (`HAIRSPRING_DHYVE_STAMP`, `HAIRSPRING_DHYVE_PIN_BHYVE`, `HAIRSPRING_DHYVE_PIN_BHYVECTL`, `HAIRSPRING_DHYVE_PIN_LIB`);
-//! without them it exits 2 before anything is started. It runs unprivileged: the VM programs are started through the pinned
-//! `sudo -n env -i LD_LIBRARY_PATH=...` shape.
+//! without them it exits 2 before anything is started. It runs as an ordinary user and refuses to run as root: the VM programs
+//! are started directly, through the pinned `env -i LD_LIBRARY_PATH=...` shape, with no `sudo`.
 //!
 //! It is built only with the `driver` feature, which is no part of a default build. A build that also has the `fake-vmm`
 //! feature (the stand-in programs, which re-open the program overrides) refuses to run without `--allow-fake`, and every

@@ -4,7 +4,19 @@
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`,
 //! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `exit=N`, `signal=N` (restore runs).
 //!
+//! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
+//! unprivileged `bhyve` writes to its standard error: sixty-four `/dev/pci` ones and one about the LPC, in the words and
+//! the count the real one was seen to write. Each start also appends `<name> leader=<true|false>` to `groups.log`: whether
+//! it leads its own process group. `ignore_term` makes the start ignore SIGTERM.
+//!
 //! Every start appends `<name> seed=<n> job=<n>` to `starts.log`. `slow_start=MS` (any run) waits that long before it registers and connects.
+//!
+//! User-program words (see `user`): `user` (make runs) logs the image and prints the user guest's line and its image line
+//! (`img_features=1b|both` and `img_off=rng,phase` change what the image line says, `no_image_line` leaves it out);
+//! `launch_fail_unpack` (make runs) prints the guest's own refusal of a tree that did not unpack whole;
+//! `unpack_fail` (make runs) prints the kernel's line for an archive it could not unpack; `launch_fail`
+//! (make runs) prints a launch-failure line and does not report ready; `events_hang` (restore runs) prints the scripted
+//! lines, with no exit report, and holds until destroyed.
 //!
 //! `exit_past_log_bound` (restore runs) writes more run-log output than any bound in one write after the exit report.
 //!
@@ -21,6 +33,7 @@
 //! before the connect line is logged (`chain_early`; not checked against dhyve), and, in `ctl`, that the save of a
 //! restored VM completes and writes a second-generation checkpoint.
 use super::scenario::{environment_ok, Fake};
+use super::user;
 use hairspring_dhyve::ckptmeta::restored_rip;
 use hairspring_dhyve::runlog::{connect_text, stop_text};
 use hairspring_dhyve::vmname::VmName;
@@ -208,8 +221,12 @@ impl Vm<'_> {
         0
     }
 
+    /// The real `bhyve` exits and leaves its VM registered until a destroy removes it.
+    /// With the word `unregister_on_exit` the VM goes when its process does, whatever a destroy says.
     fn finish(&self, code: i32) -> i32 {
-        self.fake.unregister(&self.p.name);
+        if self.has("unregister_on_exit") {
+            self.fake.unregister(&self.p.name);
+        }
         code
     }
 }
@@ -234,6 +251,34 @@ fn recv(conn: &mut UnixStream) -> Option<Message> {
 
 fn send(conn: &mut UnixStream, m: &Message) {
     let _ = conn.write_all(&m.encode());
+}
+
+/// How many `/dev/pci` warnings an unprivileged `bhyve` writes.
+const PCI_WARNINGS: usize = 64;
+
+/// Leaves the socket the real `bhyve` makes for its VM in the socket directory, and does not remove it.
+fn leave_socket(fake: &Fake, name: &str) {
+    if let Some(dir) = fake.run_dir() {
+        drop(std::os::unix::net::UnixListener::bind(dir.join(name)));
+    }
+}
+
+extern "C" {
+    fn getpgrp() -> i32;
+}
+
+/// Whether this process is the leader of its own process group (its group id is its own id).
+fn leads_its_group() -> bool {
+    // SAFETY: `getpgrp` takes no arguments and cannot fail.
+    unsafe { getpgrp() == std::process::id() as i32 }
+}
+
+/// What an unprivileged `bhyve` writes to its standard error for the devices it may not open.
+fn write_unprivileged_warnings() {
+    for _ in 0..PCI_WARNINGS {
+        eprintln!("bhyve: failed to open /dev/pci: Permission denied");
+    }
+    eprintln!("bhyve: pci_lpc_get_sel: Unable to find host selector of LPC bridge.");
 }
 
 /// Runs one start of the fake `bhyve`; returns its exit status.
@@ -270,6 +315,20 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         // A VM that takes this long to start before it connects.
         sleep(Duration::from_millis(ms));
     }
+    if words.iter().any(|w| w == "ignore_term") {
+        const SIGTERM: i32 = 15;
+        const SIG_IGN: usize = 1;
+        // SAFETY: `signal` is given a signal number and the constant that means "ignore"; no memory is shared.
+        unsafe {
+            signal(SIGTERM, SIG_IGN);
+        }
+    }
+    fake.append(
+        "groups.log",
+        &format!("{} leader={}", p.name, leads_its_group()),
+    );
+    write_unprivileged_warnings();
+    leave_socket(fake, &p.name);
     let existed = fake.register(&p.name);
     if p.restore.is_some() {
         fake.append("restored", &p.name);
@@ -321,6 +380,31 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         eprintln!("RDRAND exit not supported");
     }
     vm.uart_line("boot line");
+    if vm.has("user") || vm.has("launch_fail") {
+        user::log_image(vm.fake, vm.option("linux.initrd"));
+    }
+    if vm.has("unpack_fail") {
+        vm.uart_line("Initramfs unpacking failed: write error");
+    }
+    if vm.has("user") {
+        vm.uart_line("HS_USER_GUEST 1");
+        if !vm.has("no_image_line") {
+            vm.uart_line(&user::image_line(&vm.words));
+        }
+    }
+    if vm.has("launch_fail") {
+        vm.uart_line("HS_LAUNCH_FAIL check 2");
+        // The real guest does not always end the VM after this line.
+        while vm.has("launch_hang") && vm.fake.exists(&vm.p.name) {
+            sleep(Duration::from_millis(50));
+        }
+        return 0;
+    }
+    if vm.has("launch_fail_unpack") {
+        vm.uart_line("HS_USER_GUEST 1");
+        vm.uart_line("HS_LAUNCH_FAIL unpack 0");
+        return 0;
+    }
     vm.uart_line("HS_READY");
     if vm.has("drop_before_ready") {
         return 0;
@@ -598,7 +682,12 @@ fn seed_read(vm: &Vm) -> u64 {
 
 fn guest(vm: &mut Vm) -> i32 {
     let seed = seed_read(vm);
-    if !vm.has("empty_uart") {
+    // A user-program guest writes its job line, and none of the plain guest's lines, after it is resumed.
+    let user_guest = !vm.fake.read("user_image.log").is_empty();
+    if user_guest {
+        vm.uart_line("HS_JOB 00000000000000000001 rc=0");
+    }
+    if !vm.has("empty_uart") && !user_guest {
         vm.uart_line("guest started");
     }
     // The guest prints the seed it read from its input file, as the real one does after the stop.
@@ -607,7 +696,7 @@ fn guest(vm: &mut Vm) -> i32 {
     } else {
         seed
     };
-    if !vm.has("no_seed_line") {
+    if !vm.has("no_seed_line") && !user_guest {
         vm.uart_line(&format!("HS_SEED {printed}"));
     }
     let lineage =
@@ -649,6 +738,9 @@ fn guest(vm: &mut Vm) -> i32 {
     }
     for line in vm.fake.events(seed) {
         vm.uart_line(&line);
+    }
+    if vm.has("events_hang") {
+        return vm.idle_until_destroyed();
     }
     if !vm.has("no_exit") {
         let code = word_value(&vm.words, "exit").unwrap_or(0);
