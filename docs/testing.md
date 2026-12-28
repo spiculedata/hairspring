@@ -6,8 +6,22 @@
 cargo test --workspace
 ```
 
-Tests that need Docker, PostgreSQL or Hermit are marked in their own files and need a Linux x86-64 machine for the
-parts that run guests.
+A plain `cargo test --workspace` needs no Docker, no PostgreSQL and no real Hermit. Most of the tests below that need
+something else do not fail without it: they print a line starting `skipped:` (or `skip:`) and pass, so a green run
+does not show they ran. Look for those lines in `cargo test -- --nocapture` output. Two exceptions: the service tests
+silently use an in-memory SQLite store when `HAIRSPRING_TEST_PG_URL` is not set, with no skip line, and the C SDK tests
+(`crates/hairspring-props/tests/c_sdk.rs`) fail, not skip, without `make` and a C compiler.
+
+| Tests | Need | How to run them |
+|---|---|---|
+| The PostgreSQL store tests (`crates/hairspring-store/tests/postgres*.rs`), the PostgreSQL case in `crates/hairspring-cli/tests/cli.rs` and the service tests that read the same variable | A PostgreSQL server you can create schemas in (the header of `postgres.rs` starts one with Docker, but Docker is only one way to get one) | Set `HAIRSPRING_TEST_PG_URL` to its URL; the store tests also need `--features postgres` when run on their own (`cargo test -p hairspring-store --features postgres`) |
+| The tests against the real Hermit (`crates/hairspring-hermit/tests/real_hermit.rs`) | x86-64 Linux with hardware performance counters and Hermit installed (`HAIRSPRING_HERMIT` if it is not on `PATH`) | `HAIRSPRING_HERMIT_REAL=1 cargo test -p hairspring-hermit --test real_hermit` |
+| The SDK tests in `crates/hairspring-props/tests` (`go_shim`, `go_sdk`, `go_sqlcancel`, `python_sdk`, `java_sdk`, `dotnet_sdk`) | Go 1.24 or newer, Python 3.12 or newer, a JDK 21 or newer, a .NET SDK 10 or newer, each for its own tests | Install the toolchain; set `HS_REQUIRE_GO`, `HS_REQUIRE_PYTHON`, `HS_REQUIRE_JAVA` or `HS_REQUIRE_DOTNET` to make a missing toolchain an error instead of a skip |
+| `scripts/test-install-docker.sh` (a clean-machine test of the install path) and `make docker` | Docker | Run the script or `make docker` by hand; no `cargo test` test calls Docker, and `scripts/test-scripts.sh` tests the script with a fake `docker` |
+
+The other tests of the Hermit backend and of the CLI's process-backend paths (`crates/hairspring-hermit/tests` and
+`crates/hairspring-cli/tests`) use a small fake Hermit written as a shell script, so they run without Hermit. Several of
+them are compiled only on Unix.
 
 ## Generated-input tests for guest output
 

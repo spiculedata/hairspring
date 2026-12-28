@@ -50,6 +50,12 @@
 
 ### Changed
 
+- First-run documentation. The web UI sections of `docs/quickstart.md` moved to `docs/web-ui.md`; the quickstart now
+  has a section on confirming a failure and a ready config for the C example
+  (`examples/language-fixtures/c/hairspring.toml`). The README has prerequisites, a line on who can use the `process`
+  backend, the output `hairspring test pubsub-buggy --seed 5` prints today and the missing crates in its layout.
+  `docs/testing.md` says which tests need PostgreSQL, Hermit, Docker or a language toolchain. The scripts in
+  `scripts/` are now executable. No language's support status changed.
 - wasmtime moves from 49.0.7 to 48.0.12, the long-term support line, which carries the fixes for the December 2026
   advisories (RUSTSEC-2026-0633 to 0643, 0646 to 0648, 0691 to 0693); no fixed 49 release is listed. The `wasm` backend uses
   only the core-module API with Cranelift, so most of them cannot be reached from it; the two Cranelift code-generation

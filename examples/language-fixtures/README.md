@@ -1,13 +1,15 @@
-# Language fixtures: a planted lost-update race in C, C++, Go, Rust and Python
+# Language fixtures: a planted lost-update race in C, C++, Go, Rust, Python, Java and .NET
 Small programs with the same planted race, each reporting through its language's Hairspring SDK
 ([`sdks/c`](../../sdks/c) for C and C++, [`sdks/go`](../../sdks/go) for Go, [`sdks/python`](../../sdks/python) for
-Python; the Rust fixture sits beside its SDK in [`sdks/rust/fixtures`](../../sdks/rust/fixtures)). They are test subjects
+Python, [`sdks/java`](../../sdks/java) for Java and [`sdks/dotnet`](../../sdks/dotnet) for .NET; the Rust fixture sits
+beside its SDK in [`sdks/rust/fixtures`](../../sdks/rust/fixtures)). They are test subjects
 for checking that a language's runtime, its SDK and the `process` backend work together; they are not examples of good
 concurrent code.
 
-The fixtures follow one output and mode contract for all five languages (C, C++, Go, Rust and Python), so that every
-language's program can be run and judged the same way. This page is that contract; C, C++, Go and Python live here, and
-the Rust program follows the same contract in its own directory.
+The fixtures follow one output and mode contract for all seven languages (C, C++, Go, Rust, Python, Java and .NET), so
+that every language's program can be run and judged the same way. This page is that contract; C, C++, Go, Python, Java
+and .NET live here, and the Rust program follows the same contract in its own directory. Which languages passed our
+acceptance test under Hermit is in the [support matrix](../../docs/support-matrix.md); this page makes no support claim.
 
 ## One program, three modes
 
@@ -263,8 +265,9 @@ it as the `dotnet-probe` variant (with the pinned SDK from `actions/setup-dotnet
 [`dotnet/at/`](dotnet/at) holds the .NET lost-update fixture: `LangAt.dll`, one program with the three modes (`buggy`, `fixed`,
 `wide`) of the contract above, run as `dotnet LangAt.dll <mode>`. It reports through the .NET SDK in
 [`sdks/dotnet`](../../sdks/dotnet), which is published beside it as `Hairspring.dll`; the artifact is those two dlls and
-`LangAt.runtimeconfig.json` and `LangAt.deps.json`. It has not been run under Hermit, and .NET is not supported on this
-build.
+`LangAt.runtimeconfig.json` and `LangAt.deps.json`. The .NET probe program did not complete under Hermit, and .NET is
+not supported on this build (see the [support matrix](../../docs/support-matrix.md)). This fixture itself has not been run
+under Hermit.
 
 Four threads wait at a start barrier, then each does 1,000 times `v = counter; Spin(W); counter = v + 1` on one plain `long`
 field (`W` is 1,000, or 10,000 in `wide`; `fixed` holds a `lock` across the three steps). `Spin` is marked `NoInlining`, so the
@@ -446,9 +449,10 @@ known in advance; the property is still a count equality.
 
 ## Compilers
 
-C: gcc and clang. C++: clang++ is the supported compiler; g++ builds and reports too because every Hairspring call site
-here is in an ordinary function (`main`), not in a template, lambda or other inline function, which g++ does not place
-in the catalog (see [docs/c-sdk.md](../../docs/c-sdk.md)). The C++ program's helper functions contain no call site.
+C: gcc and clang. C++: passed our acceptance test separately with clang++ and with g++ (see the
+[support matrix](../../docs/support-matrix.md)). g++ builds and reports too: the C SDK's header records each call site with
+assembler directives, so call sites in templates, inline functions and ordinary functions are all in the catalog (see
+[docs/c-sdk.md](../../docs/c-sdk.md)). The C++ program's helper functions contain no call site.
 
 ## The Python fixture
 

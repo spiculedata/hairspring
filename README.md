@@ -3,7 +3,8 @@
 <p align="center">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-orange">
-  <img alt="Platforms: macOS and Linux" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey">
+  <img alt="CLI, sim and wasm backends: macOS and Linux" src="https://img.shields.io/badge/CLI%20and%20sim%2Fwasm-macOS%20%7C%20Linux-lightgrey">
+  <img alt="Process backend: Linux x86-64 only" src="https://img.shields.io/badge/process%20backend-Linux%20x86--64%20only-lightgrey">
 </p>
 
 Hairspring explores many executions of a system, finds the rare interleaving or fault sequence that breaks a
@@ -30,8 +31,15 @@ FAILED  pubsub-buggy (sim)
       6. Step(0)
       7. Step(1)
       8. Step(0)
-  bundle written: .hairspring/bundles/pubsub-buggy-d3858727.hairspring  (replay with `hairspring replay .hairspring/bundles/pubsub-buggy-d3858727.hairspring`)
-$ hairspring replay .hairspring/bundles/pubsub-buggy-d3858727.hairspring   # exits 1 while the bug exists
+  bundle:
+    hairspring-bundle v2
+    seed=5
+    build=0.1.0
+    target=pubsub-buggy
+    backend=sim
+    path=aa28ac6355e750e5,81d23fd7003c2305,81d23fd7003c2305,5b2a969b42d238a4,80237c8667fadf86,cf21924e7b0ff7c7,80237c8667fadf86,cf21924e7b0ff7c7
+  bundle written: .hairspring/bundles/pubsub-buggy-3893b41f.hairspring  (replay with `hairspring replay .hairspring/bundles/pubsub-buggy-3893b41f.hairspring`)
+$ hairspring replay .hairspring/bundles/pubsub-buggy-3893b41f.hairspring   # exits 1 while the bug exists
 ```
 
 ## What you get
@@ -56,9 +64,16 @@ gives you and where it runs. We measured these (see [docs/determinism.md](docs/d
 | **`wasm`** | A WebAssembly module using `hairspring.choose/rand/fail` imports | Total for the guest (NaN canonicalisation, fuel, memory limits); snapshot/fork of memory | Yes | Yes | Working |
 | **`process`** | An unmodified Linux program (threads, sockets) | Exploration by scheduler seed under [Hermit](https://github.com/rrnewton/hermit); failures reproduce exactly | **No** | **Yes** (bare metal or PMU-capable VM) | Experimental |
 
+Who can use the `process` backend today: Linux x86-64 hosts only. The languages that passed our acceptance test, each
+on one configuration and not tested elsewhere, are in [docs/support-matrix.md](docs/support-matrix.md); Python and .NET
+are not supported on this build, and a language the matrix does not list (Node.js, for example) was not tested.
+
 Measured on real hardware: a WASM trace hash recorded on macOS arm64 is identical on Linux x86-64; the
-Hermit backend found a real check-then-act threading bug in a C program, reproduced it 3/3 times, and
-found a duplicate-delivery bug in an unmodified Python Dapr consumer through a simulated sidecar.
+Hermit backend found a real check-then-act threading bug in a C program and the failing seed failed again on 3 of 3
+reruns. An earlier run on one machine (an Intel Xeon bare-metal host, see [docs/determinism.md](docs/determinism.md))
+also found a duplicate-delivery bug in an unmodified Python Dapr consumer through a simulated sidecar. That result is
+not part of the support matrix, and Python is not supported on this build: the matrix records that its probe program
+did not complete under Hermit.
 
 To install Hermit and try the `process` backend on a suitable Linux machine, see
 [docs/quickstart.md](docs/quickstart.md); `hairspring doctor --process-backend` reports whether a machine can run it.
@@ -80,6 +95,17 @@ Questions and bugs: [open an issue](https://github.com/spiculedata/hairspring/is
 [SECURITY.md](SECURITY.md).
 
 ## Quick start
+
+What you need to build and run the built-in targets, which work on macOS and Linux:
+
+- `git` and `make`.
+- A stable Rust toolchain, 1.96 or newer ([rustup](https://rustup.rs) keeps it current), and a C compiler and linker
+  (the Xcode command line tools on macOS, `build-essential` on Debian and Ubuntu). The first build compiles a few
+  hundred crates and can take several minutes.
+- For `make ui` only: Node.js 20.19 or newer (or 22.12 or newer) with npm.
+- To run an unmodified program with the `process` backend you also need Linux x86-64 with hardware performance
+  counters and a Hermit build made from source. See [What you need](docs/quickstart.md#what-you-need) in the
+  quickstart.
 
 ```bash
 git clone https://github.com/spiculedata/hairspring && cd hairspring
@@ -201,7 +227,7 @@ asks for one and keeps it for that browser tab only. A `read` token can look at 
 *Overview, with the organisation name set by `hairspring serve --organisation`. The data is from the built-in
 simulation targets.*
 
-A quick tour (the [quickstart](docs/quickstart.md#tour-of-the-web-ui) has the same walk with more pictures):
+A quick tour (the [web UI guide](docs/web-ui.md#tour-of-the-web-ui) has the same walk with more pictures):
 
 - **Overview**: what needs attention (failed runs, the newest failures), the latest runs and the workers.
 - **Runs**: every stored run, with filters, **Load more**, and a form to start a search ("Find a failure") or a sweep
@@ -235,7 +261,7 @@ target with the guest SDK fills both.*
 `process` backend with Hermit on Linux x86-64, so none of these simulation failures can be confirmed.*
 
 The screenshots were taken by [`scripts/capture-ui-screenshots.mjs`](scripts/capture-ui-screenshots.mjs) against a
-scratch server; the quickstart says how to regenerate them.
+scratch server; [docs/web-ui.md](docs/web-ui.md#regenerating-the-pictures) says how to regenerate them.
 
 ## For AI agents (MCP)
 
@@ -280,10 +306,14 @@ DNS rebinding and cross-site requests. Details and limits in [SECURITY.md](SECUR
 
 ```
 crates/hairspring-core      Sim trait, explorer, shrinker, replay bundles, determinism doctor (std only)
+crates/hairspring-props     guest event protocol parser, verdicts, Wilson intervals (pure, no I/O)
+crates/hairspring-check     pure history checkers over recorded operations (set, queue, WAL prefix, register)
+crates/hairspring-pubsub    the at-least-once pub/sub consumer model behind the built-in demos
 crates/hairspring-engine    target registry, config, reports (JUnit/SARIF/text), backend trait
 crates/hairspring-store     SQLite and PostgreSQL stores, leasing job queue (shared conformance tests)
 crates/hairspring-service   runs, jobs, results, replay: the one place all front ends call
 crates/hairspring-hermit    process targets under Hermit            crates/hairspring-wasm   WASM backend
+crates/hairspring-dhyve     dhyve backend (experimental, default off, not in the support matrix)
 crates/hairspring-dapr      simulated Dapr sidecar                  crates/hairspring-mcp    MCP server
 crates/hairspring-server    REST, SSE, MCP, auth, embedded UI       crates/hairspring-worker remote worker
 crates/hairspring-cli       the `hairspring` binary                    web/                  React UI

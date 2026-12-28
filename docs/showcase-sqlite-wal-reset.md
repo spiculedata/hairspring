@@ -1,5 +1,37 @@
 # Showcase plan: reproduce the SQLite WAL-reset bug
 
+## How to repeat the result
+
+The numbers below come from the scripts in [experiments/sqlite-wal](../experiments/sqlite-wal), which are an experiment
+log, not a product feature. They were run on one machine (Intel Xeon E5-1410 v2, Ubuntu 24.04) and the scripts carry
+that machine's paths. What follows uses only commands that are already in that directory; it was not run again when this
+section was written, and what you get on another machine is not covered by anything here.
+
+You need Linux on x86-64 with hardware performance counters (see [quickstart.md](quickstart.md#what-you-need)), Hermit
+installed with `bash scripts/install-hermit.sh install`, `gcc`, `python3` and `curl`. The original runs used
+`rrnewton/hermit` at commit `25781c5c48d47c316324fd912b7dcafa394c339a`. The pinned build the installer makes is the same
+commit from a fork plus a replay patch, so it is not the identical build.
+
+1. Fetch and check the two SQLite amalgamations (3.51.2 affected, 3.51.3 fixed) and build the unmodified workload:
+   `cd experiments/sqlite-wal && ./setup.sh`. The unmodified build is the case with 0 violations in the numbers below.
+2. The assisted case needs SQLite 3.51.2 patched with a delay at the checkpoint's header check:
+   `python3 patches/patch_jdelay.py sqlite-amalgamation-3510200/sqlite3.c <patched sqlite3.c>`, then compile
+   `src/walwork8.c` against the patched file the way `setup.sh` compiles `src/walwork9.c`, and name the program
+   `walwork8-jdelay-3510200`. Do the same with `sqlite-amalgamation-3510300` for 3.51.3. No script does this step.
+3. Run one assisted case under Hermit: `scripts/pilot6_worker.sh jc100d 3510200 3 r1` (kind, SQLite version, seed, a tag).
+   The script sets `H` (the Hermit binary) and `D` (the directory holding the programs and the results file) at its top:
+   change them to your paths, and make `/dev/shm/hs2`. It appends one line to `$D/pilot6.results`. Use `jc100` instead
+   of `jc100d` for the skid-margin-25 runs and `3510300` for the fixed version.
+4. The 28-seed arms and the other phases are driven by `scripts/pilot6_run.sh`, which also hard-codes paths. The native
+   comparison is `scripts/native3.sh VER SECONDS DIR "ARGS" LOGFILE`. It runs `walwork7-VER` unless you set
+   `BIN=walwork8-jdelay` (the patched program from step 2, with `-VER` added to its name), and the patch reads
+   `HS_DELAY_BASE_US` and `HS_DELAY_SPREAD_US` from the environment (the Hermit runs set them to 100 and 300).
+
+The results files from the original runs that are in the repository are `pilot.results` to `pilot7.results` and
+`sweep.results` to `sweep6.results`, in `experiments/sqlite-wal/logs`. The README there also names `native_mode4*.log` and
+`spike*.log`; those files are not in the repository, so the native figures cannot be checked from it.
+Nothing here finds the bug without the patch; see the status below.
+
 **Status: assisted reproduction achieved; unassisted finding not achieved.** Under Hermit (`--chaos --max-timeslice=1000000`,
 seed 3) a targeted, single-process workload on SQLite 3.51.2 built with a `nanosleep` inserted at the WAL checkpoint's header
 check loses exactly one committed transaction (`committed=300 counter=299 rows=299`) in 6 of 6 runs (4 at the default skid
