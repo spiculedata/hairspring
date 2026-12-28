@@ -4,6 +4,12 @@
 
 ### Added
 
+- Experimental: `python -m hairspring.explore` (in `sdks/python`) explores the schedules of an asyncio scenario on a
+  deterministic event loop (virtual time, one seed), searches by seed or by cancelling a named task at each of its
+  suspension points, and writes a failure file that replays the same steps. Standard library only, no Hermit. One loop in
+  one process; separate from the `process` backend; Python's status in the support matrix is unchanged. See
+  `docs/python-asyncio.md`. By default it explores only schedules the stock loop could produce; a cancel is never
+  injected into a task that is already being cancelled; replay checks the program's hash before importing it.
 - `hairspring check TARGET [--max-states N] [--max-depth N] [--format json]` visits every reachable state of a
   simulation target, breadth-first, and says one of three things: a violation exists (with a shortest trace, a bundle
   file and `hairspring replay` on it fails), no violation exists within these limits (every reachable state was

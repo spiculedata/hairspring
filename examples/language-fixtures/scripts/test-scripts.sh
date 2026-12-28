@@ -513,6 +513,16 @@ cp -R "$here/../../../sdks/python/src/." "$tmp/sdk_copy"
 printf '# changed\n' >>"$tmp/sdk_copy/hairspring/_fmt.py"
 expect "stage-python stages changed sources" 0 env FIXTURE_DIR="$tmp/fx_copy" SDK_SRC="$tmp/sdk_copy" sh "$here/stage-python.sh" "$tmp/stage3" "$tmp/list3.txt"
 if [ "$(tail -1 "$tmp/list1.txt")" != "$(tail -1 "$tmp/list3.txt")" ]; then echo "ok   a changed byte changes the tree hash"; else echo "FAIL a changed byte did not change the tree hash"; failures=$((failures + 1)); fi
+mkdir -p "$tmp/sdk_sub/hairspring/inner"
+touch "$tmp/sdk_sub/hairspring/__init__.py" "$tmp/sdk_sub/hairspring/zz_last.py" "$tmp/sdk_sub/hairspring/inner/part.py"
+expect "stage-python stages an SDK package with a subpackage" 0 env SDK_SRC="$tmp/sdk_sub" sh "$here/stage-python.sh" "$tmp/stage4" "$tmp/list4.txt"
+expect "stage-python keeps the subpackage's files in their directory" 0 test -f "$tmp/stage4/hairspring/inner/part.py"
+expect "stage-python lists every SDK file" 0 sh -c "[ \"\$(grep -c ' hairspring/' '$tmp/list4.txt')\" = 3 ]"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$tmp/sdk_sub/hairspring/zz_last.py"
+  expect "stage-python fails when an SDK file cannot be copied" 1 env SDK_SRC="$tmp/sdk_sub" sh "$here/stage-python.sh" "$tmp/stage5" "$tmp/list5.txt"
+  chmod 644 "$tmp/sdk_sub/hairspring/zz_last.py"
+fi
 expect "stage-python without arguments is a usage error" 64 sh "$here/stage-python.sh"
 
 # check-evidence.sh: the evidence a build record needs for checklist lines 2, 4, 6, 7, 8 and 9, captured from the artifact.
