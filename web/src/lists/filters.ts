@@ -8,7 +8,7 @@
  */
 import { FINDING_STATUSES, type FindingStatus, type RunState } from '../types';
 
-export const RUN_STATE_FILTERS: readonly RunState[] = ['queued', 'running', 'passed', 'failed', 'error', 'cancelled'];
+export const RUN_STATE_FILTERS: readonly RunState[] = ['queued', 'running', 'passed', 'inconclusive', 'failed', 'error', 'cancelled'];
 export const RUN_MODE_FILTERS = ['search', 'sweep'] as const;
 export type RunModeFilter = (typeof RUN_MODE_FILTERS)[number];
 

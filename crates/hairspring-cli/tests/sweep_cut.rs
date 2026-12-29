@@ -14,6 +14,11 @@ const GUEST_SLOW_3_ONLY: &str = "[ \"$FAKE_SCHED_SEED\" -eq 3 ] && sleep 60\nexi
 const GUEST_MARKS_THEN_HANGS: &str = "[ \"$FAKE_SCHED_SEED\" -eq 2 ] && { echo 'HAIRSPRING_VIOLATION: broken'; sleep 60; }\nexit 0\n";
 
 fn project(name: &str, guest: &str, parallelism: u32) -> (PathBuf, PathBuf) {
+    project_with(name, guest, parallelism, "")
+}
+
+/// [`project`] with `extra` lines added to the target (for example `hang_is_violation = true`).
+fn project_with(name: &str, guest: &str, parallelism: u32, extra: &str) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!(
         "hairspring-sweep-cut-{name}-{}",
@@ -25,7 +30,7 @@ fn project(name: &str, guest: &str, parallelism: u32) -> (PathBuf, PathBuf) {
     std::fs::write(&hermit, FAKE_HERMIT).unwrap();
     std::fs::set_permissions(&hermit, std::fs::Permissions::from_mode(0o755)).unwrap();
     let project = format!(
-        "[target.svc]\nkind = \"process\"\ncommand = [\"/bin/sh\", \"guest.sh\"]\nparallelism = {parallelism}\ntrial_timeout_secs = 3\n[target.svc.budget]\nmax_trials = 20\n"
+        "[target.svc]\nkind = \"process\"\ncommand = [\"/bin/sh\", \"guest.sh\"]\nparallelism = {parallelism}\ntrial_timeout_secs = 3\n{extra}\n[target.svc.budget]\nmax_trials = 20\n"
     );
     std::fs::write(dir.join("hairspring.toml"), project).unwrap();
     std::fs::write(dir.join("guest.sh"), guest).unwrap();
@@ -191,12 +196,10 @@ fn a_trial_the_run_killed_is_cut_whatever_it_had_printed_so_no_violation_and_no_
     );
 }
 
-#[test]
-fn the_same_program_given_time_to_reach_its_own_limit_is_judged_as_it_is_on_main() {
-    // 20 s of run and a 3 s trial limit: seed 2 runs to its own time-out, which is inconclusive (not a violation, since
-    // hang_is_violation is off), and the sweep says PASSED with the inconclusive trial counted. This is not changed here.
-    let (dir, hermit) = project("marker-own", GUEST_MARKS_THEN_HANGS, 1);
-    let o = run(
+/// Seed 2 ends at its own 3 s limit with the marker printed; the run's 20 s is ample, so no seed is cut.
+fn marks_then_hangs_to_its_own_limit(extra: &str, name: &str) -> Output {
+    let (dir, hermit) = project_with(name, GUEST_MARKS_THEN_HANGS, 1, extra);
+    run(
         &dir,
         &hermit,
         &[
@@ -208,10 +211,84 @@ fn the_same_program_given_time_to_reach_its_own_limit_is_judged_as_it_is_on_main
             "--budget-secs",
             "20",
         ],
+    )
+}
+
+#[test]
+fn a_seed_that_ran_to_its_own_limit_after_printing_a_marker_is_unproven_and_the_sweep_is_not_a_pass(
+) {
+    // 20 s of run and a 3 s trial limit: seed 2 runs to its own time-out. It had printed the violation marker, which
+    // proves nothing for a trial that did not finish: it is not a violation (hang_is_violation is off), and the sweep
+    // gave no answer for that seed, so it is inconclusive (exit 3), not passed.
+    let o = marks_then_hangs_to_its_own_limit("", "marker-own");
+    assert_eq!(o.status.code(), Some(3), "{}", said(&o));
+    let text = out(&o);
+    assert!(text.contains("INCONCLUSIVE"), "{text}");
+    assert!(
+        !text.contains("PASSED") && !text.contains("FAILED"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 of 3 seeds gave no answer, so this is not a pass"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 ran out of time at the trial's own limit"),
+        "{text}"
+    );
+    assert!(text.contains("UNPROVEN: 1 of the seeds"), "{text}");
+    assert!(text.contains("longer trial_timeout_secs"), "{text}");
+    assert!(text.contains("1 inconclusive"), "{text}");
+}
+
+#[test]
+fn a_hang_the_target_says_is_the_bug_is_still_a_violation_and_a_finding() {
+    let o = marks_then_hangs_to_its_own_limit("hang_is_violation = true", "marker-hang-bug");
+    assert_eq!(o.status.code(), Some(1), "{}", said(&o));
+    let text = out(&o);
+    assert!(text.contains("FAILED"), "{text}");
+    assert!(!text.contains("UNPROVEN"), "{text}");
+}
+
+#[test]
+fn json_for_a_sweep_with_a_seed_that_gave_no_answer_says_inconclusive() {
+    let (dir, hermit) = project("json-undecided", GUEST_MARKS_THEN_HANGS, 1);
+    let o = run(
+        &dir,
+        &hermit,
+        &[
+            "test",
+            "svc",
+            "--sweep",
+            "--seeds",
+            "1..4",
+            "--budget-secs",
+            "20",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{}", said(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v[0]["outcome"]["status"], "inconclusive", "{v}");
+    assert!(v[0]["outcome"]["failure"].is_null(), "{v}");
+    assert_eq!(v[0]["outcome"]["sweep"]["unproven"], 1, "{v}");
+    assert_eq!(
+        v[0]["outcome"]["coverage"]["ended_because"], "complete",
+        "{v}"
+    );
+}
+
+#[test]
+fn a_sweep_in_which_every_seed_answered_still_passes_with_exit_0() {
+    let (dir, hermit) = project("all-answered", "exit 0\n", 1);
+    let o = run(
+        &dir,
+        &hermit,
+        &["test", "svc", "--sweep", "--seeds", "1..4"],
     );
     assert_eq!(o.status.code(), Some(0), "{}", said(&o));
     assert!(out(&o).contains("PASSED"), "{}", out(&o));
-    assert!(out(&o).contains("1 inconclusive"), "{}", out(&o));
 }
 
 #[test]
@@ -246,4 +323,51 @@ fn a_cut_seed_with_later_seeds_that_ran_names_no_range_with_a_hole_in_it() {
         "{line}"
     );
     assert!(line.contains("--seeds 3..5"), "{line}");
+}
+
+#[test]
+fn a_plain_search_with_a_trial_that_gave_no_answer_is_inconclusive_too() {
+    // No --sweep: the search runs its 20 trials (none fails), and seed 2 ran out of time after printing the marker.
+    let (dir, hermit) = project("search-undecided", GUEST_MARKS_THEN_HANGS, 1);
+    let o = run(
+        &dir,
+        &hermit,
+        &["test", "svc", "--seed", "1", "--budget-secs", "30"],
+    );
+    assert_eq!(o.status.code(), Some(3), "{}", said(&o));
+    let text = out(&o);
+    assert!(
+        text.starts_with("INCONCLUSIVE  svc") || text.contains("\nINCONCLUSIVE  svc"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("PASSED") && !text.contains("FAILED"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 of 20 seeds gave no answer, so this is not a pass"),
+        "{text}"
+    );
+    assert!(text.contains("UNPROVEN: 1 of the seeds"), "{text}");
+}
+
+#[test]
+fn a_plain_search_in_which_every_trial_answered_still_passes() {
+    let (dir, hermit) = project("search-answered", "exit 0\n", 1);
+    let o = run(&dir, &hermit, &["test", "svc", "--seed", "1"]);
+    assert_eq!(o.status.code(), Some(0), "{}", said(&o));
+    assert!(out(&o).contains("PASSED"), "{}", out(&o));
+}
+
+#[test]
+fn a_plain_search_cut_by_the_run_limit_alone_is_not_made_inconclusive_by_the_cut_trial() {
+    // Seeds from 3 are killed by the run's 2 s clock: they did not run, so they gave no answer to be unsure of.
+    let (dir, hermit) = project("search-cut", GUEST_SLOW_FROM_3, 1);
+    let o = run(
+        &dir,
+        &hermit,
+        &["test", "svc", "--seed", "1", "--budget-secs", "2"],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", said(&o));
+    assert!(out(&o).contains("PASSED"), "{}", out(&o));
 }

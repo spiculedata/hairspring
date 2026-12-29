@@ -22,7 +22,7 @@ import { Tabs } from '../components/Tabs';
 import { RUN_TABS, runTabFromSearch, runTabSearch, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
 
-const TERMINAL = new Set(['passed', 'failed', 'error', 'cancelled']);
+const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
 
 export function RunPage({ id }: { id: string }) {
   const detail = usePolling(() => api.run(id), 1000, (d) => TERMINAL.has(d.run.state));

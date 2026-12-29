@@ -361,7 +361,10 @@ fn a_worker_cannot_get_a_rate_for_a_short_sweep_by_over_claiming_its_trial_count
         "the report counts the rows the server holds"
     );
     let text = to_text("lock-lease", &stored);
-    assert!(text.contains("3 trials ran"), "{text}");
+    assert!(
+        text.contains("the server holds 3 of 10 trial rows"),
+        "{text}"
+    );
     assert!(text.contains("counts only, not a rate"), "{text}");
     assert!(!text.contains("hits:") && !text.contains('%'), "{text}");
 }
@@ -764,14 +767,29 @@ fn a_run_is_held_to_the_wall_cap_of_the_engine_that_starts_it() {
 }
 
 #[test]
-fn a_worker_cannot_report_an_inconclusive_status_or_its_own_seed_coverage() {
+fn a_worker_may_report_an_inconclusive_sweep_but_its_own_seed_coverage_is_never_read() {
     let (svc, _store, engine) = setup();
     let job = lease_sweep(&svc, &engine, WORKER, 4);
     let outcome = RunOutcome {
         status: hairspring_engine::report::RunStatus::Inconclusive,
+        coverage: Some(hairspring_engine::coverage::SeedCoverage::new(
+            1,
+            4,
+            4,
+            hairspring_engine::coverage::EndedBecause::Complete,
+        )),
         ..RunOutcome::passed(1, 1, 5)
     };
-    assert!(svc.complete(&job.job_id, WORKER, &outcome).is_err());
+    svc.complete(&job.job_id, WORKER, &outcome).unwrap();
+    let stored = svc.outcome(&job.run_id).unwrap().unwrap();
+    assert_eq!(
+        stored.status,
+        hairspring_engine::report::RunStatus::Inconclusive
+    );
+    assert_ne!(
+        stored.coverage, outcome.coverage,
+        "the server works its own out"
+    );
 }
 
 // ---- seeds the run's own budget cut short did not run ----------------------------------------------------------------
@@ -844,4 +862,512 @@ fn a_cut_seed_counts_with_the_inconclusive_trials_so_the_counts_still_add_up() {
     let s = out.sweep.unwrap();
     assert_eq!((s.trials, s.passes, s.inconclusive), (4, 3, 1));
     assert!(s.is_consistent());
+}
+
+// ---- seeds that gave no answer are not a pass --------------------------------------------------------------------------
+
+use hairspring_store::RunState;
+use ReportedVerdict::{Inconclusive, Unusable};
+
+/// A finished sweep of `rows`, reported by a worker whose outcome says `reported`, with the state the run was stored in.
+fn finished_as_reported(
+    rows: Vec<TrialReport>,
+    reported: RunStatus,
+) -> (hairspring_engine::report::RunOutcome, RunState) {
+    let (svc, store, engine) = setup();
+    let req = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: Some(Budget {
+            max_steps: 1000,
+            max_trials: rows.len() as u64,
+            wall_secs: 30,
+        }),
+    };
+    svc.start_run_in(&engine, &req, RunMode::Sweep, false)
+        .unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    svc.ingest_trials(&job.job_id, WORKER, &rows).unwrap();
+    let violated = rows.iter().any(|r| r.verdict == Violation);
+    let outcome = RunOutcome {
+        status: reported,
+        trials_reported: Some(rows.len() as u64),
+        ..hairspring_engine::sweep::assemble(hairspring_engine::sweep::SweepEnd {
+            steps_executed: rows.len() as u64,
+            rows: rows.clone(),
+            failure: violated.then(failure),
+            elapsed_ms: 5,
+        })
+    };
+    finish(&svc, &job, WORKER, outcome);
+    let state = store.get_run(&job.run_id).unwrap().unwrap().state;
+    (svc.outcome(&job.run_id).unwrap().unwrap(), state)
+}
+
+#[test]
+fn a_seed_with_no_answer_of_any_kind_makes_the_stored_sweep_inconclusive_not_passed() {
+    for undecided in [Inconclusive, Unusable, Infra] {
+        let (out, state) = finished_as_reported(rows(&[Pass, undecided, Pass]), RunStatus::Passed);
+        assert_eq!(out.status, RunStatus::Inconclusive, "{undecided:?}");
+        assert_eq!(state, RunState::Inconclusive, "{undecided:?}");
+        assert!(out.failure.is_none() && out.error.is_none());
+        assert_eq!(out.sweep.unwrap().undecided(), 1);
+    }
+}
+
+#[test]
+fn a_worker_that_says_passed_is_not_believed_when_the_rows_hold_a_seed_with_no_answer() {
+    // An older worker has no inconclusive status to report; the rows the server holds decide.
+    let (out, _) = finished_as_reported(rows(&[Pass, Unusable]), RunStatus::Passed);
+    assert_eq!(out.status, RunStatus::Inconclusive);
+}
+
+#[test]
+fn a_sweep_in_which_every_seed_was_answered_is_still_stored_as_passed() {
+    let (out, state) = finished_as_reported(rows(&[Pass, Pass, Pass]), RunStatus::Passed);
+    assert_eq!((out.status, state), (RunStatus::Passed, RunState::Passed));
+}
+
+#[test]
+fn a_seed_the_run_cut_short_is_not_one_that_gave_no_answer_in_the_stored_run() {
+    let (out, state) = finished_as_reported(rows(&[Pass, Cut]), RunStatus::Passed);
+    assert_eq!((out.status, state), (RunStatus::Passed, RunState::Passed));
+    let (out, _) = finished_as_reported(rows(&[Pass, Cut, Inconclusive]), RunStatus::Passed);
+    assert_eq!(out.status, RunStatus::Inconclusive);
+}
+
+#[test]
+fn a_violation_beats_a_seed_with_no_answer_in_the_stored_run() {
+    let (out, state) = finished_as_reported(rows(&[Violation, Unusable]), RunStatus::Failed);
+    assert_eq!((out.status, state), (RunStatus::Failed, RunState::Failed));
+}
+
+#[test]
+fn a_run_stored_as_passed_before_this_rule_keeps_the_status_it_was_saved_with() {
+    let (svc, store, engine) = setup();
+    let req = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: Some(Budget {
+            max_steps: 1000,
+            max_trials: 3,
+            wall_secs: 30,
+        }),
+    };
+    let run = svc
+        .start_run_in(&engine, &req, RunMode::Sweep, false)
+        .unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Unusable, Pass]))
+        .unwrap();
+    store
+        .finish_run(&run.id, RunState::Passed, 3, 3, None, 9)
+        .unwrap();
+    let out = svc.outcome(&run.id).unwrap().unwrap();
+    assert_eq!(
+        out.status,
+        RunStatus::Passed,
+        "no migration: it was saved as passed"
+    );
+}
+
+#[test]
+fn a_timed_out_trial_that_printed_a_marker_is_counted_as_unproven_and_not_as_a_violation() {
+    let mut log = rows(&[Pass, Inconclusive]);
+    log[1].reason =
+        "timed out after 3s; it had printed a violation marker (x), which is UNPROVEN".into();
+    let (out, _) = finished_as_reported(log, RunStatus::Passed);
+    assert_eq!(out.status, RunStatus::Inconclusive);
+    let s = out.sweep.unwrap();
+    assert_eq!((s.unproven, s.violations), (1, 0));
+    assert!(out.failure.is_none());
+}
+
+#[test]
+fn a_search_a_worker_reports_as_inconclusive_is_stored_and_read_back_as_inconclusive() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    let outcome = RunOutcome {
+        status: RunStatus::Inconclusive,
+        ..RunOutcome::passed(3, 3, 5).with_inconclusive(1)
+    };
+    svc.complete(&job.job_id, WORKER, &outcome).unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Inconclusive
+    );
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    assert_eq!(out.status, RunStatus::Inconclusive);
+    assert!(
+        to_text("t", &out).starts_with("INCONCLUSIVE"),
+        "no pass is claimed"
+    );
+}
+
+#[test]
+fn a_worker_that_says_inconclusive_is_not_believed_when_every_row_was_answered() {
+    let (out, state) = finished_as_reported(rows(&[Pass, Pass]), RunStatus::Inconclusive);
+    assert_eq!((out.status, state), (RunStatus::Passed, RunState::Passed));
+}
+
+#[test]
+fn a_worker_that_says_passed_is_not_believed_when_a_row_is_a_violation() {
+    let (out, state) = finished_as_reported(rows(&[Pass, Violation]), RunStatus::Passed);
+    assert_eq!((out.status, state), (RunStatus::Failed, RunState::Failed));
+}
+
+#[test]
+fn an_inconclusive_report_that_carries_a_failure_is_refused() {
+    let (svc, _store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    let outcome = RunOutcome {
+        status: RunStatus::Inconclusive,
+        failure: Some(failure()),
+        ..RunOutcome::passed(3, 3, 5).with_inconclusive(1)
+    };
+    assert!(svc.complete(&job.job_id, WORKER, &outcome).is_err());
+}
+
+#[test]
+fn a_search_an_older_worker_reports_as_passed_with_a_trial_without_a_verdict_reads_as_inconclusive()
+{
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    let outcome = RunOutcome::passed(3, 3, 5).with_inconclusive(1);
+    svc.complete(&job.job_id, WORKER, &outcome).unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Inconclusive
+    );
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    assert_eq!(out.status, RunStatus::Inconclusive);
+}
+
+#[test]
+fn a_search_with_every_trial_answered_is_stored_as_passed() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    svc.complete(&job.job_id, WORKER, &RunOutcome::passed(3, 3, 5))
+        .unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Passed
+    );
+}
+
+fn sweep_job(
+    trials: u64,
+) -> (
+    hairspring_service::Service,
+    std::sync::Arc<dyn hairspring_store::Store>,
+    hairspring_service::LeasedJob,
+) {
+    let (svc, store, engine) = setup();
+    let req = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: Some(Budget {
+            max_steps: 1000,
+            max_trials: trials,
+            wall_secs: 30,
+        }),
+    };
+    svc.start_run_in(&engine, &req, RunMode::Sweep, false)
+        .unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    (svc, store, job)
+}
+
+#[test]
+fn a_run_made_failed_from_its_rows_prints_failed_in_every_format_and_names_the_seed() {
+    let mut log = rows(&[Pass, Violation, Violation]);
+    log[1].reason = "lowest seed reason".into();
+    log[2].reason = "later reason".into();
+    let (svc, _store, job) = sweep_job(3);
+    svc.ingest_trials(&job.job_id, WORKER, &log).unwrap();
+    // The worker says it passed and sends no failure record.
+    let claim = RunOutcome {
+        trials_reported: Some(3),
+        ..RunOutcome::passed(3, 3, 5)
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    assert_eq!(out.status, RunStatus::Failed);
+    assert!(out.failure.is_none());
+    let text = to_text("t", &out);
+    assert!(text.starts_with("FAILED"), "{text}");
+    assert!(
+        text.contains("a trial was a violation, but the worker sent no failure record"),
+        "{text}"
+    );
+    assert!(
+        text.contains("lowest violating seed 2: see trial 1 of this run in the web UI or the API"),
+        "{text}"
+    );
+    assert!(!text.contains("PASSED"), "{text}");
+    let results = vec![("t".to_string(), out)];
+    let junit = hairspring_engine::format::to_junit(&results);
+    assert!(
+        junit.contains("failures=\"1\"") && junit.contains("<failure message=\""),
+        "{junit}"
+    );
+    assert!(junit.contains("lowest violating seed 2"), "{junit}");
+    let sarif = hairspring_engine::format::to_sarif(&results);
+    assert!(
+        sarif.contains("hairspring/violation") && sarif.contains("lowest violating seed 2"),
+        "{sarif}"
+    );
+}
+
+#[test]
+fn rows_the_server_lost_never_turn_an_inconclusive_run_into_a_pass() {
+    // Two rows held, all answered, but the worker ran five trials and said one gave no answer.
+    let (svc, store, job) = sweep_job(5);
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Pass]))
+        .unwrap();
+    let claim = RunOutcome {
+        status: RunStatus::Inconclusive,
+        trials_reported: Some(2),
+        ..RunOutcome::passed(5, 5, 5).with_inconclusive(1)
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Inconclusive
+    );
+    let text = to_text("t", &svc.outcome(&job.run_id).unwrap().unwrap());
+    assert!(text.starts_with("INCONCLUSIVE"), "{text}");
+}
+
+#[test]
+fn a_search_that_rated_nothing_is_an_error_that_says_run() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Inconclusive, Inconclusive]))
+        .unwrap();
+    let claim = RunOutcome {
+        trials_reported: Some(2),
+        ..RunOutcome::passed(2, 2, 5).with_inconclusive(2)
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Error
+    );
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    let text = to_text("t", &out);
+    assert!(
+        text.starts_with("ERROR") && text.contains("no trial of the run was rated"),
+        "{text}"
+    );
+}
+
+#[test]
+fn rows_an_earlier_attempt_left_do_not_decide_a_later_one() {
+    let (svc, store, job) = sweep_job(3);
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Violation, Pass]))
+        .unwrap();
+    svc.fail(&job.job_id, WORKER, "interrupted").unwrap();
+    let again = svc.lease(WORKER).unwrap().expect("requeued");
+    // The second attempt sends no rows and says it passed.
+    svc.complete(&again.job_id, WORKER, &RunOutcome::passed(3, 3, 5))
+        .unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Passed,
+        "the first attempt's violation row is not this attempt's"
+    );
+}
+
+/// Attempt one ingests a row and fails; attempt two is finished by an in-process worker that hands over its trial log
+/// and claims a pass. Returns the state stored.
+fn retried_with_log(sweep: bool, log: Vec<TrialReport>) -> RunState {
+    let (svc, store, engine) = setup();
+    let req = StartRun {
+        seed: Some(1),
+        ..lock_lease(log.len() as u64)
+    };
+    let mode = if sweep {
+        RunMode::Sweep
+    } else {
+        RunMode::Search
+    };
+    svc.start_run_in(&engine, &req, mode, false).unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass]))
+        .unwrap();
+    svc.fail(&job.job_id, WORKER, "interrupted").unwrap();
+    let again = svc.lease(WORKER).unwrap().expect("requeued");
+    let n = log.len() as u64;
+    let claim = RunOutcome::passed(n, n, 5).with_trial_log(log);
+    svc.complete(&again.job_id, WORKER, &claim).unwrap();
+    store.get_run(&job.run_id).unwrap().unwrap().state
+}
+
+#[test]
+fn the_rows_a_retried_in_process_run_hands_over_decide_it_and_are_not_stale() {
+    assert_eq!(
+        retried_with_log(true, rows(&[Pass, Violation])),
+        RunState::Failed
+    );
+    assert_eq!(
+        retried_with_log(true, rows(&[Pass, Inconclusive])),
+        RunState::Inconclusive
+    );
+    assert_eq!(
+        retried_with_log(false, rows(&[Pass, Inconclusive])),
+        RunState::Inconclusive
+    );
+    assert_eq!(
+        retried_with_log(false, rows(&[Pass, Pass])),
+        RunState::Passed
+    );
+}
+
+#[test]
+fn a_run_that_holds_fewer_rows_than_were_reported_says_so_in_its_text() {
+    let (svc, _store, job) = sweep_job(3);
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Pass]))
+        .unwrap();
+    let claim = RunOutcome {
+        trials_reported: Some(2),
+        ..RunOutcome::passed(3, 3, 5)
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    let text = to_text("t", &out);
+    assert!(
+        text.contains("the server holds 2 of 3 trial rows"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_pass_of_no_trial_and_no_rows_is_an_error_not_a_pass() {
+    // What a WebAssembly search whose first trial outlasts the run's time reports.
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, WORKER);
+    svc.complete(&job.job_id, WORKER, &RunOutcome::passed(0, 0, 5))
+        .unwrap();
+    assert_eq!(
+        store.get_run(&job.run_id).unwrap().unwrap().state,
+        RunState::Error
+    );
+    let text = to_text("t", &svc.outcome(&job.run_id).unwrap().unwrap());
+    assert!(text.starts_with("ERROR"), "{text}");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Search,
+    Sweep,
+    NamedSweep,
+}
+
+/// Runs one cell of the table: `held` of 3 trial rows reach the server, and the worker reports 3 trials.
+fn cell(kind: Kind, held: usize, verdict: &str) -> (RunState, String) {
+    let (svc, store, engine) = setup();
+    let (mode, named) = match kind {
+        Kind::Search => (RunMode::Search, false),
+        Kind::Sweep => (RunMode::Sweep, false),
+        Kind::NamedSweep => (RunMode::Sweep, true),
+    };
+    let req = StartRun {
+        seed: Some(1),
+        ..lock_lease(3)
+    };
+    svc.start_run_in(&engine, &req, mode, named).unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    let verdicts: Vec<ReportedVerdict> = match verdict {
+        "pass" => vec![Pass, Pass, Pass],
+        "undecided" => vec![Pass, Pass, Inconclusive],
+        _ => vec![Pass, Violation, Pass],
+    };
+    let log = rows(&verdicts);
+    // Rows the server never receives are the last ones, which is where a lost batch is.
+    let held_rows: Vec<TrialReport> = log.iter().take(held).cloned().collect();
+    if !held_rows.is_empty() {
+        svc.ingest_trials(&job.job_id, WORKER, &held_rows).unwrap();
+    }
+    let claim = match verdict {
+        // The worker says it passed, though a row it sent is a violation.
+        "pass" | "unreported" => RunOutcome::passed(3, 3, 5),
+        "undecided" => RunOutcome {
+            status: hairspring_engine::report::RunStatus::Inconclusive,
+            ..RunOutcome::passed(3, 3, 5).with_inconclusive(1)
+        },
+        _ => RunOutcome::failed(3, 3, 5, failure()),
+    };
+    let claim = RunOutcome {
+        trials_reported: Some(held as u64),
+        ..claim
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    let state = store.get_run(&job.run_id).unwrap().unwrap().state;
+    let out = svc.outcome(&job.run_id).unwrap().unwrap();
+    (state, to_text("t", &out))
+}
+
+#[test]
+fn the_table_of_modes_rows_held_and_verdicts() {
+    use RunState::{Failed, Inconclusive as Inc, Passed};
+    // (kind, rows held of 3, verdict, stored state, first word of the text, whether the rows line is printed). A named
+    // range that is short is stored `passed` and read back as INCONCLUSIVE.
+    let cases: [(Kind, usize, &str, RunState, &str, bool); 29] = [
+        (Kind::Search, 3, "pass", Passed, "PASSED", false),
+        (Kind::Search, 2, "pass", Passed, "PASSED", true),
+        (Kind::Search, 0, "pass", Passed, "PASSED", true),
+        (Kind::Search, 3, "undecided", Inc, "INCONCLUSIVE", false),
+        (Kind::Search, 2, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::Search, 0, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::Search, 3, "violation", Failed, "FAILED", false),
+        (Kind::Search, 2, "violation", Failed, "FAILED", true),
+        (Kind::Search, 0, "violation", Failed, "FAILED", true),
+        (Kind::Search, 2, "unreported", Failed, "FAILED", true),
+        (Kind::Sweep, 2, "unreported", Failed, "FAILED", true),
+        (Kind::Sweep, 3, "pass", Passed, "PASSED", false),
+        (Kind::Sweep, 2, "pass", Passed, "PASSED", true),
+        (Kind::Sweep, 0, "pass", Passed, "PASSED", true),
+        (Kind::Sweep, 3, "undecided", Inc, "INCONCLUSIVE", false),
+        (Kind::Sweep, 2, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::Sweep, 0, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::Sweep, 3, "violation", Failed, "FAILED", false),
+        (Kind::Sweep, 2, "violation", Failed, "FAILED", true),
+        (Kind::Sweep, 0, "violation", Failed, "FAILED", true),
+        (Kind::NamedSweep, 3, "pass", Passed, "PASSED", false),
+        (Kind::NamedSweep, 2, "pass", Passed, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 0, "pass", Passed, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 3, "undecided", Inc, "INCONCLUSIVE", false),
+        (Kind::NamedSweep, 2, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 0, "undecided", Inc, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 3, "violation", Failed, "FAILED", false),
+        (Kind::NamedSweep, 2, "violation", Failed, "FAILED", true),
+        (Kind::NamedSweep, 0, "violation", Failed, "FAILED", true),
+    ];
+    let mut report = String::new();
+    let mut wrong = Vec::new();
+    for (kind, held, verdict, want_state, want_word, want_rows) in cases {
+        let (state, text) = cell(kind, held, verdict);
+        let first = text.lines().next().unwrap_or("").to_string();
+        let rows_line = text
+            .lines()
+            .find(|l| l.contains("trial rows"))
+            .unwrap_or("-")
+            .trim()
+            .to_string();
+        report.push_str(&format!(
+            "{kind:?} held={held} {verdict}: {state:?} | {first} | {rows_line}\n"
+        ));
+        let ok = state == want_state
+            && first.starts_with(want_word)
+            && text.contains("trial rows") == want_rows
+            && text.contains("not fully backed by stored trials") == want_rows
+            && !text.contains("stopped before its trial budget")
+            && !(want_rows && text.contains("without reaching a limit"));
+        if !ok {
+            wrong.push(format!("{kind:?} held={held} {verdict}"));
+        }
+    }
+    println!("{report}");
+    assert!(wrong.is_empty(), "{wrong:?}\n{report}");
 }

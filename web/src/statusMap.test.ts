@@ -19,6 +19,7 @@ describe('run states (the server sends one of these words for a run)', () => {
     ['running', 'Running', 'busy'],
     ['failed', 'Failed', 'bad'],
     ['error', 'Error', 'bad'],
+    ['inconclusive', 'Inconclusive', 'idle'],
     ['cancelled', 'Cancelled', 'idle'],
   ] as const)('maps %s to "%s" in the %s tone', (state, label, tone) => {
     expect(runStateEntry(state)).toEqual({ label, tone });

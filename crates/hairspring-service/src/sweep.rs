@@ -97,11 +97,49 @@ impl Service {
         if !mode_of(&run.config_json).is_sweep() {
             return Ok(None);
         }
-        let mut summary = SweepSummary::default();
+        self.counts_from_rows(run)
+    }
+
+    /// What a run says when the rows it holds include a violation its worker did not report as a failure: the lowest
+    /// violating seed and its trial (never the row's reason, which is the guest's text).
+    pub(crate) fn violation_from_rows_text(&self, run: &RunRecord) -> Result<String> {
+        let mut lowest: Option<(u64, u64)> = None;
         self.scan_strip_rows(&run.id, None, |row| {
-            summary = std::mem::take(&mut summary).with_trial(reported(row.verdict), row.seed);
+            if row.verdict == TrialVerdict::Violation
+                && lowest.is_none_or(|(seed, _)| row.seed < seed)
+            {
+                lowest = Some((row.seed, row.seq));
+            }
             Ok(Flow::Continue)
         })?;
+        // The row's reason is the guest's text and stays out of the run's own error; it is on the trial's page.
+        Ok(match lowest {
+            Some((seed, seq)) => format!(
+                "a trial was a violation, but the worker sent no failure record: lowest violating seed {seed}: see trial {seq} of this run in the web UI or the API for its reason"
+            ),
+            None => "a trial was a violation, but the worker sent no failure record".to_string(),
+        })
+    }
+
+    /// The verdict counts of whatever trial rows a run holds, whatever its mode (a search stores them too, when its
+    /// worker sends them). `None` when it holds none.
+    pub(crate) fn counts_from_rows(&self, run: &RunRecord) -> Result<Option<SweepSummary>> {
+        let mut summary = SweepSummary::default();
+        let mut timed_out = Vec::new();
+        self.scan_strip_rows(&run.id, None, |row| {
+            summary = std::mem::take(&mut summary).with_trial(reported(row.verdict), row.seed);
+            if row.verdict == TrialVerdict::Inconclusive {
+                timed_out.push(row.seq);
+            }
+            Ok(Flow::Continue)
+        })?;
+        // The reason of a trial that ran out of time says whether it had printed a violation marker first. Only the rows
+        // that ran out of time are read.
+        for seq in timed_out {
+            if let Some(trial) = self.store.get_trial(&run.id, seq)? {
+                summary = summary.with_reason(reported(trial.verdict), &trial.reason);
+            }
+        }
         Ok((summary.trials > 0).then_some(summary))
     }
 }

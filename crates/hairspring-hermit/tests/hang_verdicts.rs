@@ -101,7 +101,7 @@ fn timeouts_are_counted_as_inconclusive_not_failures() {
     let out = engine(&d, HANGS_ON_ODD, 4, false)
         .run(&RunRequest::new("svc", 1), &mut |_| true)
         .unwrap();
-    assert_eq!(out.status, RunStatus::Passed, "{out:?}");
+    assert_eq!(out.status, RunStatus::Inconclusive, "{out:?}");
     assert_eq!((out.trials, out.inconclusive), (4, 2), "{out:?}");
     assert!(out.failure.is_none());
 }

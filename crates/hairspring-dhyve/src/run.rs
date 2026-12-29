@@ -16,6 +16,7 @@ use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+use hairspring_engine::no_answer::NoAnswer;
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FIRST_FAILING_SEEDS};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
@@ -80,7 +81,8 @@ impl Tally {
                 .with_inconclusive(self.inconclusive)
                 .with_elapsed_ms(elapsed),
             None => RunOutcome::passed(self.trials, self.trials, elapsed)
-                .with_inconclusive(self.inconclusive),
+                .with_inconclusive(self.inconclusive)
+                .with_no_answer(NoAnswer::from_rows(&self.log)),
         };
         outcome.with_trial_log(self.log)
     }

@@ -37,7 +37,7 @@ export interface RunPanelModel {
 
 const LIVE_STATES = new Set(['queued', 'running']);
 const ERRORED_STATES = new Set(['error', 'cancelled']);
-const FINISHED_STATES = new Set(['passed', 'failed']);
+const FINISHED_STATES = new Set(['passed', 'inconclusive', 'failed']);
 const CONFIRMED: ReadonlySet<string> = new Set<FindingStatus>(['confirmed', 'verified']);
 const KNOWN_FINDINGS: ReadonlySet<string> = new Set<string>(FINDING_STATUSES);
 

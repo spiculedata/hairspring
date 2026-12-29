@@ -179,7 +179,8 @@ impl Tally {
         let end = self.sweep_end(started, failure);
         let outcome = assemble(end).with_schedule_stats(distinct, work);
         match outcome.status {
-            hairspring_engine::report::RunStatus::Passed => self.with_properties(outcome),
+            hairspring_engine::report::RunStatus::Passed
+            | hairspring_engine::report::RunStatus::Inconclusive => self.with_properties(outcome),
             _ => self.with_partial_properties(outcome),
         }
     }
@@ -244,6 +245,8 @@ impl Tally {
 
     pub fn cut_by_budget(&mut self) {
         self.hang();
+        // The run's own limit cut this trial: its seed did not run, and it gave no answer for a run to be unsure of.
+        self.mark_last_cut();
         self.budget_cut = true;
     }
 
@@ -309,10 +312,12 @@ impl Tally {
                     .with_elapsed_ms(ms),
             );
         }
+        // No failure and some trial that ran gave no answer: not a pass.
         self.with_properties(
             RunOutcome::passed(self.trials, self.trials, ms)
                 .with_inconclusive(self.inconclusive)
-                .with_schedule_stats(distinct, work),
+                .with_schedule_stats(distinct, work)
+                .with_no_answer(hairspring_engine::no_answer::NoAnswer::from_rows(&self.log)),
         )
     }
 

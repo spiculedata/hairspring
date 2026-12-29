@@ -104,7 +104,7 @@ pub fn completion_of(run: &RunRecord) -> RunCompletion {
     match run.state {
         RunState::Queued | RunState::Running => return RunCompletion::Running,
         RunState::Error | RunState::Cancelled => return RunCompletion::Aborted,
-        RunState::Passed | RunState::Failed => {}
+        RunState::Passed | RunState::Inconclusive | RunState::Failed => {}
     }
     if run.stopped_at_first_failure {
         return RunCompletion::StoppedAtFirstFailure;

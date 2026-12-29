@@ -16,10 +16,10 @@ Exit codes of `hairspring test`, which every CI system uses to pass or fail the 
 
 | Exit | Meaning |
 |---|---|
-| 0 | every property held on the seeds that were run |
+| 0 | every property held on the seeds that were run, and every one of them gave an answer |
 | 1 | a property was violated |
 | 2 | an error: an unknown target, a bad flag or configuration, a missing Hermit |
-| 3 | inconclusive: a sweep over a range you named (`--seeds`, or `--trials`) ended before its last seed with no failure, so it is not a result for the whole range. The GitHub action reports it as inconclusive and still fails the step |
+| 3 | inconclusive: a run (a sweep or a plain search) found no failure, but a trial gave no answer (its trial reached its own limit, its output could not be used, or the host failed), or a range you named (`--seeds`, or `--trials`) ended before its last seed. It is not a pass. The GitHub action reports it as inconclusive and still fails the step |
 
 A seed counts as run only if its trial ended by itself or by its own limit (`trial_timeout_secs`): one cut short by what was left of the run's time or steps did not run, and the line names the lowest seed that did not (with trials side by side, later seeds may run again). A pass says only that the seeds you ran did not fail; it is not a proof that the bug is absent. Ctrl-C (or a CI
 system cancelling the job) stops the run and exits 130.
@@ -90,12 +90,14 @@ upload step is skipped; the report is `hairspring-junit.xml` in the `hairspring-
 ```
 
 The report is one `testsuite` named `hairspring` with one `testcase` per target. A failing target has a `failure`
-element whose message is the property message and whose body lists the shrunk steps and the bundle text. A passing
+element whose message is the property message and whose body lists the shrunk steps and the bundle text. An inconclusive
+target has a `skipped` element whose message says why (and the `skipped` count of the suite is set); the SARIF report lists
+failures and errors only, so use the exit status (3) to see an inconclusive run. A passing
 run looks like this (real output of `hairspring test pubsub-atomic --format junit`):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="hairspring" tests="1" failures="0" errors="0">
+<testsuite name="hairspring" tests="1" failures="0" errors="0" skipped="0">
   <testcase classname="hairspring" name="pubsub-atomic" time="1.116">
   </testcase>
 </testsuite>
@@ -105,7 +107,7 @@ and a failing one starts like this (`hairspring test pubsub-buggy --seed 5 --for
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="hairspring" tests="1" failures="1" errors="0">
+<testsuite name="hairspring" tests="1" failures="1" errors="0" skipped="0">
   <testcase classname="hairspring" name="pubsub-buggy" time="0.028">
     <failure message="invariant violated; shrunk from 23 to 8 steps">1. Deliver(1, 0)
 2. Tick
@@ -307,9 +309,9 @@ Notes for this setup:
 
 - **Bundles are kept** as the `hairspring-results` artifact, which the action uploads even when the job fails. The
   runner's workspace is not a place to keep them: it is reused and cleaned by the runner.
-- **Time limits.** A target's budget has `wall_secs`, 60 by default and at most 600 on a server, for the whole run. `hairspring test --budget-secs` on a machine you run it on (a self-hosted runner, say) accepts up to 86,400. A sweep that ended before its last seed prints one line saying how many ran and the seed to go on from, and, if you named the range, exits 3 (`status` is `inconclusive` in JSON); without a named range it exits 0 and says `PASSED`, so check that line (or `coverage.ended_because` in `--format json`) in CI. The default
+- **Time limits.** A target's budget has `wall_secs`, 60 by default and at most 600 on a server, for the whole run. `hairspring test --budget-secs` on a machine you run it on (a self-hosted runner, say) accepts up to 86,400. A sweep that ended before its last seed prints one line saying how many ran and the seed to go on from, and, if you named the range, exits 3 (`status` is `inconclusive` in JSON); without a named range it exits 0 and says `PASSED` when every seed that ran gave an answer, so check that line (or `coverage.ended_because` in `--format json`) in CI. The default
   allows only a few Hermit trials; set `wall_secs` under `[target.NAME.budget]` or pass `--budget-secs`. A trial that
-  does not finish within `trial_timeout_secs` is inconclusive, never a pass.
+  does not finish within `trial_timeout_secs` gave no answer. A sweep with one or more such seeds and no failure says `INCONCLUSIVE`, exits 3 and states how many seeds gave no answer; it never says `PASSED`.
 - **A sweep fits here.** Run the same fixed build over a range, for example `sweep: "true"` with `seeds: 1..101`, and
   read the rate in the log. Each trial under Hermit is slower than native.
 - **Do not run untrusted code on this machine.** A self-hosted runner runs whatever a workflow tells it to; GitHub's

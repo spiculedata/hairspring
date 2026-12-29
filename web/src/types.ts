@@ -1,4 +1,4 @@
-export type RunState = 'queued' | 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
+export type RunState = 'queued' | 'running' | 'passed' | 'inconclusive' | 'failed' | 'error' | 'cancelled';
 
 export interface Budget {
   max_steps: number;

@@ -135,13 +135,16 @@ max_trials = 20
 
 Each trial runs the program under Hermit with a different scheduler seed. The program always exits 0; the verdict comes
 from the property it reports through the SDK (`c.counter_exact`, which says the final counter equals 4,000). A trial
-that does not finish within `trial_timeout_secs` is reported as inconclusive, never as a pass.
+that does not finish within `trial_timeout_secs` gave no answer: it is counted as inconclusive, never as a pass, and a
+sweep with such a seed and no failure says `INCONCLUSIVE` and exits 3.
 
 To use your own program instead, run `hairspring init` for a starter `hairspring.toml` and add a target of your own.
 
 ## Read the output
 
-- The command exits 0 when every target passed, 1 when a property was violated, 2 on an error, and 3 when a sweep over a range you named ended before its last seed with no failure (an error beats a violation, which beats 3). With a violation it
+- The command exits 0 when every target passed, 1 when a property was violated, 2 on an error, and 3 when there was no
+  failure but the run is not a pass: a seed or trial gave no answer, or a sweep over a range you named ended before its
+  last seed (an error beats a violation, which beats 3). With a violation it
   prints the target, the scheduler seed, and where the bundle was written (`.hairspring/bundles/`). A sweep writes one
   bundle for the lowest failing seed and one for each later seed at which a different property failed for the first
   time.
@@ -183,7 +186,7 @@ standard error: how many seeds ran of those asked for, why it stopped, and the s
 The JSON outcome carries the same in a `coverage` object (its fields are in [the architecture notes](architecture.md)). When you named the range
 (`--seeds`, or `--trials`) and the sweep ended before its last seed with no failure, the command exits 3, the text says
 `INCONCLUSIVE` and the JSON `status` is `inconclusive`, so it cannot be taken for a pass of that range (a failure found
-still exits 1). A seed whose trial was cut short by what was left of the run's time or steps did not run, and the line says so; `hairspring show RUN` prints the same status and line for a stored run. When you named no range and the time or steps decided how many seeds fit, it is still `PASSED` and exits
+still exits 1). A seed whose trial was cut short by what was left of the run's time or steps did not run, and the line says so. Separately, a run (a sweep, or a plain search without `--sweep`) in which no seed failed but one or more seeds gave no answer (a trial that reached its own limit, output that could not be used, a failure in the host) is `INCONCLUSIVE` and exits 3 whether or not you named a range; the text says how many seeds gave no answer and why. If such a trial had printed a violation marker before time ran out, the text says it is UNPROVEN (it is not counted as a violation) and suggests a longer `trial_timeout_secs`; `hairspring show RUN` prints the same status and line for a stored run. When you named no range and the time or steps decided how many seeds fit, it is still `PASSED` and exits
 0, with the same line. The server, the web page and the MCP server keep their 600-second maximum. The sweep's own exit status is kept (1 when
 any trial was a violation), except that it is 2 if the confirmation could not be carried out (the sweep itself stays
 stored). Read the confirmation lines it prints, not the exit status, to see whether the failures held. `hairspring confirm` exits:
@@ -259,7 +262,7 @@ status is 2. Other options:
 |---|---|
 | `--older-than 30d` | Required. A whole number and `h`, `d` or `w`. Measured from when the run finished (from its creation, if it never did), by this computer's clock |
 | `--cutoff T` | Use the cutoff a report printed instead of taking the time again. It may not be later than `--older-than` allows |
-| `--state passed,error,cancelled` | The states to remove. The default leaves failed runs alone, because they hold the evidence; add `failed` to include them |
+| `--state passed,error,cancelled` | The states to remove (`inconclusive` is also accepted). The default leaves failed runs alone, because they hold the evidence, and inconclusive runs alone, because one may hold the only record of an UNPROVEN trial; add `failed` or `inconclusive` to include them. A named range that ended early is stored as `passed`, so the default still removes it although `show` calls it INCONCLUSIVE |
 | `--bundle-dir DIR` | Where bundle files are looked for (default `.hairspring/bundles`, as for `hairspring test`) |
 | `--json` | One JSON document instead of text |
 

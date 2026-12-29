@@ -375,7 +375,7 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 writeln!(err, "{name}: {line}")?;
             }
         }
-        if mode.is_sweep() && text_mode {
+        if mode.is_sweep() && text_mode && outcome.rows_held.is_none() {
             let completion = svc.completion_for(&detail.run)?;
             if let Some(note) = sweep_note::note(&completion, outcome.trials, budget.max_trials) {
                 writeln!(out, "  {note}")?;

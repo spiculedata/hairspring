@@ -16,7 +16,10 @@ mod reported;
 pub use facts::{DeadlockReport, TrialFacts};
 pub use ladder::judge;
 pub use line_scan::{LineRules, LineScan, Scanned};
-pub use markers::{is_marker_line, marker_reason, LEGACY_VIOLATION_MARKER, VIOLATION_MARKER};
+pub use markers::{
+    is_marker_line, marker_reason, without_marker_note, LEGACY_VIOLATION_MARKER, MARKER_NOTE,
+    VIOLATION_MARKER,
+};
 pub use properties::describe_failures;
 
 /// What one trial means for the run.
@@ -42,7 +45,9 @@ impl Verdict {
     /// A timeout is a finding only when the target says a hang is the bug. Every other verdict is unchanged.
     pub fn with_hang_policy(self, hang_is_violation: bool) -> Verdict {
         match self {
-            Verdict::Hang(reason) if hang_is_violation => Verdict::Violation(reason),
+            Verdict::Hang(reason) if hang_is_violation => {
+                Verdict::Violation(without_marker_note(&reason).to_string())
+            }
             other => other,
         }
     }

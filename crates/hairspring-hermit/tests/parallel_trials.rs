@@ -123,7 +123,7 @@ fn a_hung_trial_does_not_hold_up_its_batch_beyond_its_own_timeout() {
     let out = engine(&d, script, 4, 4, Some(1))
         .run(&RunRequest::new("svc", 1), &mut |_| true)
         .unwrap();
-    assert_eq!(out.status, RunStatus::Passed, "{out:?}");
+    assert_eq!(out.status, RunStatus::Inconclusive, "{out:?}");
     assert_eq!(out.inconclusive, 1);
     assert!(
         started.elapsed() < Duration::from_secs(8),

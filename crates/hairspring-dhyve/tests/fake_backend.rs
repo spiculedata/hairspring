@@ -166,7 +166,10 @@ fn a_trial_that_hangs_is_counted_inconclusive_and_the_run_goes_on() {
             &mut |_| true,
         )
         .unwrap();
-    assert_eq!(out.status, RunStatus::Passed);
+    // A trial that gave no answer is no pass, in a search as in a sweep.
+    assert_eq!(out.status, RunStatus::Inconclusive);
+    assert_eq!(out.no_answer.map(|n| (n.ran, n.timed_out)), Some((2, 1)));
+    assert!(out.failure.is_none() && out.error.is_none());
     assert_eq!((out.trials, out.inconclusive), (2, 1));
     assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Inconclusive);
 }

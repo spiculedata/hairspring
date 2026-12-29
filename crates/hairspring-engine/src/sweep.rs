@@ -7,6 +7,9 @@
 //!   are never in a denominator; infrastructure failures are listed apart as well. None is ever a pass.
 //! - A sweep names at most [`MAX_FIRST_FAILING_SEEDS`] failing seeds, lowest first; the count says how many there were.
 //! - A sweep that rated nothing is an error, never a pass.
+//! - A seed that gave no answer (its own time limit, unusable output, a failure in the host) is not a pass either: a
+//!   sweep with no violation and at least one such seed is inconclusive. A seed the run's own limit cut short did not
+//!   run, which the coverage of the run says; it is not one that gave no answer.
 use crate::report::{FailureReport, RunOutcome};
 use crate::trial_log::{decimal_list, ReportedVerdict, TrialReport};
 use hairspring_props::run_rate::RunCounts;
@@ -36,8 +39,14 @@ pub struct SweepSummary {
     pub trials: u64,
     pub passes: u64,
     pub violations: u64,
-    /// Timed out, or cut short by the wall-clock budget.
+    /// Timed out, or cut short by the run's own budget.
     pub inconclusive: u64,
+    /// Of `inconclusive`, the trials the run's own budget cut short. Their seeds did not run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cut: u64,
+    /// Of `inconclusive`, the trials that ran out of time after printing a violation marker. The marker proves nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unproven: u64,
     /// Finished, but their events could not be used.
     pub unusable: u64,
     /// The host or Hermit failed.
@@ -48,6 +57,13 @@ pub struct SweepSummary {
     #[serde(with = "decimal_list")]
     pub first_failing_seeds: Vec<u64>,
 }
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A trial reason that says the trial printed a violation marker and then ran out of time.
+pub const UNPROVEN_MARKER: &str = "UNPROVEN";
 
 impl SweepSummary {
     /// The summary with one more trial counted.
@@ -69,6 +85,8 @@ impl SweepSummary {
                 .inconclusive
                 .saturating_add(is(ReportedVerdict::Inconclusive))
                 .saturating_add(is(ReportedVerdict::Cut)),
+            cut: self.cut.saturating_add(is(ReportedVerdict::Cut)),
+            unproven: self.unproven,
             unusable: self.unusable.saturating_add(is(ReportedVerdict::Unusable)),
             infra: self.infra.saturating_add(is(ReportedVerdict::Infra)),
             first_failing_seeds,
@@ -78,8 +96,32 @@ impl SweepSummary {
     /// The summary of a log of trial records.
     pub fn from_trials(rows: &[TrialReport]) -> SweepSummary {
         rows.iter().fold(SweepSummary::default(), |summary, row| {
-            summary.with_trial(row.verdict, row.seed)
+            summary
+                .with_trial(row.verdict, row.seed)
+                .with_reason(row.verdict, &row.reason)
         })
+    }
+
+    /// The summary with the reason of the trial just counted looked at: a trial that was not decided and says it printed a
+    /// violation marker before it ran out of time is counted as unproven.
+    pub fn with_reason(self, verdict: ReportedVerdict, reason: &str) -> SweepSummary {
+        // Only a trial that ran: a marker in a trial the run's own limit cut shows in that trial's reason and nowhere else.
+        let unproven =
+            u64::from(verdict == ReportedVerdict::Inconclusive && reason.contains(UNPROVEN_MARKER));
+        SweepSummary {
+            unproven: self.unproven.saturating_add(unproven),
+            ..self
+        }
+    }
+
+    /// Seeds that gave no answer: they ran, and neither passed nor failed. A trial that hit its own limit, one whose output
+    /// could not be used and one that failed in the host. A seed the run's own limit cut short is not one of them (it did
+    /// not run, which the coverage says).
+    pub fn undecided(&self) -> u64 {
+        self.inconclusive
+            .saturating_sub(self.cut)
+            .saturating_add(self.unusable)
+            .saturating_add(self.infra)
     }
 
     /// Passes and violations: the trials a rate is computed over.
@@ -106,7 +148,9 @@ impl SweepSummary {
         .map(|n| u128::from(*n))
         .sum::<u128>();
         let named = self.first_failing_seeds.len();
-        sum == u128::from(self.trials)
+        self.cut <= self.inconclusive
+            && self.unproven <= self.inconclusive
+            && sum == u128::from(self.trials)
             && named <= MAX_FIRST_FAILING_SEEDS
             && (named as u128) <= u128::from(self.violations)
     }
@@ -130,8 +174,8 @@ pub struct SweepEnd {
     pub elapsed_ms: u64,
 }
 
-/// The outcome of a sweep: `Failed` when any trial was a violation, `Error` when no trial was rated, `Passed`
-/// otherwise. The outcome never says it stopped at its first failure, and carries the summary and the trial records.
+/// The outcome of a sweep: `Failed` when any trial was a violation, `Error` when no trial was rated, `Inconclusive` when
+/// none failed but a seed gave no answer, `Passed` otherwise. The outcome never says it stopped at its first failure, and carries the summary and the trial records.
 pub fn assemble(end: SweepEnd) -> RunOutcome {
     let summary = SweepSummary::from_trials(&end.rows);
     let trials = summary.trials;
@@ -140,6 +184,9 @@ pub fn assemble(end: SweepEnd) -> RunOutcome {
         None if summary.rated() == 0 => RunOutcome::error(nothing_tested(&summary))
             .with_trials_attempted(trials)
             .with_elapsed_ms(end.elapsed_ms),
+        None if summary.undecided() > 0 => {
+            RunOutcome::passed(end.steps_executed, trials, end.elapsed_ms).undecided()
+        }
         None => RunOutcome::passed(end.steps_executed, trials, end.elapsed_ms),
     };
     base.with_inconclusive(summary.not_rated())
@@ -160,7 +207,7 @@ pub fn assemble_error(message: impl Into<String>, end: SweepEnd) -> RunOutcome {
 }
 
 /// How the error of a sweep that tested nothing begins.
-pub const NOTHING_RATED: &str = "no trial of the sweep was rated";
+pub const NOTHING_RATED: &str = "no trial of the run was rated";
 
 /// Why a sweep that judged trials, none of them a pass or a violation, tested nothing.
 fn nothing_tested(summary: &SweepSummary) -> String {
@@ -208,7 +255,7 @@ mod tests {
         }
     }
 
-    use ReportedVerdict::{Inconclusive, Infra, Pass, Unusable, Violation};
+    use ReportedVerdict::{Cut, Inconclusive, Infra, Pass, Unusable, Violation};
 
     #[test]
     fn every_verdict_is_counted_apart_and_the_trials_are_their_sum() {
@@ -311,11 +358,75 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_sweep_passes_and_counts_unrated_trials_as_inconclusive() {
-        let out = assemble(end(rows(&[Pass, Pass, Inconclusive, Unusable]), None));
+    fn a_sweep_in_which_every_seed_was_answered_and_none_failed_passes() {
+        let out = assemble(end(rows(&[Pass, Pass, Pass]), None));
         assert_eq!(out.status, RunStatus::Passed);
-        assert_eq!((out.trials, out.inconclusive), (4, 2));
+        assert_eq!((out.trials, out.inconclusive), (3, 0));
         assert!(out.failure.is_none() && out.error.is_none());
+    }
+
+    #[test]
+    fn a_seed_that_gave_no_answer_makes_a_sweep_with_no_failure_inconclusive_of_every_kind() {
+        // A trial's own limit, unusable output and a failure in the host each leave a seed with no answer.
+        for undecided in [Inconclusive, Unusable, Infra] {
+            let out = assemble(end(rows(&[Pass, Pass, undecided]), None));
+            assert_eq!(out.status, RunStatus::Inconclusive, "{undecided:?}");
+            assert_eq!(out.sweep.as_ref().unwrap().undecided(), 1);
+            assert!(out.failure.is_none() && out.error.is_none());
+        }
+        let out = assemble(end(rows(&[Pass, Pass, Inconclusive, Unusable]), None));
+        assert_eq!(out.status, RunStatus::Inconclusive);
+        assert_eq!((out.trials, out.inconclusive), (4, 2));
+    }
+
+    #[test]
+    fn a_failure_beats_a_seed_with_no_answer() {
+        let out = assemble(end(rows(&[Pass, Violation, Unusable]), Some(failure())));
+        assert_eq!(out.status, RunStatus::Failed);
+    }
+
+    #[test]
+    fn a_seed_the_run_cut_short_did_not_run_and_gave_no_answer_so_the_sweep_still_passes() {
+        let out = assemble(end(rows(&[Pass, Pass, Cut]), None));
+        assert_eq!(out.status, RunStatus::Passed);
+        let s = out.sweep.as_ref().unwrap();
+        assert_eq!((s.cut, s.inconclusive, s.undecided()), (1, 1, 0));
+        // With one that did run and gave no answer beside it, the sweep is inconclusive.
+        let out = assemble(end(rows(&[Pass, Inconclusive, Cut]), None));
+        assert_eq!(out.status, RunStatus::Inconclusive);
+        assert_eq!(out.sweep.as_ref().unwrap().undecided(), 1);
+    }
+
+    #[test]
+    fn a_trial_that_printed_a_marker_and_ran_out_of_time_is_counted_as_unproven_and_never_as_a_violation(
+    ) {
+        let mut log = rows(&[Pass, Inconclusive]);
+        log[1].reason = "timed out after 3s; it had printed a violation marker (x), which is UNPROVEN because the trial did not finish".into();
+        let out = assemble(end(log, None));
+        assert_eq!(out.status, RunStatus::Inconclusive);
+        let s = out.sweep.as_ref().unwrap();
+        assert_eq!((s.unproven, s.violations), (1, 0));
+        assert!(out.failure.is_none());
+    }
+
+    #[test]
+    fn a_marker_in_a_trial_the_run_cut_is_not_counted_as_unproven() {
+        let mut log = rows(&[Pass, Cut]);
+        log[1].reason = "cut; it had printed a violation marker, which is UNPROVEN".into();
+        let s = SweepSummary::from_trials(&log);
+        assert_eq!((s.unproven, s.cut), (0, 1));
+    }
+
+    #[test]
+    fn the_new_counts_stay_out_of_the_summary_json_when_zero_and_old_summaries_read_back() {
+        let json = serde_json::to_string(&SweepSummary::default()).unwrap();
+        assert!(
+            !json.contains("cut") && !json.contains("unproven"),
+            "{json}"
+        );
+        let old = r#"{"trials":1,"passes":1,"violations":0,"inconclusive":0,"unusable":0,"infra":0,"first_failing_seeds":[]}"#;
+        let s: SweepSummary = serde_json::from_str(old).unwrap();
+        assert_eq!((s.cut, s.unproven), (0, 0));
     }
 
     #[test]

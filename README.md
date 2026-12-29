@@ -169,7 +169,7 @@ simulation target the command stops with ``error: no backend available for targe
 the sim backend` ``.
 
 A trial that times out is reported as inconclusive, not as a pass or a failure, unless you set
-`hang_is_violation = true`. Programs can also report assertions through the guest event protocol; see
+`hang_is_violation = true`. A run, sweep or plain search, in which a trial gave no answer this way (and none failed) says `INCONCLUSIVE` and exits 3, not `PASSED`. Programs can also report assertions through the guest event protocol; see
 [docs/guest-protocol.md](docs/guest-protocol.md), the C SDK in [`sdks/c`](sdks/c) ([docs/c-sdk.md](docs/c-sdk.md)) and
 the Go SDK in [`sdks/go`](sdks/go), the Rust SDK in [`sdks/rust`](sdks/rust) ([docs/rust-sdk.md](docs/rust-sdk.md)) and
 the Python SDK in [`sdks/python`](sdks/python) ([docs/python-sdk.md](docs/python-sdk.md)), the Java SDK in
@@ -195,7 +195,7 @@ in the host apart: they are never in the denominator and never counted as passes
 Up to the first ten violations are each confirmed by re-running their seed, and the trial's row says how many reruns
 gave the same output (`same-output reruns k/n`). A confirmation is skipped, and the row says so, when the limit of ten
 is reached, when the sweep is out of wall-clock budget, or when it was cancelled. The exit code is 1 when any trial was
-a violation, and 130 when Ctrl-C stopped the sweep (the run is left cancelled and its Hermit processes are killed). When
+a violation, 3 when none was but a seed gave no answer, and 130 when Ctrl-C stopped the sweep (the run is left cancelled and its Hermit processes are killed). When
 different properties first fail at different seeds, the sweep keeps a failure row and a bundle for each of those seeds.
 `--trials` is at most 10,000, and a sweep also ends at `--budget-secs`. For a simulation target a trial is
 one exploration round and the rounds share `--budget-steps`, so raise it to run more of them; a default simulation

@@ -62,6 +62,18 @@
 
 ### Changed
 
+- A run (a sweep, or a plain search on the Hermit and dhyve backends) with no failure in which any trial gave no answer
+  is now `inconclusive`, not `passed`: `hairspring test` exits 3 and says how many seeds gave no answer and why (a trial that reached its own limit, output that could not be used, a
+  failure in the host). A trial that ran out of time after printing a violation marker is named UNPROVEN, with a hint to
+  allow a longer `trial_timeout_secs`, and is not a violation. Runs now have a state `inconclusive` (`gc --state` takes it,
+  but `hairspring gc` keeps it by default, as it may hold the only record of an UNPROVEN trial); runs already stored keep
+  the state they were saved with. Upgrade the server, workers and CLI together: an older server refuses a newer worker's
+  `inconclusive` report, and an older CLI shows such a run as `error`. A search stored by an older worker reads as
+  `inconclusive` when it reports any trial without a verdict, including one cut by the run's own limit; that is the safe
+  way to read it. A run the server finds to have a violation row but no failure record from its worker is `failed`, and
+  its text says so and names the lowest violating seed. A search on the WebAssembly backend whose first trial runs out
+  of the run's time is now an error (nothing was tested), not `PASSED`.
+
 - First-run documentation. The web UI sections of `docs/quickstart.md` moved to `docs/web-ui.md`; the quickstart now
   has a section on confirming a failure and a ready config for the C example
   (`examples/language-fixtures/c/hairspring.toml`). The README has prerequisites, a line on who can use the `process`

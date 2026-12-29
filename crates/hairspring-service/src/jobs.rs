@@ -1,5 +1,6 @@
 //! Job lifecycle: leasing, progress, heartbeats, completion and local execution.
 use crate::completion::hit_time_or_step_limit;
+use crate::decide::{decide, Decision, Evidence};
 use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
@@ -205,10 +206,38 @@ impl Service {
         let reported = self
             .ingest_local_log(job_id, worker_id, outcome)?
             .or(clean.trials_reported);
-        let state = match clean.status {
-            RunStatus::Passed => RunState::Passed,
-            RunStatus::Failed => RunState::Failed,
-            RunStatus::Error | RunStatus::Inconclusive => RunState::Error,
+        // A worker's word that a run passed or gave no answer is not taken over the rows the server holds for this
+        // attempt (rows an earlier attempt left are not these). The run is read again: storing this attempt's own rows
+        // raised its ingest attempt.
+        let run = self
+            .store
+            .get_run(&job.run_id)?
+            .ok_or_else(|| ServiceError::NotFound(format!("run {}", job.run_id)))?;
+        let stale = run.ingest_attempt != 0 && run.ingest_attempt < u64::from(job.attempts);
+        let held = match stale {
+            true => None,
+            false => self.counts_from_rows(&run)?,
+        };
+        let decision = decide(&Evidence {
+            claim: clean.status,
+            rows: held.as_ref(),
+            claimed_trials: clean.trials,
+            claimed_inconclusive: clean.inconclusive,
+        });
+        let state = decision.state();
+        let clean = match (decision, clean.error.is_none()) {
+            (Decision::NothingRated, true) => RunOutcome {
+                error: Some(format!(
+                    "{} (the server holds no rated trial of it); nothing was tested",
+                    hairspring_engine::sweep::NOTHING_RATED
+                )),
+                ..clean
+            },
+            (Decision::ViolationFromRows, _) => RunOutcome {
+                error: Some(self.violation_from_rows_text(&run)?),
+                ..clean
+            },
+            _ => clean,
         };
         let failure = clean
             .failure
@@ -350,17 +379,18 @@ impl Service {
         // ran cannot back a claim. A sweep that failed is held to the same rule: it does not stop at a failure, so
         // fewer trials than its budget without a limit means its worker did (one that predates sweeps does).
         let uses_rows = held > 0 || reported.is_some();
-        let ran_to_the_end = clean.status == RunStatus::Passed
-            || (mode.is_sweep() && clean.status == RunStatus::Failed);
+        let finished_clean = matches!(clean.status, RunStatus::Passed | RunStatus::Inconclusive);
+        let ran_to_the_end =
+            finished_clean || (mode.is_sweep() && clean.status == RunStatus::Failed);
         let short = ran_to_the_end && uses_rows && budget.is_some_and(|b| held < b.max_trials);
         let limited = match budget {
             Some(b) if short => {
                 let started = self.store.get_run(run_id)?.and_then(|r| r.started_at);
                 // A failed sweep's step count is the worker's own word, and a worker that stopped at the failure (one
                 // that predates sweeps) could claim it spent every step. Only the server's clock is believed there.
-                let steps = match clean.status {
-                    RunStatus::Passed => clean.steps_executed,
-                    _ => 0,
+                let steps = match finished_clean {
+                    true => clean.steps_executed,
+                    false => 0,
                 };
                 hit_time_or_step_limit(&b, started, now_ms(), steps, attempt)
             }
@@ -375,7 +405,7 @@ impl Service {
         } else {
             match self.fold_run(run_id) {
                 Ok(folded) => {
-                    let withhold = incomplete || clean.status != RunStatus::Passed;
+                    let withhold = incomplete || !finished_clean;
                     self.property_rows(&folded, withhold)
                 }
                 Err(e) => {

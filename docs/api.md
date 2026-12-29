@@ -370,7 +370,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:7878/api/runs?stat
 
 | Endpoint | Parameter | Meaning |
 |---|---|---|
-| `/api/runs` | `state` | `queued`, `running`, `passed`, `failed`, `error` or `cancelled` |
+| `/api/runs` | `state` | `queued`, `running`, `passed`, `inconclusive`, `failed`, `error` or `cancelled` |
 | `/api/runs` | `target` | the exact target name (1 to 64 bytes, no control characters) |
 | `/api/runs` | `mode` | the mode the run was stored with: `search` or `sweep` |
 | `/api/failures` | `run` | a run id: only that run's failures |
@@ -414,7 +414,7 @@ $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: applic
 {"run":{"backend":"sim",...,"id":"run_26aae667a02bbe2c",...,"mode":"search","seed":5,"state":"queued","target":"pubsub-buggy",...}}
 ```
 
-Poll `GET /api/runs/{id}` (or follow the events) until `state` is `passed`, `failed`, `error` or `cancelled`. A body that
+Poll `GET /api/runs/{id}` (or follow the events) until `state` is `passed`, `inconclusive`, `failed`, `error` or `cancelled`. A body that
 is not valid is a 400, for example `{"error":"invalid request body: ... missing field `target` ..."}` or
 `{"error":"unknown target `nope`"}`. `POST /api/runs/{id}/cancel` (also `run`) answers `{"cancelled":true}` when it
 stopped a queued or running run and `{"cancelled":false}` when the run had already ended.
