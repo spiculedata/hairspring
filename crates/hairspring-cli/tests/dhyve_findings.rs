@@ -330,3 +330,120 @@ fn an_unwritable_bundle_directory_is_refused_before_any_vm_starts() {
         "a VM was started"
     );
 }
+
+/// What `test` prints when the host is not set up: the reason, then what to do, whole, and never the server's refusal of a
+/// text that was too long.
+fn the_refusal_is_reported_whole(said: &str, reason: &str, what_to_do: &str) {
+    assert!(said.contains(reason), "{said}");
+    assert!(said.contains(what_to_do), "{said}");
+    assert!(said.contains("hairspring doctor --backend dhyve"), "{said}");
+    assert!(!said.contains("the result was refused"), "{said}");
+    assert!(!said.contains("exceeds 500"), "{said}");
+    let reason_at = said.find(reason).unwrap();
+    assert!(reason_at < said.find(what_to_do).unwrap(), "{said}");
+}
+
+/// A device path long enough to matter and not there.
+fn long_missing_device(rig: &Rig) -> String {
+    format!("{}/{}/vmmctl", rig.root.display(), "d".repeat(200))
+}
+
+#[test]
+fn a_sweep_without_the_vmm_module_says_so_and_what_to_do() {
+    let rig = Rig::new("nomodule-sweep", &["user"], 3);
+    let device = long_missing_device(&rig);
+    let out = rig
+        .command(&[
+            "test",
+            "t",
+            "--sweep",
+            "--seeds",
+            "1001..1002",
+            "--format",
+            "text",
+        ])
+        .env("HAIRSPRING_DHYVE_VMMCTL", &device)
+        .output()
+        .unwrap();
+    let said = text(&out);
+    the_refusal_is_reported_whole(
+        &said,
+        "/vmmctl does not exist. As root",
+        "dhyve-module.sh load --user NAME",
+    );
+}
+
+#[test]
+fn a_plain_test_without_the_vmm_module_says_so_and_what_to_do() {
+    let rig = Rig::new("nomodule-plain", &["user"], 3);
+    let device = long_missing_device(&rig);
+    let out = rig
+        .command(&["test", "t", "--format", "text"])
+        .env("HAIRSPRING_DHYVE_VMMCTL", &device)
+        .output()
+        .unwrap();
+    let said = text(&out);
+    the_refusal_is_reported_whole(
+        &said,
+        "/vmmctl does not exist. As root",
+        "dhyve-module.sh load --user NAME",
+    );
+}
+
+#[test]
+fn a_device_this_account_cannot_open_says_so_and_what_to_do() {
+    let rig = Rig::new("nodevice-access", &["user"], 3);
+    let device = rig.root.join("vmmctl");
+    std::fs::set_permissions(&device, std::fs::Permissions::from_mode(0o000)).unwrap();
+    for args in [
+        &["test", "t", "--format", "text"][..],
+        &[
+            "test",
+            "t",
+            "--sweep",
+            "--seeds",
+            "1001..1002",
+            "--format",
+            "text",
+        ][..],
+    ] {
+        let said = text(&rig.command(args).output().unwrap());
+        the_refusal_is_reported_whole(
+            &said,
+            "cannot be opened for reading and writing",
+            "`chown` it to the account that runs Hairspring and `chmod 0600` it",
+        );
+    }
+}
+
+/// A guest's violation marker can be as long as a line is kept (1024 bytes). It is still a finding: exit 1, a bundle, and
+/// never the server's refusal of a message that is too long.
+#[test]
+fn a_long_violation_marker_is_still_a_finding_in_a_plain_test_and_a_sweep() {
+    for (name, args) in [
+        (
+            "plain",
+            &["test", "t", "--seed", "1", "--format", "text"][..],
+        ),
+        (
+            "sweep",
+            &[
+                "test", "t", "--sweep", "--seeds", "1..3", "--format", "text",
+            ][..],
+        ),
+    ] {
+        for len in [300, 600] {
+            let rig = Rig::new(&format!("longmarker-{name}-{len}"), &["user"], 3);
+            std::fs::write(
+                rig.root.join("fake/events"),
+                format!("E HAIRSPRING_VIOLATION: {}\n", "x".repeat(len)),
+            )
+            .unwrap();
+            let out = rig.command(args).output().unwrap();
+            let said = text(&out);
+            assert_eq!(out.status.code(), Some(1), "{name} {len}: {said}");
+            assert!(!rig.bundles().is_empty(), "{name} {len}: {said}");
+            assert!(!said.contains("was refused"), "{name} {len}: {said}");
+        }
+    }
+}

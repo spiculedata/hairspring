@@ -1,6 +1,6 @@
 //! The `dhyve` backend as the engine sees it: an identity, an empty capability row and a machine check. It runs
 //! nothing yet; `run` and `replay` say so.
-use crate::host::{HostConfig, Timings};
+use crate::host::{HostConfig, SettingError, Timings};
 use crate::logs::Bounds;
 use crate::session::Session;
 use hairspring_core::bundle::Bundle;
@@ -73,11 +73,7 @@ impl DhyveBackend {
         let settings = match &self.settings {
             Some(s) => s.clone(),
             None => Settings {
-                host: HostConfig::from_env().map_err(|e| {
-                    EngineError::BackendUnavailable(format!(
-                        "the {BACKEND_ID} backend cannot run: {e}"
-                    ))
-                })?,
+                host: HostConfig::from_env().map_err(settings_error)?,
                 timings: Timings::standard(),
                 bounds: Bounds::interim(),
             },
@@ -89,6 +85,19 @@ impl DhyveBackend {
             None => session,
         })
     }
+}
+
+/// What a run says when the settings cannot be read: why, and for a setting that is not there, what to load.
+fn settings_error(e: SettingError) -> EngineError {
+    let what_to_do = match e {
+        SettingError::Missing(_) => {
+            ". Load the settings file that `dhyve-write-env.sh` wrote (`. FILE`; step 6 of packaging/dhyve/README.md)"
+        }
+        SettingError::Removed(..) => "",
+    };
+    EngineError::Backend(format!(
+        "the {BACKEND_ID} backend cannot run: {e}{what_to_do}"
+    ))
 }
 
 fn not_built_yet(what: &str) -> EngineError {
@@ -227,10 +236,14 @@ mod tests {
                 &mut |_| true,
             )
             .unwrap_err();
-        let EngineError::BackendUnavailable(m) = err else {
-            panic!("not unavailable");
+        let EngineError::Backend(m) = err else {
+            panic!("not a backend error: {err}");
         };
         assert!(m.contains(crate::host::ENV_BHYVE), "{m}");
+        assert!(
+            m.contains("dhyve-write-env.sh") && m.contains(". FILE"),
+            "{m}"
+        );
         assert!(!m.contains("--"), "{m}");
     }
 

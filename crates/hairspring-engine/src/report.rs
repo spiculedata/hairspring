@@ -1,7 +1,7 @@
 use crate::coverage::SeedCoverage;
 use crate::no_answer::NoAnswer;
 use crate::sweep::SweepSummary;
-use crate::trial_log::TrialReport;
+use crate::trial_log::{one_line_marked, TrialReport, CUT_MARK, MAX_REASON_CHARS};
 use hairspring_props::{PropertyStat, RunSummary};
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +118,61 @@ pub struct RowsHeld {
     pub reported: u64,
 }
 
+/// An error text the server will accept: one that is over [`MAX_REASON_CHARS`] is cut, ends in a mark and is one line.
+/// The server's own check of what a worker sends is not changed; this is for the program's own reports.
+fn fit_error_text(text: String) -> String {
+    if text.chars().count() <= MAX_REASON_CHARS {
+        return text;
+    }
+    one_line_marked(&text)
+}
+
+/// Longest step label and step state the server accepts, in characters (the same figures as its own check).
+pub const MAX_STEP_LABEL_CHARS: usize = 500;
+pub const MAX_STEP_STATE_CHARS: usize = 4000;
+
+/// `text` unchanged when it fits, otherwise its first characters with the cut mark at the end, within `max`.
+/// Line breaks are kept: a state is printed over several lines.
+fn cut_with_mark(text: String, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text;
+    }
+    let kept: String = text.chars().take(max - CUT_MARK.len()).collect();
+    format!("{kept}{CUT_MARK}")
+}
+
+/// A step with its label and state cut to what the server accepts. They are printed for a reader and never compared:
+/// a replay makes its own steps from the bundle.
+fn fit_step(step: Step) -> Step {
+    Step {
+        label: cut_with_mark(step.label, MAX_STEP_LABEL_CHARS),
+        state: cut_with_mark(step.state, MAX_STEP_STATE_CHARS),
+        ..step
+    }
+}
+
+/// The same finding with its message and its steps cut to what the server accepts: a long message or a big state must
+/// not lose a real violation.
+fn fit_failure(f: FailureReport) -> FailureReport {
+    FailureReport {
+        message: fit_error_text(f.message),
+        steps: f.steps.into_iter().map(fit_step).collect(),
+        ..f
+    }
+}
+
 impl RunOutcome {
+    /// The same outcome with its error text cut to what the server accepts, so a long reason (a backend's refusal, say)
+    /// is reported with a mark at the end and not refused whole. Every outcome the program itself reports passes here.
+    pub fn with_texts_fitted(self) -> Self {
+        RunOutcome {
+            error: self.error.map(fit_error_text),
+            failure: self.failure.map(fit_failure),
+            more_failures: self.more_failures.into_iter().map(fit_failure).collect(),
+            ..self
+        }
+    }
+
     /// Marks the outcome as one whose rate must not be stated (see [`RunOutcome::rate_withheld`]).
     pub fn with_rate_withheld(self) -> Self {
         RunOutcome {
@@ -327,6 +381,7 @@ impl RunOutcome {
         }
     }
     pub fn error(message: impl Into<String>) -> Self {
+        let message = fit_error_text(message.into());
         RunOutcome {
             status: RunStatus::Error,
             steps_executed: 0,
@@ -337,7 +392,7 @@ impl RunOutcome {
             elapsed_ms: 0,
             failure: None,
             more_failures: Vec::new(),
-            error: Some(message.into()),
+            error: Some(message),
             stopped_at_first_failure: false,
             properties: Vec::new(),
             property_run: None,

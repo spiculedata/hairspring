@@ -14,8 +14,9 @@ pub const ENV_VMM_DIR: &str = "HAIRSPRING_DHYVE_VMM_DIR";
 pub const REMOVED_SETTINGS: [(&str, &str); 1] = [(
     "HAIRSPRING_DHYVE_SUDO",
     concat!(
-        "the dhyve backend no longer runs anything through sudo: remove HAIRSPRING_DHYVE_SUDO, and set the host up. ",
-        crate::access::setup_advice!()
+        "the dhyve backend no longer runs anything through sudo: remove HAIRSPRING_DHYVE_SUDO, and set the host up (",
+        crate::access::doctor_pointer!(),
+        ")"
     ),
 )];
 pub const ENV_LIB: &str = "HAIRSPRING_DHYVE_LIB";
@@ -363,7 +364,8 @@ mod tests {
         ));
         let text = err.to_string();
         assert!(text.contains("remove HAIRSPRING_DHYVE_SUDO"), "{text}");
-        assert!(text.contains("kldload PATH/vmm.ko"), "{text}");
+        assert!(text.contains("hairspring doctor"), "{text}");
+        assert!(text.chars().count() < 300, "{text}");
     }
 
     #[cfg(feature = "fake-vmm")]

@@ -76,7 +76,7 @@ impl Ctx<'_> {
         };
         if node.mode & EXECUTE_BITS == 0 {
             return Err(format!(
-                "{shown} in the rootfs {rootfs} has no execute permission (mode {:04o}); run `chmod +x` on it",
+                "no execute permission (mode {:04o}) on {shown} in the rootfs {rootfs}; run `chmod +x` on it",
                 node.mode & 0o7777
             ));
         }
@@ -96,7 +96,7 @@ impl Ctx<'_> {
         for (magic, name) in FOREIGN_MAGIC {
             if head.starts_with(magic) {
                 return Err(format!(
-                    "{shown} in the rootfs {rootfs} is a {name} program, which the Linux guest cannot run"
+                    "the Linux guest cannot run a {name} program: {shown} in the rootfs {rootfs} is one"
                 ));
             }
         }
@@ -106,7 +106,7 @@ impl Ctx<'_> {
     fn check_elf(&self, shown: &str, node: &Node, head: &[u8]) -> Result<(), String> {
         let rootfs = &self.rootfs;
         let bad = |what: &str| {
-            format!("{shown} in the rootfs {rootfs} is not an x86 Linux program ({what})")
+            format!("not an x86 Linux program ({what}): {shown} in the rootfs {rootfs}")
         };
         let Some(layout) = ElfLayout::of(head) else {
             return Ok(());
@@ -157,7 +157,7 @@ impl Ctx<'_> {
         if interpreter.ends_with(b"\r") && !named_with_return {
             let name = escape(interpreter);
             return Err(format!(
-                "{shown} in the rootfs {rootfs} has Windows line endings: its `#!` line names `{name}`, with a carriage return at the end, which the guest looks for and cannot find; convert the file to Unix line endings"
+                "Windows line endings: the `#!` line of {shown} in the rootfs {rootfs} names `{name}`, with a carriage return at the end, which the guest looks for and cannot find; convert the file to Unix line endings"
             ));
         }
         // A relative interpreter is looked for from the program's directory in the guest, which is not known here.

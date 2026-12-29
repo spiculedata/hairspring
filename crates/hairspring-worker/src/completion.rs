@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 /// server's request body limit and the result would be lost. The per-trial records travel in their own requests; the
 /// outcome carries only how many there were.
 pub fn completion_body(worker_id: &str, secret: &str, outcome: RunOutcome) -> Value {
-    json!({ "worker_id": worker_id, "worker_secret": secret, "outcome": outcome.without_properties() })
+    json!({ "worker_id": worker_id, "worker_secret": secret, "outcome": outcome.with_texts_fitted().without_properties() })
 }
 
 #[cfg(test)]

@@ -14,17 +14,49 @@ use std::path::Path;
 /// A macro so that it can be part of a constant text elsewhere.
 macro_rules! setup_advice {
     () => {
-        "As root, run `kldload PATH/vmm.ko`, where PATH/vmm.ko is the full path of the patched vmm.ko that belongs to \
-         this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload \
-         vmm` first). Then hand the device to the account that runs Hairspring (NAME): `chown NAME /dev/vmmctl` and \
+        "As root, run `dhyve-module.sh load --user NAME` from packaging/dhyve, where NAME is the account that runs \
+         Hairspring (step 7 of its README.md says what to install first; the script checks the machine before it loads \
+         anything, and puts everything back if a step fails). Or by hand, only if `sysctl hw.apic.x2apic_mode` is 1: run \
+         `kldload PATH/vmm.ko`, where PATH/vmm.ko is the full path of the patched vmm.ko that belongs to this bhyve \
+         (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first). \
+         Then hand the device to the account that runs Hairspring (NAME): `chown NAME /dev/vmmctl` and \
          `chmod 0600 /dev/vmmctl`, and `mkdir -p /var/run/bhyve`, `chown NAME /var/run/bhyve` and `chmod 0700 \
-         /var/run/bhyve`. A setup script for this is not yet included"
+         /var/run/bhyve`"
     };
 }
 pub(crate) use setup_advice;
 
-/// What an operator does when the module is not loaded.
-pub(crate) const LOAD_FIX: &str = setup_advice!();
+/// Where the full steps are. The short texts a run prints end with it, so they can stay short enough to be reported whole.
+macro_rules! doctor_pointer {
+    () => {
+        "`hairspring doctor --backend dhyve` has the full steps"
+    };
+}
+pub(crate) use doctor_pointer;
+
+/// What an operator does when the module is not loaded, in one line.
+macro_rules! load_short {
+    () => {
+        "As root, run `dhyve-module.sh load --user NAME` in packaging/dhyve, where NAME is the account that runs \
+         Hairspring (its README.md says what to install first)"
+    };
+}
+pub(crate) use load_short;
+
+/// The longest a path is shown in a short text; a longer one keeps its end, which is what tells it apart.
+const SHORT_PATH_CHARS: usize = 100;
+
+/// A path for a short text: whole when it is short, otherwise its last characters after a mark.
+fn short_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    let count = text.chars().count();
+    if count <= SHORT_PATH_CHARS {
+        return text;
+    }
+    let tail: String = text.chars().skip(count - SHORT_PATH_CHARS).collect();
+    format!("...{tail}")
+}
+
 /// What an operator does when the device is there but is not this account's: the advice names what the device must be.
 const DEVICE_FIX: &str =
     "As root, make it owned by the account that runs Hairspring with mode 0600 (`chown NAME` and \
@@ -76,7 +108,10 @@ pub struct AccessFacts {
 /// A refusal, in words an operator can act on. It names the path and the fix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessError {
+    /// The whole text, with every step. `hairspring doctor` shows it.
     pub text: String,
+    /// The same refusal in a few lines, which a run reports: the reason first, then what to do, then where the full steps are.
+    pub short: String,
     /// The device is not there, which is what an unloaded module looks like.
     pub module_missing: bool,
 }
@@ -89,9 +124,10 @@ impl std::fmt::Display for AccessError {
 
 impl std::error::Error for AccessError {}
 
-fn refuse(text: String) -> Result<(), AccessError> {
+fn refuse(text: String, short: String) -> Result<(), AccessError> {
     Err(AccessError {
         text,
+        short,
         module_missing: false,
     })
 }
@@ -99,52 +135,97 @@ fn refuse(text: String) -> Result<(), AccessError> {
 /// Judges the facts. The first problem found is the answer.
 pub fn judge(facts: &AccessFacts, vmmctl: &Path, run_dir: &Path) -> Result<(), AccessError> {
     let (device, dir) = (vmmctl.display(), run_dir.display());
+    let (short_device, short_dir) = (short_path(vmmctl), short_path(run_dir));
     let fix = dir_fix(&dir.to_string());
+    let advice = setup_advice!();
+    let pointer = doctor_pointer!();
     if facts.euid == 0 {
-        return refuse(format!(
-            "the dhyve backend must not run as root: run Hairspring as the ordinary account that \
-             the device was handed to. {LOAD_FIX}"
-        ));
+        return refuse(
+            format!(
+                "the dhyve backend must not run as root: run Hairspring as the ordinary account that \
+                 the device was handed to. {advice}"
+            ),
+            format!(
+                "the dhyve backend must not run as root: run Hairspring as the ordinary account that the device was \
+                 handed to; {pointer}."
+            ),
+        );
     }
     let Some(node) = facts.vmmctl else {
         return Err(AccessError {
-            text: format!("{device} does not exist, so the vmm module is not loaded. {LOAD_FIX}."),
+            text: format!("{device} does not exist, so the vmm module is not loaded. {advice}."),
+            short: format!(
+                "{short_device} does not exist. {}; {pointer}.",
+                load_short!()
+            ),
             module_missing: true,
         });
     };
     if node.is_dir || node.uid != facts.euid || !facts.vmmctl_opens {
-        return refuse(format!(
-            "{device} cannot be opened for reading and writing by this account (uid {}) as its owner. {DEVICE_FIX}.",
-            facts.euid
-        ));
+        return refuse(
+            format!(
+                "{device} cannot be opened for reading and writing by this account (uid {}) as its owner. {DEVICE_FIX}.",
+                facts.euid
+            ),
+            format!(
+                "{short_device} cannot be opened for reading and writing by this account (uid {}) as its owner. \
+                 As root, `chown` it to the account that runs Hairspring and `chmod 0600` it; {pointer}.",
+                facts.euid
+            ),
+        );
     }
+    let short_fix = format!(
+        "As root, make it a directory owned by this account with mode 0700 (remove it first if it is a link); {pointer}."
+    );
     let Some(node) = facts.run_dir else {
-        return refuse(format!("{dir} does not exist. {fix}."));
+        return refuse(
+            format!("{dir} does not exist. {fix}."),
+            format!("{short_dir} does not exist. {short_fix}"),
+        );
     };
     if !node.is_dir {
-        return refuse(format!(
-            "{dir} is not a directory (a link does not count). {fix}."
-        ));
+        return refuse(
+            format!("{dir} is not a directory (a link does not count). {fix}."),
+            format!("{short_dir} is not a directory (a link does not count). {short_fix}"),
+        );
     }
     if node.uid != facts.euid {
-        return refuse(format!(
-            "{dir} is owned by uid {}, not by this account (uid {}). {fix}.",
-            node.uid, facts.euid
-        ));
+        return refuse(
+            format!(
+                "{dir} is owned by uid {}, not by this account (uid {}). {fix}.",
+                node.uid, facts.euid
+            ),
+            format!(
+                "{short_dir} is owned by uid {}, not by this account (uid {}). {short_fix}",
+                node.uid, facts.euid
+            ),
+        );
     }
     if node.mode & GROUP_OR_OTHER_WRITE != 0 {
-        return refuse(format!(
-            "{dir} has mode {:04o}, which lets a group or other users write to it; it must have no group or other write \
-             (0700 is what the set-up gives it). {fix}.",
-            node.mode
-        ));
+        return refuse(
+            format!(
+                "{dir} has mode {:04o}, which lets a group or other users write to it; it must have no group or other write \
+                 (0700 is what the set-up gives it). {fix}.",
+                node.mode
+            ),
+            format!(
+                "{short_dir} has mode {:04o}, which lets a group or other users write to it. {short_fix}",
+                node.mode
+            ),
+        );
     }
     if node.mode & OWNER_WRITE_AND_SEARCH != OWNER_WRITE_AND_SEARCH {
-        return refuse(format!(
-            "{dir} has mode {:04o}, so this account cannot create and remove sockets in it; its owner needs write and \
-             search permission (0700 is what the set-up gives it). {fix}.",
-            node.mode
-        ));
+        return refuse(
+            format!(
+                "{dir} has mode {:04o}, so this account cannot create and remove sockets in it; its owner needs write and \
+                 search permission (0700 is what the set-up gives it). {fix}.",
+                node.mode
+            ),
+            format!(
+                "{short_dir} has mode {:04o}, so this account cannot create and remove sockets in it. {short_fix}",
+                node.mode
+            ),
+        );
     }
     Ok(())
 }
@@ -180,7 +261,7 @@ pub fn check_infra(vmmctl: &Path, run_dir: &Path) -> Result<(), crate::error::In
         } else {
             InfraKind::HostAccess
         };
-        InfraError::new(kind, e.to_string())
+        InfraError::new(kind, e.short)
     })
 }
 
@@ -355,7 +436,8 @@ mod tests {
             ..good()
         });
         assert!(
-            missing.contains("kldload PATH/vmm.ko") && !missing.contains("dhyve-module"),
+            missing.contains("kldload PATH/vmm.ko")
+                && missing.contains("dhyve-module.sh load --user NAME"),
             "{missing}"
         );
         // The module is loaded, so `load` would refuse and `unload` refuses a directory that is not as `load` left it:
@@ -395,6 +477,96 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// What a run reports for each way the host can be refused, with the longest paths and numbers the texts take.
+    fn every_refusal(device: &Path, dir: &Path) -> Vec<(String, AccessError)> {
+        let me = u32::MAX - 1;
+        let facts = |change: &dyn Fn(&mut AccessFacts)| {
+            let mut f = AccessFacts {
+                euid: me,
+                vmmctl: node(me, 0o600, false),
+                vmmctl_opens: true,
+                run_dir: node(me, 0o700, true),
+            };
+            change(&mut f);
+            f
+        };
+        let cases: Vec<(&str, AccessFacts)> = vec![
+            ("root", facts(&|f| f.euid = 0)),
+            ("no device", facts(&|f| f.vmmctl = None)),
+            ("device not opened", facts(&|f| f.vmmctl_opens = false)),
+            (
+                "device not ours",
+                facts(&|f| f.vmmctl = node(u32::MAX, 0o600, false)),
+            ),
+            ("no directory", facts(&|f| f.run_dir = None)),
+            (
+                "not a directory",
+                facts(&|f| f.run_dir = node(me, 0o700, false)),
+            ),
+            (
+                "directory not ours",
+                facts(&|f| f.run_dir = node(u32::MAX, 0o700, true)),
+            ),
+            ("group write", facts(&|f| f.run_dir = node(me, 0o777, true))),
+            (
+                "no owner write",
+                facts(&|f| f.run_dir = node(me, 0o500, true)),
+            ),
+        ];
+        cases
+            .into_iter()
+            .map(|(name, f)| (name.to_string(), judge(&f, device, dir).unwrap_err()))
+            .collect()
+    }
+
+    #[test]
+    fn every_refusal_a_run_reports_fits_in_the_limit_with_long_paths_and_says_why_first() {
+        // A reported error text is refused by the server above this many characters.
+        const LIMIT: usize = 500;
+        let long = |tag: &str| std::path::PathBuf::from(format!("/{}/{tag}", "d".repeat(400)));
+        for (device, dir) in [
+            (
+                Path::new(DEVICE).to_path_buf(),
+                Path::new(DIR).to_path_buf(),
+            ),
+            (long("vmmctl"), long("run")),
+        ] {
+            for (name, e) in every_refusal(&device, &dir) {
+                let kind = if e.module_missing {
+                    crate::error::InfraKind::VmmNotLoaded
+                } else {
+                    crate::error::InfraKind::HostAccess
+                };
+                let reported = crate::error::InfraError::new(kind, e.short.clone()).to_string();
+                assert!(reported.chars().count() <= LIMIT, "{name}: {reported}");
+                assert!(
+                    e.short.contains("hairspring doctor --backend dhyve"),
+                    "{name}: {reported}"
+                );
+                assert!(!e.short.contains("kldload"), "{name}: {reported}");
+                // The reason comes before the advice.
+                assert!(!e.short.starts_with("As root"), "{name}: {reported}");
+                assert!(!e.text.is_empty(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_short_texts_say_what_to_do_in_each_state() {
+        let (device, dir) = (Path::new(DEVICE), Path::new(DIR));
+        let said: std::collections::HashMap<_, _> =
+            every_refusal(device, dir).into_iter().collect();
+        assert!(said["no device"]
+            .short
+            .contains("dhyve-module.sh load --user NAME"));
+        assert!(said["no device"].short.contains("does not exist"));
+        assert!(said["device not opened"]
+            .short
+            .contains("`chown` it to the account that runs Hairspring"));
+        assert!(said["no directory"].short.contains("mode 0700"));
+        assert!(said["group write"].short.contains("0777"));
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {

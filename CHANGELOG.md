@@ -104,6 +104,13 @@
 
 ### Fixed
 
+- `hairspring test` on the experimental dhyve backend now says why a host is refused (the `vmm` module is not loaded, or
+  the device or socket directory is not this account's) and what to do, in place of "the result was refused: error text
+  exceeds 500 characters". Any backend's error text over 500 characters is cut with `...` at the end and no longer lost.
+  The text names `dhyve-module.sh load`. A finding with a long message, such as a guest violation line of 600
+  characters, is kept as a finding with its bundle and exit status 1, and no longer refused for being too long. The same
+  goes for a simulation whose state or action label is long: it is cut to the server's limits (4,000 and 500
+  characters) with `...` at the end.
 - On the experimental dhyve backend, the wall budget now starts after the prepare, and a run that judged no trial, or
   only inconclusive trials, is an error and no longer a pass.
 - Opening a file the guest controls now sets `O_NOFOLLOW | O_NONBLOCK` on FreeBSD, OpenBSD, NetBSD and DragonFly BSD as it

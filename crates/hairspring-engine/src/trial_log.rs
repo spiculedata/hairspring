@@ -76,6 +76,27 @@ pub fn one_line(text: &str) -> String {
     collapsed.chars().take(MAX_REASON_CHARS).collect()
 }
 
+/// Ends a text that [`one_line_marked`] cut, so a reader can tell it is not the whole text.
+pub const CUT_MARK: &str = "...";
+
+/// [`one_line`], except that a text over [`MAX_REASON_CHARS`] is cut on a character boundary and ends in [`CUT_MARK`],
+/// within the limit, instead of just stopping.
+pub fn one_line_marked(text: &str) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_REASON_CHARS {
+        return collapsed;
+    }
+    let kept: String = collapsed
+        .chars()
+        .take(MAX_REASON_CHARS - CUT_MARK.len())
+        .collect();
+    format!("{kept}{CUT_MARK}")
+}
+
 impl TrialReport {
     /// The record of a trial from a backend that reports no guest events (the simulation and WebAssembly backends).
     ///
@@ -238,6 +259,16 @@ mod tests {
     fn a_timed_out_report_without_events_is_marked_inconclusive_in_its_digest() {
         let r = TrialReport::without_events(0, 1, ReportedVerdict::Inconclusive, "timeout", 1);
         assert!(TrialDigest::decode(&r.digest).unwrap().flags.inconclusive);
+    }
+
+    #[test]
+    fn a_text_over_the_limit_is_cut_with_a_mark_on_a_character_boundary() {
+        let cut = one_line_marked(&"é".repeat(900));
+        assert_eq!(cut.chars().count(), MAX_REASON_CHARS);
+        assert!(cut.ends_with(CUT_MARK) && cut.starts_with("éé"), "{cut}");
+        let exact = "ü".repeat(MAX_REASON_CHARS);
+        assert_eq!(one_line_marked(&exact), exact);
+        assert_eq!(one_line_marked("a\n\tb   c"), "a b c");
     }
 
     #[test]
