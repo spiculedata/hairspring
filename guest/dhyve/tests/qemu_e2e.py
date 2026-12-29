@@ -151,7 +151,7 @@ class E2E(unittest.TestCase):
     def test_exit_0_passes_and_the_prepare_reports_the_features_of_the_default_image(self):
         r, verdict = self.run_case("exit0", ["/hs-case", "pass"])
         self.assertEqual(verdict, "pass", r["log"])
-        self.assertEqual(self.prepare_check(r), "ok 1a -")
+        self.assertEqual(self.prepare_check(r), "ok both -")
 
     def test_exit_3_is_a_finding(self):
         _, verdict = self.run_case("exit3", ["/hs-case", "exit3"])
@@ -263,7 +263,7 @@ class E2E(unittest.TestCase):
     # ---- the image says what it is ------------------------------------------------------------------------------
 
     def test_an_image_built_with_seeded_behaviour_switched_off_says_so_at_the_prepare(self):
-        off = self.build_guest("off", ["--launch-off", "rng,phase"])
+        off = self.build_guest("off", ["--features", "1a", "--launch-off", "rng,phase"])
         r, verdict = self.run_case("off", ["/hs-case", "pass"], image=off)
         self.assertEqual(verdict, "pass")
         self.assertEqual(self.prepare_check(r), "ok 1a rng,phase")

@@ -344,10 +344,11 @@ fn a_failing_run_records_which_features_the_image_has_and_which_a_test_build_swi
 
 #[test]
 fn the_notices_are_the_ones_that_match_the_image() {
-    use hairspring_dhyve::{NOTICE_1A, NOTICE_PREEMPT};
+    use hairspring_dhyve::{NOTICE_1A, NOTICE_BOTH, NOTICE_PREEMPT};
     assert!(NOTICE_1A.starts_with("Experimental. Seeds do not directly choose thread switches"));
     assert!(NOTICE_1A.contains("HAIRSPRING_SEED"));
     assert!(NOTICE_PREEMPT.contains("preempts threads at seeded points"));
+    assert!(NOTICE_BOTH.contains("the seed chooses") && NOTICE_BOTH.contains("one guest core"));
     assert!(hairspring_dhyve::RDRAND_NOTICE.contains("RDRAND"));
 }
 
@@ -443,6 +444,165 @@ fn the_start_of_a_run_says_the_input_and_it_is_the_one_in_the_finding() {
     }
 }
 
+// ---- a sweep: many seeds from one prepare
+
+fn sweep_request(first: u64) -> RunRequest {
+    RunRequest::new("demo", first).with_mode(hairspring_engine::mode::RunMode::Sweep)
+}
+
+fn sweep_with(
+    rig: &Rig,
+    first: u64,
+    trials: u64,
+    progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
+) -> RunOutcome {
+    let timings = Timings {
+        trial_cap: Duration::from_millis(900),
+        ..quick()
+    };
+    DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
+        .run(
+            &user_spec(rig, 1),
+            &sweep_request(first),
+            Budget {
+                max_trials: trials,
+                ..Budget::default()
+            },
+            progress,
+        )
+        .unwrap()
+}
+
+/// Odd seeds exit 1 (a finding) and seed 14 does not end (a hang): the result depends on the seed alone.
+const SWEEP_MODES: [&str; 2] = ["user", "user exit_odd hang_seed=14"];
+
+fn bundle_seed(failure: &hairspring_engine::report::FailureReport) -> u64 {
+    Bundle::decode(&failure.bundle).unwrap().seed
+}
+
+#[test]
+fn a_sweep_runs_every_seed_from_one_prepare_and_goes_on_after_a_finding() {
+    let rig = Rig::new("ub-sweep");
+    rig.modes(&SWEEP_MODES);
+    let out = sweep_with(&rig, 10, 10, &mut |_| true);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let s = out.sweep.clone().expect("a sweep summary");
+    // 5 findings (11 13 15 17 19), 1 hang (14), 4 passes (10 12 16 18): the counts add up to the seeds run.
+    assert_eq!(
+        (s.trials, s.passes, s.violations, s.inconclusive),
+        (10, 4, 5, 1)
+    );
+    assert_eq!((s.unusable, s.infra), (0, 0));
+    assert!(s.is_consistent());
+    assert_eq!(s.first_failing_seeds, vec![11, 13, 15, 17, 19]);
+    assert_eq!(bundle_seed(&out.failure.unwrap()), 11);
+    let more: Vec<u64> = out.more_failures.iter().map(bundle_seed).collect();
+    assert_eq!(more, vec![13, 15, 17, 19]);
+    // One prepare for the whole sweep: the VM was started once to prepare and once for each trial.
+    assert_eq!(rig.starts().len(), 11);
+}
+
+#[test]
+fn a_hang_in_one_seed_is_counted_as_a_hang_and_never_as_a_pass() {
+    let rig = Rig::new("ub-sweep-hang");
+    rig.modes(&["user", "user hang_seed=12"]);
+    let out = sweep_with(&rig, 10, 4, &mut |_| true);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let s = out.sweep.unwrap();
+    assert_eq!(
+        (s.trials, s.passes, s.inconclusive, s.violations),
+        (4, 3, 1, 0)
+    );
+    let hung: Vec<_> = out
+        .trial_log
+        .iter()
+        .filter(|t| t.verdict == ReportedVerdict::Inconclusive)
+        .map(|t| t.seed)
+        .collect();
+    assert_eq!(hung, vec![12]);
+}
+
+#[test]
+fn an_error_in_one_seed_is_counted_as_an_error_and_the_sweep_goes_on() {
+    let rig = Rig::new("ub-sweep-error");
+    // The first trial has no exit report (an error of that seed); the next ones are clean.
+    rig.modes(&["user", "user no_exit", "user", "user"]);
+    let out = sweep_with(&rig, 10, 3, &mut |_| true);
+    let s = out.sweep.unwrap();
+    assert_eq!((s.trials, s.infra, s.passes), (3, 1, 2), "{:?}", out.error);
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Infra);
+    assert!(s.is_consistent());
+}
+
+#[test]
+fn a_sweep_in_which_every_seed_errors_names_the_first_error() {
+    let rig = Rig::new("ub-sweep-allerr");
+    rig.modes(&["user", "user no_exit"]);
+    let out = sweep_with(&rig, 10, 2, &mut |_| true);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("nothing was tested"), "{text}");
+    assert!(text.contains("the first error: "), "{text}");
+    let s = out.sweep.unwrap();
+    assert_eq!((s.trials, s.infra, s.passes), (2, 2, 0));
+}
+
+#[test]
+fn a_seed_gives_the_same_result_alone_and_in_a_sweep() {
+    let rig = Rig::new("ub-sweep-alone");
+    rig.modes(&SWEEP_MODES);
+    let swept = sweep_with(&rig, 10, 10, &mut |_| true);
+    for t in &swept.trial_log {
+        let alone_rig = Rig::new(&format!("ub-alone-{}", t.seed));
+        alone_rig.modes(&SWEEP_MODES);
+        let one = DhyveBackend::with_settings(
+            alone_rig.host.clone(),
+            Timings {
+                trial_cap: Duration::from_millis(900),
+                ..quick()
+            },
+            tiny_bounds(),
+        )
+        .run(
+            &user_spec(&alone_rig, 1),
+            &RunRequest::new("demo", t.seed),
+            Budget {
+                max_trials: 1,
+                ..Budget::default()
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+        let alone_verdict = one
+            .trial_log
+            .first()
+            .map(|r| r.verdict)
+            .unwrap_or(ReportedVerdict::Infra);
+        // A trial that hangs alone is the run's error (nothing was tested), with its trial row all the same.
+        assert_eq!(alone_verdict, t.verdict, "seed {}", t.seed);
+        assert_eq!(one.trial_log[0].reason, t.reason, "seed {}", t.seed);
+    }
+}
+
+#[test]
+fn a_sweep_that_is_cancelled_keeps_what_it_judged_and_says_it_was_cancelled() {
+    let rig = Rig::new("ub-sweep-cancel");
+    rig.modes(&SWEEP_MODES);
+    let mut calls = 0;
+    let out = sweep_with(&rig, 10, 10, &mut |_| {
+        calls += 1;
+        calls <= 3
+    });
+    // The finding of seed 11 is kept with the cancel.
+    assert_eq!(out.status, RunStatus::Failed);
+    assert_eq!(out.error.as_deref(), Some("cancelled"));
+    assert_eq!(bundle_seed(out.failure.as_ref().unwrap()), 11);
+    assert_eq!(out.trial_log.len(), 3);
+    let s = out.sweep.unwrap();
+    assert_eq!(s.trials, 3);
+    assert!(s.is_consistent());
+}
+
 /// The module part of the id is the file the loaded module came from, by the path `kldstat -v` gives, and not the stock
 /// module of a module folder: another loaded file is another id.
 #[test]
@@ -506,4 +666,189 @@ fn the_build_the_backend_is_given_is_the_one_in_the_finding() {
         .collect();
     assert_eq!(builds[0], "abc1234 2026-12-28");
     assert!(builds[1].starts_with("dhyve-"), "{}", builds[1]);
+}
+
+#[test]
+fn a_sweep_that_ends_on_host_errors_keeps_every_finding_and_the_counts() {
+    let rig = Rig::new("ub-sweep-early");
+    rig.modes(&[
+        "user",
+        "user exit=1",
+        "user exit=1",
+        "user no_exit",
+        "user no_exit",
+        "user no_exit",
+    ]);
+    let out = sweep_with(&rig, 10, 10, &mut |_| true);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let text = out.error.clone().unwrap();
+    assert!(
+        text.contains("3 trials in a row failed in the host"),
+        "{text}"
+    );
+    assert_eq!(bundle_seed(out.failure.as_ref().unwrap()), 10);
+    let more: Vec<u64> = out.more_failures.iter().map(bundle_seed).collect();
+    assert_eq!(more, vec![11]);
+    let s = out.sweep.unwrap();
+    assert_eq!((s.trials, s.violations, s.infra, s.passes), (5, 2, 3, 0));
+    assert!(s.is_consistent());
+}
+
+#[test]
+fn one_finding_and_then_a_cancel_keeps_the_finding_and_its_bundle() {
+    let rig = Rig::new("ub-sweep-cancel-finding");
+    rig.modes(&["user", "user exit=1", "user"]);
+    let mut calls = 0;
+    let out = sweep_with(&rig, 10, 10, &mut |_| {
+        calls += 1;
+        calls <= 2
+    });
+    assert!(out.failure.is_some());
+    assert_eq!(bundle_seed(out.failure.as_ref().unwrap()), 10);
+    assert_eq!(out.error.as_deref(), Some("cancelled"));
+    assert_eq!(out.sweep.unwrap().trials, 2);
+}
+
+#[test]
+fn a_run_of_host_errors_that_is_broken_by_a_pass_does_not_end_the_sweep() {
+    let rig = Rig::new("ub-sweep-streak");
+    rig.modes(&[
+        "user",
+        "user no_exit",
+        "user no_exit",
+        "user",
+        "user no_exit",
+        "user no_exit",
+        "user",
+    ]);
+    let out = sweep_with(&rig, 10, 6, &mut |_| true);
+    let s = out.sweep.unwrap();
+    assert_eq!((s.trials, s.infra, s.passes), (6, 4, 2), "{:?}", out.error);
+    assert!(out.error.is_none() || !out.error.unwrap().contains("in a row"));
+}
+
+#[test]
+fn a_restore_that_fails_counts_its_seed() {
+    let rig = Rig::new("ub-sweep-restore");
+    rig.modes(&["user", "user"]);
+    let ckpt = rig.host.state_dir.join("ckpt");
+    let mut calls = 0;
+    // The checkpoint is taken away after the first trial: the second restore cannot start.
+    let out = sweep_with(&rig, 10, 5, &mut |_| {
+        calls += 1;
+        if calls == 2 {
+            let _ = std::fs::remove_dir_all(&ckpt);
+        }
+        true
+    });
+    let s = out.sweep.clone().expect("the sweep keeps its counts");
+    assert_eq!((s.trials, s.passes, s.infra), (2, 1, 1), "{:?}", out.error);
+    assert_eq!(out.trial_log[1].seed, 11);
+    assert_eq!(out.trial_log[1].verdict, ReportedVerdict::Infra);
+    assert!(s.is_consistent());
+}
+
+// ---- findings are handed over as they are judged
+
+fn sweep_with_sink(
+    rig: &Rig,
+    first: u64,
+    trials: u64,
+    sink: hairspring_engine::backend::FindingSink,
+    progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
+) -> RunOutcome {
+    let timings = Timings {
+        trial_cap: Duration::from_millis(900),
+        ..quick()
+    };
+    DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
+        .run(
+            &user_spec(rig, 1),
+            &sweep_request(first).with_finding_sink(sink),
+            Budget {
+                max_trials: trials,
+                ..Budget::default()
+            },
+            progress,
+        )
+        .unwrap()
+}
+
+type Kept = std::sync::Arc<std::sync::Mutex<Vec<(u64, usize)>>>;
+
+/// A sink that notes each finding's seed and how many VMs had been started when it arrived.
+fn noting_sink(
+    rig: &Rig,
+    refuse_seed: Option<u64>,
+) -> (hairspring_engine::backend::FindingSink, Kept) {
+    let kept: Kept = Default::default();
+    let starts_file = rig.fake.join("starts.log");
+    let seen = kept.clone();
+    let sink = hairspring_engine::backend::FindingSink::new(move |f| {
+        let seed = Bundle::decode(&f.bundle).map_err(|e| e.to_string())?.seed;
+        let started = std::fs::read_to_string(&starts_file)
+            .unwrap_or_default()
+            .lines()
+            .count();
+        if refuse_seed == Some(seed) {
+            return Err("the disk is full".to_string());
+        }
+        seen.lock().unwrap().push((seed, started));
+        Ok(())
+    });
+    (sink, kept)
+}
+
+#[test]
+fn each_finding_is_handed_over_before_the_next_seed_starts() {
+    let rig = Rig::new("ub-sink");
+    rig.modes(&SWEEP_MODES);
+    let (sink, kept) = noting_sink(&rig, None);
+    let out = sweep_with_sink(&rig, 10, 6, sink, &mut |_| true);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    // The prepare is the first start; seed 11 is the second trial (3 starts), 13 the fourth (5), 15 the sixth (7).
+    assert_eq!(*kept.lock().unwrap(), vec![(11, 3), (13, 5), (15, 7)]);
+}
+
+#[test]
+fn a_panic_in_a_later_trial_leaves_the_findings_before_it_with_their_sink() {
+    let rig = Rig::new("ub-sink-panic");
+    rig.modes(&SWEEP_MODES);
+    let (sink, kept) = noting_sink(&rig, None);
+    let mut calls = 0;
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sweep_with_sink(&rig, 10, 10, sink, &mut |_| {
+            calls += 1;
+            assert!(calls < 6, "a bug in a later trial");
+            true
+        })
+    }));
+    assert!(caught.is_err(), "the panic did not get out");
+    let seeds: Vec<u64> = kept.lock().unwrap().iter().map(|k| k.0).collect();
+    assert_eq!(seeds, vec![11, 13]);
+}
+
+#[test]
+fn a_finding_that_cannot_be_kept_ends_the_run_at_once_and_says_so() {
+    let rig = Rig::new("ub-sink-refuses");
+    rig.modes(&SWEEP_MODES);
+    let (sink, kept) = noting_sink(&rig, Some(13));
+    let out = sweep_with_sink(&rig, 10, 10, sink, &mut |_| true);
+    let error = out.error.clone().expect("an error is said");
+    assert!(
+        error.contains("seed 13") && error.contains("the disk is full"),
+        "{error}"
+    );
+    // Nothing started after the seed whose finding was refused (the prepare, then seeds 10 to 13).
+    assert_eq!(rig.starts().len(), 5);
+    // What was judged is kept, and the finding that could not be written is still in the result.
+    assert_eq!(kept.lock().unwrap().len(), 1);
+    assert_eq!(out.sweep.as_ref().map(|s| s.trials), Some(4));
+    let seeds: Vec<u64> = out
+        .failure
+        .iter()
+        .chain(&out.more_failures)
+        .map(bundle_seed)
+        .collect();
+    assert_eq!(seeds, vec![11, 13]);
 }

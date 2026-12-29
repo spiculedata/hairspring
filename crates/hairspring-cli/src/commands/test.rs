@@ -3,6 +3,8 @@ use super::sweep_note;
 use crate::cli::{Format, TestArgs};
 use crate::ctx::{CmdResult, Ctx};
 use crate::host::{self, HostFacts};
+use hairspring_core::bundle::Bundle;
+use hairspring_engine::backend::FindingSink;
 use hairspring_engine::config::{Budget, TargetKind};
 use hairspring_engine::confirm::ConfirmRequest;
 use hairspring_engine::format::{to_junit, to_sarif, to_text};
@@ -14,7 +16,11 @@ use hairspring_store::RunState;
 use hairspring_store::{random_seed, sha256_hex};
 use serde_json::json;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The backend whose prepare takes minutes, so that a problem with the bundle directory is found before it starts.
+const SLOW_PREPARE_BACKEND: &str = "dhyve";
 
 fn safe_file_stem(name: &str) -> String {
     name.chars()
@@ -54,6 +60,50 @@ fn write_failure_bundles(
         .collect()
 }
 
+/// The bundles written as findings were judged: path and text, in the order they came.
+type Kept = Arc<Mutex<Vec<(PathBuf, String)>>>;
+
+/// A sink that writes each finding's bundle to `dir` the moment a backend judges it, and notes it in `kept`. A finding that
+/// cannot be written is said at once on stderr and returned as the reason, which ends the run.
+fn bundle_sink(dir: &Path, kept: &Kept) -> FindingSink {
+    let (dir, kept) = (dir.to_path_buf(), Arc::clone(kept));
+    FindingSink::new(move |f| {
+        let written = write_bundle(&dir, &f.target, &f.bundle).map_err(|e| {
+            let text = e.to_string();
+            eprintln!("hairspring: error: {text}");
+            text
+        })?;
+        kept.lock()
+            .map_err(|_| "the list of written bundles is unusable".to_string())?
+            .push((written, f.bundle.clone()));
+        Ok(())
+    })
+}
+
+/// Says where the bundles written during the run are, for those the outcome did not already name (all of them when the run
+/// ended early and its outcome holds none).
+fn note_kept_bundles(
+    replayable: bool,
+    kept: &Kept,
+    named: &[PathBuf],
+    out: &mut dyn Write,
+) -> CmdResult<()> {
+    let kept = kept
+        .lock()
+        .map_err(|_| "the list of written bundles is unusable")?;
+    let mut said: Vec<&PathBuf> = Vec::new();
+    for (path, bundle) in kept.iter().filter(|(p, _)| !named.contains(p)) {
+        // A run that is tried again after a crash writes the same bundles again.
+        if said.contains(&path) {
+            continue;
+        }
+        said.push(path);
+        let target = Bundle::decode(bundle).map(|b| b.target).unwrap_or_default();
+        writeln!(out, "  {}", follow_up(replayable, &target, path, bundle))?;
+    }
+    Ok(())
+}
+
 /// What follows "bundle written": how to see the failure again. A backend that cannot replay a bundle says how to run the
 /// failing seed again instead of naming a command that would refuse.
 fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str) -> String {
@@ -65,11 +115,14 @@ fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str) -> Strin
         );
     }
     match hairspring_core::bundle::Bundle::decode(bundle) {
-        Ok(b) => format!(
-            "bundle written: {}  (run again with: hairspring test {target} --seed {} --trials 1)",
-            path.display(),
-            b.seed
-        ),
+        Ok(b) => match b.seed.checked_add(1) {
+            Some(end) => format!(
+                "bundle written: {}  (run again with: hairspring test {target} --sweep --seeds {}..{end})",
+                path.display(),
+                b.seed
+            ),
+            None => format!("bundle written: {}", path.display()),
+        },
         Err(_) => format!("bundle written: {}", path.display()),
     }
 }
@@ -100,6 +153,63 @@ fn confirm_sweep_failures(
     Ok(Some(true))
 }
 
+/// `--confirm` on a process target whose backend cannot confirm is refused before any run starts: a prepare can take minutes.
+fn refuse_confirm_without_backend_support(
+    ctx: &Ctx,
+    args: &TestArgs,
+    names: &[String],
+) -> CmdResult<()> {
+    if !args.confirm {
+        return Ok(());
+    }
+    for name in names {
+        let Some(spec) = ctx.engine.config().targets.get(name) else {
+            continue;
+        };
+        if !matches!(spec.kind, TargetKind::Process { .. }) {
+            continue;
+        }
+        if let Some(info) = ctx.engine.backend_info(spec) {
+            if !info.capabilities.confirm {
+                return Err(format!(
+                    "--confirm is not available for target `{name}` on the {} backend; run the failing seed again with `--sweep --seeds N..N+1` (no checkpoint is kept between commands, so that starts from a fresh prepare)",
+                    info.id
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A target on a backend whose prepare takes minutes is not started when its findings could not be written: the check
+/// creates the bundle directory and a file in it, and removes the file.
+fn refuse_unwritable_bundle_dir(ctx: &Ctx, args: &TestArgs, names: &[String]) -> CmdResult<()> {
+    let slow = names.iter().any(|name| {
+        ctx.engine
+            .config()
+            .targets
+            .get(name)
+            .and_then(|spec| ctx.engine.backend_info(spec))
+            .is_some_and(|info| info.id == SLOW_PREPARE_BACKEND)
+    });
+    if !slow {
+        return Ok(());
+    }
+    let dir = &args.bundle_dir;
+    let check = dir.join(format!(".write-check-{}", std::process::id()));
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&check, b""))
+        .and_then(|()| std::fs::remove_file(&check))
+        .map_err(|e| {
+            format!(
+                "cannot write to the bundle directory {} ({e}); nothing was started, because a finding could not be kept",
+                dir.display()
+            )
+        })?;
+    Ok(())
+}
+
 pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write) -> CmdResult<i32> {
     let names: Vec<String> = if args.targets.is_empty() {
         ctx.engine.target_names()
@@ -115,6 +225,8 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .into(),
         );
     }
+    refuse_confirm_without_backend_support(ctx, args, &names)?;
+    refuse_unwritable_bundle_dir(ctx, args, &names)?;
     let svc = ctx.service()?;
     if let Err(e) = interrupt::install_sigint_handler() {
         writeln!(
@@ -132,6 +244,12 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         RunMode::Search
     };
     let text_mode = args.format == Format::Text;
+    // Each finding's bundle is written as it is judged, so a Ctrl-C or a crash later in a sweep keeps it.
+    let kept: Kept = Kept::default();
+    let engine = ctx
+        .engine
+        .clone()
+        .with_finding_sink(bundle_sink(&args.bundle_dir, &kept));
     let mut results: Vec<(String, RunOutcome)> = Vec::new();
     let mut code = crate::EXIT_OK;
 
@@ -178,8 +296,11 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 )?,
             }
         }
+        if let Ok(mut earlier) = kept.lock() {
+            earlier.clear();
+        }
         let detail = svc.run_sync_until(
-            &ctx.engine,
+            &engine,
             &StartRun {
                 target: name.clone(),
                 seed: Some(seed),
@@ -188,7 +309,12 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
             mode,
             interrupt::flag(),
         )?;
+        let replayable = ctx
+            .engine
+            .backend_info(spec)
+            .is_none_or(|info| info.capabilities.replay);
         if interrupt::requested() && detail.run.state == RunState::Cancelled {
+            note_kept_bundles(replayable, &kept, &[], err)?;
             writeln!(
                 err,
                 "hairspring: interrupted; run {} is cancelled, the trials already judged are kept and its Hermit processes were stopped",
@@ -197,14 +323,25 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
             return Ok(crate::EXIT_INTERRUPTED);
         }
         let outcome = svc.outcome(&detail.run.id)?.ok_or("run vanished")?;
-        let bundles = write_failure_bundles(&args.bundle_dir, name, &outcome)?;
+        // A bundle that cannot be written does not hide the finding: the result is still shown, with the run it is stored
+        // under and the reason. The exit status is the error one, which is the stronger of the two (a violation was found,
+        // and the command could not keep what it is for).
+        let (bundles, bundle_error) = match write_failure_bundles(&args.bundle_dir, name, &outcome)
+        {
+            Ok(paths) => (paths, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
         if text_mode {
             write!(out, "{}", to_text(name, &outcome))?;
         }
-        let replayable = ctx
-            .engine
-            .backend_info(spec)
-            .is_none_or(|info| info.capabilities.replay);
+        if let Some(e) = &bundle_error {
+            writeln!(
+                err,
+                "error: {name}: the bundle of the failure could not be written: {e}; the result is stored as {} (see it with `hairspring show {}`)",
+                detail.run.id, detail.run.id
+            )?;
+            code = code.max(crate::EXIT_ERROR);
+        }
         let failures = outcome.failure.iter().chain(&outcome.more_failures);
         for (path, failure) in bundles.iter().zip(failures) {
             let note = follow_up(replayable, name, path, &failure.bundle);
@@ -213,6 +350,12 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 writeln!(err, "{name}: {note}")?;
             }
+        }
+        // Bundles written as findings were judged that the outcome does not hold (the run ended in a crash, say).
+        if text_mode {
+            note_kept_bundles(replayable, &kept, &bundles, out)?;
+        } else {
+            note_kept_bundles(replayable, &kept, &bundles, err)?;
         }
         if mode.is_sweep() && text_mode {
             let completion = svc.completion_for(&detail.run)?;
@@ -316,9 +459,19 @@ mod tests {
         let note = follow_up(false, "svc", Path::new("b.hairspring"), &bundle);
         assert_eq!(
             note,
-            "bundle written: b.hairspring  (run again with: hairspring test svc --seed 5 --trials 1)"
+            "bundle written: b.hairspring  (run again with: hairspring test svc --sweep --seeds 5..6)"
         );
         assert!(!note.contains("replay"));
+        // The printed command must be one the parser takes.
+        let command = note.split("with: ").nth(1).unwrap().trim_end_matches(')');
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let parsed =
+            <crate::cli::Cli as clap::Parser>::try_parse_from(words).expect("the advice parses");
+        let crate::cli::Command::Test(args) = parsed.command else {
+            panic!("not a test command")
+        };
+        assert!(args.sweep);
+        assert_eq!(args.seeds.map(|r| (r.start, r.trials())), Some((5, 1)));
         let plain = follow_up(false, "svc", Path::new("b.hairspring"), "not a bundle");
         assert_eq!(plain, "bundle written: b.hairspring");
     }

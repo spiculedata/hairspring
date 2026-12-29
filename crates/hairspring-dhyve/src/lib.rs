@@ -65,5 +65,5 @@ pub use assess::assess;
 pub use backend::{DhyveBackend, BACKEND_ID, DETERMINISM_CLASS};
 pub use facts::{AccessFact, BinaryFact, CpuFact, DhyveFacts, ModuleFact};
 pub use gather::gather;
-pub use image_info::{NOTICE_1A, NOTICE_PREEMPT, RDRAND_NOTICE};
+pub use image_info::{NOTICE_1A, NOTICE_BOTH, NOTICE_PREEMPT, RDRAND_NOTICE};
 pub use prepare_logs::prepare_log_verdict;

@@ -16,7 +16,8 @@ use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
-use hairspring_engine::report::{FailureReport, RunOutcome};
+use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
+use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FIRST_FAILING_SEEDS};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_engine::verdict::Verdict;
 use hairspring_engine::EngineError;
@@ -26,6 +27,24 @@ use std::time::{Duration, Instant};
 pub const MAX_TRIAL_SECS: u64 = hairspring_engine::config::DHYVE_MAX_TRIAL_SECS;
 const BUILD: &str = concat!("dhyve-", env!("CARGO_PKG_VERSION"));
 const CANCELLED: &str = "cancelled";
+/// A sweep ends when this many trials in a row fail in the host.
+const MAX_INFRA_IN_A_ROW: u32 = 3;
+
+/// The run of trials that failed in the host, counted in a row.
+#[derive(Default)]
+pub(crate) struct InfraStreak(u32);
+
+impl InfraStreak {
+    /// Counts one judged trial; true when the sweep must end because of the run of host errors.
+    pub(crate) fn ends_sweep(&mut self, kind: ReportedVerdict) -> bool {
+        self.0 = if kind == ReportedVerdict::Infra {
+            self.0 + 1
+        } else {
+            0
+        };
+        self.0 >= MAX_INFRA_IN_A_ROW
+    }
+}
 
 /// Removes a checkpoint directory when the run ends, on every path.
 struct RemoveOnDrop(std::path::PathBuf);
@@ -64,6 +83,50 @@ impl Tally {
                 .with_inconclusive(self.inconclusive),
         };
         outcome.with_trial_log(self.log)
+    }
+
+    /// The end of a sweep: every trial judged so far is kept, and `error` says why it stopped early (a cancel or a host failure).
+    fn sweep_end(
+        self,
+        failures: Vec<FailureReport>,
+        started: Instant,
+        error: Option<String>,
+    ) -> RunOutcome {
+        let mut failures = failures.into_iter();
+        let end = SweepEnd {
+            rows: self.log,
+            failure: failures.next(),
+            steps_executed: self.trials,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        };
+        // A sweep in which no seed could be rated says why the first one could not, so the library or the host fault is named.
+        let first_error = end
+            .rows
+            .iter()
+            .find(|r| r.verdict == ReportedVerdict::Infra)
+            .map(|r| r.reason.clone());
+        // Whatever ends a sweep early, every finding and the counts so far are kept. With a finding the run is a failed one that
+        // also carries the error text; with none it is an error.
+        let outcome = match error {
+            Some(text) if end.failure.is_some() => RunOutcome {
+                error: Some(text),
+                ..assemble(end)
+            },
+            Some(text) => assemble_error(text, end),
+            None => assemble(end),
+        };
+        let outcome = match (&outcome.error, first_error) {
+            (Some(text), Some(reason))
+                if outcome.status == RunStatus::Error && !text.contains(&reason) =>
+            {
+                RunOutcome {
+                    error: Some(format!("{text}; the first error: {reason}")),
+                    ..outcome
+                }
+            }
+            _ => outcome,
+        };
+        outcome.with_more_failures(failures.collect())
     }
 
     fn errored(&self, text: impl Into<String>, started: Instant) -> RunOutcome {
@@ -120,6 +183,32 @@ fn failure(
         shrunk_len: 0,
         steps: Vec::new(),
         bundle: bundle.encode(),
+    }
+}
+
+/// With the stand-in VM programs only: a panic before trial `N` (counted from 0) when this variable is set, so that a test can
+/// see what a crash in a later trial leaves behind.
+#[cfg(feature = "fake-vmm")]
+pub const ENV_FAKE_PANIC_AT_TRIAL: &str = "HAIRSPRING_DHYVE_FAKE_PANIC_AT_TRIAL";
+
+#[cfg(feature = "fake-vmm")]
+fn fake_panic_before(ordinal: u64) {
+    let at = std::env::var(ENV_FAKE_PANIC_AT_TRIAL)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok());
+    assert!(
+        at != Some(ordinal),
+        "a panic before trial {ordinal}, asked for by a test"
+    );
+}
+
+/// Hands a finding to the request's sink, when it has one. An error says which seed's finding could not be kept.
+fn keep_finding(req: &RunRequest, seed: u64, finding: &FailureReport) -> Result<(), String> {
+    match &req.finding_sink {
+        Some(sink) => sink
+            .keep(finding)
+            .map_err(|e| format!("the finding of seed {seed} could not be kept: {e}")),
+        None => Ok(()),
     }
 }
 
@@ -244,6 +333,11 @@ fn run_prepared(
     ));
     let wall = Duration::from_secs(budget.wall_secs);
     let trials_started = Instant::now();
+    let sweep = req.mode.is_sweep();
+    // A sweep goes on after a finding: the first failing seed is the failure, the next ones (up to the summary's limit) are
+    // `more_failures`, each with a bundle of its own.
+    let mut failures: Vec<FailureReport> = Vec::new();
+    let mut streak = InfraStreak::default();
     for ordinal in 0..budget.max_trials {
         if trials_started.elapsed() >= wall {
             break;
@@ -254,13 +348,32 @@ fn run_prepared(
             message: format!("trial {}", tally.trials + 1),
         });
         if !keep_going {
-            return RunOutcome::error(CANCELLED);
+            return if sweep {
+                tally.sweep_end(failures, started, Some(CANCELLED.to_string()))
+            } else {
+                RunOutcome::error(CANCELLED)
+            };
         }
         let seed = req.seed.wrapping_add(ordinal);
+        #[cfg(feature = "fake-vmm")]
+        fake_panic_before(ordinal);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let trial_started = Instant::now();
         let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
             Ok(t) => t,
+            Err(e) if sweep => {
+                // The seed was started: it is counted as an error of that seed, so the counts add up to the seeds started.
+                let text = e.to_string();
+                tally.log.push(TrialReport::without_events(
+                    tally.trials,
+                    seed,
+                    ReportedVerdict::Infra,
+                    &text,
+                    trial_started.elapsed().as_millis() as u64,
+                ));
+                tally.trials += 1;
+                return tally.sweep_end(failures, started, Some(text));
+            }
             Err(e) => return tally.errored(e.to_string(), started),
         };
         let judged = judge_for(user.is_some(), &trial, timeout_secs);
@@ -274,6 +387,12 @@ fn run_prepared(
         session.clean_trial(&trial, !passed);
         let judged = match judged {
             Ok(j) => j,
+            // In a sweep a trial the judge could not use (no exit report, say) is an error of that seed, counted apart.
+            Err(e) if sweep => Judged {
+                verdict: Verdict::Infra(e.to_string()),
+                exit_code: None,
+                signal: None,
+            },
             Err(e) => return tally.errored(e.to_string(), started),
         };
         let (kind, reason) = reported(&judged.verdict);
@@ -286,18 +405,79 @@ fn run_prepared(
             elapsed_ms,
         ));
         tally.trials += 1;
+        let streak_ends = streak.ends_sweep(kind);
         match &judged.verdict {
             Verdict::Hang(_) | Verdict::Inconclusive(_) => tally.inconclusive += 1,
-            Verdict::Infra(text) => return tally.errored(text.clone(), started),
+            Verdict::Infra(text) if !sweep => return tally.errored(text.clone(), started),
+            // In a sweep a host error in one seed is counted as an error and shown apart; three in a row end the sweep.
+            Verdict::Infra(text) => {
+                if streak_ends {
+                    return tally.sweep_end(
+                        failures,
+                        started,
+                        Some(format!(
+                            "{MAX_INFRA_IN_A_ROW} trials in a row failed in the host; the last: {text}"
+                        )),
+                    );
+                }
+            }
             Verdict::Violation(message) | Verdict::Deadlock(message) => {
                 let failed = failure(spec, seed, message, &prepared.record.hashes, &params);
-                let elapsed = started.elapsed().as_millis() as u64;
-                return RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)
-                    .with_inconclusive(tally.inconclusive)
-                    .with_trial_log(tally.log);
+                // The finding goes to the caller now, before another VM starts: an interrupt or a crash later cannot lose it.
+                let kept = keep_finding(req, seed, &failed);
+                if !sweep {
+                    let elapsed = started.elapsed().as_millis() as u64;
+                    let outcome = RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)
+                        .with_inconclusive(tally.inconclusive)
+                        .with_trial_log(tally.log);
+                    return RunOutcome {
+                        error: kept.err(),
+                        ..outcome
+                    };
+                }
+                if failures.len() < MAX_FIRST_FAILING_SEEDS {
+                    failures.push(failed);
+                }
+                if let Err(text) = kept {
+                    return tally.sweep_end(failures, started, Some(text));
+                }
             }
             Verdict::Pass => {}
         }
     }
+    if sweep {
+        return tally.sweep_end(failures, started, None);
+    }
     tally.finish(started)
+}
+
+#[cfg(test)]
+mod streak_tests {
+    use super::*;
+
+    #[test]
+    fn three_host_errors_in_a_row_end_a_sweep_and_two_do_not() {
+        let mut s = InfraStreak::default();
+        assert!(!s.ends_sweep(ReportedVerdict::Infra));
+        assert!(!s.ends_sweep(ReportedVerdict::Infra));
+        assert!(s.ends_sweep(ReportedVerdict::Infra));
+    }
+
+    #[test]
+    fn any_other_verdict_starts_the_count_again() {
+        for other in [
+            ReportedVerdict::Pass,
+            ReportedVerdict::Violation,
+            ReportedVerdict::Inconclusive,
+            ReportedVerdict::Unusable,
+        ] {
+            let mut s = InfraStreak::default();
+            assert!(!s.ends_sweep(ReportedVerdict::Infra));
+            assert!(!s.ends_sweep(ReportedVerdict::Infra));
+            assert!(!s.ends_sweep(other));
+            assert!(!s.ends_sweep(ReportedVerdict::Infra));
+            assert!(!s.ends_sweep(ReportedVerdict::Infra));
+            assert!(s.ends_sweep(ReportedVerdict::Infra));
+        }
+    }
 }
