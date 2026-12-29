@@ -303,11 +303,14 @@ fn a_slice_finding_a_checkpoint_in_its_directory_ends_reprepare_and_no_later_sli
 
 #[test]
 fn slice_faults_end_with_their_code_and_a_label_carrying_k() {
+    // Only the case that waits for a stop that never comes gets a short limit; the others are given the product's own, because a
+    // good stop can come late on a slow machine and must not be taken for a missing one.
     let quick = ChainTimings {
         cap: Duration::from_secs(8),
         second_stop: Duration::from_millis(300),
         ..ChainTimings::default()
     };
+    let generous = ChainTimings::default();
     let cases: [(&str, [&str; 3], &str, &str); 3] = [
         (
             "dk-wrong",
@@ -331,7 +334,8 @@ fn slice_faults_end_with_their_code_and_a_label_carrying_k() {
     for (name, slices, code, label) in cases {
         let rig = Rig::new(name);
         modes(&rig, slices, [""; 6]);
-        let session = crash_session(&rig).with_chain_timings(quick);
+        let timings = if name == "dk-nostop" { quick } else { generous };
+        let session = crash_session(&rig).with_chain_timings(timings);
         let summary = run_crash_session(&session, &CrashPlan::new(1007));
         assert_eq!(summary.end, code, "{name}");
         assert_eq!(

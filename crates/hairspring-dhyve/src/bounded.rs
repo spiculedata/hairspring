@@ -135,7 +135,8 @@ pub fn run_bounded(
 mod tests {
     use super::*;
 
-    const SECOND: Duration = Duration::from_secs(1);
+    // Only a limit for commands that end by themselves: a loaded machine must not turn a slow start into a time-out.
+    const SECOND: Duration = Duration::from_secs(20);
 
     #[test]
     fn a_command_that_answers_returns_its_output_and_status() {

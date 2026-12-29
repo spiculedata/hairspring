@@ -82,8 +82,14 @@ fn expected(process: Process, destroy: Destroy) -> Cell {
 fn run_cell(process: Process, destroy: Destroy) {
     let tag = format!("{process:?}/{destroy:?}");
     let rig = Rig::new("end-vm");
+    // The short cap is what the cells with a process that stays wait for; a process that exits by itself needs none.
+    let trial_cap = if matches!(process, Process::Itself) {
+        quick().trial_cap
+    } else {
+        Duration::from_millis(600)
+    };
     let timings = Timings {
-        trial_cap: Duration::from_millis(600),
+        trial_cap,
         ..quick()
     };
     let mut session = rig.session_with(timings);

@@ -174,11 +174,8 @@ fn a_launch_failure_in_a_trial_is_a_run_error_and_not_a_finding() {
 fn using_up_the_branch_limit_ends_that_trial_as_inconclusive_and_the_next_trial_still_runs() {
     let rig = Rig::new("ub-limit");
     rig.modes(&["user", "limit_log", ""]);
-    let timings = Timings {
-        trial_cap: Duration::from_millis(900),
-        ..quick()
-    };
-    let out = run_with(&rig, 2, timings, user_spec(&rig, 1));
+    // Neither trial hangs, so the cap is only a backstop: the default, not a short one a loaded machine could pass.
+    let out = run_with(&rig, 2, quick(), user_spec(&rig, 1));
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
     assert_eq!((out.trials, out.inconclusive), (2, 1));
     assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Unusable);
