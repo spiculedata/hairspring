@@ -19,7 +19,7 @@ jobs:
       contents: read
       security-events: write   # for SARIF upload
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: spiculedata/hairspring/integrations/github-action@<full commit sha>
         with:
           targets: lock-lease pubsub-atomic
@@ -87,7 +87,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: spiculedata/hairspring/integrations/github-action@<full commit sha>
         with:
           targets: my-process-target

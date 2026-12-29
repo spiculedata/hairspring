@@ -1,4 +1,7 @@
-# guest/dhyve: running a user's own Linux program on the experimental dhyve backend
+# guest/dhyve: the guest side of the experimental dhyve backend
+
+For maintainers. If you want to run a program of your own, read [the reference](../../docs/experimental-dhyve-backend.md)
+instead; how the backend works inside is in [dhyve-internals.md](../../docs/dhyve-internals.md).
 
 Experimental. Not covered by the support matrix. This folder is the guest side only: the program that starts the user's
 program inside the VM, the init that calls it, and the build and tests for them. Nothing here is a binary.
@@ -21,7 +24,7 @@ program inside the VM, the init that calls it, and the build and tests for them.
 
 ## Size of the guest
 
-The host starts the guest with the memory the target asks for (`memory_mib`, 256 to 2048; see `docs/experimental-dhyve-backend.md`,
+The host starts the guest with the memory the target asks for (`memory_mib`, 256 to 2048; see [the reference](../../docs/experimental-dhyve-backend.md),
 "The guest's memory"). The guest does not read it: the RAM disk (`size=60%`) and `/dev/shm` (`size=25%`) are shares of whatever
 memory the kernel has, and the tree limit is checked by the host before the archive is built and again by the guest against
 `hs/tree`. When the host adds `etc/hosts`, `etc/passwd` or `etc/group` to the tree it counts them in `hs/tree`, so the guest's

@@ -4,7 +4,7 @@ This page describes an experiment on one known Go bug, CVE-2025-47907 (GO-2025-3
 and `Rows.Scan` in `database/sql`, fixed in Go 1.24.6. We wrote a small workload around a fake driver, ran it under
 Hermit, the deterministic scheduler behind Hairspring's `process` backend, on three toolchains (Go 1.24.5, Go 1.24.6, and
 Go 1.24.5 with only the fix applied), and counted. Each toolchain ran the same 2,000 seeds, 6,000 runs in all, on one
-machine.
+machine. "Pre-registered" on this page means decided and written down before the counted runs.
 
 What you can take from it:
 
@@ -19,6 +19,14 @@ What you can take from it:
 - an account of the one place where the pre-registered outcome table and our reading of it disagree: Hermit itself
   stopped in four of the unpatched runs, and the evaluator gives two readings of the outcome, which differ only in how two
   of those runs (the two cleanup-unconfirmed failures) are read (5.5, 6.5).
+
+Words used on this page, in plain terms:
+
+- **The ledger** is the list, kept per arm (one toolchain's set of runs), of runs in which Hermit itself stopped. Such a
+  run is not rated, is not replaced and does not change the seed list.
+- **The strict reading and the ledger reading** are the two ways of reading the outcome described in 5.5. They differ
+  only in how two runs are read.
+- **A stage** is one of the outcome codes in "What the scripts print", in section 8.
 
 What it does not have: any statement about other drivers, other Go versions, other machines, or why the interleavings
 happened. A hit here is a counted run, not a defect report, and the number is not a rate of anything outside this setup.
@@ -105,7 +113,7 @@ that the property and the detector fire; it says nothing about how easily the un
 Hermit runs a Linux x86-64 program one thread at a time under a seeded scheduler with virtual time. In chaos mode it ends
 timeslices at random points, measured in retired conditional branches, and gives threads random priorities. The build used
 here is pinned by its sha256 (`666a8713d510bcd57cf2ea4c419c23368f8e7f5fb6c279a7b4766a142e62674a`, `hermit 0.4.1
-(2026-10-15)`): commit `25781c5` of the maintained fork with two replay commits cherry-picked on top. The recipe is in the experiment
+(2026-10-15)`): commit `25781c5` of `rrnewton/hermit` with two replay commits cherry-picked on top. The recipe is in the experiment
 folder. Every number below that was measured under Hermit
 belongs to that build; a different build may give different schedules for the same seed.
 

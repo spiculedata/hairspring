@@ -1,6 +1,7 @@
 # Versions, upgrades and uninstalling
 
-Hairspring is experimental and changes quickly. This page says how to tell which build you have, what differs between
+For anyone who has Hairspring installed, or is about to install it, and wants to know which version they have and how to
+upgrade or remove it. Hairspring is experimental and changes quickly. This page says how to tell which build you have, what differs between
 the pre-release binary and a build of `main`, what happens to your results database when you upgrade, and how to remove
 Hairspring again. For running a server see [deploy.md](deploy.md).
 
@@ -20,16 +21,31 @@ built before the commit and date were added and prints only `hairspring 0.1.0`, 
 commit means v0.1-RC1 (or another build older than the change); it also means you cannot tell two such builds apart from
 the version alone. The release notes for v0.1-RC1 name its commit: `f819c1a`, committed on 24 October 2026. A build from
 a source archive, or any build that had no git history, prints
-`hairspring 0.1.0 (unknown)`. When you report a problem, quote the whole line (see
+`hairspring 0.1.0 (unknown)`. The commit comes from git at build time, or from `HAIRSPRING_BUILD_COMMIT` and
+`HAIRSPRING_BUILD_DATE` if you set them. The release workflow sets them, and the Dockerfile takes them as `--build-arg`
+because the image build can't see `.git`. The date is the commit's date, not the time of the build, so building the same
+commit again prints the same line. When you report a problem, quote the whole line (see
 [Getting started and getting help](../README.md#getting-started-and-getting-help)).
 
 ## Pre-release binary or a build of `main`?
 
 The documentation in this repository describes `main`. The current pre-release is v0.1-RC2, which
 `bash scripts/install.sh --version v0.1-RC2` installs. Comparing `--help` of the v0.1-RC2 macOS binary with a build of
-`main` (commit `567d810`), for the top level and for every subcommand, showed no difference in commands, options or
-help text; the only difference in the output is the program name on the `Usage:` line, which is the downloaded file's
-name. `main` can still differ from the pre-release in behaviour that `--help` does not show: the "Unreleased" section of
+`main` at commit `63857efc` (the program name on the `Usage:` line aside, which is the downloaded file's name) shows these
+differences, and no others on the command line:
+
+- the top level lists `hairspring check` (RC2: `error: unrecognized subcommand 'check'`);
+- `test --budget-secs` has longer help text, and a named range that ends early exits 3;
+- `serve --max-confirmations` exists (in neither v0.1-RC1 nor v0.1-RC2);
+- `gc --state` accepts `inconclusive`;
+- `doctor --backend NAME` exists;
+- `replay` and `confirm` exit 3 for a bundle recorded on another backend.
+
+Behaviour that differs: `hairspring test pubsub-atomic --sweep --seeds 1..10000 --budget-secs 1` prints `PASSED` and exits 0 on
+RC2, and prints `INCONCLUSIVE` and exits 3 on `main`. RC2 rejects the target keys `backend` and `pass_env` (a TOML parse
+error). In `GET /api/targets` RC2 has no `backend` or `capabilities`; in `GET /api/me` RC2 has no `can.confirm`;
+`POST /api/failures/x/confirm` is 404 on RC2 and 403 on `main` (not enabled). `main` can also differ in behaviour that
+neither `--help` nor this list shows: the "Unreleased" section of
 [CHANGELOG.md](../CHANGELOG.md) lists what has changed since v0.1-RC2 where it is visible to a user. The database
 schema is the same (version 8). If a page of the documentation describes something your binary does not do, check
 `hairspring --help` and `hairspring <command> --help` first, then your `hairspring --version`, and if the behaviour is

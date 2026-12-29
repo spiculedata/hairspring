@@ -1,5 +1,8 @@
 # Acceptance specs
 
+For maintainers. This is about per-issue "done" checks for pull requests, and is unrelated to the language acceptance test in
+the [support matrix](../docs/support-matrix.md).
+
 An issue's acceptance criteria become `acceptance/<issue>/spec.json`, committed with the pull request that
 closes it, so "done" is something a command can check. The format, the runner and the CI workflows are the
 shared, public [`spiculedata/acceptance-spec`](https://github.com/spiculedata/acceptance-spec) repository:

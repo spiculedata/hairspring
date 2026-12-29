@@ -18,10 +18,10 @@ Steps or command (with the seed, if there is one):
 
 Does `hairspring replay <bundle>` reproduce it?  yes / no / no bundle
 
-## Acceptance criteria
+## What would count as fixed (optional)
 
-How we will know it is fixed, as a checklist. A maintainer adds `issue-approved` (the only label that admits an
-issue to the agents) only once this section is filled in.
+If you can, say in a sentence or two what you would see when this is fixed. If you are not sure, leave it empty: a maintainer
+will fill it in before anyone starts work on it.
 
 - [ ] 
 

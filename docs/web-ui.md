@@ -1,8 +1,8 @@
 # The web UI
 
-This page describes the web UI that `hairspring serve` shows: a tour, then reference sections for each page, and how
-to start a run from the browser. It was moved here from the [quick start](quickstart.md), which covers installing
-Hairspring, running a first target, reading the output, confirming, replaying and removing old runs. The HTTP API the
+For anyone who uses the browser interface. This page describes the web UI that `hairspring serve` shows: a tour, then
+reference sections for each page, and how to start a run from the browser. Installing Hairspring, running a first target,
+reading the output, confirming, replaying and removing old runs are in the [quick start](quickstart.md). The HTTP API the
 UI calls is in [api.md](api.md), and CI use is in [ci.md](ci.md).
 
 ## Tour of the web UI

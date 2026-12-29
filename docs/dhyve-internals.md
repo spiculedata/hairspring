@@ -1,0 +1,251 @@
+# dhyve internals (for maintainers)
+
+For maintainers and experimenters: how the experimental dhyve backend works inside, how its guest image and kit are built, and
+the session drivers used to test it. If you want to run a program, read [experimental-dhyve-backend.md](experimental-dhyve-backend.md)
+instead; to set up a machine, follow [packaging/dhyve/README.md](../packaging/dhyve/README.md).
+
+## Experimental, not covered by the support matrix, no results published
+
+Everything here is as true as the user page says: it was written and tested against stand-ins for the VM programs, and has
+been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU model, for short test runs only. The guest side (the program
+that starts the user's program inside the VM, and its build and tests) is described in
+[guest/dhyve/README.md](../guest/dhyve/README.md).
+
+## The run path
+
+The run path starts virtual machines. Most of what is described here was written and tested against a stand-in for the VM
+programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU model, for short test runs only (see the user page, "Setting up a machine"). That shows it ran there; it says nothing about any program, and no results are published.
+
+- **One prepare.** The guest is booted once, up to its first stop. A checkpoint is taken there, the VM is shut down, and
+  the files, the values a restore must be given and the instruction pointer the guest resumes at are recorded.
+- **One restore for each trial.** The checkpoint is restored under a new VM name, given its own input files (one of them
+  holds the trial's seed), resumed through a control socket this process listens on, and read until the guest reports how
+  its program ended on the serial log.
+- **The program that runs** is the one built into the guest image, unless the target has a `rootfs` (see "Running your own
+  program" on [the user page](experimental-dhyve-backend.md)).
+- **Faults of the host or the tooling are never findings.** A trial that meets one ends the run with an error and is
+  never counted as a finding. The faults are: another run holds the host; a program could not be started; no `vmm` module
+  is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
+  not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
+  command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
+  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the VM program did not exit; the input
+  files were not as written; the checkpoint could not be made or read, or was not made by the expected module; and a
+  second prepare was refused. A line the VM logged is never put in an error text.
+- **One VM at a time on a host.** A lock on a file in the state directory is held for the whole of a prepare and of each
+  trial. A second run waits, and is then told that another run holds the host. Every VM name has the fixed form
+  `vmvx_<stamp>_XB_rNN`. The stamp is the one in the settings, or else one taken from a counter file under the lock, so
+  that no name is used twice. The prepare is `r01`, and the restores are `r02` and on.
+- **The module is checked before every start.** A VM start may load a kernel module by itself when none is loaded, so
+  `kldstat` is asked, under the lock, just before each start. The start is refused unless the module is loaded and is the
+  one seen at the prepare.
+- **Every wait has a deadline.** A VM that is still there after it is destroyed is asked to end through its process group,
+  then killed, and destroyed once more; a VM that will not go is an error, not a wait. If Hairspring returns, errors or panics, it
+  ends the VM, its starting process and its control socket first. If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine
+  loses power) nothing can clean up, and a VM may be left running: see "Running without root" on the user page for how to find and remove it.
+- **Bounded logs.** The size of the VM's log and of the serial log is looked at while a trial runs. A trial that passes a
+  bound is ended. Until a write rate has been measured on a host the bounds are 256 MiB and 16 MiB, a trial is cut off
+  after 100 seconds at most, and at least 2 GiB must be free under the state directory. The last megabyte of a log is
+  kept after an error or a finding; a session that keeps everything keeps every log and input file in full.
+- **A VM that stops again after it was resumed** is reported as that, and the kind of the stop is recorded. It is an error
+  of the host and never taken for the branch limit.
+- **The branch limit.** A limit of 4,000,000,000 branches applies to every trial. When a program uses it up, the VM ends by
+  itself, and its log ends with the fence exit (`VMEXIT reason=DET_FENCE(29)`) and the three final state hashes. The VM then
+  cannot tell its director, because the host has closed that connection, so it either writes `director event write failed`
+  to its standard error (which shares the log) and ends by status 4, or dies by SIGPIPE; the source does not say which, the
+  status is not recorded, and nothing here depends on it. Only that whole end, read from a log that is complete and was armed
+  at that limit, is judged as a trial that used its instruction budget, which is inconclusive and not an error. It
+  overrides an exit report in the console log, since a program can write one itself. A log that is cut short, that ends after
+  a different exit (a guest halt, a destroyed VM), or that says more after the hashes is an error of the host (the VM ended
+  without reporting an exit status); a finding in the program's output still counts first.
+- **A pass needs an end that agrees with the exit report.** When a guest exits in the normal way, the
+  log ends with the guest's exit call (`VMEXIT reason=VMCALL(26)`, `VMCALL_EXIT: code=<n>`) and the three hashes, and `n` is
+  the reported code (128 plus the signal for a signal). An exit report on any other end, or with another status, is not
+  believed and is an error of the host, unless the output holds a finding (the message is "the program's exit report does not match how the VM ended"; with no report
+  at all it stays "the VM ended without reporting an exit status"). This check does not stop a program that writes a forged
+  exit report and also makes the guest's exit call itself with the same status: that is judged as a pass. In the dhyve
+  source the kernel module's exit handling for that call (`vmx.c`) and the VM program's handler (`vmcall.c`) read no
+  privilege level, so any program in the guest can make it, not only one running as root.
+
+The backend never loads or unloads a kernel module; an operator does that. It runs as an ordinary user and never uses
+`sudo` (see "Running without root" on the user page). The three commands that drive a VM (start a VM, destroy a VM, checkpoint a VM) run as
+`env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned program and library directory. The only other programs it runs
+are the read-only questions of the machine check, `kldstat` and `df -Pk <state directory>`. A start runs under
+`cpuset -l <core>` (core 1 unless the settings say 2 or 3). Anything else is refused before it is started: a name of
+another stamp, a checkpoint anywhere but the session's checkpoint directory, an option the start does not use, a value
+of any option other than the one the builder gives it (a network backend, a disk, a device or a path outside the run's own
+directory, for example), and a
+program called `kldload` or `kldunload` by name. The two VM programs must be regular files, not links, and may be pinned
+by SHA-256 together with the library directory, whose files must all be regular files (a link in it is refused).
+
+A chained session (library, and the session driver with `--chain`, below) keeps a second checkpoint in
+`<state>/ckpt-c2` (`<state>/ckpt-c2/<stamp>` with several stamps), beside the first and never inside it. It is opt-in:
+without it the checkpoint command has the one target above. With it, exactly two checkpoint commands are approved in
+the whole session, one into each directory and never into the directory being restored; a second command into either
+directory, or a third, is refused. The second may be asked for only by a restore of the session's own first checkpoint
+directory, and in a chained session a command is refused whenever any of its target's three files already exists, so a driver
+that is started again over a finished session cannot overwrite a checkpoint (the budget of two is in memory; the files are
+the record). The prepare and the slice look first and end before any VM starts. A session that is not chained is not
+asked, and behaves as it always did. A command is also refused if the directory, a directory above it inside the state
+directory, or any of the three checkpoint files is a link when the command is approved. The command runs a moment
+later, so this is not a guarantee against someone who can write to the state directory in between; keep it writable
+only by the backend's user. A plain restore approves no checkpoint command at all.
+
+
+## The guest image script
+
+`guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
+
+## The guest kit
+
+`guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then builds the example program `lost-update` (`guest/dhyve/programs/lost_update.c`) the same way and compares its two builds too, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`), the example's source and its ready `hairspring.toml` (`guest/dhyve/kit/hairspring.toml`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. The archive has ten plain files and no top folder: unpack it into a folder of its own, and give that folder to `--kit`. The guest image uses `hsctl3`, `hs-launch`, `base-init` and `init`; the example does not go into it. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 74297 bytes with SHA-256 `04439168f28884b59055a879227b770ac7f60c67b432ded1e6af1104f21d2a02`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `8e40a6a8c33e6e1aa02242b60a985023b2d0bcb1596c2914684b9bce6011c2ff`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
+
+## The FreeBSD binary
+
+The release workflow's `freebsd-x86_64` job cross-builds `hairspring` (with `--features dhyve` and the web interface compiled in) for FreeBSD 15 on x86-64 from the released commit, against a sysroot unpacked from FreeBSD 15.2's `base.txz` after its size and SHA-256 are checked, and attaches `hairspring-freebsd-x86_64` with its `.sha256` to the release; no release is drafted unless this job and the guest-kit job both succeed. Neither file is published yet: they come with the first release that has them. The job cannot run the binary; it checks the ELF header and that the web assets are inside. Both jobs can be tried without making a release by running the Release workflow by hand. The Linux and macOS release binaries are built without the `dhyve` feature.
+
+Maintainers: set `KIT_TAG` in `guest/dhyve/get_guest_image.sh` in the commit that is tagged; the release workflow fails before any build if it is empty or differs from the tag (`scripts/check-kit-tag.sh`, tested by `guest/dhyve/tests/test_check_kit_tag.sh`).
+
+`guest/dhyve/tests/test_get_guest_image.sh` runs the script against stand-in archives and a stand-in `fetch` (bad hash, short or truncated file, links, paths that leave the folder, an extra archive member, interrupted download, second run, a reused folder, locks, signals, a full disk). These tests use stand-ins and are not the real run stated on the user page under "Setting up a machine".
+
+## Building the guest image
+
+`guest/dhyve/build_image.sh --base BASE.cpio --cc x86_64-linux-musl-gcc --out DIR` compiles
+the launcher and the init script with a static x86-64 musl compiler, appends them to the base initial RAM disk with the
+small newc writer in `guest/dhyve/tools/cpio_newc.py` (standard library only; byte for byte the same archive as the
+earlier tool, which `guest/dhyve/tests/test_cpio_newc.py` checks when `HS_REFERENCE_CPIO_TOOL` names it), and writes
+`MANIFEST.txt`. `--features` is `both` (default), `1a` or `1b`. `--launch-off LIST` (`rng`, `phase`, `preempt`, `all`) is
+for a control run only: it builds the launcher with those mechanisms off, records `launch-off:` in the manifest, and the
+image says so on the console, so a run prints the `TEST IMAGE:` line and a normal run can never be a control by mistake.
+`guest/dhyve/tests/qemu_e2e.py` builds a target image with the backend's own code (`dhyve-user-tool`, built with the
+`driver` feature), boots it in QEMU and judges the real console log with the backend's own judge. It tests function only,
+not dhyve, and skips with a message naming what is missing when QEMU, a kernel, a base image or a compiler is absent.
+
+## The session driver
+
+```bash
+cargo build -p hairspring-dhyve --features driver --bin dhyve-session-driver
+dhyve-session-driver --control 10 --other 5 --seed 1007 --deadline-secs 1410
+```
+
+It runs the machine check, then one prepare, then 10 restores given the checkpointed run's own input files (group C) and 5
+given another seed file (group S, the seed one past the first), in the order `CCSCCSCCSCCSCCS`, each cut off after 70
+seconds. Every run's `job` input is 1. A restore starts only if it can end before the deadline (and so does the prepare,
+with a longer worst case). The session ends early, with a code in its summary and its steps log, when:
+
+- the machine check fails (`END:PROBE`);
+- the prepare's standard error holds the warning that the CPU cannot trap the random-number instruction, unless
+  `--rdrand-accepted` was given (`END:RDRAND`);
+- a restore refuses a command (`END:ARGV-REFUSED`), finds its input files not as written (`END:FWCFG-MISMATCH`) or finds
+  the checkpoint changed (`END:CKPT-CHANGED`);
+- the `vmm` module is gone or is not the one the session started with, before the prepare or before a restore
+  (`END:VMM-CHANGED`): nothing more is started, and the module is left alone for the person running the session to look at;
+- the first restore is not counted (`END:FIRST-NOT-OK`), or a second prepare is asked for (`END:REPREPARE`), or no run can
+  end before the deadline (`END:WCAP`).
+
+A restore is counted when it passed, its resume was seen, the guest reported its exit as the last line of its serial log and
+printed, after the stop, the seed its group gives, its name has the session's form and no log passed its bound.
+
+It keeps every log and input file, and writes under `<state>/records`: `steps.tsv`, with one row of seven TAB separated
+fields (`UTC`, writer, kind, state, reference, result, detail) for each step and for each start, destroy and checkpoint, the
+last ending in `argv=` and the command with the state directory shown as `<W>`; `prepare.json`; and one JSON record for each
+run, also for a restore that returned an error. A record keeps the events and the serial lines whole (to 4,096 bytes a
+line), the scan outcome as a word, the input hashes by field name, the restore keys, and the sizes of the VM's state files.
+The summary on standard output is one JSON object: for each group, how many restores were resumed, counted, reported an
+exit status, and each trial's outcome; for group C, whether the serial output and the event lines of the restores were `equal`
+or `differed` (the guest's own seed and long-line lines left out). Nothing is compared across seeds. It exits 0 when the
+prepare worked, no restore met a fault of the host or the tooling and the session ran to its end, 1 otherwise, and 2 for a
+bad command line or a missing setting. It needs its stamp and all three pins set, and exits 2 without starting anything if
+one is not. `--deadline-secs` is seconds from its own start, so the caller hands in what is left of the session's
+time. Every summary says whether the stand-in programs are built in (`fake_vmm`), a build that has them refuses to run
+without `--allow-fake` and runs no machine check, and `--build-info` prints only that. It is not built by a default `cargo
+build` or by any release: it needs the `driver` feature. It runs the backend's own prepare, restore and judging functions in
+its own loop and not through the engine's `run`.
+
+## The chained run (experimental)
+
+`dhyve-session-driver --chain --control N --other M [--job J]` runs one prepare, then one restore of it (the slice) that
+is resumed and left to run to the guest's second stop, is checkpointed there (c2) and is shut down, then `N` control
+restores of c2 and `M` restores of c2 given another seed file, all controls first. The job value `J` (default 2) is the
+same in every run, so the six input files differ between the two groups only in the seed. The VM must stop a second
+time with `stop_seq` one past the restore's: any other value gets no checkpoint and no shutdown. Nothing about this has
+been run on a real machine; the fake VM programs encode this reading of the source and nothing measured, so a pass
+against them is consistent with that reading and says nothing about a real machine.
+
+The slice has its deadlines enforced in order: 70 seconds from the start of its VM program to the second stop, then the
+checkpoint command and the wait for its three files together within 120 seconds, then the held check and the shutdown,
+with 200 seconds as a backstop. A chain asks for at most twelve restores of c2 (fourteen starts with the prepare and the
+slice) and the job value 2 or 3; any other plan starts nothing (`END:PLAN`). A VM with no second stop at 70 seconds is closed at that
+limit and ends the session (`END:CHAIN-FAIL`). A kill at the backstop ends it as `END:CHAIN-CAP`, and a kill that lands
+while the checkpoint command is running is recorded as its own reason (`CHAIN-INFRA:cap reached during R6`): c2's files
+may be partial, they are left where they are, no restore of them is ever started, and a second checkpoint into that
+directory is refused because its `boot` file is there.
+
+The other ends: `END:C2-CHECK` (c2's memory file is not the size of c1's, its `memsize` differs, or it was not made by the
+expected module), `END:C2-CHANGED` (c2's files changed after it was taken, found before the next restore),
+`END:CKPT-CHANGED` (c1's files changed), `END:REPREPARE` (a third checkpoint was asked for), `END:CHAIN-FAIL` (any other
+fault of the slice) and `END:WCAP` (a run could not end by the deadline; the slice is sized at 575 seconds (its worst of 275 plus 300 of host steps before it starts), a restore
+at 95). c1's files are read again before each restore of c2 by default. The sizes of c2's other two files are recorded
+and gate nothing.
+
+Readings of these records that need stating: a VM that was sent the shutdown and is still there at the cap is
+`CHAIN-INFRA:shutdown failed`, not the cap; "during R6" covers the checkpoint command and the wait for its files; every
+refusal of the slice's checkpoint command, whatever its cause, is `END:REPREPARE`; c1's change found before the slice
+carries the label `CHAIN-INFRA:c1 changed`; a VM ended by status 4 and one ended by signal 13 after a stop into a closed
+socket are both a missing serial log, told apart only by how the VM ended. A summary and a `chain` record are written under `<state>/records`.
+
+## The crash-point run (experimental)
+
+`dhyve-session-driver --crash [--seed S] [--deadline-secs D]` runs a fixed plan: one prepare, then three slices that are each a
+restore of the prepare's checkpoint with its own trigger value (1, 2 and 3) in the fw_cfg input, each run to the guest's second stop and
+checkpointed there, then six restores, two of each slice's checkpoint. The plan, the run numbers (1 to 10 of the session
+stamp) and the number of starts (at most ten) are fixed; `--crash` accepts no other plan options. A save is approved only
+into the directory of the slice that asks for it, a restore never saves, and a directory that already holds a checkpoint,
+or any link, is refused. A slice record that already exists is kept as it is and makes the session not clean (exit status
+1). Chain mode is unchanged.
+
+The ends are the chain mode's, with the point carried in the label where it applies. In this mode `END:CP-CHECK` and
+`END:CP-CHANGED` take the place of `END:C2-CHECK` and `END:C2-CHANGED`, for a slice checkpoint that fails its check or
+changes before a restore. A destroy count is not enforced
+by the crate: a refused destroy could leave a VM running, so destroys have to be counted from the archive afterwards. Nothing about this has been
+run on a real machine; the fake VM programs encode this reading of the source, so a pass against them says nothing about a real machine.
+
+## Testing it on any machine
+
+`cargo test -p hairspring-dhyve` runs the run path against a fake `bhyve`, `bhyvectl`, `env`, `kldstat` and `cpuset` (one small program started
+through links) that speaks the control protocol and can be scripted to misbehave: a stale stop sequence, a dropped
+socket, a name that already exists, a resume that is not taken, a stop after the resume, a VM that does not go when it
+is destroyed, a VM that ignores SIGTERM, a destroy that never answers, a module that is not loaded, a panic, a log
+that grows past its bound, and more. Those tests show how this crate reacts to each scripted case. They say nothing about a real VM.
+
+## For maintainers of the dhyve kit
+
+These three sections moved here from `packaging/dhyve/README.md`, which is for people setting up a machine.
+
+### Maintainers: making the patch
+
+`dhyve-make-patch.sh [--exclude FILE] [--replace-pin] --src-sha256 HEX REPO BASE_REF PORT_REF OUTDIR` makes `dhyve-port.patch` and `dhyve.pin` from a
+git repository that holds the release source (`BASE_REF`) and our port (`PORT_REF`). It is not part of a tester's install. The
+output is the same for the same input: files in path order, a plain unified diff with no dates or object names. It refuses a
+deleted file, a mode change, an executable, a binary file and any path outside letters, digits and `. _ / + -`, and it never
+overwrites an output file with different content. It does not read the repository's own settings (`.git/config`,
+`.git/info/attributes`, `diff.orderFile` and so on). It prints the name of every file it leaves out. An existing `dhyve.pin` with
+`BUILT` lines is replaced only with `--replace-pin`, and the `BUILT` lines are kept and named. `patch-exclude.txt` lists what is left out. 
+
+`dhyve-make-notices.sh PIN TREE` prints the licence texts and every copyright line of the FreeBSD files the patch modifies,
+read from the pinned source (each file is checked against its `BASE` hash first). Its output is the generated section of
+`THIRD-PARTY.md`; `dhyve-make-notices.sh --check THIRD-PARTY.md PIN TREE` says whether the file still holds exactly that section.
+
+### What the machine runs showed
+
+On one machine (see [What has and has not been tried](../packaging/dhyve/README.md#what-has-and-has-not-been-tried)), an earlier run used an account in `wheel` with `sudo`: the check, the dry
+run, the real set-up (twice; the second run changed nothing), the settings file, the load, `hairspring doctor`, one short
+sweep as `NAME` (not root), unload, load and unload again, the removal, and a comparison of the machine with a record taken
+before. A later run did the path above from an account that is not in `wheel`, with the administrator steps done from another
+login, and one restart with the module loaded. `NAME` ran `bhyve` and `bhyvectl` without `sudo`. AMD was not tried.
+
+### Tests
+
+`sh packaging/dhyve/test/test-dhyve.sh` runs all of the above with fake commands on `PATH` and temporary roots. It needs git,
+patch and a SHA-256 tool, makes its own synthetic source trees, patches and repositories, and touches nothing outside its temporary directory. `TEST_SH` picks
+the shell (`sh`, `dash` and `bash` all pass), and `PARTS` runs some parts only (`tree`, `host`, `module`, `remove`). A shell
+started in the background ignores SIGINT, so the INT rows of the interrupted-run tests are skipped there, with a note. It does not show that anything works on FreeBSD.

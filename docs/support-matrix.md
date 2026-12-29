@@ -1,7 +1,12 @@
 # Support matrix
 
-This page says which languages have passed our acceptance test under Hermit, and on what. It states only what was
-measured.
+This page is for anyone choosing a language. It says which languages have passed our acceptance test under Hermit, and on
+what. It states only what was measured. The acceptance test is the planted-race fixture described in
+[examples/language-fixtures](../examples/language-fixtures/README.md), run under Hermit on the configuration below; that page
+says how each fixture is built and judged.
+
+This matrix covers the `process` backend (Hermit, Linux x86-64) only. The experimental route for FreeBSD, in
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md), is not in it, and says nothing about any language.
 
 ## Results
 

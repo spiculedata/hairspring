@@ -2,7 +2,7 @@
 
 This page describes an experiment that set out to run a known glibc condition-variable bug (glibc bug 25847, a lost
 wakeup fixed upstream in 2025) under Hermit, the deterministic scheduler behind Hairspring's `process` backend, and that
-stopped, by its own pre-registered rule, before the counted runs. It is the companion of the
+stopped, by its own pre-registered rule (a rule decided and written down before the counted runs), before the counted runs. It is the companion of the
 [Go walkthrough](showcase-go-sql-cancel-race.md), which reached its counted runs; this one did not, and says why.
 
 What you can take from it:
@@ -123,7 +123,7 @@ These show the detector fires on an injected end state. They do not show that it
 Hermit runs a Linux x86-64 program one thread at a time under a seeded scheduler with virtual time. In chaos mode it
 ends timeslices at random points, measured in retired conditional branches, and gives threads random priorities. The
 build used here is pinned by its sha256 (`666a8713d510bcd57cf2ea4c419c23368f8e7f5fb6c279a7b4766a142e62674a`,
-`hermit 0.4.1 (2026-10-15)`): commit `25781c5` of the maintained fork with two replay commits cherry-picked on top; the
+`hermit 0.4.1 (2026-10-15)`): commit `25781c5` of `rrnewton/hermit` with two replay commits cherry-picked on top; the
 exact recipe is in the experiment folder. Every number on this page that was measured under Hermit belongs to that
 build; [I] a different build may give different schedules for the same seed.
 

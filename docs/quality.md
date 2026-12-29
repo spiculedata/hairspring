@@ -1,6 +1,6 @@
 # Quality dashboard
 
-One page that answers "how healthy is this codebase right now?". `ci` is the gate; this is the
+For maintainers; users can ignore it. One page that answers "how healthy is this codebase right now?". `ci` is the gate; this is the
 wider picture, with numbers that come from the tools and nowhere else.
 
 ## Where to find it

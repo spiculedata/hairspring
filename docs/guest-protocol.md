@@ -2,16 +2,14 @@
 
 How an instrumented program tells Hairspring about its assertions. The machine-readable contract is
 [`sdks/conformance/schema/v1.json`](../sdks/conformance/schema/v1.json); the reference parser is the
-`hairspring-props` crate. This document is the prose companion. Protocol v1 is frozen: later changes are additive, or
-a v2.
+`hairspring-props` crate. This document is the prose companion, for anyone who writes an SDK or reads the events. Protocol v1 is frozen: later
+changes are additive, or a v2.
 
 ## Status
 
-Status: the protocol and the parser are done; the C SDK is in [`sdks/c`](../sdks/c) (see [c-sdk.md](c-sdk.md)), the Go
-SDK in [`sdks/go`](../sdks/go), the Rust SDK in [`sdks/rust`](../sdks/rust) (see [rust-sdk.md](rust-sdk.md)) and the
-Python SDK in [`sdks/python`](../sdks/python) (see [python-sdk.md](python-sdk.md)), the Java SDK in
-[`sdks/java`](../sdks/java) (see [java-sdk.md](java-sdk.md)) and the .NET SDK in [`sdks/dotnet`](../sdks/dotnet) (see
-[dotnet-sdk.md](dotnet-sdk.md)). The wire format is frozen once the review findings are closed.
+The protocol and the parser are done, and the wire format is frozen. There is an SDK for each of C, Go, Rust, Python, Java
+and .NET; the [documentation index](README.md#writing-programs-that-report-to-hairspring-sdk-users) lists them, and the
+[support matrix](support-matrix.md) says which languages have been tested.
 
 ## Transport
 

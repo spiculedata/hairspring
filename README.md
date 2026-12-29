@@ -7,15 +7,20 @@
   <img alt="Process backend: Linux x86-64 only" src="https://img.shields.io/badge/process%20backend-Linux%20x86--64%20only-lightgrey">
 </p>
 
-Hairspring explores many executions of a system, finds the rare interleaving or fault sequence that breaks a
-property, **shrinks it to a minimal trace, and hands you a bundle that replays it exactly**. It is inspired by
-the deterministic-simulation testing used by FoundationDB and TigerBeetle. It is open source and runs on your
-laptop or your own servers.
+Some bugs only fail sometimes. Two threads touch the same data in an unlucky order, a message is delivered twice, or a
+timer fires at the wrong moment. You run the test again and it passes.
 
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/failure-confirmation-dark.png">
-  <img src="docs/images/ui/failure-confirmation-light.png" alt="The failure page for pubsub-buggy: a minimal 8-step reproduction of a duplicate-delivery bug, with Replay, Download bundle and a Confirmation section that reads Candidate, no checks recorded" width="760">
-</picture></p>
+Hairspring is an open-source tool for finding those bugs and making them happen again. It runs your system many times, each
+time with a different but repeatable order of events. This is called **deterministic simulation testing**, and it's inspired
+by the way FoundationDB and TigerBeetle test their databases.
+
+Every run starts from a number called a **seed**, and as long as nothing else has changed, the same seed gives you the same run. When one fails, Hairspring
+**shrinks** it to the fewest steps that still fail in the same way. It saves those steps in a small file called a **bundle**,
+which you can replay whenever you like.
+
+Hairspring is experimental. It runs on your laptop or your own servers.
+
+Here is one of the built-in demos, a message consumer that can apply the same message twice:
 
 ```text
 $ hairspring test pubsub-buggy --seed 5
@@ -42,114 +47,135 @@ FAILED  pubsub-buggy (sim)
 $ hairspring replay .hairspring/bundles/pubsub-buggy-3893b41f.hairspring   # exits 1 while the bug exists
 ```
 
-## What you get
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/failure-confirmation-dark.png">
+  <img src="docs/images/ui/failure-confirmation-light.png" alt="The failure page for pubsub-buggy: a minimal 8-step reproduction of a duplicate-delivery bug, with Replay, Download bundle and a Confirmation section that reads Candidate, no checks recorded" width="760">
+</picture></p>
 
-| | |
-|---|---|
-| **Find** | Seeded exploration with snapshot-and-branch (about 3.5x fewer steps than restarting from scratch on the demo targets; your system will differ) |
-| **Shrink** | Delta-debugging to a 1-minimal trace that preserves the *same* failure |
-| **Replay** | One-file text bundles; replay is exact, checked against the program version |
-| **Check determinism** | `hairspring doctor` runs the same seed twice and reports the first divergence |
-| **Use it from anywhere** | CLI, REST + live events ([HTTP API reference](docs/api.md)), web UI, **MCP server for AI agents**, GitHub Action ([Hairspring in CI](docs/ci.md)), Claude Code plugin |
-| **Scale out** | SQLite locally; PostgreSQL + remote workers for teams; Docker Compose included |
+You can use Hairspring from the command line, a [web UI](docs/web-ui.md), a REST API, an MCP server for AI agents, a
+[GitHub Action](docs/ci.md) or a Claude Code plugin. It keeps its results in SQLite on your own machine. Teams can use
+PostgreSQL and spread the work over several machines.
 
-## Backends: how much determinism do you get?
+## Which route is yours?
 
-Determinism is a property of how a system is run, and it is hard. Hairspring is explicit about what each backend
-gives you and where it runs. We measured these (see [docs/determinism.md](docs/determinism.md)).
+It depends on the machine you have and what you want to test.
 
-| Backend | You provide | Determinism | macOS | Linux x86-64 | Status |
-|---|---|---|---|---|---|
-| **`sim`** | A state machine implementing the `Sim` trait (Rust) | Total: the state is plain data | Yes | Yes | Stable core |
-| **`wasm`** | A WebAssembly module using `hairspring.choose/rand/fail` imports | Total for the guest (NaN canonicalisation, fuel, memory limits); snapshot/fork of memory | Yes | Yes | Working |
-| **`process`** | An unmodified Linux program (threads, sockets) | Exploration by scheduler seed under [Hermit](https://github.com/rrnewton/hermit); failures reproduce exactly | **No** | **Yes** (bare metal or PMU-capable VM) | Experimental |
+| You have | You want to test | Do this | Status |
+|---|---|---|---|
+| A Mac (Apple silicon) or a Linux x86-64 laptop | The demos, to see what Hairspring does | [Quick start](#quick-start): a download that takes about a minute | Works |
+| A Mac or Linux laptop | Your own logic | Write it as a [WebAssembly module](docs/guides/test-logic-with-wasm.md) (`wasm`) or [model it in Rust](docs/guides/model-it-in-rust.md) (`sim`) | `wasm` working; `sim` stable core |
+| A Linux x86-64 machine with hardware performance counters (bare metal, or a virtual machine that passes them through) | A real, unmodified Linux program, with [Hermit](https://github.com/facebookexperimental/hermit) | [Is my machine suitable?](docs/guides/is-my-machine-suitable.md), then the [quickstart](docs/quickstart.md) | Experimental. Languages: [support matrix](docs/support-matrix.md) |
+| A bare-metal Intel x86-64 machine running FreeBSD 15.2 | A real, unmodified Linux program, in a small virtual machine (the `dhyve` backend) | [The set-up page](packaging/dhyve/README.md) | Experimental. It is outside the support matrix and we have published no results. You can't follow the page to the end yet, because no release has the files it needs |
 
-Who can use the `process` backend today: Linux x86-64 hosts only. The languages that passed our acceptance test, each
-on one configuration and not tested elsewhere, are in [docs/support-matrix.md](docs/support-matrix.md); Python and .NET
-are not supported on this build, and a language the matrix does not list (Node.js, for example) was not tested.
+**If you have a Mac**, you can't test an unmodified Linux program on it, even with Docker Desktop, because macOS can't run
+Hermit or the `dhyve` backend. Everything else works: the command line, the web UI, `sim` and `wasm` targets, and the SDKs.
 
-Measured on real hardware: a WASM trace hash recorded on macOS arm64 is identical on Linux x86-64; the
-Hermit backend found a real check-then-act threading bug in a C program and the failing seed failed again on 3 of 3
-reruns. An earlier run on one machine (an Intel Xeon bare-metal host, see [docs/determinism.md](docs/determinism.md))
-also found a duplicate-delivery bug in an unmodified Python Dapr consumer through a simulated sidecar. That result is
-not part of the support matrix, and Python is not supported on this build: the matrix records that its probe program
-did not complete under Hermit.
+We haven't tried AMD processors with Hermit or with `dhyve`, so we don't know whether they work.
 
-To install Hermit and try the `process` backend on a suitable Linux machine, see
-[docs/quickstart.md](docs/quickstart.md); `hairspring doctor --process-backend` reports whether a machine can run it.
-
-What we do **not** claim: bit-exact replay of arbitrary programs on macOS (there is no supported way to do
-this), a general-purpose deterministic hypervisor, or that Hermit (a young open-source
-project) is production-hardened. See [Limitations](#limitations).
-
-## Getting started and getting help
-
-New to Hairspring? Read the [project page](https://spiculedata.github.io/hairspring/), then the [wiki](https://github.com/spiculedata/hairspring/wiki): Installation, Your first run,
-then Running your own software. Pre-release binaries are on the
-[releases page](https://github.com/spiculedata/hairspring/releases). This README and `docs/` describe the `main` branch,
-which can be ahead of the pre-release (currently v0.1-RC2): [docs/upgrading.md](docs/upgrading.md) says how to tell
-which build you have and what v0.1-RC1 lacks. To run a server for a team, see [docs/deploy.md](docs/deploy.md); to run it in CI, see [docs/ci.md](docs/ci.md); for the HTTP API, see [docs/api.md](docs/api.md).
-
-Questions and bugs: [open an issue](https://github.com/spiculedata/hairspring/issues/new/choose) and include the output of
-`hairspring --version`, `uname -a` and, if you use the process backend, `hairspring doctor --process-backend`. Security problems: do not open an issue; see
-[SECURITY.md](SECURITY.md).
+Hermit is an open-source tool from Meta that controls how a Linux program's threads are scheduled. Hairspring uses its own fork,
+[spiculedata/hermit](https://github.com/spiculedata/hermit), forked from
+[rrnewton/hermit](https://github.com/rrnewton/hermit) and pinned in [`scripts/hermit.pin`](scripts/hermit.pin).
 
 ## Quick start
 
-What you need to build and run the built-in targets, which work on macOS and Linux:
+**Option A: download the release binary** (Apple silicon Mac or Linux x86-64). The current
+pre-release is [v0.1-RC2](https://github.com/spiculedata/hairspring/releases/tag/v0.1-RC2). On a Mac:
 
-- `git` and `make`.
-- A stable Rust toolchain, 1.96 or newer ([rustup](https://rustup.rs) keeps it current), and a C compiler and linker
-  (the Xcode command line tools on macOS, `build-essential` on Debian and Ubuntu). The first build compiles a few
-  hundred crates and can take several minutes.
-- For `make ui` only: Node.js 20.19 or newer (or 22.12 or newer) with npm.
-- To run an unmodified program with the `process` backend you also need Linux x86-64 with hardware performance
-  counters and a Hermit build made from source. See [What you need](docs/quickstart.md#what-you-need) in the
-  quickstart.
+```bash
+curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/hairspring-macos-arm64
+curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/SHA256SUMS
+grep macos SHA256SUMS | shasum -a 256 -c          # must print: hairspring-macos-arm64: OK
+chmod +x hairspring-macos-arm64
+mkdir -p ~/.local/bin && mv hairspring-macos-arm64 ~/.local/bin/hairspring
+export PATH="$HOME/.local/bin:$PATH"              # skip if ~/.local/bin is already on your PATH
+hairspring --version                              # hairspring 0.1.0 (c2687b8 2026-11-05)
+```
+
+On Linux x86-64, download `hairspring-linux-x86_64` instead and check it with `grep linux SHA256SUMS | sha256sum -c`. The
+checksum tells you the download isn't damaged. It doesn't prove who built the file. The web UI is included.
+
+**Option B: build from source**, which takes several minutes. You need `git`, `make`, Rust 1.96 or newer
+([rustup](https://rustup.rs) will install it), and a C compiler and linker. On a Mac those come with the Xcode command line
+tools; on Debian and Ubuntu, install `build-essential`.
+
+`make ui` builds the web UI and also needs npm with Node.js 20.19 or newer (or 22.12 or newer). It may warn you about
+vulnerabilities in build tools, which doesn't stop the build. If you skip `make ui`, everything else still works, but the
+server shows a placeholder page where the web UI would be.
 
 ```bash
 git clone https://github.com/spiculedata/hairspring && cd hairspring
-make ui                       # build the web UI (embedded into the server binary)
+make ui
 cargo build --release -p hairspring-cli
 export PATH="$PWD/target/release:$PATH"
-
-hairspring targets               # built-in demos
-hairspring test lock-lease --seed 7
-hairspring doctor lock-lease     # is the target deterministic?
-hairspring serve                 # REST API, live UI and MCP at http://127.0.0.1:7878
 ```
 
-Then open <http://127.0.0.1:7878> for the web UI; see [The web UI](#the-web-ui) below.
+A source build can have features that the release doesn't. At the moment these include `hairspring check` and the
+`INCONCLUSIVE` result described below. [docs/upgrading.md](docs/upgrading.md) has the full list.
 
-Without `make ui` the server still works (API and MCP); it shows a placeholder page instead of the UI.
-`scripts/install.sh` builds the CLI and installs it to `~/.local/bin` (or, with `--version <tag>`, downloads a release
-binary and verifies its sha256 first), then runs `hairspring doctor`.
+**Then try the demos:**
 
-### Test your own system
-
-Write a state machine (see [`crates/hairspring-core/src/sim.rs`](crates/hairspring-core/src/sim.rs) and the worked
-example in [`crates/hairspring-pubsub`](crates/hairspring-pubsub)):
-
-```rust
-impl Sim for MySystem {
-    type Action = Action;                       // Copy + Debug
-    fn enabled(&self) -> Vec<Action>;           // what could happen next (deterministic order)
-    fn action_id(a: &Action) -> ActionId;       // a STABLE id, never a list index
-    fn apply(&self, a: Action) -> Self;         // pure: returns the next state
-    fn signature(&self) -> u64;                 // abstract state, steers exploration
-    fn violated(&self) -> bool;                 // the property
-}
+```bash
+hairspring targets                           # the built-in demos
+hairspring test pubsub-buggy --seed 5        # has a bug in it: prints FAILED and exits 1
+hairspring test pubsub-atomic --seed 5       # the fixed version: PASSED, exits 0
+hairspring doctor                            # does each demo give the same run for the same seed?
+hairspring serve                             # web UI, REST API and MCP at http://127.0.0.1:7878; Ctrl-C stops it
 ```
 
-Register it in your own binary and you get the whole CLI, server, UI and MCP for it:
+**The first test is meant to fail.** That demo has a bug in it, so `FAILED` and exit code 1 are what you should see.
 
-```rust
-fn main() -> std::process::ExitCode {
-    hairspring_cli::main_with(hairspring_engine::erased::Registry::new().with("my-system", "what it does", MySystem::new))
-}
-```
+`hairspring serve` keeps running until you stop it, so open a second terminal for anything else. If port 7878 is taken, add
+`--addr 127.0.0.1:PORT` with another port. When you're ready for more,
+[Your first run](https://github.com/spiculedata/hairspring/wiki/Your-First-Run) in the wiki goes through all this more slowly.
 
-Or test a real program without modelling it, in `hairspring.toml` (Linux):
+### Exit codes
+
+| Exit | Meaning |
+|---|---|
+| 0 | Passed: none of the trials that ran failed |
+| 1 | A property was violated: a failure was found |
+| 2 | An error: a bad command, or nothing could be tested |
+| 3 | Inconclusive: nothing failed, but the run is not a pass (not in v0.1-RC2) |
+| 130 | You pressed Ctrl-C, and the run was cancelled |
+
+`hairspring doctor --process-backend` also exits 4 when the machine cannot run the `process` backend.
+
+`hairspring replay` and `hairspring confirm` answer a different question: does this failure come back?
+
+| Exit | Meaning for `replay` and `confirm` |
+|---|---|
+| 0 | The failure did **not** come back on the machine it was recorded on |
+| 1 | The failure came back |
+| 2 | An error |
+| 3 | Inconclusive: the failure did not come back but the environment has changed, or a check could not run. This does not mean the bug is fixed |
+
+### What PASSED, FAILED and INCONCLUSIVE mean
+
+- **FAILED**: Hairspring found a run that breaks one of your rules (a *property*) and saved a bundle of it.
+- **PASSED**: none of the trials that ran failed. There could still be a bug that those trials didn't hit. The report tells
+  you how often a failure could still be happening, and after only two trials that is as much as 77.64% of the time.
+- **INCONCLUSIVE**: nothing failed, but you can't call it a pass. At least one trial gave no answer, perhaps because it timed
+  out, or Hairspring didn't get through all the seeds you asked for. v0.1-RC2 prints `PASSED` in these cases, while a build
+  of `main` prints `INCONCLUSIVE` and exits 3.
+
+**What counts as a failure in your own program?** You decide, and how you say so depends on the kind of target:
+
+- `process`: the program exits with a non-zero code, prints a line starting `HAIRSPRING_VIOLATION:`, or breaks a property you
+  declared with an SDK. A timeout counts as inconclusive unless you set `hang_is_violation = true`.
+- `wasm`: the module calls `fail`, returns non-zero from `run`, traps, or goes over its step budget.
+- `sim`: your `violated()` method returns true.
+
+So a program that prints an error and still exits 0 has passed, as far as Hairspring can tell.
+
+## Test your own system
+
+**On any machine: WebAssembly (`wasm`) or Rust (`sim`).** With `wasm`, you write the part you want
+to test as a WebAssembly module, and it asks Hairspring to make every decision that could go differently from run to run.
+[The WebAssembly guide](docs/guides/test-logic-with-wasm.md) has a complete example in one file, with no toolchain to install.
+With `sim`, you model your system as a state machine in Rust. [The Rust guide](docs/guides/model-it-in-rust.md) has a
+complete example you can copy and build.
+
+**A real Linux program (`process`, Linux x86-64 only; or the experimental FreeBSD route above).** Describe it in `hairspring.toml`:
 
 ```toml
 [target.checkout]
@@ -161,180 +187,79 @@ trial_timeout_secs = 120
 max_trials = 100
 ```
 
-A failing seed can be confirmed in recorded steps with `hairspring confirm <run-or-failure-id>`: same-seed reruns
-compared on output, schedule and failing property, a bundle replay with its environment check, and optionally a
-fixed-version control (`--control <target>`) and Hermit's strict determinism verify (`--strict-verify`). See
-[docs/determinism.md](docs/determinism.md#confirming-a-failure). Only `process` targets can be confirmed: for a
-simulation target the command stops with ``error: no backend available for target kind ``confirm` is not supported by
-the sim backend` ``.
+If you want a program to report on several named properties, use one of the SDKs, for [C](docs/c-sdk.md), [Go](sdks/go/README.md), [Rust](docs/rust-sdk.md), [Python](docs/python-sdk.md),
+[Java](docs/java-sdk.md) or [.NET](docs/dotnet-sdk.md). They all use the same
+[event protocol](docs/guest-protocol.md). The [support matrix](docs/support-matrix.md) says which languages passed our
+acceptance test, and on what. These guides will help:
+[building what a `process` target runs](docs/guides/build-a-linux-executable.md),
+[testing a service](docs/guides/testing-a-service.md) and
+[is my machine suitable?](docs/guides/is-my-machine-suitable.md).
 
-A trial that times out is reported as inconclusive, not as a pass or a failure, unless you set
-`hang_is_violation = true`. A run, sweep or plain search, in which a trial gave no answer this way (and none failed) says `INCONCLUSIVE` and exits 3, not `PASSED`. Programs can also report assertions through the guest event protocol; see
-[docs/guest-protocol.md](docs/guest-protocol.md), the C SDK in [`sdks/c`](sdks/c) ([docs/c-sdk.md](docs/c-sdk.md)) and
-the Go SDK in [`sdks/go`](sdks/go), the Rust SDK in [`sdks/rust`](sdks/rust) ([docs/rust-sdk.md](docs/rust-sdk.md)) and
-the Python SDK in [`sdks/python`](sdks/python) ([docs/python-sdk.md](docs/python-sdk.md)), the Java SDK in
-[`sdks/java`](sdks/java) ([docs/java-sdk.md](docs/java-sdk.md)) and the .NET SDK in [`sdks/dotnet`](sdks/dotnet)
-([docs/dotnet-sdk.md](docs/dotnet-sdk.md)). Which languages have passed our acceptance test under Hermit, and on what
-configuration, is in [docs/support-matrix.md](docs/support-matrix.md).
+## More you can do
 
-### Measure a failure rate (sweep)
-
-A normal run stops at its first confirmed failure. That finds a bug, but it cannot say how often the bug happens. A
-sweep runs the whole trial budget past every failure and stores every trial:
-
-```bash
-hairspring test checkout --sweep --trials 1000 --seed 1   # trials at seeds 1 to 1000
-hairspring test checkout --sweep --seeds 5000..5500       # seeds 5000 to 5499 (END is not run)
-hairspring test checkout --sweep --trials 1000 --confirm  # then confirm every failure the sweep stored
-```
-
-The report gives the violations out of the rated trials with a Wilson 95% interval (with no violation, an exact upper
-bound instead), names the lowest failing seeds, and lists timeouts, trials with unusable output and trials that failed
-in the host apart: they are never in the denominator and never counted as passes.
-
-Up to the first ten violations are each confirmed by re-running their seed, and the trial's row says how many reruns
-gave the same output (`same-output reruns k/n`). A confirmation is skipped, and the row says so, when the limit of ten
-is reached, when the sweep is out of wall-clock budget, or when it was cancelled. The exit code is 1 when any trial was
-a violation, 3 when none was but a seed gave no answer, and 130 when Ctrl-C stopped the sweep (the run is left cancelled and its Hermit processes are killed). When
-different properties first fail at different seeds, the sweep keeps a failure row and a bundle for each of those seeds.
-`--trials` is at most 10,000, and a sweep also ends at `--budget-secs`. For a simulation target a trial is
-one exploration round and the rounds share `--budget-steps`, so raise it to run more of them; a default simulation
-sweep runs only a few rounds. The report says when a sweep ended before its trial budget, and why as far as the server
-can tell.
-
-Over HTTP, send `"mode": "sweep"` to `POST /api/runs`; over MCP, pass `mode` and `max_trials` to `start_run`. The
-finished run's `sweep` field (in `GET /api/runs/{id}` and the MCP `get_run`) holds the counts and the first failing
-seeds, counted by the server from the stored trials. It is left out for a search, for a run still going, and for a
-sweep that is marked incomplete and holds fewer trials than its budget, whatever the reason (counts only, never a
-rate); the per-property cells of such a report are property-level figures, not the sweep's rate. The comparison with
-the budget uses the trials the server holds, not the count the worker reports. It is kept for a sweep that ran its whole budget even if the server had to replace some trial digests (its
-property statistics are then incomplete, its verdict counts are not). `sweep_partial` is true
-when the sweep ended in an error or was cancelled: its counts are those of whatever ran, so a client that states a rate
-must check it and the run's state. REST and MCP accept a first seed near the top of the 64-bit range and wrap round
-to 0, while the CLI refuses such a sweep. Without a mode a run is a search, as before.
-
-## The web UI
-
-`hairspring serve` serves the web UI at `/` on the same address as the API. With no tokens configured it accepts only
-loopback connections and opens straight away. With tokens configured (see [Run it for a team](#run-it-for-a-team)) it
-asks for one and keeps it for that browser tab only. A `read` token can look at everything except worker ids; starting a run needs `run`.
-
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/overview-dark.png">
-  <img src="docs/images/ui/overview-light.png" alt="The Overview page: failed runs and newest failures that need attention, recent runs with status badges, and a count of workers, beside a side navigation with Overview, Runs, Failures, Targets and Workers" width="760">
-</picture></p>
-
-*Overview, with the organisation name set by `hairspring serve --organisation`. The data is from the built-in
-simulation targets.*
-
-A quick tour (the [web UI guide](docs/web-ui.md#tour-of-the-web-ui) has the same walk with more pictures):
-
-- **Overview**: what needs attention (failed runs, the newest failures), the latest runs and the workers.
-- **Runs**: every stored run, with filters, **Load more**, and a form to start a search ("Find a failure") or a sweep
-  ("Measure how often"). With a `read` token the form is disabled and says why.
-- **A run's page**: its facts, what it shows and does not show, and tabs for Properties, Seeds and trials, Failures and
-  Activity.
-- **Failures**: the shortest failing steps, **Replay**, **Copy bundle**, and a Confirmation section showing how far
-  the failure has been checked.
-- **Targets**, **Workers** (state, trust, capabilities, queue) and a **Glossary**. The top bar has a search box for ids,
-  and a Light, Dark or System colour theme.
-
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/runs-start-form-dark.png">
-  <img src="docs/images/ui/runs-start-form-light.png" alt="The Runs page with the Start run form set to a sweep of pubsub-atomic with 5 trials, the budget the server will enforce, and the filter bar above the list of runs" width="760">
-</picture></p>
-
-*The Runs page. The form shows the budget the server will enforce before you start.*
-
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/run-properties-dark.png">
-  <img src="docs/images/ui/run-properties-light.png" alt="A run page: pubsub-buggy, Failed, with a panel listing what the run shows and does not show, four tabs, an empty property table and the coverage section saying every count stayed at zero" width="760">
-</picture></p>
-
-*A run page (light and dark themes both exist; GitHub shows the one that matches your setting). Simulation
-targets declare no named properties, so the property table is empty and the coverage chart says so; a `process`
-target with the guest SDK fills both.*
-
-<p align="center"><img src="docs/images/ui/failures-list-light.png" alt="The Failures page filtered to the Candidate state, listing three failures with target, state, message, run, original and shortest step counts" width="760"></p>
-
-*The Failures page filtered to Candidate. A candidate is a failure no check has repeated yet. Confirming one needs the
-`process` backend with Hermit on Linux x86-64, so none of these simulation failures can be confirmed.*
-
-The screenshots were taken by [`scripts/capture-ui-screenshots.mjs`](scripts/capture-ui-screenshots.mjs) against a
-scratch server; [docs/web-ui.md](docs/web-ui.md#regenerating-the-pictures) says how to regenerate them.
+- **Measure how often a failure happens.** `hairspring test checkout --sweep --trials 1000 --seed 1` runs all the trials
+  instead of stopping at the first failure. See [measure a failure rate](docs/guides/measure-a-failure-rate.md).
+- **Check that a failure is real.** `hairspring confirm <run-or-failure-id>` runs the seed again and replays its bundle. It
+  works for `process` targets only. See [confirming a failure](docs/determinism.md#confirming-a-failure).
+- **Try every state.** `hairspring check` visits every state a `sim` target can reach. It isn't in v0.1-RC2. See
+  [docs/check.md](docs/check.md).
+- **Use the web UI.** `hairspring serve` starts it. Until you set up tokens, only your own machine can connect. See
+  [docs/web-ui.md](docs/web-ui.md).
+- **Test a Dapr service.** [`hairspring-dapr`](crates/hairspring-dapr) stands in for the Dapr sidecar. It has a state store
+  and publishing, and it can deliver messages more than once and inject faults. It doesn't do bindings, secrets, actors,
+  workflows or gRPC. See [`examples/dapr-orders`](examples/dapr-orders).
+- **Run a server for your team.** `docker compose up --build -d` starts PostgreSQL, a server and two workers. First put
+  `HAIRSPRING_DB_PASSWORD`, `HAIRSPRING_ADMIN_TOKEN` and `HAIRSPRING_WORKER_TOKEN` in `.env`, as `.env.example` shows, and
+  make each token at least 16 characters long. The image doesn't include Hermit, and you should put TLS in front of the
+  server. See [docs/deploy.md](docs/deploy.md) and [SECURITY.md](SECURITY.md).
 
 ## For AI agents (MCP)
 
-`hairspring mcp` (stdio) or `POST /mcp` (HTTP) expose the loop an agent needs: `list_targets`, `start_run`,
-`get_failure` (minimal trace plus plain-language explanation), `replay_bundle`, `get_failure_checks` (the stored
-confirmation checks of a failure), `cancel_run`. It also has read tools for looking around: `get_run`, `list_runs`,
-`list_failures`, `get_properties`, `get_property`, `list_trials` and `get_trial` (13 tools in all).
+An AI agent can use Hairspring through MCP. For Claude Code, run `claude mcp add hairspring -- hairspring mcp`. Over HTTP, use
+`POST /mcp`. There are 13 tools, including `list_targets`, `start_run`, `get_failure` and `replay_bundle`. Text that comes
+from the program you're testing is cleaned up and marked as untrusted before the agent sees it. See [`integrations/claude-code`](integrations/claude-code).
 
-```bash
-claude mcp add hairspring -- hairspring mcp
-```
+## Backends: how much determinism do you get?
 
-Everything that comes from the system under test (step labels, states, messages) is sanitised and framed
-as **untrusted data** for the agent. See [`integrations/claude-code`](integrations/claude-code).
+| Backend | You provide | Determinism | Runs on | Status |
+|---|---|---|---|---|
+| **`sim`** | A state machine implementing the `Sim` trait (Rust) | Total: the state is plain data | macOS, Linux | Stable core |
+| **`wasm`** | A WebAssembly module using `hairspring.choose/rand/fail` imports | Total for the guest (fuel and memory limits) | macOS, Linux | Working |
+| **`process`** | An unmodified Linux program, under Hermit | Exploration by scheduler seed; failures reproduce exactly | Linux x86-64 with hardware counters | Experimental |
+| **`dhyve`** | An unmodified Linux program, in a small virtual machine | Designed so that the same seed gives the same run, but we have published no results | Bare-metal Intel x86-64, FreeBSD 15.2 | Experimental, off by default, outside the support matrix |
 
-## Dapr services
-
-[`hairspring-dapr`](crates/hairspring-dapr) is a simulated Dapr sidecar: state store with ETags and first-write
-concurrency, publish, and at-least-once subscription delivery, with seeded duplicates, reordering, drops,
-app crashes, state conflicts and errors. Run it as a `process` target and Hermit explores the schedules.
-See [`examples/dapr-orders`](examples/dapr-orders). Implemented subset only: no bindings, secrets, actors,
-workflows or gRPC.
-
-## Run it for a team
-
-```bash
-# Put these in a .env file next to docker-compose.yml (tokens must be at least 16 characters):
-#   HAIRSPRING_DB_PASSWORD, HAIRSPRING_ADMIN_TOKEN, HAIRSPRING_WORKER_TOKEN
-docker compose up --build -d      # PostgreSQL + server + 2 workers
-```
-
-`.env.example` lists the three variables. The image has no Hermit and no `hairspring.toml`, so out of the box it runs
-only the built-in simulation targets; process targets need workers on Linux x86-64 hosts with Hermit. Tokens, remote
-workers, PostgreSQL, systemd, backups and upgrades are covered in [docs/deploy.md](docs/deploy.md).
-
-Roles: `read` (inspect results), `run` (start and cancel runs, replay bundles, act as a worker), `admin`. Tokens are
-SHA-256 hashed in memory and compared in constant time; the server refuses to listen on a non-loopback
-address without tokens, rate-limits per client, caps request sizes, and defends loopback open-mode against
-DNS rebinding and cross-site requests. Details and limits in [SECURITY.md](SECURITY.md). Put TLS in front of it.
-
-## Layout
-
-```
-crates/hairspring-core      Sim trait, explorer, shrinker, replay bundles, determinism doctor (std only)
-crates/hairspring-props     guest event protocol parser, verdicts, Wilson intervals (pure, no I/O)
-crates/hairspring-check     pure history checkers over recorded operations (set, queue, WAL prefix, register)
-crates/hairspring-pubsub    the at-least-once pub/sub consumer model behind the built-in demos
-crates/hairspring-engine    target registry, config, reports (JUnit/SARIF/text), backend trait
-crates/hairspring-store     SQLite and PostgreSQL stores, leasing job queue (shared conformance tests)
-crates/hairspring-service   runs, jobs, results, replay: the one place all front ends call
-crates/hairspring-hermit    process targets under Hermit            crates/hairspring-wasm   WASM backend
-crates/hairspring-dhyve     dhyve backend (experimental, default off, not in the support matrix)
-crates/hairspring-dapr      simulated Dapr sidecar                  crates/hairspring-mcp    MCP server
-crates/hairspring-server    REST, SSE, MCP, auth, embedded UI       crates/hairspring-worker remote worker
-crates/hairspring-cli       the `hairspring` binary                    web/                  React UI
-experiments/             the early determinism experiments behind docs/determinism.md
-```
+[docs/determinism.md](docs/determinism.md) says what we measured, and on which machine. The
+[support matrix](docs/support-matrix.md) lists the languages that passed our acceptance test, each on one configuration.
+Python and .NET are not supported on this build, and we haven't tested languages that aren't listed, such as Node.js. An
+earlier run on one Intel Xeon host found a duplicate-delivery bug in an unmodified Python Dapr consumer, but that result is
+not part of the support matrix.
 
 ## Limitations
 
-- **Experimental.** APIs and the bundle format will change. `hairspring-core` has a small, tested surface; the rest is young.
-- **macOS has no system-level determinism.** Process targets need Linux x86-64 and hardware performance counters (bare metal, or a VM that exposes them). Apple Silicon cannot run Hermit.
-- **Not a multi-machine simulator.** Hairspring does not simulate several machines or a network between them.
-- **Hermit** is a third-party project we do not control. We build against the maintained fork; review it before running it on anything important. Runs are roughly an order of magnitude slower than native.
-- **Hermit's guest sees host files and environment as inputs.** The backend pins the environment and freezes Python's bytecode caches; other mutable host state (caches, config) can still change results. `hairspring doctor` detects this.
-- The doctor is probabilistic for in-process leaks: check several seeds.
-- Remote workers and the database speak plain TCP/HTTP: use a private network or a TLS proxy.
-- Large blobs live in the database; there is no S3 backend yet.
+- **It's experimental.** The APIs and the bundle format will change.
+- **It can't control real programs on macOS**, and there is no supported way to replay one exactly there.
+- **It tests one machine at a time.** It doesn't simulate several machines or the network between them, and it isn't a
+  general-purpose deterministic hypervisor.
+- **Hermit is a young project that we don't control.** Review the pinned fork before you run it on anything important. A
+  program runs roughly ten times slower under it.
+- **Your machine can affect the result.** Under Hermit, a program can read files and settings from the host, and if those
+  change, so can the run. `hairspring doctor` looks for this but can miss it, so check several seeds.
+- **Remote workers and the database don't encrypt their connections.** Use a private network or a TLS proxy.
+- **Large files are kept in the database.** There is no S3 storage yet.
 
-## Contributing
+## Getting started and getting help
 
-Tests first, small focused commits, `make lint test`. See [CONTRIBUTING.md](CONTRIBUTING.md). Report security
-issues privately (see [SECURITY.md](SECURITY.md)).
+If you're new here, start with the [wiki](https://github.com/spiculedata/hairspring/wiki), which is the beginner's guide. The
+[project page](https://spiculedata.github.io/hairspring/) gives you a short tour, and [docs/README.md](docs/README.md) lists all
+the reference documents. This README and `docs/` describe the `main` branch, which can be ahead of the current pre-release,
+v0.1-RC2. [docs/upgrading.md](docs/upgrading.md) explains how to tell which build you have.
+
+If you have a question or find a bug, [open an issue](https://github.com/spiculedata/hairspring/issues/new/choose). Please
+include the output of `hairspring --version` and `uname -a`, and of `hairspring doctor --process-backend` if you're using
+Hermit. For a security problem, please don't open an issue. [SECURITY.md](SECURITY.md) tells you how to report it privately.
+
+If you'd like to contribute, [CONTRIBUTING.md](CONTRIBUTING.md) explains how. We write tests first, keep commits small, and run
+`make lint test` before opening a pull request.
 
 ## Acknowledgements
 

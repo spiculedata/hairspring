@@ -1,13 +1,15 @@
 # Supply chain notes
 
+For anyone who deploys Hairspring under a dependency policy: what the project depends on, what CI checks, and what is
+pinned.
+
 - `hairspring-core` has **no dependencies** on purpose: it is the part you must be able to trust and read in an hour.
 - Rust dependencies are mainstream crates (`serde`, `toml`, `rusqlite` with bundled SQLite, `sha2`, `clap`, `axum`,
   `tokio`, `ureq`, `rust-embed`, `wasmtime`, optional `postgres`/`r2d2`). `Cargo.lock` is committed.
 - The web UI depends on React, Vite, TypeScript and Vitest only; `package-lock.json` is committed.
 - CI runs `cargo audit` and `npm audit --omit=dev`.
-- During development a commercial dependency-intelligence service (Sonatype Guide) was configured but its access
-  token had expired, so **it was not used**. Choices were made on maturity and `cargo audit`/`npm audit` results.
-  If your policy requires an SCA scan, run it on `Cargo.lock` and `web/package-lock.json` before deploying.
+- No commercial dependency scan was run. Choices were made on maturity and `cargo audit`/`npm audit` results. If your policy
+  requires a software composition analysis scan, run one on `Cargo.lock` and `web/package-lock.json` before deploying.
 - The Hermit backend runs a third-party tool; see [SECURITY.md](../SECURITY.md) and [determinism.md](determinism.md).
 - The installers ([quickstart](quickstart.md)) pin what they can: `scripts/install-hermit.sh` builds the
   [maintained fork](https://github.com/spiculedata/hermit) at one commit, verifies the replay patch by sha256 before

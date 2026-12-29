@@ -141,18 +141,21 @@ the approach, and how you tested it; the pull request template has a checklist. 
 
 ## Agents, bots and the `ci` check
 
-Some changes here are made by AI agents (the Hive, GitHub Copilot, Claude Code, Cursor) as well as by people. They follow
+Some changes here are made by AI agents (GitHub Copilot, Claude Code, Cursor and the maintainers' own automation) as well as by people. They follow
 the same rules as everyone else in this file, including the sign-off above, and the rules written down for them are in
 [`AGENTS.md`](AGENTS.md).
 
 - **The required check is `ci`.** It is the last job of `.github/workflows/ci.yml` and needs every other job in that file.
   It is red when any of them failed or was cancelled, and a skipped manual-only job does not turn it red. Add a new job
-  to its `needs` list. Do not rename it: a ruleset on `main` and the Hive's automation match the name `ci`.
+  to its `needs` list. Do not rename it: a ruleset on `main` and the maintainers' automation match the name `ci`.
 - **Branches and pull requests.** Work on a branch, open a pull request against `main`, and do not merge while `ci` is red.
   Read the failing step of `gh pr checks <n>`, not the colour of the badge.
 - **Labels agents obey.** `issue-approved` admits an issue to agents and needs acceptance criteria (a checklist or an
   "Acceptance criteria" section saying how done is verified). `hold`, `do-not-merge`, `needs-human` and `human-queue` keep
   agents away from an issue or pull request; only a human removes them. `needs-rework` sends a pull request back for
   another pass: make `ci` green and resolve the open review comments.
+- **Working files for agents.** `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.agents/`, `.cursor/` and `corrections.jsonl` are working files
+  for AI coding agents. You can ignore them. (`.agents/skills/hairspring-check/SKILL.md` is a short checklist to run before a pull
+  request, and is useful to people too.)
 - **Bot pull requests.** A pull request opened with the default `GITHUB_TOKEN` does not start its `pull_request` workflows
   by itself; GitHub holds them as `action_required` until a maintainer approves the runs in the Actions tab.

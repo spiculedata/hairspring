@@ -1,5 +1,8 @@
 # What we measured about determinism
 
+For anyone who wants the evidence behind Hairspring's determinism claims, not a how-to. Start with the table of levels; the
+later sections give the detail of each measurement.
+
 Everything here was measured on real machines during development; the numbers come from the programs in
 [`experiments/`](../experiments) and from the integration tests. Where something is unverified, it says so.
 
