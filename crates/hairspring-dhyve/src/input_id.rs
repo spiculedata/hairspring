@@ -158,6 +158,7 @@ fn args_text(host: &HostConfig) -> String {
         stamp: stamp.clone(),
         dir: PathBuf::from(PLACEHOLDER_ROOT).join("checkpoint"),
         hashes: [String::new(), String::new(), String::new()],
+        memory_seal: String::new(),
         keys: RestoreKeys {
             stop_seq: 0,
             branch_count: 0,

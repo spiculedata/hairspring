@@ -35,6 +35,11 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   trial. A second run waits, and is then told that another run holds the host. Every VM name has the fixed form
   `vmvx_<stamp>_XB_rNN`. The stamp is the one in the settings, or else one taken from a counter file under the lock, so
   that no name is used twice. The prepare is `r01`, and the restores are `r02` and on.
+- **The checkpoint is checked before every restore.** Its three files are read whole each time and compared with what they
+  were after the prepare; a trial whose checkpoint changed is an error of the host, never a pass. The two small files are
+  compared by SHA-256. The memory file is compared by a *seal*: SHA-256 over every page that is not all zeros, with its place
+  and the file's length, taken on up to four threads. Any change to the content or the length changes the seal. It is used only
+  inside the command that took it. `checkpoint_sha256` in a bundle is still the plain SHA-256 of each whole file.
 - **The module is checked before every start.** A VM start may load a kernel module by itself when none is loaded, so
   `kldstat` is asked, under the lock, just before each start. The start is refused unless the module is loaded and is the
   one seen at the prepare.

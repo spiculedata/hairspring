@@ -153,7 +153,7 @@ fn memsize_of(dir: &Path) -> Option<u64> {
     ckptmeta::memsize(&meta).ok()
 }
 
-/// The gates a c2 must pass against c1 (size first, then memory size, then module): c1's hashes unchanged first (a c1 failure is never
+/// The gates a c2 must pass against c1 (size first, then memory size, then module): c1's files are checked first (a c1 failure is never
 /// reported as a c2 gate), then c2's memory file the size of c1's, c2's `memsize` equal to c1's, and the module check for
 /// c2. The `.kern` and `.meta` file sizes are recorded elsewhere and gate nothing. The fence decode is not here.
 pub fn compare_chain(c1: &CheckpointRecord, c2: &CheckpointRecord) -> Result<(), ChainEnd> {
@@ -206,7 +206,7 @@ impl ChainChecks {
 /// Checks run before each restore of c2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainChecks {
-    /// Whether c1's hashes are read again before each c2 restore. This is a setting, on by default.
+    /// Whether c1's files are checked again before each c2 restore. This is a setting, on by default.
     pub recheck_c1_before_c2_restore: bool,
 }
 

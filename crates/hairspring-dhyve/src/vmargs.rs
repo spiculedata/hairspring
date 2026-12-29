@@ -132,6 +132,7 @@ mod tests {
             stamp: Stamp::from_counter(1),
             dir: PathBuf::from("/w/state/ckpt/x"),
             hashes: ["a".into(), "b".into(), "c".into()],
+            memory_seal: String::new(),
             keys: RestoreKeys {
                 stop_seq: 3,
                 branch_count: 1000,
