@@ -24,8 +24,16 @@ fn judged(
     let rig = Rig::new(tag);
     rig.modes(&["user", words]);
     rig.events(lines);
+    // A short cap only where the case waits for it (a program that hangs); everywhere else the VM ends by itself, and a loaded
+    // machine must not turn a slow start into a time-out.
+    let trial_cap = if words.contains("hang") || words.contains("no_exit") || words.contains("stop")
+    {
+        Duration::from_millis(900)
+    } else {
+        quick().trial_cap
+    };
     let session = rig.session_with(Timings {
-        trial_cap: Duration::from_millis(900),
+        trial_cap,
         ..quick()
     });
     let prepared = session.prepare(INPUTS).unwrap();

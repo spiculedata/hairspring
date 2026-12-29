@@ -26,10 +26,25 @@ const STAMP: &str = "20261201T0540Z";
 /// The rig's modes decide the connect limit: short when the fake never connects, long otherwise.
 fn timings(rig: &Rig) -> Timings {
     let modes = std::fs::read_to_string(rig.fake.join("modes")).unwrap_or_default();
+    let base = common::quick_for(&[&modes]);
+    // The short caps are for the ways a restore goes wrong. A restore that goes right, or that hangs after its resume, needs
+    // the resume to be seen and the trial to run, and a loaded machine can be slower than half a second for that.
+    let good = modes.trim().is_empty()
+        || modes.contains("exit=")
+        || modes.contains("empty_uart")
+        || modes.contains("hang");
     Timings {
-        trial_cap: Duration::from_secs(1),
-        resume_limit: Duration::from_millis(500),
-        ..common::quick_for(&[&modes])
+        trial_cap: if modes.contains("hang") || !good {
+            Duration::from_secs(1)
+        } else {
+            base.trial_cap
+        },
+        resume_limit: if good {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(500)
+        },
+        ..base
     }
 }
 
