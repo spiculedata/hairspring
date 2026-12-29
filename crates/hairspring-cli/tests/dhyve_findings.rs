@@ -23,14 +23,8 @@ fn fake_vmm() -> PathBuf {
     if let Some(p) = std::env::var_os("HAIRSPRING_TEST_FAKE_VMM") {
         return PathBuf::from(p);
     }
-    // The test program is in target/<profile>/deps; the stand-in is in target/<profile>.
-    let exe = std::env::current_exe().unwrap();
-    let path = exe
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("dhyve-fake-vmm");
+    // The stand-in is built beside the command under test. Where cargo puts the test program itself differs between versions.
+    let path = Path::new(env!("CARGO_BIN_EXE_hairspring")).with_file_name("dhyve-fake-vmm");
     assert!(
         path.is_file(),
         "{} is missing: run `cargo build -p hairspring-dhyve --features fake-vmm --bin dhyve-fake-vmm` first",

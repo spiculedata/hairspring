@@ -46,6 +46,8 @@ jobs:
       - name: Build the stand-in VM programs
         run: cargo build --locked -p hairspring-dhyve --features fake-vmm --bin dhyve-fake-vmm
       - name: Test the command line with the dhyve backend
+        env:
+          HAIRSPRING_TEST_FAKE_VMM: ${{ github.workspace }}/target/debug/dhyve-fake-vmm
         run: cargo test --locked -p hairspring-cli --features dhyve-fake --no-fail-fast
 
   rust:
