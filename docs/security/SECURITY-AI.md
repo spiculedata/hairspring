@@ -1,6 +1,6 @@
 # AI security policy
 
-How AI is allowed to operate in Hairspring: coding agents working in this repository, and the
+For maintainers and contributors. How AI is allowed to operate in Hairspring: coding agents working in this repository, and the
 places where the product is used by AI agents. It states boundaries, gates and who decides. Where
 it describes the code it describes `main` as of 2026-11-20, and says so when something is a known
 gap.
@@ -18,8 +18,8 @@ human, never an implementation detail an agent picks.
 
 ## 1. Scope
 
-- **Agents in the development loop:** coding assistants, review bots, CI automation and the Hive
-  agent fleet. This is where an agent can do real damage: it can write code, open pull requests
+- **Agents in the development loop:** coding assistants, review bots, CI automation and the
+  maintainers' own automation agents. This is where an agent can do real damage: it can write code, open pull requests
   and, through workflows, hold a write token.
 - **AI that uses the product:** Hairspring ships an MCP server (`hairspring mcp` over stdio, and
   `/mcp` on `hairspring serve`) and a Claude Code plugin (`integrations/claude-code`) so an agent

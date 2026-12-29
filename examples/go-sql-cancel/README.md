@@ -58,7 +58,7 @@ Linux binaries built from each arm. The patch carries the Go Authors' copyright 
   declares no dependencies outside the standard library.
 - **To run natively:** any host that can run the pinned toolchains, for example macOS arm64 or Linux x86-64.
 - **To run under Hermit:** Linux x86-64 with hardware performance counters (the experiment ran on one bare-metal
-  machine; a VM was not tested), the maintained Hermit fork described in `docs/determinism.md`, and the Hairspring CLI. Apple Silicon cannot run
+  machine; a VM was not tested), the project's pinned Hermit fork (`scripts/hermit.pin`), and the Hairspring CLI. Apple Silicon cannot run
   Hermit. The flags used for the experiment are listed in
   [the write-up](../../docs/showcase-go-sql-cancel-race.md) (section 4).
 - For the scripts: `curl`, `shasum`, and a C-free build (`CGO_ENABLED=0`); the race-detector cells in
@@ -142,7 +142,7 @@ rated runs) and in 0 of 2,000 on each of go1.24.6 and go1.24.5 plus only the fix
 Hermit environment) and by bundle replay. Labels: bug known in advance; targeted workload; environment pinned;
 go1.24.5 unassisted and built with the protocol shim (`instrumented`); go1.24.6 a fixed release, compared at arm
 level only; go1.24.5 plus the fix a patched toolchain. The evaluator gives two readings of these runs: under the strict
-reading two of the four Hermit failures are in the ledger; the statements above are made under the ledger reading, in
+reading two of the four Hermit failures are in the ledger (the list of runs in which Hermit itself stopped, which are not rated); the statements above are made under the ledger reading, in
 which all four are, which the write-up explains. These are counts of runs in one setup, not
 a rate of defects and not a claim about any other driver, Go version or machine. The scripts are in
 [`experiment/`](experiment). The binaries' sha256 values are in `BUILD-RECORD`.

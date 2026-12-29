@@ -44,7 +44,9 @@ level reached and the number of transitions.
 
 ## What you write for your own model
 
-Implement `Sim::state_key`, which returns `Option<Vec<u8>>`. The default returns `None`, so existing models still
+`sim` targets are models written in Rust. The demo model behind the three built-in targets is in `crates/hairspring-pubsub`,
+and [guides/test-logic-with-wasm.md](guides/test-logic-with-wasm.md) shows how to test your own logic on a laptop with the
+wasm backend instead. Implement `Sim::state_key`, which returns `Option<Vec<u8>>`. The default returns `None`, so existing models still
 compile and `hairspring check` refuses them with a message that names `Sim::state_key`.
 
 ```rust

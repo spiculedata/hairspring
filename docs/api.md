@@ -405,7 +405,7 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 |---|---|
 | `target` | required: a target name |
 | `seed` | optional whole number; without it the server picks one |
-| `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial) |
+| `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial; see [Over HTTP and MCP](guides/measure-a-failure-rate.md#over-http-and-mcp)) |
 | `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400 |
 
 ```text

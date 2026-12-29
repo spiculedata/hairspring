@@ -1,6 +1,11 @@
-# Hairspring Buildout Plan
+# Hairspring buildout plan
 
-Companion to `SPEC.md` (what and why, plus measurements). This is the how: interfaces, backend, frontend, frameworks, MCP, phasing. Status: draft for review. Items marked **(verify)** rest on my recollection of the ecosystem and must be checked before we commit.
+> **Early design paper, kept for history.** This was written before the first release. Where it differs from today, it is out
+> of date: it is not a roadmap and not a description of the product. The product is described in the [README](../../README.md)
+> and the pages listed in [docs/README.md](../README.md). Its companion is [SPEC.md](SPEC.md).
+
+This was the plan for how to build Hairspring: interfaces, backend, frontend, frameworks, MCP, phasing. Items marked **(verify)**
+were open questions when it was written.
 
 ## 0. Product shape in one paragraph
 
@@ -17,9 +22,9 @@ Hairspring explores many executions of a system under test, finds a violated pro
                  └───────────┬─────────────┘
                         workers (pull jobs)
           ┌──────────────┬───┴───────────┬───────────────┐
-      SimBackend     WasmBackend    HermitBackend    (future VmBackend)
+      SimBackend     WasmBackend    HermitBackend    (a possible VmBackend)
       in-process     Wasmtime       Linux x86-64     microVM / hypervisor
-      mac + linux    mac + linux    experimental     out of scope for now
+      mac + linux    mac + linux    experimental     not built
 ```
 
 ## 1. Backends (the key abstraction)
@@ -62,7 +67,8 @@ Rule: `hairspring-core` stays dependency-free (std only). Each new dependency go
 - Output formats: human, JSON, JUnit, SARIF (for CI annotations).
 
 ### 3.2 Target definition: `hairspring.toml`
-```toml
+An early sketch, not the current format; see the [README](../../README.md) for the real keys.
+```text
 [target.pubsub]
 kind = "sim"            # sim | wasm | process
 # kind = "process": run under Hermit on Linux
@@ -75,7 +81,7 @@ properties = ["exactly_once", "no_lost_messages"]
 ### 3.3 SDK and properties
 - Rust first: `Sim` trait + attribute macros; assertions `always!`, `sometimes!`, `reachable!`, with a message and structured context.
 - `sometimes!` matters: it proves the explorer reached interesting states, not only that nothing broke.
-- Other languages: run as `process` target (Hermit) or compile to WASM; a thin assertion protocol (JSON lines on a fixed fd or env-configured socket) so any language can report assertions. Hegel interop: **(verify)** read its protocol before designing the adapter.
+- Other languages: run as `process` target (Hermit) or compile to WASM; a thin assertion protocol (JSON lines on a fixed fd or env-configured socket) so any language can report assertions.
 
 ### 3.4 Server API
 REST (OpenAPI generated) plus SSE for live progress. Workers lease jobs over the same API (long-poll), so one auth model covers everything. gRPC is deliberately skipped until a proven need.
@@ -129,23 +135,11 @@ Also ship a Claude Code skill/plugin (`/hairspring`) that wraps CLI and MCP.
 | M7 | Dapr simulator, GitHub Action, Claude Code plugin | Done; Python Dapr consumer bug found under real Hermit; the Action and plugin are written and syntax-checked but **not exercised on GitHub/Claude Code** |
 | M8 | PostgreSQL, multi-worker, auth, packaging | Done; `docker compose up` verified (auth, worker execution, restart persistence, non-root); S3 blob storage **not** implemented (blobs are in the database) |
 
-Decisions taken: Apache-2.0; MCP in M3; React UI; Rust-only SDK; Dapr simulator after the Hermit backend;
-open source from day one (the repository is prepared for publication; see README and SECURITY.md).
-
-Next (not started): the SQLite WAL-reset showcase (`docs/showcase-sqlite-wal-reset.md`), a Go SDK, S3 blobs,
-per-token quotas and audit logging, a higher-fidelity UI.
+This table is the state when the paper was written. For what exists now, see the [README](../../README.md) and the
+[support matrix](../support-matrix.md).
 
 ## 8. Risks and honest unknowns
 1. Hermit: small third-party fork, unaudited, x86-64 Linux only, large slowdown (rough estimate ~19x, to be re-measured), first-run determinism wrinkle under investigation. Mitigation: isolate behind the Backend trait; label experimental.
 2. Tier 1 requires users to model systems as state machines or run on a deterministic runtime. Real-code porting cost is unmeasured beyond a toy plus one modelled service.
 3. UI scope creep: gate behind M2-M3 working end to end first.
 4. Supply chain: every dependency vetted; prefer std/tiny crates in core.
-5. Licence and naming undecided.
-
-## 9. Decisions needed
-1. Name and licence (Apache-2.0 proposed).
-2. Is MCP in M3 acceptable, or first-class from M2?
-3. React vs Leptos for the UI.
-4. Rust-only SDK for the MVP, or Go in parallel?
-5. Do we build the Dapr simulator before or after Hermit backend?
-6. Open-source from day one (public repo) or private until M4?

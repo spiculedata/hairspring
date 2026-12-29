@@ -1,5 +1,7 @@
 # Testing
 
+For contributors: how to run the tests, which ones need extra tools, and what each group covers.
+
 ## Running the tests
 
 ```sh

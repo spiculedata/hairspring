@@ -27,8 +27,9 @@ system cancelling the job) stops the run and exits 130.
 ## A GitHub Actions workflow for simulation and wasm targets
 
 This is the whole file. Save it as `.github/workflows/hairspring.yml` in your repository, next to a `hairspring.toml`
-(or use only the built-in targets). Replace `<full commit sha>` with the commit of this repository you have chosen to
-use (see below).
+(or use only the built-in targets). Replace `<full commit sha>` with the full commit of this repository you have chosen to
+use (see below). To pick one, copy the 40-character hash from the commit page on GitHub, or run
+`git ls-remote https://github.com/spiculedata/hairspring HEAD` (not run here), which prints the commit at the head of the default branch.
 
 ```yaml
 name: hairspring

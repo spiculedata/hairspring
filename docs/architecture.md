@@ -1,5 +1,15 @@
 # Architecture
 
+For contributors and operators: how the crates and the server fit together, how a run becomes jobs and trials, and the design
+notes for what the store keeps and what the server limits. You do not need it to use Hairspring. It is long, so use the list
+below.
+
+- **The big picture:** the diagram, "One execution model, three ways to explore", "Components", "Backends", "Job lifecycle".
+- **Modes and checks:** "Sweep mode", "Confirmation checks", "Stored run mode", "Determinism contract for targets".
+- **Storage design notes, one section for each schema change:** "Trial storage (schema version 2)" to "Run inputs (schema
+  version 8)", then "Paging and filters", "Result cache", "Search", "Retention (`hairspring gc`)", "SQLite connections".
+- **Limits and formats:** "Connection and request limits", "Bundles", "Point addresses and hashes".
+
 ```mermaid
 flowchart LR
   subgraph clients
@@ -17,6 +27,9 @@ flowchart LR
   ENG --> HERMIT[hermit backend<br/>Linux x86-64]
   HERMIT --> DAPR[hairspring-dapr-sim]
 ```
+
+The diagram leaves out the experimental dhyve backend, which is off by default and in no default build: see
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md).
 
 ## One execution model, three ways to explore
 
@@ -38,6 +51,8 @@ flowchart LR
 | `hairspring-store` | `Store` trait, SQLite, PostgreSQL, shared conformance suite | core |
 | `hairspring-service` | The only place that mutates run/job state; validates and sanitises worker results | engine, store |
 | `hairspring-hermit`, `hairspring-wasm` | Additional backends | engine |
+| `hairspring-dhyve` | The experimental dhyve backend (FreeBSD; off by default, not in the support matrix) | engine |
+| `hairspring-props`, `hairspring-check`, `hairspring-pubsub` | The guest event protocol parser, verdicts and statistics (pure, no I/O); pure history checkers over recorded operations; the at-least-once pub/sub consumer model behind the built-in demos | core |
 | `hairspring-mcp`, `hairspring-server`, `hairspring-worker`, `hairspring-cli` | Front ends and plumbing | service |
 | `hairspring-dapr` | Simulated Dapr sidecar (a standalone supervisor binary) | core |
 
@@ -65,7 +80,7 @@ first backend that can run this kind", so a second backend for the same kind cou
 |---|---|---|
 | `sim` | `sim` | not allowed |
 | `wasm` | `wasm` | not allowed |
-| `process` | `hermit` | optional; `"hermit"` is the only value there is today |
+| `process` | `hermit` | optional; `"hermit"` is the only value a default build runs (the experimental `dhyve` is described in [experimental-dhyve-backend.md](experimental-dhyve-backend.md)) |
 
 A config without a `backend` key means what it meant before the key existed: every `process` target runs under Hermit.
 Naming `hermit` explicitly changes nothing. A value that is not an id of a backend that can run `process` targets is

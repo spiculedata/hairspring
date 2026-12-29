@@ -1,8 +1,7 @@
 # SQLite WAL-reset experiment
 
 An attempt to reproduce SQLite's WAL-reset data race (present in 3.7.0 to 3.51.2, fixed in 3.51.3; see
-<https://sqlite.org/wal.html>, section 11) under Hairspring's Hermit backend. Motivated by the public write-up at
-<https://antithesis.com/blog/2026/wal-reset-bug/>. Everything here is an experiment log, not a product feature.
+<https://sqlite.org/wal.html>, section 11) under Hairspring's Hermit backend. Motivated by a public write-up of the bug by a third party. Everything here is an experiment log, not a product feature.
 
 ## Status
 

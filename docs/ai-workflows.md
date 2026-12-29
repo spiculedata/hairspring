@@ -1,6 +1,7 @@
 # AI workflows
 
-One GitHub Actions workflow lets an AI agent act on this repository when a maintainer asks it to; a second
+For maintainers and contributors: how the repository's AI workflows are set up, what they may do, and how to turn one on. You
+do not need it to use Hairspring. One GitHub Actions workflow lets an AI agent act on this repository when a maintainer asks it to; a second
 exists only as a disabled stub. The policy they sit under is `docs/security/SECURITY-AI.md`. The repository
 is public, so the first rule is that issue and pull request text is written by strangers and is never trusted.
 
@@ -24,9 +25,9 @@ its tool allowlist. `ai-fix-requested` is a separate, maintainer-only trigger.
    configured" and stops; merging the file changes nothing by itself.
 2. The Claude GitHub App must be installed on the repository, which the action uses for its token exchange.
    Whether it is installed here has not been checked.
-3. Decide on `AI_FIX_ALLOWED_BOTS` (a repository variable, space-separated logins, empty by default). The
-   Hive's bot, `spicule-hive-bot`, is an ordinary user with write access; it is treated as automated and
-   is **not** allowed unless listed, so an issue the Hive files with the label does not start a paid run by itself.
+3. Decide on `AI_FIX_ALLOWED_BOTS` (a repository variable, space-separated logins, empty by default). A bot
+   account that the maintainers' own automation uses is an ordinary user with write access; it is treated as automated and
+   is **not** allowed unless listed, so an issue that account files with the label does not start a paid run by itself.
 4. Know what is enforced. Which rules protect `main` is a repository setting: check
    `gh api repos/spiculedata/hairspring/rules/branches/main`. `ai-fix` holds `contents: write`, so "never
    pushes to `main`" also rests on the prompt, the tool allowlist (`git push` is limited to the agent's own
@@ -57,7 +58,7 @@ its tool allowlist. `ai-fix-requested` is a separate, maintainer-only trigger.
 
 `auto-review` was designed to apply review comments to a pull request's own branch. Doing that means checking
 out the branch with write credentials and installing its dependencies, which runs PR-controlled lifecycle and
-build scripts on a runner holding a write token and the AI credential; kinetic disabled its copy for that reason.
+build scripts on a runner holding a write token and the AI credential;
 This repository is public and runs Rust build scripts (`build.rs`) in `cargo test`, so the risk is larger here.
 It is a stub until someone designs and reviews a version that keeps pull request code away from both credentials.
 

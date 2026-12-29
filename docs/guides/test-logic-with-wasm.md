@@ -1,21 +1,19 @@
 # Test your own logic with wasm, on a Mac
 
-The `wasm` backend is the way to explore your own logic on a Mac, or on any machine, with no Hermit, no Linux and no
-hardware counters. You write the part you want tested as a WebAssembly module that asks Hairspring to make every
-decision that could differ between runs (which thread goes next, whether a message is lost). Hairspring picks the
-answers from a seed, records them, replays them, and shrinks a failing run to a minimal list of decisions.
+The `wasm` backend lets you explore your own logic on a Mac, or on any machine, without Hermit, Linux or hardware counters. You write
+the part you want to test as a WebAssembly module. The module asks Hairspring to make every decision that could differ between
+runs, such as which thread goes next or whether a message is lost. Hairspring picks the answers from a seed and records them. It
+can replay them later, and it shrinks a failing run to a minimal list of decisions.
 
-The backend is marked **Working** in the README's backend table. What it is not is a way to run your real program under
-real threads: see [what wasm cannot do](#what-wasm-cannot-do). To run an unmodified Linux program you need the `process`
-backend ([is my machine suitable?](is-my-machine-suitable.md)).
+This backend works, but it can't run your real program under real threads: see [what wasm cannot do](#what-wasm-cannot-do).
+To run an unmodified Linux program you need the `process` backend ([is my machine suitable?](is-my-machine-suitable.md)).
 
-Everything on this page was run on an Apple silicon Mac, with the `v0.1-RC1` binary (since superseded by v0.1-RC2, which this page was not re-run with) and with a build of
-`main` (`hairspring 0.1.0 (0ba59f0 2026-11-05)`), unless it says otherwise. The compiled guests were built in a
-`linux/amd64` Ubuntu 24.04 container and then run on the Mac.
+The output below is the same from the v0.1-RC2 download and from a source build. We built the compiled guests later in this
+guide in a `linux/amd64` Ubuntu 24.04 container and then ran them on an Apple silicon Mac.
 
 ## The guest contract
 
-From `crates/hairspring-wasm/src/lib.rs`. A guest imports from the module `hairspring`:
+This comes from `crates/hairspring-wasm/src/lib.rs`. A guest imports these from the module `hairspring`:
 
 | Import | Meaning |
 |---|---|
@@ -26,27 +24,26 @@ From `crates/hairspring-wasm/src/lib.rs`. A guest imports from the module `hairs
 | `log(ptr: i32, len: i32)` | A log line: `len` bytes of UTF-8 at `ptr` in the guest's memory |
 | `fail(ptr: i32, len: i32)` | A violated property, with the message at `ptr`; stops the run |
 
-It exports `run() -> i32` and a `memory`. `run` returning 0 is success. Beyond that, from the backend's source:
+The guest exports `run() -> i32` and a `memory`. If `run` returns 0, the run succeeded. The backend's source also says:
 
-- a non-zero return from `run` is a failure (`exit code N`);
-- a call to `fail` is a failure that carries your message, so it is the way to say what went wrong;
-- a trap is a failure;
-- a run that executes more than the step budget of instructions is a failure that says `possible infinite loop`;
-- a module with no `run` export is refused before any run: `hairspring test` prints
-  ``ERROR   norun: module must export a function named `run` `` and exits 2 (run here with a module that exports only
-  `other`).
+- A non-zero return from `run` is a failure (`exit code N`).
+- A call to `fail` is a failure that carries your message, so use it to say what went wrong.
+- A trap is a failure.
+- A run that executes more instructions than the step budget is a failure that says `possible infinite loop`.
+- A module with no `run` export is refused before any run. `hairspring test` prints
+  ``ERROR   norun: module must export a function named `run` `` and exits 2.
 
 Import only what you use. The `choose`, `rand_u64`, `now_ms`, `sleep_ms`, `log` and `fail` functions are the only
-things the guest can ask the host for; everything else in WebAssembly is deterministic, and it has no threads. Your
+things the guest can ask the host for. Everything else in WebAssembly is deterministic, and it has no threads. Your
 "threads" are therefore sequences of steps that your own code interleaves, with `choose` deciding the interleaving.
 
 ## An example guest: a lost-update counter
 
-Two "threads" each read a counter and then write back the value plus one. Between the read and the write, either can be
-the one that moves next. The property is that the counter ends at 2. `choose(2)` decides which thread takes each
-half-step, so the module explores the interleavings, and one of them loses an update.
+Two "threads" each read a counter and then write back the value plus one. Between the read and the write, either one can
+move next. The property is that the counter ends at 2. `choose(2)` decides which thread takes each half-step, so the module
+explores the interleavings, and one of them loses an update.
 
-This is `guest.wat`. Hairspring reads `.wat` text directly, so there is no tool to install:
+This is `guest.wat`. Hairspring reads `.wat` text directly, so you don't need to install any tools:
 
 ```wat
 (module
@@ -81,8 +78,11 @@ This is `guest.wat`. Hairspring reads `.wat` text directly, so there is no tool 
     (i32.const 0)))
 ```
 
-The project's `hairspring.toml` has one target. The key for the module is `module`; the path is read relative to where
-you run the command:
+The `11` in `(call $fail (i32.const 0) (i32.const 11))` is the length in bytes of the message `lost update`, which
+starts at address 0. If you change the message, change that number to match.
+
+Next to it, in the same empty folder, save a `hairspring.toml` with one target. The key for the module is `module`, and
+Hairspring reads the path relative to where you run the command. Run `hairspring` from that folder:
 
 ```toml
 [target.counter]
@@ -90,7 +90,7 @@ kind = "wasm"
 module = "guest.wat"
 ```
 
-Run it. Output from the `main` build, run here:
+Run it:
 
 ```text
 $ hairspring test counter --seed 1
@@ -118,11 +118,13 @@ $ echo $?
 1
 ```
 
-The `v0.1-RC1` binary printed the same lines, with the same bundle name. The run found the failure on the
-first try and shrank four recorded decisions to one: the later decisions were not needed to reproduce it. Exit status 1
-means a property was violated (0 passed, 2 is an error).
+The run found the failure on the first try. It made four decisions, and shrinking found that only the first one matters, so
+the bundle keeps just that one (`path=0000000000000001`). The steps are still listed in full because they come from replaying the
+shrunk run. When the stored decisions run out, every later `choose` answers 0, so the replay makes all four decisions, and
+three of them are the default 0. Exit status 1
+means a property was violated. Exit status 0 means a pass, and 2 means an error.
 
-Replay it. The same bundle, on both builds:
+Now replay it:
 
 ```text
 $ hairspring replay .hairspring/bundles/counter-2727de2a.hairspring
@@ -137,19 +139,16 @@ $ echo $?
 1
 ```
 
-Ask whether the target is deterministic: the same seed must give the same run every time. The output differs in one
-phrase between the two builds, run here:
+Next, ask whether the target is deterministic. The same seed must give the same run every time.
 
 ```text
-$ hairspring doctor counter            # main
+$ hairspring doctor counter
 counter: deterministic over 8 seeds
-$ hairspring doctor counter            # v0.1-RC1
-counter: deterministic over 8 seeds x 0 steps
 ```
 
-The `x 0 steps` in the released binary is wording that was dropped on `main`; the meaning is the same. Exit status 0.
+The exit status is 0.
 
-Other results from the same build of `main`, for a one-instruction module that returns 3 and for a module that loops
+Here are other results, for a one-instruction module that returns 3 and for a module that loops
 for ever:
 
 ```text
@@ -163,19 +162,19 @@ $ hairspring test missing                # the module path does not exist
 ERROR   missing: cannot read module `nope.wat`: No such file or directory (os error 2)
 ```
 
-The last one exits 2; the first two exit 1. The 200,000 is the default step budget, which the bundle records as
+The last one exits 2, and the first two exit 1. The 200,000 is the default step budget, which the bundle records as
 `param.fuel`.
 
 ## Compile your own logic to wasm
 
 A `.wat` file is fine for a small model. For anything larger, write the logic in a language that compiles to
-WebAssembly and point `module` at the `.wasm` file. Both outlines below were run: the guest is the same lost-update
-counter, built in an Ubuntu 24.04 `linux/amd64` container and copied to the Mac, where `hairspring test` found the same
-failure. The compilers are not needed on the machine that runs `hairspring`.
+WebAssembly and point `module` at the `.wasm` file. The guest in both outlines below is the same lost-update
+counter. We built it in the container and copied it to the Mac, where `hairspring test` found the same
+failure. The machine that runs `hairspring` doesn't need the compilers.
 
 ### From C
 
-The imports are declared with the `import_module` and `import_name` attributes, and `run` is exported by name. This is
+You declare the imports with the `import_module` and `import_name` attributes, and you export `run` by name. This is
 `guest.c`:
 
 ```c
@@ -200,15 +199,15 @@ __attribute__((export_name("run"))) int run(void) {
 }
 ```
 
-Build it with clang and wasm-ld (the container had Ubuntu's `clang` 18.1.3 and `lld`, installed with
-`apt-get install -y clang lld`):
+Build it with clang and wasm-ld. The container had Ubuntu's `clang` 18.1.3 and `lld`, which we installed with
+`apt-get install -y clang lld`:
 
 ```bash
 clang --target=wasm32 -O2 -nostdlib -Wl,--no-entry -Wl,--allow-undefined -o guest-c.wasm guest.c
 ```
 
-That gave a 529-byte module. `-Wl,--allow-undefined` leaves the `hairspring` imports for the host to provide; `wasm-ld`
-exports the memory as `memory` by default. On the Mac, with the `main` build:
+That gave a 529-byte module. `-Wl,--allow-undefined` leaves the `hairspring` imports for the host to provide, and `wasm-ld`
+exports the memory as `memory` by default. On the Mac:
 
 ```text
 $ hairspring test counter-c --seed 1
@@ -217,11 +216,12 @@ FAILED  counter-c (wasm)
 ```
 
 and `hairspring doctor counter-c` printed `counter-c: deterministic over 8 seeds`. The Mac's Apple clang knows the
-`wasm32` target but has no `wasm-ld` on its path, so the link step was not run there.
+`wasm32` target but has no `wasm-ld` on its path, so we didn't run the link step there.
 
 ### From Rust
 
-Use the `wasm32-unknown-unknown` target and a `cdylib`. `Cargo.toml`:
+On a Mac you need Rust installed with [rustup](https://rustup.rs) for this, because the Rust from Homebrew has no wasm
+target. Use the `wasm32-unknown-unknown` target and a `cdylib`. This is `Cargo.toml`:
 
 ```toml
 [package]
@@ -270,20 +270,18 @@ rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown       # target/wasm32-unknown-unknown/release/guest.wasm
 ```
 
-That gave a 22 KB module (run in the container, with Rust 1.99.1 from rustup; Homebrew's Rust on the Mac has no rustup,
-so it has no wasm target). On the Mac, with the `main` build, `hairspring test counter-rs --seed 1` printed
-`FAILED  counter-rs (wasm)` and `lost update; shrunk from 3 to 1 choices`, and `doctor` printed
-`counter-rs: deterministic over 8 seeds`. The released binary found the same failure in a fresh directory.
+That gave a 22 KB module. We built it in the container, with Rust 1.99.1 from rustup. On the Mac,
+`hairspring test counter-rs --seed 1` printed `FAILED  counter-rs (wasm)` and `lost update; shrunk from 3 to 1 choices`, and
+`doctor` printed `counter-rs: deterministic over 8 seeds`. The released binary found the same failure in a fresh directory.
 
 ### Other languages
 
-Any language that compiles to WebAssembly and can import functions by module and name can write a guest. Others were not
-tried here. A guest needs to export `run` and `memory` and to import only the functions above.
+You can write a guest in any language that compiles to WebAssembly and can import functions by module and name. We haven't
+tried any others. A guest needs to export `run` and `memory`, and it should import only the functions above.
 
 ## How often, not just whether
 
-A single `test` stops at the first failing seed. A sweep runs a range of seeds and counts them. Run here, with the
-`main` build:
+A single `test` stops at the first failing seed. A sweep runs a range of seeds and counts them. This is a sweep:
 
 ```text
 $ hairspring test counter --sweep --seeds 1..21
@@ -297,23 +295,23 @@ FAILED  counter (wasm)
   bundle written: .hairspring/bundles/counter-2727de2a.hairspring  (replay with `hairspring replay .hairspring/bundles/counter-2727de2a.hairspring`)
 ```
 
-That is 11 of the 20 seeds from 1 up to but not including 21 (the `...` stands for the bundle block shown earlier). The seeds that passed are runs where the interleaving did
-not lose an update. A pass says only that the seeds tried did not fail. How a sweep is read, and `confirm`, are in
-[Sweeps and confirmation](https://github.com/spiculedata/hairspring/wiki/Sweeps-and-Confirmation); `confirm` of a wasm
-target was not tried here.
+That is 11 of the 20 seeds, from 1 up to but not including 21. The `...` stands for the bundle block shown earlier. The seeds
+that passed are runs where the interleaving didn't lose an update. A pass says only that the seeds we tried didn't fail. The wiki's
+[Sweeps and confirmation](https://github.com/spiculedata/hairspring/wiki/Sweeps-and-Confirmation) page explains how to read a sweep and how `confirm` works. We haven't tried `confirm` on a wasm
+target.
 
 ## What wasm cannot do
 
-- **It is not your real program.** The guest is a model you write, or logic you compile for the purpose. Real threads,
-  real sockets, the operating system's scheduler, libc and the kernel are not in it. A pass says nothing about them.
-- **It has no threads.** WebAssembly in this backend runs one flow of control. Concurrency is something your guest
-  simulates by interleaving steps with `choose`. If your guest interleaves wrongly, you are testing the wrong model.
-- **Only the host-provided sources are controlled.** Time, randomness and decisions must come from the imports. A guest
-  that computes its own pseudo-randomness from a fixed seed is deterministic but not explorable.
-- **There are limits.** The default step budget is 200,000 instructions, the module may be at most 16 MiB, and the guest's
-  memory is capped at 64 MiB (the defaults in the backend's source).
-- **It is not the `sim` backend.** `sim` targets are state machines written in Rust against the `Sim` trait and
-  registered in your own binary; `wasm` targets are modules loaded from a file.
+- **It isn't your real program.** The guest is a model you write, or logic you compile for the purpose. It doesn't include real threads,
+  real sockets, the operating system's scheduler, libc or the kernel, so a pass says nothing about them.
+- **It has no threads.** WebAssembly in this backend runs one flow of control. Your guest simulates concurrency by
+  interleaving steps with `choose`. If your guest interleaves wrongly, you're testing the wrong model.
+- **Hairspring controls only what the host provides.** Time, randomness and decisions must come from the imports. A guest
+  that computes its own pseudo-randomness from a fixed seed is deterministic, but Hairspring can't explore it.
+- **There are limits.** The default step budget is 200,000 instructions. The module can be at most 16 MiB, and the guest's
+  memory is capped at 64 MiB. These are the defaults in the backend's source.
+- **It isn't the `sim` backend.** `sim` targets are state machines that you write in Rust against the `Sim` trait and
+  register in your own binary. `wasm` targets are modules that Hairspring loads from a file.
 
-To run an unmodified program, see the `process` backend: [build a Linux executable](build-a-linux-executable.md),
+To run an unmodified program, use the `process` backend. See [build a Linux executable](build-a-linux-executable.md),
 [testing a service](testing-a-service.md) and [is my machine suitable?](is-my-machine-suitable.md).

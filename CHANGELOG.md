@@ -4,6 +4,9 @@
 
 ### Added
 
+- Documentation: a new index at `docs/README.md` that starts with which route fits your machine; the FreeBSD (dhyve) pages are
+  rewritten for a new reader, with the maintainer detail moved to `docs/dhyve-internals.md`; the early design papers `SPEC.md`
+  and `PLAN.md` moved to `docs/design/`.
 - Experimental, off by default: dhyve targets can run real programs from container images without trimming them. New target
   keys `memory_mib` (256 to 2048 in steps of 64; the default, 256, is unchanged) and `branch_limit` (1,000,000,000 to
   4,294,967,296 (2^32, the width of the kernel module's counter); default 4,000,000,000) are refused on other backends and kinds. The tree limit follows the memory (a quarter
@@ -13,8 +16,7 @@
   and the host adds `etc/hosts`, `etc/passwd` and `etc/group` when the tree has none (an empty `hosts` is filled). The guest
   image and kit change, so seeds from an earlier image do not carry over (no release has carried the earlier one).
   A prepare now checks free space for twice the memory plus logs plus the image before it starts, and a trial that does not
-  pass no longer keeps `state_mem.bin`, a full copy of the guest's memory. `dhyve-host-check.sh` gains `--memory MIB`. Shown to run untouched `python:3.12-slim` and `postgres:16-alpine` under QEMU
-  (function only). Not covered by the support matrix; see `docs/experimental-dhyve-backend.md`, "The guest's memory" and
+  pass no longer keeps `state_mem.bin`, a full copy of the guest's memory. `dhyve-host-check.sh` gains `--memory MIB`. Not covered by the support matrix; see `docs/experimental-dhyve-backend.md`, "The guest's memory" and
   "Bringing a program from a container image". Larger sizes are not yet timed on the real machine.
 - The release now also attaches `hairspring-src.tar.gz` (the source of the tagged commit, with its `.sha256`), which holds the
   FreeBSD set-up scripts for the experimental dhyve backend; `packaging/dhyve/README.md` fetches it from the release.

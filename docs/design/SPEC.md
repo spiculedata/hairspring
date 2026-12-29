@@ -1,8 +1,13 @@
-# Hairspring MVP Spec
+# Hairspring MVP spec
+
+> **Early design paper, kept for history.** This was written before the first release, from the first measurements. Where it
+> differs from today, it is out of date: it is not a roadmap and not a description of the product. The product is described in
+> the [README](../../README.md) and the pages listed in [docs/README.md](../README.md); the measurements are summarised in
+> [determinism.md](../determinism.md). Its companion is [PLAN.md](PLAN.md).
 
 Open-source, self-hostable deterministic simulation testing: explore many futures of a system, travel back to any state, replay any failure exactly.
 
-Status: draft, informed by experiments in `experiments/` (std-only Rust, run with `cargo run --release --bin <name>`).
+It was informed by the early experiments in [`experiments/`](../../experiments) (std-only Rust, run with `cargo run --release --bin <name>`).
 
 ## 1. Goals and non-goals
 
@@ -15,7 +20,7 @@ Status: draft, informed by experiments in `experiments/` (std-only Rust, run wit
 **Non-goals (MVP)**
 - Deterministic hypervisor or arbitrary-binary determinism.
 - Multi-tenant SaaS concerns (billing, org isolation).
-- Competing with Hegel/Hypothesis on generators. Interoperate instead.
+- Competing with property-test generator libraries. Interoperate instead.
 
 ## 2. What the experiments showed
 
@@ -50,24 +55,24 @@ Source: delegated web research. Findings came through a summarising fetch tool, 
 
 | Approach | macOS arm64 | Linux x86_64 bare metal | Linux cloud VM | Forced exploration (not just replay) |
 |---|---|---|---|---|
-| In-language sim runtime (ours, madsim, turmoil, shuttle) | Yes (tested) | Yes (tested) | Yes (tested on EPYC VM) | Yes, covers only code written against it |
+| In-language sim runtime (ours, and other in-language simulation libraries) | Yes (tested) | Yes (tested) | Yes (tested on EPYC VM) | Yes, covers only code written against it |
 | WASM (Wasmtime, configured) | Yes (stated) | Yes (stated) | Yes (inferred) | Yes, but needs NaN canonicalisation, virtualised WASI clock/random, no `memory.grow`. No snapshot/fork harness off the shelf |
 | rr | No (needs PMU; Apple PMU is private API) | Yes (Intel, some AMD Zen, partial AArch64) | Partial: PMU must be exposed | **No**: record is not deterministic, only replay. Capture tool, not an engine |
 | Hermit (Meta) | No (x86-64 Linux only) | Yes: fixes scheduling, time, RNG, CPUID, serialises threads, ~3-6x slowdown | Partial: PMU varies | Yes for run mode. Maintenance status unclear |
 | Stock Firecracker/QEMU-KVM snapshot | No (no macOS support; Apple blocks VM snapshot) | Snapshots yes, **determinism no** | Needs nested virt | No |
 | QEMU TCG icount record/replay | Partial (TCG only, no HVF) | Yes | Yes (no PMU needed) | Partial: replay only; branching by replaying prefixes. Slowdown unknown |
-| Custom deterministic hypervisor (Antithesis; Bedrock OSS, early) | No (Intel VT-x) | Yes, modern Intel only | Effectively no | Yes: one vCPU per VM, virtual time, exact-count VM exits |
+| Custom deterministic hypervisor (commercial and early open-source examples) | No (Intel VT-x) | Yes, modern Intel only | Effectively no | Yes: one vCPU per VM, virtual time, exact-count VM exits |
 
 Decision rules from this:
 1. macOS is a first-class host for **simulation-level** determinism only. No supported system-level path exists (private PMU APIs, entitlement-locked VM snapshots).
 2. System-level determinism is Linux x86_64, ideally bare metal with a modern Intel CPU. Cloud VMs are conditional on PMU exposure.
 3. Do not promise: any-binary determinism on macOS or arbitrary cloud VMs; stock microVM snapshots as deterministic; rr as an exploration engine; replay across CPU models or kernels.
 4. Open decisive experiment: on PMU-capable Intel Linux, run a racy multithreaded binary 100x under `hermit run --strict` and `rr record`, compare trace hashes. Also measure QEMU TCG icount slowdown.
-5. Unverified: AWS/Azure/Hetzner/Scaleway/OVH PMU exposure, Bedrock licence, Hermit current maintenance, madsim/Shuttle release dates.
+5. Unverified: AWS/Azure/Hetzner/Scaleway/OVH PMU exposure, Hermit current maintenance, release dates of the in-language libraries.
 
 ## 3c. Measured: system-level determinism on Intel bare metal (2026-10-14)
 
-Host: Scaleway Elastic Metal, Intel Xeon E5-1410 v2 (Ivy Bridge), kernel 6.8, no hypervisor flag, `/dev/kvm` present. Target: `experiments/racy.c` (4 unsynchronised threads, hashed interleaving). Server deleted afterwards; ~75 min, about EUR 0.27.
+Host: a rented bare-metal server, Intel Xeon E5-1410 v2 (Ivy Bridge), kernel 6.8, no hypervisor flag, `/dev/kvm` present. Target: `experiments/racy.c` (4 unsynchronised threads, hashed interleaving).
 
 | Test | Result |
 |---|---|
@@ -109,7 +114,7 @@ Revised decision: Tier 2 = Hermit-backed system mode on x86-64 Linux, labelled e
 
 ## 3e. Later results (summary)
 
-Measured after the sections above; details in [docs/determinism.md](docs/determinism.md).
+Measured after the sections above; details in [determinism.md](../determinism.md).
 - The Hermit "first run differs" effect was **host filesystem state**: Hermit virtualises timestamps, so Python's
   `.pyc` caches look stale after any native Python run and are recompiled and rewritten. Freezing them
   (`PYTHONDONTWRITEBYTECODE=1`, empty `PYTHONPYCACHEPREFIX`) gave 50/50 identical runs.
@@ -179,7 +184,7 @@ Mac developers get full Tier 1 locally. Tier 2 jobs submit from the same CLI to 
 | M | Deliverable | Exit criterion |
 |---|---|---|
 | M0 | `experiments/` (done) | Determinism, replay and branching demonstrated |
-| M1 | `hairspring-core`: Sim trait, stable ActionIds, bundle format, shrinker, `doctor` | Exp 3 target re-implemented on the trait; shrinker returns a 1-minimal trace (no single step removable; not necessarily globally minimal, e.g. 8 vs 11 steps depending on the failure found); doctor catches an injected `HashMap` leak. **Done: 16 tests, `examples/lock_demo.rs`** |
+| M1 | `hairspring-core`: Sim trait, stable ActionIds, bundle format, shrinker, `doctor` | Exp 3 target re-implemented on the trait; shrinker returns a 1-minimal trace (no single step removable; not necessarily globally minimal, e.g. 8 vs 11 steps depending on the failure found); doctor catches an injected `HashMap` leak. **Done: 16 tests** |
 | M2 | Store plus explorer with SQLite and chunked snapshots | 10k-node run; memory flat; any node restorable |
 | M3 | Simulated network/disk/clock library and a real target (small Raft or Dapr-pubsub consumer) | Finds a planted bug in under 1 min on a laptop |
 | M4 | Server and worker mode, Postgres, MinIO, web timeline UI | Multi-worker run visible live; click-to-replay works |
@@ -189,6 +194,6 @@ Mac developers get full Tier 1 locally. Tier 2 jobs submit from the same CLI to 
 
 1. Snapshot mechanism for Tier 1: serialise state (serde/bincode, portable, slower) versus fork-the-process (fast on Linux, awkward on macOS)? Leaning serialise for the MVP.
 2. Rust only for the MVP, or Go in parallel (`synctest` gives scheduler control cheaply)?
-3. Interop with Hegel: adopt its protocol for generators, or expose an adapter?
+3. Interop with property-test generator libraries: adopt a protocol for generators, or expose an adapter?
 4. Licence: Apache-2.0 for core; decide on server and UI.
 5. Which real target proves M3? (A real Dapr-based service is a natural candidate.)

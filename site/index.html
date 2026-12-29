@@ -135,11 +135,11 @@ footer.site p { max-width: 42rem; }
     <a class="brand" href="./">Hairspring</a>
     <nav aria-label="Page sections">
       <ul>
-        <li><a href="#how">How it runs</a></li>
+        <li><a href="#how">Your route</a></li>
         <li><a href="#features">What you get</a></li>
         <li><a href="#try">Try it</a></li>
         <li><a href="#ui">Web UI</a></li>
-        <li><a href="#limits">Limits</a></li>
+        <li><a href="#limits">What it can&rsquo;t do</a></li>
         <li><a href="#links">Links</a></li>
       </ul>
     </nav>
@@ -150,8 +150,8 @@ footer.site p { max-width: 42rem; }
 <section class="hero">
   <div class="wrap">
     <h1>Find concurrency bugs in your own program, then replay them exactly.</h1>
-    <p class="lede">Hairspring uses deterministic simulation. It explores many executions of a system, finds the rare interleaving that breaks a property, shrinks it to a short trace, and gives you a bundle that replays the failure.</p>
-    <p class="status">Experimental, open source (Apache-2.0), and it runs on your laptop or your own servers.</p>
+    <p class="lede">Some bugs only show up now and then. Two threads touch the same data in an unlucky order, or a message arrives twice, and when you run the test again it passes. Hairspring runs your system many times, in a different but repeatable order each time. When a run fails, it works out which steps matter and saves them in a small file, so you can make the bug happen again.</p>
+    <p class="status">It&rsquo;s open source (Apache-2.0) and still experimental, and it runs on your laptop or your own servers.</p>
     <div class="buttons">
       <a class="btn" href="#try">Try it</a>
       <a class="btn secondary" href="https://github.com/spiculedata/hairspring">View on GitHub</a>
@@ -161,30 +161,41 @@ footer.site p { max-width: 42rem; }
 
 <section id="how" class="alt" aria-labelledby="how-h">
   <div class="wrap">
-    <h2 id="how-h">Two ways to run it</h2>
-    <p>Determinism depends on how a system is run, so Hairspring has a backend for each case and says plainly what each one needs.</p>
-    <div class="grid two">
+    <h2 id="how-h">Which route is yours?</h2>
+    <p>That depends on the machine you have and what you want to test. If you&rsquo;d just like a look around, <a href="#try">try the built-in demos</a> on a Mac or a Linux laptop.</p>
+    <div class="grid three">
       <div class="card">
-        <h3>Simulated and WebAssembly models</h3>
-        <p>You describe the system as a state machine (Rust) or a WebAssembly module. The state is plain data, so runs are deterministic by construction.</p>
+        <h3>Your own logic, on a Mac or Linux laptop</h3>
+        <p>You write the part you want to test as a WebAssembly module, or model it in Rust.</p>
         <ul class="plain">
-          <li>Works on macOS and Linux.</li>
-          <li>No special hardware.</li>
-          <li>You test a model of your system, not the program itself.</li>
+          <li>You don&rsquo;t need any special hardware.</li>
+          <li>The same seed always gives the same run.</li>
+          <li>You&rsquo;re testing that piece of logic, not your whole program.</li>
         </ul>
+        <p>Start with the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/guides/test-logic-with-wasm.md">WebAssembly guide</a> or the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/guides/model-it-in-rust.md">Rust guide</a>.</p>
       </div>
       <div class="card">
-        <h3>Real Linux programs, under Hermit</h3>
-        <p>Point Hairspring at an unmodified Linux program. It runs the program under <a href="https://github.com/spiculedata/hermit">a pinned fork of Hermit</a> with a different scheduler seed for each trial.</p>
+        <h3>A real Linux program, on Linux</h3>
+        <p>Your unmodified program runs under <a href="https://github.com/spiculedata/hermit">Hermit</a>, which runs its threads in a different order for each seed.</p>
         <ul class="plain">
-          <li>Needs Linux on x86-64: bare metal, or a VM that passes hardware performance counters through.</li>
-          <li>Does not run on macOS or Apple silicon.</li>
-          <li>Hermit is a young third-party project. <code>scripts/install-hermit.sh</code> builds a pinned fork of it from source.</li>
-          <li>Experimental. Runs are roughly an order of magnitude slower than native.</li>
+          <li>You need Linux on x86-64, with hardware performance counters. Most people will want bare metal, because many virtual machines hide the counters.</li>
+          <li>It&rsquo;s experimental, and your program will run roughly ten times slower than usual.</li>
+          <li>The <a href="https://github.com/spiculedata/hairspring/blob/main/docs/support-matrix.md">support matrix</a> says which languages we&rsquo;ve tested, and on what.</li>
         </ul>
+        <p>Start with <a href="https://github.com/spiculedata/hairspring/blob/main/docs/guides/is-my-machine-suitable.md">Is my machine suitable?</a></p>
+      </div>
+      <div class="card">
+        <h3>A real Linux program, on FreeBSD</h3>
+        <p>Your unmodified Linux program runs in a small virtual machine on a FreeBSD host.</p>
+        <ul class="plain">
+          <li>You need a bare-metal Intel x86-64 machine with FreeBSD 15.2. We haven&rsquo;t tried AMD.</li>
+          <li>It&rsquo;s experimental. The support matrix doesn&rsquo;t cover it and we haven&rsquo;t published any results.</li>
+          <li>You can&rsquo;t set it up from start to finish yet, because no release has the files it needs.</li>
+        </ul>
+        <p>The <a href="https://github.com/spiculedata/hairspring/blob/main/packaging/dhyve/README.md">set-up page</a> shows what&rsquo;s involved.</p>
       </div>
     </div>
-    <p>Which languages have passed the acceptance test under Hermit, and on exactly what configuration, is in the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/support-matrix.md">support matrix</a>. That page is the source of truth.</p>
+    <p>You can&rsquo;t test an unmodified Linux program on a Mac. Everything else works there.</p>
   </div>
 </section>
 
@@ -193,40 +204,40 @@ footer.site p { max-width: 42rem; }
     <h2 id="features-h">What you get</h2>
     <div class="grid three">
       <div class="card">
-        <h3>Replayable bundles</h3>
-        <p>A failure is saved as a one-file text bundle. Replaying it is checked against the program version it was recorded with.</p>
+        <h3>A failure you can replay</h3>
+        <p>Each failure is saved as a single text file, called a bundle. You can replay it with one command. Use the same build of Hairspring and of your program, because a different build may take a different path.</p>
       </div>
       <div class="card">
-        <h3>Shrinking</h3>
-        <p>Delta-debugging reduces a failing run to a 1-minimal trace that keeps the same failure.</p>
+        <h3>The shortest version of it</h3>
+        <p>Hairspring takes steps out of a failing run until it can&rsquo;t remove any more without losing the failure.</p>
       </div>
       <div class="card">
-        <h3>Same-seed replay and a determinism check</h3>
-        <p>Every run is driven by a seed. <code>hairspring doctor</code> runs the same seed twice and reports the first divergence.</p>
+        <h3>Do your runs repeat?</h3>
+        <p>Every run starts from a number called a seed. <code>hairspring doctor</code> runs the same seed twice and shows you the first place where the two runs differ.</p>
       </div>
       <div class="card">
-        <h3>Sweeps with intervals</h3>
-        <p>A sweep runs the whole trial budget and reports violations out of rated trials with a Wilson 95% interval. Timeouts are reported as inconclusive and are never counted as passes.</p>
+        <h3>How often it happens</h3>
+        <p>A sweep runs every trial, even after a failure, and gives you the failure rate with a 95% interval. Trials that time out are listed separately and left out of the rate.</p>
       </div>
       <div class="card">
-        <h3>A confirmation ladder</h3>
-        <p>A failure moves from candidate to rerun repeated, confirmed and verified as checks are recorded. Confirming needs the process backend. None of the steps says a failure is fixed.</p>
+        <h3>How sure you can be</h3>
+        <p>With a real Linux program under Hermit, Hairspring can rerun a failure and record each check, so you can see how far it has been confirmed. These checks never tell you that a bug is fixed.</p>
       </div>
       <div class="card">
         <h3>Web UI</h3>
-        <p>Runs, failures, targets and workers in a browser, served by <code>hairspring serve</code>, with light and dark themes.</p>
+        <p>Run <code>hairspring serve</code> to look through your runs and failures in a browser. There are light and dark themes.</p>
       </div>
       <div class="card">
-        <h3>REST and live events</h3>
-        <p>The same service the CLI and UI use is available over HTTP, with server-sent events for live runs.</p>
+        <h3>REST API</h3>
+        <p>You can start runs and read results over HTTP, and follow a run live as it happens.</p>
       </div>
       <div class="card">
-        <h3>MCP server</h3>
-        <p>An MCP server for AI agents. Text that comes from the system under test is sanitised and framed as untrusted data.</p>
+        <h3>For AI agents</h3>
+        <p>Agents can use Hairspring through its MCP server. Text from the program you&rsquo;re testing is cleaned up and marked as untrusted first.</p>
       </div>
       <div class="card">
         <h3>GitHub Action</h3>
-        <p>A GitHub Action for simulation and WebAssembly targets, with SARIF findings and the bundles kept as an artifact. Its steps were tested in a shell, not yet on GitHub; see the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/ci.md">CI guide</a>.</p>
+        <p>You can test WebAssembly modules and Rust models on every push. We&rsquo;ve tested the action&rsquo;s steps in a shell, but not on GitHub yet. The <a href="https://github.com/spiculedata/hairspring/blob/main/docs/ci.md">CI guide</a> has the details.</p>
       </div>
     </div>
   </div>
@@ -235,28 +246,24 @@ footer.site p { max-width: 42rem; }
 <section id="try" class="alt" aria-labelledby="try-h">
   <div class="wrap">
     <h2 id="try-h">Try it on your machine</h2>
-    <p>This uses the built-in simulation targets, so it works without Hermit or special hardware. It installs the v0.1-RC2 pre-release binary for macOS on Apple silicon or Linux on x86-64, and checks its sha256 against the release&rsquo;s <code>SHA256SUMS</code> before installing it. You do not need Rust or Node.js for this route.</p>
+    <p>This takes about a minute. It uses the built-in demos, so you don&rsquo;t need special hardware, Rust or Node.js.</p>
 
     <h3>1. Install</h3>
+    <p>On a Mac with Apple silicon:</p>
     <div class="codeblock copyable">
-<pre tabindex="0"><code>git clone https://github.com/spiculedata/hairspring &amp;&amp; cd hairspring
-bash scripts/install.sh --version v0.1-RC2
-export PATH="$HOME/.local/bin:$PATH"</code></pre>
+<pre tabindex="0"><code>curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/hairspring-macos-arm64
+curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/SHA256SUMS
+grep macos SHA256SUMS | shasum -a 256 -c
+chmod +x hairspring-macos-arm64
+mkdir -p ~/.local/bin &amp;&amp; mv hairspring-macos-arm64 ~/.local/bin/hairspring
+export PATH="$HOME/.local/bin:$PATH"
+hairspring --version</code></pre>
     </div>
-    <p>The installer then runs <code>hairspring doctor</code> and <code>hairspring doctor --process-backend</code>. Part of what it prints (abridged: the <code>plan:</code>, <code>downloading</code>, <code>installed:</code>, <code>sha256:</code> and <code>note:</code> lines, and the output of the second command, are left out):</p>
-    <div class="codeblock">
-<pre tabindex="0"><code>sha256 verified: c19e94fe40e0139dbff9ebfcc00908066a89b462f01e82dbe22ad1ca53e88ccb
-version: hairspring 0.1.0 (c2687b8 2026-11-05)
-running: hairspring doctor
-lock-lease: deterministic over 8 seeds x 200 steps
-pubsub-atomic: deterministic over 8 seeds x 200 steps
-pubsub-buggy: deterministic over 8 seeds x 200 steps</code></pre>
-    </div>
-    <p>On a Mac the second command reports that the process backend cannot run there. That is expected, and the simulation and WebAssembly backends are not affected. The hash above is the macOS arm64 binary.</p>
-    <p class="step-note">To build from source instead, for example to follow <code>main</code>, use <code>bash scripts/install.sh --with-ui</code>. That needs a stable Rust toolchain, 1.96 or newer (<a href="https://rustup.rs">rustup</a> keeps it current), with a C compiler and linker, and Node.js 20.19 or newer (or 22.12 or newer) with npm. The first build compiles a few hundred crates and can take several minutes. Without <code>--with-ui</code> the server shows a placeholder page instead of the web UI. <a href="https://github.com/spiculedata/hairspring/blob/main/docs/upgrading.md">Upgrading</a> says which build you have.</p>
+    <p>The third line must print <code>hairspring-macos-arm64: OK</code>. If it doesn&rsquo;t, stop there and don&rsquo;t run the file. On Linux x86-64, download <code>hairspring-linux-x86_64</code> instead and check it with <code>grep linux SHA256SUMS | sha256sum -c</code>.</p>
+    <p class="step-note">You can also <a href="https://github.com/spiculedata/hairspring/blob/main/README.md#quick-start">build it from source</a>, which may give you features that this pre-release doesn&rsquo;t have yet. <a href="https://github.com/spiculedata/hairspring/blob/main/docs/upgrading.md">Upgrading</a> lists them.</p>
 
-    <h3>2. Find a bug and shrink it</h3>
-    <p><code>pubsub-buggy</code> is a built-in model of an at-least-once consumer that can apply a message twice.</p>
+    <h3>2. Find a bug</h3>
+    <p><code>pubsub-buggy</code> is a built-in model of a message consumer that can apply one message twice.</p>
     <div class="codeblock">
 <pre tabindex="0"><code>$ hairspring test pubsub-buggy --seed 5
 hairspring: exploring pubsub-buggy (seed 5)
@@ -280,7 +287,7 @@ FAILED  pubsub-buggy (sim)
     path=aa28ac6355e750e5,81d23fd7003c2305,81d23fd7003c2305,5b2a969b42d238a4,80237c8667fadf86,cf21924e7b0ff7c7,80237c8667fadf86,cf21924e7b0ff7c7
   bundle written: .hairspring/bundles/pubsub-buggy-3893b41f.hairspring  (replay with `hairspring replay .hairspring/bundles/pubsub-buggy-3893b41f.hairspring`)</code></pre>
     </div>
-    <p>The command exits 1 because a property was violated. The bundle file name includes a hash, so yours may differ from this one.</p>
+    <p><strong>This demo is meant to fail.</strong> It has a bug in it, so <code>FAILED</code> and exit code 1 are what you should see. The fixed version, <code>hairspring test pubsub-atomic --seed 5</code>, passes.</p>
 
     <h3>3. Replay it</h3>
     <div class="codeblock">
@@ -296,36 +303,36 @@ replaying 8 steps on target `pubsub-buggy` (backend sim)
     8. Step(0)
 reproduced: the property is still violated</code></pre>
     </div>
-    <p>It exits 1 while the bug exists. Run <code>hairspring serve</code> and open <a href="http://127.0.0.1:7878">http://127.0.0.1:7878</a> to see the web UI. It listens on 127.0.0.1 by default and refuses any other address unless tokens are configured.</p>
-    <p>That output came from the v0.1-RC2 macOS binary. To run your own software, see the <a href="https://github.com/spiculedata/hairspring/wiki">wiki</a> (Installation, Your first run, Running your own software) and the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/quickstart.md">quickstart</a>, which covers the Hermit steps for Linux.</p>
+    <p>You&rsquo;ll get exit code 1 for as long as the bug is there. To see the same thing in your browser, run <code>hairspring serve</code> and open <a href="http://127.0.0.1:7878">http://127.0.0.1:7878</a>. Only your own machine can connect until you set up tokens.</p>
+    <p>The output on this page came from the v0.1-RC2 download for macOS. When you&rsquo;re ready to test something of your own, pick <a href="#how">your route</a>. If you&rsquo;d like to take it more slowly, the wiki has <a href="https://github.com/spiculedata/hairspring/wiki/Your-First-Run">a longer first run</a>.</p>
   </div>
 </section>
 
 <section id="ui" aria-labelledby="ui-h">
   <div class="wrap">
     <h2 id="ui-h">The web UI</h2>
-    <p>Screenshots of a build of <code>main</code>, against a scratch server holding runs of the built-in simulation targets. The v0.1-RC2 pre-release serves the same web UI build as <code>main</code> does at the time of writing. They follow your light or dark setting.</p>
+    <p>These screenshots show a few runs of the built-in demos, taken from a build of <code>main</code>.</p>
     <div class="shots">
       <figure>
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="img/failure-confirmation-dark.webp">
           <img src="img/failure-confirmation-light.webp" width="960" height="1014" loading="lazy" decoding="async" alt="The failure page for pubsub-buggy: the shortest failing steps (8 steps), Replay and Download bundle buttons, and a Confirmation section that reads Candidate, no checks recorded.">
         </picture>
-        <figcaption>A failure page: the shrunk 8-step trace, the bundle, and a Confirmation section. This one is a candidate because no check has repeated it; simulation targets cannot be confirmed.</figcaption>
+        <figcaption>A failure, cut down to eight steps, with its bundle and its confirmation checks. It&rsquo;s only a candidate, because demos like this one can&rsquo;t be confirmed.</figcaption>
       </figure>
       <figure>
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="img/runs-start-form-dark.webp">
           <img src="img/runs-start-form-light.webp" width="960" height="969" loading="lazy" decoding="async" alt="The Runs page with the Start run form set to a sweep of pubsub-atomic with 5 trials, the budget the server will enforce, and the filter bar above the list of runs.">
         </picture>
-        <figcaption>The Runs page. The start form shows the budget the server will enforce before you start a search or a sweep.</figcaption>
+        <figcaption>The list of runs. Before you start one, the form shows how much time and how many trials the server will allow.</figcaption>
       </figure>
       <figure>
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="img/run-properties-dark.webp">
           <img src="img/run-properties-light.webp" width="960" height="889" loading="lazy" decoding="async" alt="A run page for pubsub-buggy, Failed, with a panel listing what the run shows and does not show, four tabs, an empty property table and a coverage section saying every count stayed at zero.">
         </picture>
-        <figcaption>A run page. Simulation targets declare no named properties, so the property table is empty; a process target using the guest SDK fills it.</figcaption>
+        <figcaption>A single run. The property table is empty because the demos don&rsquo;t declare any named properties. A real program that uses one of our SDKs would fill it.</figcaption>
       </figure>
     </div>
   </div>
@@ -333,18 +340,18 @@ reproduced: the property is still violated</code></pre>
 
 <section id="limits" class="alt" aria-labelledby="limits-h">
   <div class="wrap">
-    <h2 id="limits-h">Honest limits</h2>
+    <h2 id="limits-h">What it can&rsquo;t do</h2>
     <ul class="plain">
-      <li><strong>Experimental.</strong> APIs and the bundle format will change.</li>
-      <li><strong>Not a multi-machine simulator.</strong> It does not simulate several machines or a network between them.</li>
-      <li><strong>Real-program runs need hardware performance counters</strong> and Linux on x86-64. macOS has no system-level determinism and Apple silicon cannot run Hermit.</li>
-      <li><strong>Hermit is a third-party project</strong> we do not control. Review it before running it on anything important.</li>
-      <li><strong>The host is part of the program.</strong> Under Hermit, host files and environment can act as hidden inputs; <code>hairspring doctor</code> helps detect this, and it is probabilistic for in-process leaks, so check several seeds.</li>
-      <li><strong>A pass is not a proof.</strong> It says only that the seeds you ran did not fail. Rates are reported with intervals, and inconclusive trials are never counted as passes.</li>
-      <li><strong>Languages:</strong> the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/support-matrix.md">support matrix</a> says what has been tested and on what. We make no claim beyond it.</li>
-      <li><strong>Security:</strong> if you run a server, read the <a href="https://github.com/spiculedata/hairspring/blob/main/SECURITY.md">security policy</a> first. The remote worker protocol and the database speak plain TCP and HTTP, so use a private network or a TLS proxy.</li>
+      <li><strong>It&rsquo;s experimental.</strong> The APIs and the bundle format will change.</li>
+      <li><strong>It tests one machine at a time.</strong> It doesn&rsquo;t simulate several machines or the network between them.</li>
+      <li><strong>Real programs need the right machine</strong>, and that can&rsquo;t be a Mac. See <a href="#how">your route</a>.</li>
+      <li><strong>We don&rsquo;t control Hermit.</strong> It&rsquo;s a young project, so review it before you run it on anything important.</li>
+      <li><strong>Your machine can affect the result.</strong> Under Hermit, a program can read files and settings from the host, and if those change, so can the run. <code>hairspring doctor</code> looks for this but can miss it, so check several seeds.</li>
+      <li><strong>A pass is not a proof.</strong> It only tells you that the seeds you ran didn&rsquo;t fail.</li>
+      <li><strong>We&rsquo;ve tested some languages, not all.</strong> The <a href="https://github.com/spiculedata/hairspring/blob/main/docs/support-matrix.md">support matrix</a> says which, and on what. We don&rsquo;t claim anything beyond it.</li>
+      <li><strong>Connections to remote workers and the database aren&rsquo;t encrypted.</strong> Use a private network or a TLS proxy, and read the <a href="https://github.com/spiculedata/hairspring/blob/main/SECURITY.md">security policy</a> before you run a server.</li>
     </ul>
-    <p>The measurements behind these statements are in <a href="https://github.com/spiculedata/hairspring/blob/main/docs/determinism.md">docs/determinism.md</a>.</p>
+    <p>You can read what we measured, and how, in <a href="https://github.com/spiculedata/hairspring/blob/main/docs/determinism.md">docs/determinism.md</a>.</p>
   </div>
 </section>
 
@@ -356,6 +363,7 @@ reproduced: the property is still violated</code></pre>
       <dd><a href="https://github.com/spiculedata/hairspring/wiki">A beginner&rsquo;s guide</a>: install, first run, running your own software, troubleshooting.</dd>
       <dt>Documentation</dt>
       <dd>
+        <a href="https://github.com/spiculedata/hairspring/blob/main/docs/README.md">Index of all documents</a>,
         <a href="https://github.com/spiculedata/hairspring/blob/main/docs/quickstart.md">Quickstart</a>,
         <a href="https://github.com/spiculedata/hairspring/blob/main/docs/determinism.md">determinism</a>,
         <a href="https://github.com/spiculedata/hairspring/blob/main/docs/support-matrix.md">support matrix</a>,
@@ -383,7 +391,7 @@ reproduced: the property is still violated</code></pre>
 
 <footer class="site">
   <div class="wrap">
-    <p>Hairspring is open source software, released under the Apache-2.0 licence. It is experimental.</p>
+    <p>Hairspring is experimental open source software, released under the Apache-2.0 licence.</p>
     <p>This page sets no cookies, loads nothing from other sites and runs no analytics.</p>
   </div>
 </footer>

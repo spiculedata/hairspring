@@ -1,8 +1,8 @@
 # Decisions
 
 Why the repository and its automation are shaped the way they are, so a later session can tell
-when a rule stops applying. Newest first. Product and design decisions live in `SPEC.md`,
-`PLAN.md` and `docs/`, not here.
+when a rule stops applying. Newest first. Product decisions live in the README and
+`docs/` (early design papers: `docs/design/`), not here.
 
 ## 2026-11-20: one aggregate `ci` check
 

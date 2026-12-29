@@ -1,4 +1,4 @@
-# DS fixtures: small programs for multi-process and kill-and-restart experiments
+# Distributed-systems fixtures: small programs for multi-process and kill-and-restart experiments
 
 These are experiment fixtures, not product features. They are tiny C, Go and Rust programs that stand in for the
 processes of a small distributed system (a ring of three key-value servers with two clients, and a single node that a

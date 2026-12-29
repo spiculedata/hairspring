@@ -8,7 +8,7 @@ executions of a system, finds one that breaks a property, shrinks it to a minima
 writes a bundle that replays it exactly. It is a Rust workspace (edition 2021) with a React and
 TypeScript web UI (`web/`, Vite and Vitest) that the server embeds, SDKs for C, Go, Java, .NET,
 Python and Rust, and a GitHub Action and a Claude Code plugin under `integrations/`. The product is
-experimental (`README.md`). `SPEC.md` says what and why, `PLAN.md` how, `CHANGELOG.md` what changed
+experimental (`README.md`). `docs/design/SPEC.md` and `docs/design/PLAN.md` are early design papers kept for history, `CHANGELOG.md` says what changed
 (its `Unreleased` section is where user-visible changes go) and `docs/architecture.md` how the crates
 fit together.
 
@@ -21,6 +21,7 @@ crates/hairspring-store     Store trait; SQLite (default) and PostgreSQL (featur
 crates/hairspring-service   The one place that mutates run and job state; validates worker results
 crates/hairspring-hermit    Hermit backend for real programs (Linux x86-64, experimental)
 crates/hairspring-wasm      WebAssembly backend
+crates/hairspring-dhyve     dhyve backend (experimental, off by default, not in the support matrix)
 crates/hairspring-props     Guest event protocol parser, verdicts, statistics (pure, no I/O)
 crates/hairspring-check     Pure history checkers
 crates/hairspring-pubsub    A pub/sub consumer model used as a demo target
@@ -32,7 +33,7 @@ crates/hairspring-cli       The `hairspring` command line
 sdks/                       c, go, java, dotnet, python, rust (a workspace member) and conformance goldens
 web/                        Web UI (React 19, Vite, Vitest); `web/dist` is embedded into the server at compile time
 integrations/               github-action and claude-code
-examples/, experiments/     Fixtures, demos and the measurements behind SPEC.md (`experiments` is a workspace member)
+examples/, experiments/     Fixtures, demos and the measurements behind docs/design/SPEC.md (`experiments` is a workspace member)
 scripts/                    Install scripts, repo checks and their tests (shell and Python), `hermit.pin`
 docs/                       Reference, guides and the showcase write-ups
 ```
@@ -183,7 +184,7 @@ documentation and cite it when you update guidance.
 
 ## Where decisions live
 
-- `SPEC.md` and `PLAN.md`: what and why, then how.
+- `docs/design/SPEC.md` and `docs/design/PLAN.md`: the early design papers (history, not a roadmap).
 - `CHANGELOG.md`: what changed, per release and under `Unreleased`.
 - `docs/architecture.md`, `docs/determinism.md`, `docs/testing.md`: how it fits and what was measured.
 - `docs/ai-workflows.md`, `docs/risk-tiers.md`, `docs/quality.md`: the automation around pull requests.

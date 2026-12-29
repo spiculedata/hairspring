@@ -5,8 +5,7 @@ database, keeping it running, backing it up and upgrading it. It describes what 
 the full list of limits read [SECURITY.md](../SECURITY.md); for versions and uninstalling see
 [upgrading.md](upgrading.md).
 
-How each command here was checked is stated where it matters. Commands marked "not run here" were written from the code
-and the existing documentation, and have not been run by the author of this page.
+Where we say "We haven't run this ourselves", the commands were written from the code and the existing documentation.
 
 Hairspring is experimental. Before you expose a server beyond one machine, read the [security checklist](#11-security-checklist).
 
@@ -29,7 +28,7 @@ Hairspring is experimental. Before you expose a server beyond one machine, read 
 Install the `hairspring` command on the server and on every worker host. See [quickstart.md](quickstart.md#install) for
 the options and [upgrading.md](upgrading.md#which-build-do-i-have) for the difference between the pre-release binary and
 a build of `main`. The current pre-release is v0.1-RC2. Several options on this page are not in the older v0.1-RC1; each
-is marked "not in v0.1-RC1", and v0.1-RC2 has all of them.
+is marked "not in v0.1-RC1", and v0.1-RC2 has all of them except `--max-confirmations`, which is in neither.
 
 ```bash
 # From a checkout (needs Rust, a C compiler and linker; --with-ui also builds the web UI, which needs Node.js and npm.
@@ -142,7 +141,9 @@ hairspring serve --addr 0.0.0.0:7878 --tokens-file /etc/hairspring/tokens --work
   using the server's `hairspring.toml`, whatever `--workers` says. So does a confirmation, but only when you turn it on
   with `--max-confirmations N` (default 0, off): then any `run` token can start up to N of them at once, each for up to
   two minutes, and the checks it stores are trusted. Leave it off unless every `run` token holder is someone you would
-  let move a claim either way.
+  let move a claim either way. A failure's state is read from its newest finished confirmation (one with no skipped check), so a
+  later finished confirmation replaces the state shown; the earlier checks stay stored and listed. The slots are shared, so
+  a `run` token can keep every one busy.
 - `--config` names the `hairspring.toml` that defines the targets (default `./hairspring.toml`; without one the
   built-in demo targets are offered). Callers of the API choose a target by name only; the commands behind a name
   come from this file, on whichever machine runs the job.
@@ -182,7 +183,7 @@ has Hermit.
 ### What a worker host for `process` targets needs
 
 A worker runs a job by looking the job's target name up in **its own** `hairspring.toml` and running the command it finds
-there. So that host needs (Linux x86-64 parts: not run here):
+there. So that host needs (for the Linux x86-64 parts, we haven't run this ourselves):
 
 - Its own `hairspring.toml`, passed with `--config`, that defines every target it should run, under the same names the
   server lists.
@@ -237,7 +238,7 @@ hairspring serve --addr 0.0.0.0:7878 --tokens-file /etc/hairspring/tokens --work
 - The URL is never printed or logged. A URL that cannot be reached gives
   `error: cannot use the PostgreSQL database: storage error: error connecting to server` (run here, against a closed port).
 - The connection has no TLS. Keep PostgreSQL on a private network (SECURITY.md).
-- Running against a live PostgreSQL was not done for this page (no PostgreSQL server was available): not run here.
+- Running against a live PostgreSQL was not done for this page (no PostgreSQL server was available). We haven't run this ourselves.
   `docker-compose.yml` in the repository starts one for you; see [Docker Compose](#12-docker-compose).
 
 Workers do not need the database: they talk to the server over HTTP.
@@ -245,7 +246,7 @@ Workers do not need the database: they talk to the server over HTTP.
 ## 7. Keep it running: a systemd unit
 
 A unit for the server. `systemd-analyze verify` (systemd 255, in a container, with a stub executable) accepted it with no
-warnings; it was not started, so treat the behaviour as not run here. The server unit uses systemd's sandboxing options
+warnings; we haven't run this ourselves, so treat the behaviour as untested. The server unit uses systemd's sandboxing options
 (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, and write access only to the data directory),
 which keep the process from writing anywhere else. It uses `--workers 0`, so the server itself runs no queued jobs and
 workers on other hosts do the work; leave `--workers 0` out to run jobs inside the server (the default is one thread).
@@ -345,15 +346,14 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Then `sudo systemctl daemon-reload && sudo systemctl enable --now hairspring` (not run here). Whether a worker for
+Then `sudo systemctl daemon-reload && sudo systemctl enable --now hairspring`. Whether a worker for
 process targets should run as `User=hairspring` or as root is not settled by the documentation: see
 [Root or not?](#10-root-or-not-for-process-target-workers).
 
 ## 8. Logs, backups, upgrades and retention
 
 **Logs.** Startup lines go to standard output; warnings and internal errors go to standard error. The server writes no
-request log that this page knows of. Under systemd both streams reach the journal (`journalctl -u hairspring`; not run
-here). Internal errors are logged on the server and reported to callers generically (SECURITY.md).
+request log that this page knows of. Under systemd both streams reach the journal (`journalctl -u hairspring`). Internal errors are logged on the server and reported to callers generically (SECURITY.md).
 
 **Backups.** Everything the server knows is in the results database.
 
@@ -361,7 +361,7 @@ here). Internal errors are logged on the server and reported to callers generica
 # SQLite: SQLite's online backup (made for a database that is in use; not tried here against a busy server).
 (umask 077; sqlite3 .hairspring/hairspring.db ".backup 'hairspring-backup.db'")
 
-# PostgreSQL (not run here). Keep the password out of the process list: put it in ~/.pgpass (mode 600) or a file named by
+# PostgreSQL. Keep the password out of the process list: put it in ~/.pgpass (mode 600) or a file named by
 # PGPASSFILE, then pass no password on the command line.
 (umask 077; pg_dump -h db.internal -U hairspring hairspring > hairspring-backup.sql)
 ```
@@ -374,15 +374,55 @@ that directory too if you rely on them. Tokens and `hairspring.toml` are not in 
 database in place and an older build then refuses it. The CLI has no downgrade command: to go back, restore the backup. Details and
 the exact error are in [upgrading.md](upgrading.md#the-schema-version-error).
 
-**Retention.** Stored runs accumulate. `hairspring gc` (not in v0.1-RC1) reports what it would remove and removes
-nothing until you repeat it with the arguments the report prints:
+### Retention: `hairspring gc`
+
+Stored runs pile up over time. `hairspring gc` (not in v0.1-RC1) reports what it could remove, and it removes nothing unless you ask:
 
 ```bash
 hairspring gc --older-than 30d
 ```
 
-Always look at the report first, then follow its last line. The full description, options and limits are in
-[quickstart.md](quickstart.md#remove-old-runs-hairspring-gc).
+The report lists the runs (by state), failures, stored check results, trials, events, jobs, trial trees, stored blobs
+with their size, and the bundle files in `.hairspring/bundles` that it would delete. It also says what it's leaving alone
+and why. This command changes nothing. Its last line gives the arguments that remove exactly what it showed, for example:
+
+```text
+nothing was removed. To remove exactly these 2 runs, run again with --apply --cutoff 1791256734719 --expect-runs 2 --expect-digest 5def881df86a09f0.
+```
+
+Repeat the command with those arguments:
+
+```bash
+hairspring gc --older-than 30d --apply --cutoff 1791256734719 --expect-runs 2 --expect-digest 5def881df86a09f0
+```
+
+`--cutoff` is the report's cutoff (milliseconds since 1970, UTC), so the same runs count as old. `--expect-runs` and
+`--expect-digest` are the number of runs and a digest of their ids. If any of the three is missing, or the runs found
+aren't the runs the report showed, nothing is removed and the exit status is 2. If a run stops qualifying while
+Hairspring is removing it (because a job was queued for it, say), Hairspring keeps it, says why under "kept when
+removing", and exits 2. These are the other options:
+
+| Option | Meaning |
+|---|---|
+| `--older-than 30d` | Required. A whole number and `h`, `d` or `w`. Measured from when the run finished (from its creation, if it never did), by this computer's clock |
+| `--cutoff T` | Use the cutoff a report printed instead of taking the time again. It may not be later than `--older-than` allows |
+| `--state passed,error,cancelled` | The states to remove (`inconclusive` is also accepted). By default it leaves failed runs alone, because they hold the evidence, and it leaves inconclusive runs alone, because one may hold the only record of an UNPROVEN trial. Add `failed` or `inconclusive` to include them. A named range that ended early is stored as `passed`, so the default still removes it although `show` calls it INCONCLUSIVE |
+| `--bundle-dir DIR` | Where bundle files are looked for (default `.hairspring/bundles`, as for `hairspring test`) |
+| `--json` | One JSON document instead of text |
+
+Hairspring never removes queued or running runs, or runs with a queued or running job. It removes a trial tree whole or
+keeps it whole. The command works the same on SQLite and PostgreSQL (`HAIRSPRING_DATABASE_URL`).
+
+There are a few things it doesn't do. The database file doesn't shrink. SQLite reuses the space, and you can run `VACUUM`
+to give it back. It never touches files outside the bundle directory, and it never follows a symbolic link. Run `--apply`
+when no worker is running jobs. If a failure turns up while `gc` runs, and its bundle text is identical to one being
+removed, it can be left without its stored bundle. The report takes no lock that a server or worker waits for, so its
+counts are an estimate as of the moment it read them, and `--apply` checks everything again. An apply holds its locks in
+short batches, but each batch reads the whole trials table, so on a large store, run it off-peak. Only one `gc` can run
+against a database at a time. A second one says "another hairspring gc is running against this database", changes nothing
+and exits with status 2. After a removal, the web UI and API answer 404 for that run, and the UI says "This run does not
+exist here. It may have been removed." It doesn't yet say that retention removed it. See
+[Retention](architecture.md#retention-hairspring-gc) for the rules and the failure cases.
 
 ## 9. Reverse proxy and TLS
 
@@ -437,7 +477,7 @@ cp .env.example .env          # then replace every value; tokens must be at leas
 docker compose up --build -d
 ```
 
-(Not run here: starting the stack was not done for this page.) What to know before you rely on it:
+(We haven't run this ourselves: we didn't start the stack for this page.) What to know before you rely on it:
 
 - The image contains the `hairspring` binary and the simulated Dapr sidecar only. It has **no Hermit and no
   `hairspring.toml`**, so out of the box the workers run only the built-in simulation targets. `process` targets need

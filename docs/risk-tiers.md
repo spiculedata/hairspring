@@ -1,6 +1,6 @@
 # Risk tiers
 
-What each change to Hairspring demands, decided once instead of argued per pull request. The rule is
+For contributors and maintainers; users can ignore it. What each change to Hairspring demands, decided once instead of argued per pull request. The rule is
 [`.github/risk-tiers.yml`](../.github/risk-tiers.yml); it is applied by
 [`scripts/classify-change.mjs`](../scripts/classify-change.mjs), which
 [`.github/workflows/tier-classifier.yml`](../.github/workflows/tier-classifier.yml) runs on every pull
