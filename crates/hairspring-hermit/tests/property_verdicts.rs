@@ -65,7 +65,7 @@ fn degraded_and_perturbing_trials_do_not_count_toward_must_hit() {
     let degraded = format!("HAIRSPRING_EVENT {{not json\n{hit}");
     let script = by_seed(&[(2, perturbing), (3, degraded)], &clean_miss);
     let o = run_script("unmet-excl", &script, 3);
-    assert_eq!(o.status, RunStatus::Passed, "{o:?}");
+    assert_eq!(o.status, RunStatus::Inconclusive, "{o:?}");
     assert_eq!(o.properties[0].status, PropertyStatus::Unmet, "{o:?}");
     assert_eq!(o.properties[0].trials_perturbing, 1);
     assert_eq!(o.properties[0].trials_degraded, 1);
@@ -78,7 +78,7 @@ fn a_process_with_no_end_line_is_not_a_pass_and_not_rated() {
     let cut = report("a.id", "always", 3, 0, false);
     let script = by_seed(&[(2, cut)], &clean);
     let o = run_script("missing-end", &script, 3);
-    assert_eq!(o.status, RunStatus::Passed, "{o:?}");
+    assert_eq!(o.status, RunStatus::Inconclusive, "{o:?}");
     assert_eq!(o.inconclusive, 1);
     let stat = &o.properties[0];
     assert_eq!(
@@ -133,7 +133,7 @@ fn a_truncated_events_file_without_a_false_yields_no_pass_and_no_must_hit_claim(
     let mut r = rig("trunc-ok", &script, true, vec![]);
     configure(&mut r, 3, 1);
     let o = run(r);
-    assert_eq!(o.status, RunStatus::Passed, "{o:?}");
+    assert_eq!(o.status, RunStatus::Inconclusive, "{o:?}");
     assert_eq!(o.inconclusive, 1, "the degraded trial is not a pass");
     assert_eq!(
         o.properties[0].status,

@@ -40,14 +40,18 @@ macro_rules! string_enum {
     };
 }
 
-string_enum!(RunState { Queued => "queued", Running => "running", Passed => "passed", Failed => "failed", Error => "error", Cancelled => "cancelled" });
+string_enum!(RunState { Queued => "queued", Running => "running", Passed => "passed", Inconclusive => "inconclusive", Failed => "failed", Error => "error", Cancelled => "cancelled" });
 string_enum!(JobStatus { Queued => "queued", Running => "running", Done => "done", Failed => "failed" });
 
 impl RunState {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            RunState::Passed | RunState::Failed | RunState::Error | RunState::Cancelled
+            RunState::Passed
+                | RunState::Inconclusive
+                | RunState::Failed
+                | RunState::Error
+                | RunState::Cancelled
         )
     }
 }

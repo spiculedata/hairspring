@@ -55,6 +55,10 @@ fn withheld(outcome: &RunOutcome) -> String {
         0 => String::new(),
         n => format!(" ({n} inconclusive)"),
     };
+    // A run with rows missing says so in its own line; it is not known to have stopped before its budget.
+    if outcome.rows_held.is_some() {
+        return format!("  counts only, not a rate: trial rows are missing{inconclusive}\n");
+    }
     format!(
         "  counts only, not a rate: the sweep stopped before its trial budget without reaching a limit; {} trials ran{inconclusive}\n",
         outcome.trials

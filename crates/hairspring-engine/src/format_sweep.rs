@@ -1,6 +1,7 @@
 //! The sweep section of the human-readable run report: how every trial ended, and which seeds failed.
 //!
 //! The rate itself, with its interval and the trials left out of it, is printed by `format_rate` from the same summary.
+use crate::no_answer::NoAnswer;
 use crate::report::{RunOutcome, RunStatus};
 use crate::sweep::SweepSummary;
 
@@ -33,7 +34,7 @@ fn ended_early(outcome: &RunOutcome) -> Option<String> {
     outcome
         .error
         .as_deref()
-        .filter(|_| outcome.status == RunStatus::Failed)
+        .filter(|_| outcome.status == RunStatus::Failed && outcome.failure.is_some())
         .map(|e| format!("ended early: {e}"))
 }
 
@@ -52,6 +53,11 @@ pub fn section(outcome: &RunOutcome) -> String {
         (outcome.status == RunStatus::Error || reason.is_some()).then(|| PARTIAL.to_string());
     std::iter::once(counts_line(summary))
         .chain(seeds_line(summary))
+        .chain(
+            NoAnswer::from_summary(summary)
+                .into_iter()
+                .flat_map(|n| n.lines()),
+        )
         .chain(reason)
         .chain(partial)
         .map(|line| format!("  {line}\n"))
@@ -79,6 +85,77 @@ mod tests {
             steps: Vec::new(),
             bundle: "bundle".into(),
         }
+    }
+
+    fn end_of(rows: Vec<TrialReport>) -> SweepEnd {
+        SweepEnd {
+            steps_executed: rows.len() as u64,
+            rows,
+            failure: None,
+            elapsed_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_sweep_with_seeds_that_gave_no_answer_is_inconclusive_and_says_how_many_and_why() {
+        let outcome = assemble(end_of(vec![
+            row(0, 1, ReportedVerdict::Pass),
+            row(1, 2, ReportedVerdict::Inconclusive),
+            row(2, 3, ReportedVerdict::Unusable),
+            row(3, 4, ReportedVerdict::Infra),
+            row(4, 5, ReportedVerdict::Pass),
+        ]));
+        let text = crate::format::to_text("svc", &outcome);
+        assert!(text.starts_with("INCONCLUSIVE  svc"), "{text}");
+        assert!(!text.contains("PASSED"), "{text}");
+        assert!(
+            text.contains("3 of 5 seeds gave no answer, so this is not a pass"),
+            "{text}"
+        );
+        for why in [
+            "1 ran out of time at the trial's own limit",
+            "1 finished with output that could not be used",
+            "1 could not be run because the host failed",
+        ] {
+            assert!(text.contains(why), "{why}: {text}");
+        }
+        assert!(!text.contains("UNPROVEN"), "{text}");
+    }
+
+    #[test]
+    fn a_seed_cut_by_the_run_is_not_one_that_gave_no_answer() {
+        let outcome = assemble(end_of(vec![
+            row(0, 1, ReportedVerdict::Pass),
+            row(1, 2, ReportedVerdict::Cut),
+        ]));
+        let text = crate::format::to_text("svc", &outcome);
+        assert!(text.starts_with("PASSED  svc"), "{text}");
+        assert!(!text.contains("no answer"), "{text}");
+    }
+
+    #[test]
+    fn a_marker_printed_before_the_time_ran_out_is_said_to_be_unproven() {
+        let mut marked = row(1, 2, ReportedVerdict::Inconclusive);
+        marked.reason =
+            "timed out; it had printed a violation marker (x), which is UNPROVEN".into();
+        let outcome = assemble(end_of(vec![row(0, 1, ReportedVerdict::Pass), marked]));
+        let text = crate::format::to_text("svc", &outcome);
+        assert!(
+            text.contains(
+                "UNPROVEN: 1 of the seeds that ran out of time had printed a violation marker"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("longer trial_timeout_secs"), "{text}");
+        assert!(text.contains("not counted as a violation"), "{text}");
+        let junit = crate::format::to_junit(&[("svc".into(), outcome)]);
+        assert!(
+            junit.contains("skipped=\"1\"")
+                && junit.contains(
+                    "<skipped message=\"no failure was found, but 1 of 2 seeds gave no answer"
+                ),
+            "{junit}"
+        );
     }
 
     const WHY: &str = "3 trials in a row failed in the host; the last: no exit report";

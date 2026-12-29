@@ -154,6 +154,10 @@ fn hang() -> String {
     format!("hang: timed out after {TIMEOUT_SECS}s (possible hang or deadlock)")
 }
 
+fn hang_with_marker(reason: &str) -> String {
+    format!("{}; it had printed a violation marker, which is UNPROVEN because the trial did not finish (try a longer trial_timeout_secs): {reason}", hang())
+}
+
 fn hang_as_violation() -> String {
     format!("violation: timed out after {TIMEOUT_SECS}s (possible hang or deadlock)")
 }
@@ -237,7 +241,13 @@ fn timeouts_are_never_a_pass() {
             "timeout outranks a violation line",
             timed_out(stdout(1, "HAIRSPRING_VIOLATION: boom\n")),
             false,
-            hang(),
+            hang_with_marker("boom"),
+        ),
+        (
+            "timeout after a violation line, hang is violation: the hang is the finding, not the line",
+            timed_out(stdout(1, "HAIRSPRING_VIOLATION: boom\n")),
+            true,
+            hang_as_violation(),
         ),
         (
             "timeout outranks a property failure",

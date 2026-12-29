@@ -1,6 +1,15 @@
 //! Human, JUnit and SARIF renderings of run outcomes.
+use crate::no_answer::NoAnswer;
 use crate::report::{RunOutcome, RunStatus};
 use serde_json::json;
+
+/// What a failed run says when it has no failure record: the server read a violation from the trial rows. The error text
+/// of such a run already says so and names the seed; a run with none gets the plain sentence.
+fn failed_without_record(outcome: &RunOutcome) -> String {
+    outcome.error.clone().unwrap_or_else(|| {
+        "a trial was a violation, but the worker sent no failure record".to_string()
+    })
+}
 
 pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
     let mut out = String::new();
@@ -20,13 +29,20 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
                 out.push_str(&format!("    {line}\n"));
             }
         }
+        (RunStatus::Failed, None) => out.push_str(&format!(
+            "FAILED  {target}: {}\n",
+            failed_without_record(outcome)
+        )),
         (RunStatus::Error, _) => out.push_str(&format!(
             "ERROR   {target}: {}\n",
             outcome.error.as_deref().unwrap_or("unknown error")
         )),
         (RunStatus::Inconclusive, _) => out.push_str(&format!(
-            "INCONCLUSIVE  {target}  ({} steps, {} trials, {} ms): no failure was found, but not every seed asked for ran\n",
-            outcome.steps_executed, outcome.trials, outcome.elapsed_ms
+            "INCONCLUSIVE  {target}  ({} steps, {} trials, {} ms): {}\n",
+            outcome.steps_executed,
+            outcome.trials,
+            outcome.elapsed_ms,
+            inconclusive_reason(outcome)
         )),
         _ => out.push_str(&format!(
             "PASSED  {target}  ({} steps, {} trials, {} ms)\n",
@@ -34,9 +50,45 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
         )),
     }
     out.push_str(&crate::format_sweep::section(outcome));
+    if let Some(r) = &outcome.rows_held {
+        out.push_str(&format!(
+            "  the server holds {} of {} trial rows, so this result is not fully backed by stored trials\n",
+            r.held, r.reported
+        ));
+    }
+    if outcome.sweep.is_none() {
+        for line in outcome.no_answer.iter().flat_map(|n| n.lines()) {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
     out.push_str(&crate::format_rate::section(outcome));
     out.push_str(&crate::format_props::sections(outcome));
     out
+}
+
+/// Why a sweep with no failure is not a pass: seeds that gave no answer, a range that was not finished, or both.
+fn inconclusive_reason(outcome: &RunOutcome) -> String {
+    let undecided = outcome
+        .no_answer
+        .or_else(|| outcome.sweep.as_ref().and_then(NoAnswer::from_summary))
+        .map(|n| n.headline());
+    let unfinished = outcome.coverage.is_some_and(|c| !c.is_complete());
+    let missing = outcome.rows_held.is_some();
+    match (undecided, unfinished) {
+        (None, false) if missing => {
+            "no failure was found, but the server does not hold every trial row".to_string()
+        }
+        (Some(text), false) if missing => {
+            format!("{text}, and the server does not hold every trial row")
+        }
+        (Some(text), true) => format!("{text}, and not every seed asked for ran"),
+        (Some(text), false) => text,
+        (None, true) => "no failure was found, but not every seed asked for ran".to_string(),
+        (None, false) => {
+            "no failure was found, but one or more trials gave no answer, so this is not a pass"
+                .to_string()
+        }
+    }
 }
 
 fn xml_escape(s: &str) -> String {
@@ -63,9 +115,13 @@ pub fn to_junit(results: &[(String, RunOutcome)]) -> String {
         .iter()
         .filter(|(_, o)| o.status == RunStatus::Error)
         .count();
+    let skipped = results
+        .iter()
+        .filter(|(_, o)| o.status == RunStatus::Inconclusive)
+        .count();
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str(&format!(
-        "<testsuite name=\"hairspring\" tests=\"{}\" failures=\"{failures}\" errors=\"{errors}\">\n",
+        "<testsuite name=\"hairspring\" tests=\"{}\" failures=\"{failures}\" errors=\"{errors}\" skipped=\"{skipped}\">\n",
         results.len()
     ));
     for (target, o) in results {
@@ -88,6 +144,12 @@ pub fn to_junit(results: &[(String, RunOutcome)]) -> String {
                     xml_escape(&body)
                 ));
             }
+            (RunStatus::Failed, None) => {
+                out.push_str(&format!(
+                    "    <failure message=\"{}\"/>\n",
+                    xml_escape(&failed_without_record(o))
+                ));
+            }
             (RunStatus::Error, _) => {
                 out.push_str(&format!(
                     "    <error message=\"{}\"/>\n",
@@ -95,7 +157,10 @@ pub fn to_junit(results: &[(String, RunOutcome)]) -> String {
                 ));
             }
             (RunStatus::Inconclusive, _) => {
-                out.push_str("    <skipped message=\"not every seed asked for ran\"/>\n");
+                out.push_str(&format!(
+                    "    <skipped message=\"{}\"/>\n",
+                    xml_escape(&inconclusive_reason(o))
+                ));
             }
             _ => {}
         }
@@ -112,6 +177,7 @@ pub fn to_sarif(results: &[(String, RunOutcome)]) -> String {
         .map(|(target, o)| {
             let (rule, text) = match (&o.status, &o.failure) {
                 (RunStatus::Failed, Some(f)) => ("hairspring/violation", format!("{target}: {} ({} steps)", f.message, f.shrunk_len)),
+                (RunStatus::Failed, None) => ("hairspring/violation", format!("{target}: {}", failed_without_record(o))),
                 _ => ("hairspring/error", format!("{target}: {}", o.error.as_deref().unwrap_or("error"))),
             };
             json!({

@@ -1,4 +1,5 @@
 use crate::coverage::SeedCoverage;
+use crate::no_answer::NoAnswer;
 use crate::sweep::SweepSummary;
 use crate::trial_log::TrialReport;
 use hairspring_props::{PropertyStat, RunSummary};
@@ -10,8 +11,8 @@ pub enum RunStatus {
     Passed,
     Failed,
     Error,
-    /// A sweep over a range the caller named ended before the last seed with no failure, so it is not a result for the
-    /// range. Only `hairspring test` sets it on what it prints; it is never stored and never reported by a worker.
+    /// A sweep found no failure, but not every seed was answered: a seed gave no answer (it hit its own limit, its output
+    /// could not be used, or the host failed), or a range the caller named was not finished. It is not a pass.
     Inconclusive,
 }
 
@@ -100,6 +101,21 @@ pub struct RunOutcome {
     /// a run that is not a sweep. Set by the server when it rebuilds a stored run; absent in older stored runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<SeedCoverage>,
+    /// For a run with no failure in which some trials gave no answer: how many and why. Set by the backend, from the
+    /// trial records it holds, for a search; for a sweep the summary says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_answer: Option<NoAnswer>,
+    /// Set by the server when it rebuilds a stored run that holds fewer trial rows than its worker reported: how many
+    /// it holds and how many were reported. Such a run's figures are those of the rows held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows_held: Option<RowsHeld>,
+}
+
+/// The trial rows the server holds for a run, and the number of trials its worker reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowsHeld {
+    pub held: u64,
+    pub reported: u64,
 }
 
 impl RunOutcome {
@@ -123,7 +139,14 @@ impl RunOutcome {
     /// becomes [`RunStatus::Inconclusive`], and its coverage says the range was named. Anything else is unchanged: a
     /// failure stays a failure, and a sweep whose seed count the budget decided stays a pass (with its coverage).
     pub fn with_named_range(self) -> Self {
-        let Some(c) = self.coverage else { return self };
+        // A run that holds fewer rows than its worker reported has no coverage to state, so a pass of it is not a pass of
+        // the range it was asked for.
+        let Some(c) = self.coverage else {
+            return match (self.status, self.rows_held) {
+                (RunStatus::Passed, Some(_)) => self.undecided(),
+                _ => self,
+            };
+        };
         let short = self.status == RunStatus::Passed && !c.is_complete();
         // A sweep in which every trial was cut ran no seed at all. The rule that a sweep with no rated trial tested
         // nothing (an error) still holds for a range nobody named, but a named range that was cut short is
@@ -146,6 +169,26 @@ impl RunOutcome {
                 ..c
             }),
             ..self
+        }
+    }
+
+    /// The outcome of a sweep that found no failure and has a seed that gave no answer: not a pass.
+    pub fn undecided(self) -> Self {
+        RunOutcome {
+            status: RunStatus::Inconclusive,
+            ..self
+        }
+    }
+
+    /// A pass in which `no_answer` says some trials gave none is inconclusive instead. Every other outcome is unchanged:
+    /// a failure stays a failure and a run that tested nothing stays an error.
+    pub fn with_no_answer(self, no_answer: Option<NoAnswer>) -> Self {
+        match (self.status, no_answer) {
+            (RunStatus::Passed, Some(n)) => RunOutcome {
+                no_answer: Some(n),
+                ..self.undecided()
+            },
+            _ => self,
         }
     }
 
@@ -250,6 +293,8 @@ impl RunOutcome {
             sweep: None,
             rate_withheld: false,
             coverage: None,
+            no_answer: None,
+            rows_held: None,
         }
     }
     pub fn failed(
@@ -277,6 +322,8 @@ impl RunOutcome {
             sweep: None,
             rate_withheld: false,
             coverage: None,
+            no_answer: None,
+            rows_held: None,
         }
     }
     pub fn error(message: impl Into<String>) -> Self {
@@ -299,6 +346,8 @@ impl RunOutcome {
             sweep: None,
             rate_withheld: false,
             coverage: None,
+            no_answer: None,
+            rows_held: None,
         }
     }
 }

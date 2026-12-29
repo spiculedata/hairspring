@@ -29,6 +29,7 @@ function lookup(table: Readonly<Record<string, StatusEntry>>, key: string): Stat
 export const RUN_STATES: Readonly<Record<string, StatusEntry>> = Object.freeze({
   queued: { label: 'Queued', tone: 'idle' },
   running: { label: 'Running', tone: 'busy' },
+  inconclusive: { label: 'Inconclusive', tone: 'idle' },
   failed: { label: 'Failed', tone: 'bad' },
   error: { label: 'Error', tone: 'bad' },
   cancelled: { label: 'Cancelled', tone: 'idle' },

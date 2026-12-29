@@ -190,7 +190,7 @@ runs:
             exit 1
             ;;
           3)
-            echo "hairspring was inconclusive (exit 3): the sweep ended before the last seed you asked for and found no failure, so it is not a result for the whole range. The step still fails. See the line saying how many seeds ran and where to go on."
+            echo "hairspring was inconclusive (exit 3): the sweep found no failure, but a seed gave no answer or the sweep ended before the last seed you asked for, so it is not a pass. The step still fails. See the lines saying how many seeds gave no answer and why, or how many ran and where to go on."
             exit 1
             ;;
           *)

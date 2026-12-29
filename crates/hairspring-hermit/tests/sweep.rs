@@ -172,7 +172,8 @@ fn timeouts_are_inconclusive_rows_and_out_of_the_rated_trials() {
         &engine(&scratch("timeout"), PASSTHROUGH, script, o, &[]),
         RunMode::Sweep,
     );
-    assert_eq!(out.status, RunStatus::Passed, "{out:?}");
+    // A seed that ran out of time gave no answer, so there is no pass to report.
+    assert_eq!(out.status, RunStatus::Inconclusive, "{out:?}");
     assert_eq!(out.inconclusive, 1);
     assert_eq!(row(&out, 2).verdict, ReportedVerdict::Inconclusive);
     let summary = out.sweep.unwrap();
@@ -194,7 +195,8 @@ fn a_trial_with_a_host_failure_is_an_infra_row_and_the_sweep_goes_on() {
     let out = run(&e, RunMode::Sweep);
     assert_eq!(row(&out, 2).verdict, ReportedVerdict::Infra, "{out:?}");
     assert_eq!(out.trials, 5);
-    assert_eq!(out.status, RunStatus::Passed);
+    // The seed the host failed on gave no answer, so the sweep is not a pass.
+    assert_eq!(out.status, RunStatus::Inconclusive);
     let summary = out.sweep.unwrap();
     assert_eq!((summary.passes, summary.infra, summary.rated()), (4, 1, 4));
     assert_eq!(

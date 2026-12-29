@@ -11,6 +11,7 @@ mod confirm_sanitize;
 mod confirm_view;
 mod coverage_cache;
 mod coverage_series;
+mod decide;
 mod digest_cap;
 mod error;
 mod ingest;
@@ -290,8 +291,11 @@ impl Service {
             true => self.sweep_summary(&run)?,
             false => None,
         };
-        let sweep_partial =
-            sweep.is_some() && !matches!(run.state, RunState::Passed | RunState::Failed);
+        let sweep_partial = sweep.is_some()
+            && !matches!(
+                run.state,
+                RunState::Passed | RunState::Inconclusive | RunState::Failed
+            );
         Ok(Some(RunDetail {
             run,
             failures,
@@ -365,11 +369,14 @@ impl Service {
             true => self.sweep_counts(&run)?,
             false => None,
         };
-        let (trials, inconclusive) = counted.map_or((run.trials, run.inconclusive), |c| {
-            (c.trials, c.not_rated())
-        });
+        let (trials, inconclusive) = counted
+            .as_ref()
+            .map_or((run.trials, run.inconclusive), |c| {
+                (c.trials, c.not_rated())
+            });
         let status = match run.state {
             RunState::Passed => RunStatus::Passed,
+            RunState::Inconclusive => RunStatus::Inconclusive,
             RunState::Failed => RunStatus::Failed,
             _ => RunStatus::Error,
         };
@@ -394,8 +401,36 @@ impl Service {
             .property_summary_json
             .as_deref()
             .and_then(|j| serde_json::from_str(j).ok());
+        // A search that gave no answer for some trial says how many, from the rows it stored (it has none when its worker
+        // sent none, and its text then says so without counts).
+        let no_answer = match (run.state, sweep::mode_of(&run.config_json).is_sweep()) {
+            (RunState::Inconclusive, false) => self
+                .counts_from_rows(&run)?
+                .and_then(|s| hairspring_engine::no_answer::NoAnswer::from_summary(&s)),
+            _ => None,
+        };
+        // Fewer rows held than the worker reported: say so, and do not read the shortfall as the budget running out. A
+        // sweep's figures are those of the rows; a search's are the worker's own, so its rows are counted here.
+        let is_sweep = sweep::mode_of(&run.config_json).is_sweep();
+        let rows_held = match run.ingest_incomplete && run.state.is_terminal() {
+            true => {
+                let held = match (&counted, is_sweep) {
+                    (Some(c), _) => c.trials,
+                    (None, true) => 0,
+                    (None, false) => self.counts_from_rows(&run)?.map_or(0, |c| c.trials),
+                };
+                (run.trials > held).then_some(hairspring_engine::report::RowsHeld {
+                    held,
+                    reported: run.trials,
+                })
+            }
+            false => None,
+        };
         let cuts = self.cut_rows(&run, inconclusive)?;
-        let coverage = completion::seed_coverage(&run, trials, cuts);
+        let coverage = match rows_held {
+            Some(_) => None,
+            None => completion::seed_coverage(&run, trials, cuts),
+        };
         Ok(Some(
             RunOutcome {
                 status,
@@ -416,6 +451,8 @@ impl Service {
                 sweep,
                 rate_withheld,
                 coverage,
+                no_answer,
+                rows_held,
             }
             .named_if(sweep::range_named_of(&run.config_json)),
         ))

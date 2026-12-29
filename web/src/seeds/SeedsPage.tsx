@@ -11,7 +11,7 @@ import { usePropertyLabel, usePropertySearch } from './useProperties';
 import { useSeedTrials } from './useSeedTrials';
 import { useStrip } from './useStrip';
 
-const TERMINAL = new Set(['passed', 'failed', 'error', 'cancelled']);
+const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
 const RUN_POLL_MS = 2000;
 
 function useRunHeader(runId: string, live: boolean): SeedContext | undefined {

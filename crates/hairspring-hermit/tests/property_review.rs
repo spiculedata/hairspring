@@ -47,7 +47,7 @@ fn a_false_read_in_a_timed_out_trial_is_not_a_finding_of_the_run() {
     configure(&mut r, 3, 1);
     r.set_timeout(1);
     let o = run(r);
-    assert_eq!(o.status, RunStatus::Passed, "{o:?}");
+    assert_eq!(o.status, RunStatus::Inconclusive, "{o:?}");
     assert_eq!(o.inconclusive, 1);
     let w = o.properties.iter().find(|p| p.id == "w.id").unwrap();
     assert_ne!(w.status, PropertyStatus::Violation, "{w:?}");

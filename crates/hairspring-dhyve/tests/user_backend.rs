@@ -176,7 +176,8 @@ fn using_up_the_branch_limit_ends_that_trial_as_inconclusive_and_the_next_trial_
     rig.modes(&["user", "limit_log", ""]);
     // Neither trial hangs, so the cap is only a backstop: the default, not a short one a loaded machine could pass.
     let out = run_with(&rig, 2, quick(), user_spec(&rig, 1));
-    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(out.status, RunStatus::Inconclusive, "{:?}", out.error);
+    assert_eq!(out.no_answer.map(|n| (n.ran, n.unusable)), Some((2, 1)));
     assert_eq!((out.trials, out.inconclusive), (2, 1));
     assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Unusable);
     assert_eq!(
@@ -514,7 +515,7 @@ fn a_hang_in_one_seed_is_counted_as_a_hang_and_never_as_a_pass() {
     let rig = Rig::new("ub-sweep-hang");
     rig.modes(&["user", "user hang_seed=12"]);
     let out = sweep_with(&rig, 10, 4, &mut |_| true);
-    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(out.status, RunStatus::Inconclusive, "{:?}", out.error);
     let s = out.sweep.unwrap();
     assert_eq!(
         (s.trials, s.passes, s.inconclusive, s.violations),

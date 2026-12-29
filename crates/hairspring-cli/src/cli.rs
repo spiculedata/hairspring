@@ -223,6 +223,7 @@ pub struct ShowArgs {
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum GcState {
     Passed,
+    Inconclusive,
     Failed,
     Error,
     Cancelled,
@@ -232,6 +233,7 @@ impl GcState {
     pub fn run_state(self) -> hairspring_store::RunState {
         match self {
             GcState::Passed => hairspring_store::RunState::Passed,
+            GcState::Inconclusive => hairspring_store::RunState::Inconclusive,
             GcState::Failed => hairspring_store::RunState::Failed,
             GcState::Error => hairspring_store::RunState::Error,
             GcState::Cancelled => hairspring_store::RunState::Cancelled,
@@ -248,7 +250,7 @@ pub struct GcArgs {
     /// w, for example 30d.
     #[arg(long)]
     pub older_than: String,
-    /// The states to remove, comma separated or repeated (default: passed, error, cancelled).
+    /// The states to remove, comma separated or repeated (default: passed, error, cancelled; an inconclusive run is kept unless named, because it may hold the only record of an UNPROVEN marker).
     #[arg(long = "state", value_enum, value_delimiter = ',')]
     pub states: Vec<GcState>,
     /// Remove what the report shows. Needs --cutoff, --expect-runs and --expect-digest from the report.

@@ -58,7 +58,7 @@ The report goes to a file, so the seed is printed to the job log as `hairspring 
 workflow run number, so each run explores a different seed and a rerun of the same run repeats it. Set `seed: ""` for a
 random seed (still printed). When `seeds` is set it replaces `seed`, because the CLI does not accept both.
 
-If the job fails, the last step of the action says why: exit 1 means a property was violated; exit 3 means a sweep over the `seeds` you named ended before its last seed with no failure (inconclusive, and the step still fails); anything else means
+If the job fails, the last step of the action says why: exit 1 means a property was violated; exit 3 means a sweep found no failure but is not a pass: a seed gave no answer, or a sweep over the `seeds` you named ended before its last seed (inconclusive, and the step still fails); anything else means
 hairspring did not finish (or an earlier step failed) and there may be no report.
 
 ## Regression sweep
@@ -109,7 +109,7 @@ jobs:
 | `hairspring-bin` | empty | Use this binary; skip install |
 | `upload-sarif` | `true` | Upload SARIF (only when `format` is `sarif`) |
 
-Output: `exit-code` (0 = all properties held, 1 = a violation was found, 2 = error, 3 = a named seed range ended early with no failure).
+Output: `exit-code` (0 = all properties held, 1 = a violation was found, 2 = error, 3 = inconclusive: a seed gave no answer, or a named seed range ended early, with no failure).
 
 ## Notes
 

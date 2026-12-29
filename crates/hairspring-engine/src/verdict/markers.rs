@@ -30,6 +30,14 @@ pub fn marker_reason(line: &str) -> String {
     }
 }
 
+/// Where the note about a marker printed by a trial that ran out of time begins in the reason of its hang.
+pub const MARKER_NOTE: &str = "; it had printed a violation marker";
+
+/// A hang's reason without the note about a marker, for a hang that the target says is the bug: that finding is proven.
+pub fn without_marker_note(reason: &str) -> &str {
+    reason.split(MARKER_NOTE).next().unwrap_or(reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +56,15 @@ mod tests {
         assert_eq!(marker_reason("  ANTHILL_VIOLATION:   old  "), "old");
         assert_eq!(marker_reason("HAIRSPRING_VIOLATION"), "property violated");
         assert_eq!(marker_reason("HAIRSPRING_VIOLATION: "), "property violated");
+    }
+
+    #[test]
+    fn the_note_about_a_marker_is_dropped_from_a_hang_that_is_the_bug() {
+        let reason = format!("timed out after 3s{MARKER_NOTE}, which is UNPROVEN (try longer): x");
+        assert_eq!(without_marker_note(&reason), "timed out after 3s");
+        assert_eq!(
+            without_marker_note("timed out after 3s"),
+            "timed out after 3s"
+        );
     }
 }

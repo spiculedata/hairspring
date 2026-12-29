@@ -1,8 +1,9 @@
 //! The one ladder every backend's trials are judged by.
 use super::facts::TrialFacts;
-use super::markers::marker_reason;
+use super::markers::{marker_reason, MARKER_NOTE};
 use super::properties::describe_failures;
 use super::Verdict;
+use crate::sweep::UNPROVEN_MARKER;
 
 /// Judges a trial from the facts its backend declared.
 ///
@@ -19,10 +20,19 @@ pub fn judge(facts: &TrialFacts) -> Verdict {
         return Verdict::Infra(problem.clone());
     }
     if facts.timed_out {
-        return Verdict::Hang(format!(
+        let hang = format!(
             "timed out after {}s (possible hang or deadlock)",
             facts.timeout_secs
-        ));
+        );
+        // The report of a trial that did not finish decides nothing, so a marker it printed first is not a finding. It is
+        // said, so that whoever reads the reason can give the trial more time.
+        return Verdict::Hang(match &facts.marker_line {
+            Some(line) => format!(
+                "{hang}{MARKER_NOTE}, which is {UNPROVEN_MARKER} because the trial did not finish (try a longer trial_timeout_secs): {}",
+                marker_reason(line)
+            ),
+            None => hang,
+        });
     }
     if let Some(problem) = &facts.collection_fault {
         return Verdict::Inconclusive(format!(
@@ -95,12 +105,43 @@ mod tests {
             marker_line: Some("HAIRSPRING_VIOLATION: x".into()),
             ..clean()
         };
-        assert_eq!(judge(&timed_out(marked)), hang);
+        let Verdict::Hang(reason) = judge(&timed_out(marked)) else {
+            panic!("a timed-out trial is a hang");
+        };
+        assert!(reason.starts_with("timed out after 5s"), "{reason}");
+        assert!(
+            reason.contains("UNPROVEN") && reason.contains(": x"),
+            "{reason}"
+        );
+        // A long marker line cannot push the UNPROVEN note past the reason's cut.
+        let long = TrialFacts {
+            marker_line: Some(format!("HAIRSPRING_VIOLATION: {}", "y".repeat(2000))),
+            ..clean()
+        };
+        let Verdict::Hang(reason) = judge(&timed_out(long)) else {
+            panic!("a timed-out trial is a hang");
+        };
+        let head: String = reason.chars().take(300).collect();
+        assert!(head.contains("UNPROVEN"), "{head}");
+        assert!(reason.contains("trial_timeout_secs"), "{reason}");
         let held = TrialFacts {
             collection_fault: Some("disk".into()),
             ..clean()
         };
         assert_eq!(judge(&timed_out(held)), hang);
+    }
+
+    #[test]
+    fn a_hang_that_is_the_bug_stays_a_violation_without_the_note_about_the_marker() {
+        let t = TrialFacts {
+            timed_out: true,
+            marker_line: Some("HAIRSPRING_VIOLATION: x".into()),
+            ..clean()
+        };
+        assert_eq!(
+            judge(&t).with_hang_policy(true),
+            Verdict::Violation("timed out after 5s (possible hang or deadlock)".into())
+        );
     }
 
     #[test]

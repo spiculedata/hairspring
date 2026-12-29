@@ -102,7 +102,7 @@ nothing and reports a changed environment (exit `3`).
 ## Job lifecycle
 
 ```
-queued --lease--> running --finish_job--> done            (run: passed | failed | error)
+queued --lease--> running --finish_job--> done            (run: passed | inconclusive | failed | error)
    ^                 |  \--fail (attempts left)--> queued
    |                 |  \--fail / lease expired too often--> failed   (run finalised as error)
    \--cancel--> failed (run: cancelled)                    a running job is told to stop at its next progress report
@@ -279,10 +279,41 @@ Stored run mode).
   `cut` existed holds none, so its cut trials count as run. `hairspring test` prints one line from it when `seeds_run`
   is less than `seeds_requested` (standard output in text format, standard error otherwise), and `hairspring show` prints
   the same line.
+- **Seeds that gave no answer.** A seed that ran and neither passed nor failed gave no answer: a trial that reached its
+  own limit (`trial_timeout_secs`, or a hang), one whose output could not be used (`unusable`: this covers a program
+  killed for running out of memory on the dhyve backend) and one the host failed on (`infra`). A sweep with no violation
+  and at least one such seed is `inconclusive`, never `passed`: the run is stored in the state `inconclusive`
+  (`RunState::Inconclusive`), `hairspring test` exits 3 and the text says how many seeds gave no answer and why. The
+  server decides this from the verdicts of the rows it holds, whatever the worker said, so a worker that predates the
+  rule is also read this way. A violation still makes the run `failed` (exit 1), a sweep in which nothing was rated is
+  still an error (exit 2) and one in which every seed was answered and none failed is still `passed`. `hang_is_violation`
+  is unchanged: where the target says a hang is the bug, a timeout is a violation. A seed the run's own limit cut short
+  (`cut`) did not run and is not one that gave no answer. A trial that ran out of time after printing a violation marker
+  decides nothing: it is counted in `unproven` (a part of `inconclusive` in the sweep summary), the text names it as
+  UNPROVEN and suggests a longer `trial_timeout_secs`, and it is never counted as a violation. A run saved before this
+  rule keeps the state it was saved with (`passed`); nothing is migrated.
+  The rule above applies to a search as well as a sweep: with no failure and a trial that gave no answer, a Hermit or
+  dhyve search is `inconclusive` too, with `no_answer` in its outcome in place of the sweep summary. Simulation and
+  WebAssembly searches have no such outcome: a wasm trial cut by the run's wall clock is the run's own limit, and fuel
+  exhaustion is a violation.
+  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (rows
+  an earlier attempt left are not read). Any violation row makes the run `failed`, with no failure record, so its text
+  says "a trial was a violation, but the worker sent no failure record" and names the lowest violating seed and its
+  trial (the row's reason is the guest's text, so it stays on the trial). A run in which every row it holds is
+  unrated is an `error`, unless rows are missing (fewer held than the worker reported), when it is `inconclusive`; a
+  pass of no trial and no rows is an `error` too. Any row without a verdict makes it `inconclusive`. A pass in which no
+  row is without a verdict stays `passed` even when rows are missing, unless the worker said `inconclusive` or counted
+  a trial without a verdict, which keeps it `inconclusive`. When rows are missing the output says so ("the server holds
+  2 of 3 trial rows"; the run's `ingest_incomplete` is stored) and names no seed coverage, so the shortfall is not read
+  as the budget running out. A sweep's trial count is that of the rows held, when it holds any; otherwise, and
+  for a search, it is the worker's own. A named range stored as `passed` with rows missing reads back as `inconclusive` ("no failure was
+  found, but the server does not hold every trial row"), also when every row was lost. A worker that sends no rows is read by its own count of trials without a
+  verdict, which includes a trial cut by the run's limit: an older worker's search so cut reads as `inconclusive`, the safe way round.
+  An `inconclusive` report that carries a failure is refused.
 - **Named range.** `range_named` is recorded in the run's payload by `hairspring test` alone (`--seeds` or `--trials`;
   false for every other caller and for older runs). For a named range, a pass that did not run every seed is read back
-  with the status `inconclusive` and `hairspring test` exits 3 (`RunStatus::Inconclusive`: never stored as a run state,
-  and a worker may not report it); `show` reads the stored run the same way. A failure keeps status `failed` and exit 1;
+  with the status `inconclusive` and `hairspring test` exits 3 (this one is worked out when the run is read and is not
+  stored as a state); `show` reads the stored run the same way. A failure keeps status `failed` and exit 1;
   with several targets an error beats a violation, which beats 3. A sweep whose seed count the budget decided stays
   `passed`, exit 0, with the line.
 - **Wall-clock cap.** `Budget::clamp` holds `wall_secs` to 600 for every caller that starts a run through the service
@@ -735,7 +766,7 @@ repeats the value, as `{"error": "`state` is not valid"}`):
 
 | Endpoint | Parameter | Meaning |
 |---|---|---|
-| `/api/runs` | `state` | `queued`, `running`, `passed`, `failed`, `error` or `cancelled`. |
+| `/api/runs` | `state` | `queued`, `running`, `passed`, `inconclusive`, `failed`, `error` or `cancelled`. |
 | `/api/runs` | `target` | The exact target name (1 to 64 bytes, no control characters; a non-ASCII name takes more than one byte per character). |
 | `/api/runs` | `mode` | The mode the run was stored with: `search` or `sweep`. |
 | `/api/failures` | `run` | A run id: only that run's failures. |
@@ -773,7 +804,7 @@ There is no `mine` filter: a run does not record who started it.
 
 The service keeps in server memory the figures that cost a pass over a run's stored rows:
 
-- for a finished run (`passed`, `failed`, `error` or `cancelled`): who reported its trials, its property statistics
+- for a finished run (`passed`, `inconclusive`, `failed`, `error` or `cancelled`): who reported its trials, its property statistics
   (what the run summary, the property table and a property's detail are built from), its sweep counts, how many trial
   rows it holds, and its coverage series;
 - for a run that is still open: its coverage series only.
@@ -906,9 +937,10 @@ disagree, runs look older or younger by the difference.
 **What qualifies.** A run is removed only if all of these hold, and the store checks each one again inside the
 transaction that deletes the run:
 
-- it is `passed`, `failed`, `error` or `cancelled` (never `queued` or `running`), and is among the states chosen with
-  `--state` (default `passed`, `error` and `cancelled`: failed runs hold the evidence, so they are kept unless
-  `--state failed` is given);
+- it is `passed`, `inconclusive`, `failed`, `error` or `cancelled` (never `queued` or `running`), and is among the states chosen with
+  `--state` (default `passed`, `error` and `cancelled`: failed runs hold the evidence, and an inconclusive run may hold the
+  only record of an UNPROVEN trial, so both are kept unless `--state failed` or `--state inconclusive` is given). A named range that ended before its last seed is stored as `passed` (it reads as `inconclusive` only
+  when shown), so the default still removes it;
 - it has no job that is queued or running (including a job whose lease has expired, which another worker may still
   take);
 - it finished before the cutoff, `--older-than` ago (`30d`, `12h`, `2w`). A run that never finished is aged from its

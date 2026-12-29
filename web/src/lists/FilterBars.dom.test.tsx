@@ -23,6 +23,7 @@ describe('RunFilterBar', () => {
       ['queued', 'Queued'],
       ['running', 'Running'],
       ['passed', 'Finished'],
+      ['inconclusive', 'Inconclusive'],
       ['failed', 'Failed'],
       ['error', 'Error'],
       ['cancelled', 'Cancelled'],

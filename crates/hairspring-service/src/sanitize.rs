@@ -216,9 +216,9 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
             ));
         }
     }
-    // `inconclusive` is what `hairspring test` prints for a short named range; a worker never reports it.
-    if outcome.status == RunStatus::Inconclusive {
-        return Err(invalid("a worker cannot report an inconclusive status"));
+    // No failure was found is what an inconclusive run says; a failure beside it contradicts it.
+    if outcome.status == RunStatus::Inconclusive && outcome.failure.is_some() {
+        return Err(invalid("an inconclusive run cannot carry a failure"));
     }
     if let Some(e) = &outcome.error {
         bounded(e, MAX_MESSAGE_CHARS, "error text")?;

@@ -158,7 +158,7 @@ Per id, evidence counts and rate counts are kept separately.
 In this order, the first rule that applies decides:
 
 1. Hermit's own failure, or a misconfigured events setup (a Config fault): the run is an error and no trial is spent.
-2. A timeout: inconclusive (or a violation when the target sets `hang_is_violation`).
+2. A timeout: inconclusive (or a violation when the target sets `hang_is_violation`). A sweep with such a trial and no failure is inconclusive as a whole, not passed.
 3. The host failed to collect the events (an Infra fault: scratch I/O or cleanup failed): inconclusive, never a pass.
 4. A trial-level property failure (`always` false, `unreachable` hit, catalog conflict): the trial fails and gets a
    bundle recording `property` and `property_kind`. This holds for degraded trials too: a false that was read is a
@@ -182,7 +182,9 @@ non-reproduction. Replay of a bundle with a `property` also requires that proper
 
 A trial that timed out is inconclusive: the report of a killed process decides nothing. A failure it shows is not a
 finding and is not recorded in the bundle; the run counts it in `trials_inconclusive_with_failures` and the report says
-"seen in an inconclusive trial".
+"seen in an inconclusive trial". A violation marker line it printed before the time ran out is the same: the reason of
+the trial says so, the sweep report calls it UNPROVEN and suggests a longer `trial_timeout_secs`, and it is never
+counted as a violation (where the target sets `hang_is_violation`, the timeout itself is the violation).
 
 ## The run-level rate and claim text
 

@@ -83,7 +83,7 @@ describe('runOutcome for a completion kind it does not know', () => {
 
 describe('runOutcome for the other states', () => {
   it('takes their words from the status table, without a scope', () => {
-    for (const state of ['queued', 'running', 'failed', 'error', 'cancelled']) {
+    for (const state of ['queued', 'running', 'inconclusive', 'failed', 'error', 'cancelled']) {
       const o = runOutcome({ state, trials: 3, completion: { kind: 'complete' } });
       expect(o.label).toBe(state[0].toUpperCase() + state.slice(1));
       expect(o.scope).toBeUndefined();

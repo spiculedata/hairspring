@@ -110,16 +110,37 @@ fn stored_run(db: &Path, remote: bool, trials: &[(u64, TrialProps)]) -> String {
     }
     .unwrap();
     let n = trials.len() as u64;
+    let violated = reports(trials)
+        .iter()
+        .any(|r| r.verdict == ReportedVerdict::Violation);
     let outcome = RunOutcome {
         trials_reported: Some(n),
-        ..RunOutcome::passed(n, n, 1)
+        ..match violated {
+            true => RunOutcome::failed(n, n, 1, a_failure()),
+            false => RunOutcome::passed(n, n, 1),
+        }
     };
     svc.complete(&job.job_id, &worker, &outcome).unwrap();
     run.id
 }
 
+/// A failure record such as a worker sends with a failed run.
+fn a_failure() -> hairspring_engine::report::FailureReport {
+    hairspring_engine::report::FailureReport {
+        target: "lock-lease".into(),
+        backend: "sim".into(),
+        message: "wal.ckpt violated".into(),
+        original_len: 1,
+        shrunk_len: 1,
+        steps: Vec::new(),
+        bundle: hairspring_core::bundle::Bundle::new(1, "t", vec![])
+            .with_target("lock-lease")
+            .encode(),
+    }
+}
+
 #[test]
-fn a_stored_run_prints_its_property_table_with_rates() {
+fn a_stored_run_prints_its_property_table_with_counts() {
     let d = scratch("table");
     let db = d.join("r.db");
     let trials: Vec<_> = (0..10)
@@ -136,7 +157,11 @@ fn a_stored_run_prints_its_property_table_with_rates() {
         text.contains("VIOLATION") && text.contains("'wal.ckpt'"),
         "{text}"
     );
-    assert!(text.contains("1/10"), "the rate is k/n: {text}");
+    // A real failure stops the run at its first failure, so the figures are counts and not a rate.
+    assert!(
+        text.contains("1 failure in 10 rated trials"),
+        "the count is k in n: {text}"
+    );
     assert!(text.contains("first failure at seed 4"), "{text}");
     assert!(
         !text.contains("unverified"),
@@ -240,7 +265,7 @@ fn results_json_is_one_line_per_run_then_the_control_line() {
     assert_eq!(lines[1], NEXT_NULL);
     let run = &ndjson_lines(&o)[0];
     assert_eq!(run["id"], id.as_str());
-    assert_eq!(run["state"], "passed");
+    assert_eq!(run["state"], "failed");
     assert_eq!(run["target"], "lock-lease");
     assert!(run.get("config_json").is_some());
     // Keys are sorted, so the line is the same bytes on every run and every version of the serialiser.
@@ -275,7 +300,7 @@ fn results_json_honours_limit_and_text_mode_is_unchanged() {
     let one = ndjson_lines(&cli(&d, &db, &["results", "--json", "--limit", "1"]));
     assert_eq!(one.len(), 2);
     let text = cli(&d, &db, &["results"]);
-    assert!(String::from_utf8_lossy(&text.stdout).contains("passed"));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("failed"));
 }
 
 #[test]
