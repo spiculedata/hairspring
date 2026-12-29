@@ -44,6 +44,9 @@ enum Abort {
     Cancelled,
 }
 
+/// Said when a run crashed and its backend does not start it again.
+const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was not run again, because this backend takes minutes to set up; any bundle of a finding written before the crash is kept, and the counts leave out the trials judged before the crash";
+
 fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
     serde_json::json!({
         "state": state.as_str(),
@@ -497,6 +500,7 @@ impl Service {
             seed: job.seed,
             budget: job.budget,
             mode: job.mode,
+            finding_sink: None,
         };
         let abort = Cell::new(Abort::None);
         let done = AtomicBool::new(false);
@@ -561,6 +565,13 @@ impl Service {
             (Ok(Err(e)), _) => {
                 self.complete(&job.job_id, worker_id, &RunOutcome::error(e.to_string()))?
             }
+            // A backend whose runs are slow to set up is not started again: the run ends as an error now, and says that
+            // what was judged before the crash is not in its counts.
+            (Err(_), _) if !engine.retries_after_crash(&job.target) => self.complete(
+                &job.job_id,
+                worker_id,
+                &RunOutcome::error(CRASH_NOT_RETRIED),
+            )?,
             (Err(_), _) => self.fail(
                 &job.job_id,
                 worker_id,

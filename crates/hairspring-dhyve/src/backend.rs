@@ -106,6 +106,11 @@ impl Backend for DhyveBackend {
         "dhyve (experimental)"
     }
 
+    /// A prepare takes minutes, so a crash is not met by starting the run again.
+    fn retries_after_crash(&self) -> bool {
+        false
+    }
+
     fn version(&self) -> BackendVersion {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
@@ -133,15 +138,25 @@ impl Backend for DhyveBackend {
         budget: Budget,
         progress: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<RunOutcome, EngineError> {
-        if req.mode.is_sweep() {
-            return Err(not_built_yet("sweep"));
-        }
         let session = self.session()?;
         crate::run::run_trials(&session, spec, req, budget, progress)
     }
 
     fn replay(&self, _spec: &TargetSpec, _bundle: &Bundle) -> Result<ReplayOutcome, EngineError> {
         Err(not_built_yet("replay"))
+    }
+
+    fn confirm(
+        &self,
+        _spec: &TargetSpec,
+        _control: Option<&TargetSpec>,
+        _bundle: &Bundle,
+        _req: &hairspring_engine::confirm::ConfirmRequest,
+        _progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<Vec<hairspring_engine::confirm::CheckResult>, EngineError> {
+        Err(EngineError::BackendUnavailable(format!(
+            "`confirm` is not available on the {BACKEND_ID} backend yet; no checkpoint is kept between commands, so to check a finding run its seed again (`--sweep --seeds N..N+1`), which starts from a fresh prepare"
+        )))
     }
 
     fn probe(&self) -> ProbeReport {
@@ -193,15 +208,10 @@ mod tests {
     }
 
     #[test]
-    fn replay_and_sweep_say_they_are_not_available_yet() {
+    fn replay_says_it_is_not_available_yet() {
         let b = DhyveBackend::new();
         let err = b.replay(&spec(), &Bundle::new(1, "b", vec![])).unwrap_err();
         assert!(matches!(err, EngineError::BackendUnavailable(m) if m.contains("`replay`")));
-        let sweep = RunRequest::new("t", 1).with_mode(hairspring_engine::mode::RunMode::Sweep);
-        let err = b
-            .run(&spec(), &sweep, Budget::default(), &mut |_| true)
-            .unwrap_err();
-        assert!(matches!(err, EngineError::BackendUnavailable(m) if m.contains("`sweep`")));
     }
 
     #[test]

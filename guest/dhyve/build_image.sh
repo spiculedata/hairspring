@@ -12,9 +12,9 @@
 #              Defaults to tools/cpio_newc.py next to this script.
 # --cc         the cross compiler (static musl, x86-64). Its --version line goes in the manifest.
 # --base-sha, --tool-sha   when given, the build stops before assembling anything if an input does not match.
-# --features   1a (default): random stream and start phase only. 1b: seeded preemption only. both: 1a and 1b. Seeded
-#              preemption (1b) is not on by default: it has not been shown to work on the target machine. The image says
-#              which it has on a console line (HS_IMAGE features=...), and a run prints the notice that matches.
+# --features   both (default): the random stream, the start phase and seeded preemption. 1a: the random stream and start
+#              phase only. 1b: seeded preemption only. The image says which it has on a console line
+#              (HS_IMAGE features=...), and a run prints the notice that matches.
 # --launch-off LIST   TEST ONLY: build the launcher with the named seeded mechanisms switched off (rng, phase, preempt, all;
 #              comma separated), for a control run. The kernel command line is fixed on the target machine, so a
 #              control image has to carry this itself. It is written in MANIFEST.txt as `launch-off:`, and the image says
@@ -24,7 +24,7 @@
 # output). Two builds with the same inputs, compiler and options give byte-equal files, whatever the output path.
 set -euo pipefail
 
-BASE="" TOOL="" CC="" OUT="" BASE_SHA="" TOOL_SHA="" FEATURES=1a TESTPROGS=0 LAUNCH_OFF=""
+BASE="" TOOL="" CC="" OUT="" BASE_SHA="" TOOL_SHA="" FEATURES=both TESTPROGS=0 LAUNCH_OFF=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--base) BASE=$2; shift 2 ;;

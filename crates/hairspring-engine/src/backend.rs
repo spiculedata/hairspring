@@ -3,16 +3,44 @@ use crate::config::{Budget, TargetKind, TargetSpec};
 use crate::confirm::{CheckResult, ConfirmRequest};
 use crate::mode::RunMode;
 use crate::probe::ProbeReport;
-use crate::report::{DoctorReport, ReplayOutcome, RunOutcome};
+use crate::report::{DoctorReport, FailureReport, ReplayOutcome, RunOutcome};
 use crate::EngineError;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::IdentityDraft;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Progress {
     pub steps: u64,
     pub trials: u64,
     pub message: String,
+}
+
+/// Where a backend hands each finding the moment it is judged, before it starts the next trial, so that a caller can keep
+/// it (write its bundle to disk, say) even if the run is cut short by an interrupt or a crash afterwards. An `Err` is the
+/// reason the finding could not be kept; the backend ends the run with it at once.
+#[derive(Clone)]
+pub struct FindingSink(Arc<KeepFinding>);
+
+type KeepFinding = dyn Fn(&FailureReport) -> Result<(), String> + Send + Sync;
+
+impl FindingSink {
+    pub fn new(
+        keep: impl Fn(&FailureReport) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        FindingSink(Arc::new(keep))
+    }
+
+    /// Hands one finding over.
+    pub fn keep(&self, finding: &FailureReport) -> Result<(), String> {
+        (self.0)(finding)
+    }
+}
+
+impl std::fmt::Debug for FindingSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FindingSink")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +50,9 @@ pub struct RunRequest {
     pub budget: Option<Budget>,
     /// Whether the run stops at its first confirmed violation (the default) or runs its whole trial budget.
     pub mode: RunMode,
+    /// Off by default. A backend that can hand findings over as it judges them (dhyve does; the others return them only
+    /// when the run ends) calls it for each one.
+    pub finding_sink: Option<FindingSink>,
 }
 
 impl RunRequest {
@@ -31,6 +62,7 @@ impl RunRequest {
             seed,
             budget: None,
             mode: RunMode::Search,
+            finding_sink: None,
         }
     }
     pub fn with_budget(self, budget: Budget) -> Self {
@@ -41,6 +73,12 @@ impl RunRequest {
     }
     pub fn with_mode(self, mode: RunMode) -> Self {
         RunRequest { mode, ..self }
+    }
+    pub fn with_finding_sink(self, sink: FindingSink) -> Self {
+        RunRequest {
+            finding_sink: Some(sink),
+            ..self
+        }
     }
 }
 
@@ -87,6 +125,11 @@ pub trait Backend: Send + Sync {
         }
     }
     fn supports(&self, kind: &TargetKind) -> bool;
+    /// Whether a run that crashed (panicked) is started again, as a failed job is. A backend whose runs are slow to set up
+    /// says no: the run then ends as an error at once.
+    fn retries_after_crash(&self) -> bool {
+        true
+    }
     fn run(
         &self,
         spec: &TargetSpec,

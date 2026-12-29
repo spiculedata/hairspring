@@ -13,13 +13,14 @@ use hairspring_core::bundle::Bundle;
 use hairspring_core::point::BackendKind;
 use std::sync::Arc;
 
-pub use crate::backend::RunRequest;
+pub use crate::backend::{FindingSink, RunRequest};
 
 #[derive(Clone)]
 pub struct Engine {
     registry: Arc<Registry>,
     config: Arc<Config>,
     backends: Vec<Arc<dyn Backend>>,
+    finding_sink: Option<FindingSink>,
 }
 
 impl Engine {
@@ -27,6 +28,7 @@ impl Engine {
         Engine {
             config: Arc::new(config),
             backends: vec![Arc::new(SimBackend::new(registry.clone()))],
+            finding_sink: None,
             registry,
         }
     }
@@ -38,6 +40,16 @@ impl Engine {
             registry: self.registry,
             config: self.config,
             backends,
+            finding_sink: self.finding_sink,
+        }
+    }
+
+    /// Every run of this engine hands each finding to `sink` as the backend judges it (see [`FindingSink`]), unless the
+    /// request names a sink of its own. Off by default.
+    pub fn with_finding_sink(self, sink: FindingSink) -> Engine {
+        Engine {
+            finding_sink: Some(sink),
+            ..self
         }
     }
 
@@ -122,6 +134,16 @@ impl Engine {
         Ok(backend)
     }
 
+    /// Whether a run of `target` that crashed is started again (see [`Backend::retries_after_crash`]). Yes for a target
+    /// that is unknown or has no usable backend.
+    pub fn retries_after_crash(&self, target: &str) -> bool {
+        self.config
+            .targets
+            .get(target)
+            .and_then(|spec| self.backend_for(spec).ok())
+            .is_none_or(|b| b.retries_after_crash())
+    }
+
     pub fn run(
         &self,
         req: &RunRequest,
@@ -134,7 +156,15 @@ impl Engine {
             .ok_or_else(|| EngineError::UnknownTarget(req.target.clone()))?;
         let backend = self.backend_for(spec)?;
         let budget = req.budget.unwrap_or(spec.budget).clamp();
-        backend.run(spec, req, budget, progress)
+        match (&req.finding_sink, &self.finding_sink) {
+            (None, Some(sink)) => backend.run(
+                spec,
+                &req.clone().with_finding_sink(sink.clone()),
+                budget,
+                progress,
+            ),
+            _ => backend.run(spec, req, budget, progress),
+        }
     }
 
     /// What the backend of `target` records about the inputs of a run of it (see [`Backend::run_inputs`]), or `None`

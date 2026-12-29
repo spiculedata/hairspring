@@ -27,7 +27,7 @@ program inside the VM, the init that calls it, and the build and tests for them.
    may demote one user thread to `SCHED_IDLE` until the next point.
 
 All three come from one stream. Each can be turned off for tests with `hs-launch run --off rng,phase,preempt|all`.
-Items 1 and 2 are "1a" and item 3 is "1b"; `build_image.sh --features 1a|1b|both` builds either alone; the default is `1a`, because seeded preemption has not been shown to work on FreeBSD yet. `--launch-off LIST` builds a test-only control image (the launcher with those mechanisms off), recorded in `MANIFEST.txt` and printed on the console as `HS_IMAGE ... off=LIST`. The newc writer is `tools/cpio_newc.py`, used by default.
+Items 1 and 2 are "1a" and item 3 is "1b"; `build_image.sh --features 1a|1b|both` builds either alone; the default is `both`. `--launch-off LIST` builds a test-only control image (the launcher with those mechanisms off), recorded in `MANIFEST.txt` and printed on the console as `HS_IMAGE ... off=LIST`. The newc writer is `tools/cpio_newc.py`, used by default.
 A program that reads none of them and is not preempted differently runs the same way every time. One CPU: bugs that
 need two threads running at the same instant cannot appear. Direct use of the RDRAND instruction returns the same
 values in every trial.

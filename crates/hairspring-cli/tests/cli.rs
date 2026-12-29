@@ -1158,3 +1158,81 @@ fn a_bad_database_url_fails_cleanly_without_echoing_secrets() {
     assert_eq!(o.status.code(), Some(2));
     assert!(!err(&o).contains("topsecret-pw"), "{}", err(&o));
 }
+
+#[cfg(feature = "dhyve")]
+#[test]
+fn confirm_on_a_dhyve_sweep_is_refused_before_any_run_starts() {
+    let d = scratch("dhyve-confirm");
+    std::fs::create_dir_all(d.join("root")).unwrap();
+    std::fs::write(
+        d.join("hairspring.toml"),
+        "[target.t]\nkind = \"process\"\nbackend = \"dhyve\"\ncommand = [\"/x\"]\nrootfs = \"root\"\n",
+    )
+    .unwrap();
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "t",
+            "--sweep",
+            "--seeds",
+            "1..3",
+            "--confirm",
+            "--format",
+            "text",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}{}", out(&o), err(&o));
+    let e = err(&o);
+    assert!(
+        e.contains("--confirm is not available for target `t` on the dhyve backend"),
+        "{e}"
+    );
+    assert!(e.contains("--sweep --seeds"), "{e}");
+    // Nothing ran: no run is stored.
+    assert!(!out(&o).contains("sweeping"), "{}", out(&o));
+}
+
+#[test]
+fn a_failure_whose_bundle_cannot_be_written_is_still_shown_with_its_run_and_the_write_error() {
+    let d = scratch("unwritable-bundles");
+    // A plain file where the directory should be: nothing can be created under it, as root or not.
+    std::fs::write(d.join("not-a-dir"), b"x").unwrap();
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "lock-lease",
+            "--seed",
+            "7",
+            "--bundle-dir",
+            "not-a-dir/bundles",
+        ],
+    );
+    let (stdout, stderr) = (out(&o), err(&o));
+    // The run found a violation and could not keep its bundle: the error status wins over the violation status.
+    assert_eq!(o.status.code(), Some(2), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("FAILED") && stdout.contains("lock-lease"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("seed=7"), "{stdout}");
+    assert!(
+        stderr.contains("cannot create") && stderr.contains("not-a-dir"),
+        "{stderr}"
+    );
+    let run_id = stderr
+        .split_whitespace()
+        .find(|w| w.starts_with("run_"))
+        .unwrap_or_else(|| panic!("no run id in: {stderr}"))
+        .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .to_string();
+    let shown = hairspring(&d, &["show", &run_id]);
+    assert_eq!(
+        shown.status.code(),
+        Some(0),
+        "{}{}",
+        out(&shown),
+        err(&shown)
+    );
+}

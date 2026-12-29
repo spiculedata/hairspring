@@ -30,6 +30,8 @@ serde_json = "1.0.154"
 [features]
 # Experimental and off by default: registers the dhyve backend, which can check this machine and nothing more yet.
 dhyve = ["dep:hairspring-dhyve"]
+# For tests only: the dhyve backend with its stand-in VM programs, so the command line can be run against them anywhere.
+dhyve-fake = ["dhyve", "hairspring-dhyve/fake-vmm"]
 
 [dev-dependencies]
 hairspring-props = { path = "../hairspring-props" }

@@ -148,6 +148,25 @@ pub fn judge_user_log(
     } else {
         unusable(serial, &props)
     };
+    // Any sign of a finding, or of output that is incomplete, anywhere in what was read, wins over the missing-library reading.
+    let sign_of_a_finding = unusable_evidence.is_some()
+        || first_of(&decoded).is_some()
+        || first_marker(&serial.lines).is_some()
+        || !props.verdict().is_empty();
+    if let Some(line) = exit
+        .filter(|e| e.code == Some(MISSING_LIBRARY_EXIT) && e.signal.unwrap_or(0) == 0)
+        .filter(|_| !sign_of_a_finding)
+        .and_then(|_| loader_line(&decoded.ordered))
+    {
+        // All the program printed is a line of the loader's shape, and it exited 127. That is a fault of the root file system
+        // as far as a trial can tell, but a program can print such a line itself, so only what was read is said.
+        return Ok(judged(
+            Verdict::Infra(format!(
+                "the program appears to need a shared library that is not in the directory it was given; its only output was: {line}"
+            )),
+            Some(serial),
+        ));
+    }
     let facts = TrialFacts {
         timeout_secs,
         timed_out,
@@ -163,6 +182,54 @@ pub fn judge_user_log(
         ..TrialFacts::default()
     };
     Ok(judged(judge(&facts), exit.as_ref().and(Some(serial))))
+}
+
+/// The exit code the dynamic loader gives a program it could not start.
+const MISSING_LIBRARY_EXIT: i32 = 127;
+const LOADER_TEXT: &str = ": error while loading shared libraries: ";
+const MAX_SHOWN_CHARS: usize = 200;
+const MUSL_TEXT: &str = "Error loading shared library ";
+
+/// The line shown to the person, when the program's whole output is one line of the loader's shape: glibc's
+/// `NAME: error while loading shared libraries: LIB: ...`, or musl's `Error loading shared library LIB: ... (needed by ...)`.
+/// The name in the line is not compared with the program's: musl ignores it and a child can print any. The caller asks only
+/// when the program exited 127 and the log shows no sign of a finding.
+fn loader_line(lines: &[Vec<u8>]) -> Option<String> {
+    let mut text = lines.iter().filter(|l| !l.is_empty());
+    let (only, rest) = (text.next()?, text.next());
+    if rest.is_some() {
+        return None;
+    }
+    let only = std::str::from_utf8(only).ok()?;
+    let one_word = |t: &str| !t.is_empty() && !t.contains(char::is_whitespace);
+    let shaped = if let Some((name, rest)) = only.split_once(LOADER_TEXT) {
+        one_word(name) && rest.split(": ").next().is_some_and(one_word)
+    } else if let Some(rest) = only.strip_prefix(MUSL_TEXT) {
+        rest.split_once(": ")
+            .is_some_and(|(library, tail)| one_word(library) && tail.contains("(needed by "))
+    } else {
+        false
+    };
+    shaped.then(|| shown(only))
+}
+
+/// A guest's line as it is put in a message: control characters replaced, and cut short.
+fn shown(line: &str) -> String {
+    let mut out: String = line
+        .chars()
+        .map(|c| {
+            if c.is_control() || hairspring_core::environment::is_unsafe_display_char(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .take(MAX_SHOWN_CHARS)
+        .collect();
+    if line.chars().count() > MAX_SHOWN_CHARS {
+        out.push_str("...");
+    }
+    out
 }
 
 /// How many unframed lines are exit reports.
@@ -236,6 +303,130 @@ mod tests {
     fn judged_log(body: &str, at_cap: bool) -> Verdict {
         let serial = log(&format!("{BOOT}{body}"));
         judge_user_log(&serial, at_cap, false, 5).unwrap().verdict
+    }
+
+    fn infra_text(body: &str) -> String {
+        match judged_log(body, false) {
+            Verdict::Infra(text) => text,
+            other => panic!("{other:?} for {body}"),
+        }
+    }
+
+    const GLIBC: &str = "/app/hello: error while loading shared libraries: libfoo.so.1: cannot open shared object file: No such file or directory";
+    const MUSL: &str =
+        "Error loading shared library libfoo.so.1: No such file or directory (needed by /app/hello)";
+
+    #[test]
+    fn a_loader_line_alone_with_exit_127_is_an_error_that_says_the_program_appears_to_need_a_library(
+    ) {
+        for line in [GLIBC, MUSL] {
+            let text = infra_text(&format!("E {line}\nHS_EXIT 127 0\n"));
+            assert!(
+                text.contains("appears to need") && text.contains(line),
+                "{text}"
+            );
+            assert!(!text.contains("could not start"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_name_the_loader_prints_is_not_compared_with_the_program_s() {
+        // A script's child, or musl, which ignores argv0, can print any name: the line is shown and nothing is claimed of it.
+        let text = infra_text(
+            "E /bin/other: error while loading shared libraries: libfoo.so.1: gone\nHS_EXIT 127 0\n",
+        );
+        assert!(text.contains("/bin/other"), "{text}");
+    }
+
+    #[test]
+    fn any_sign_of_a_finding_wins_over_the_missing_library_reading() {
+        for body in [
+            // Cut output is incomplete: it can never be a missing library.
+            format!("E {GLIBC}\nHS_CUT\nHS_EXIT 127 0\n"),
+            format!("E {MUSL}\nHS_CUT\nHS_EXIT 127 0\n"),
+            // A property failure written straight to the console, before or after the job line, or among the output.
+            format!("E {GLIBC}\nHAIRSPRING_VIOLATION: broken\nHS_EXIT 127 0\n"),
+            format!("E {MUSL}\nHAIRSPRING_VIOLATION: broken\nHS_EXIT 127 0\n"),
+            format!("HAIRSPRING_VIOLATION: broken\nE {GLIBC}\nHS_EXIT 127 0\n"),
+            // The program's own earlier finding, framed.
+            format!("E HAIRSPRING_VIOLATION: broken\nE {GLIBC}\nHS_EXIT 127 0\n"),
+            // Output that could not be read back whole.
+            format!("E {GLIBC}\nE garbled \u{1}\nHS_EXIT 127 0\n"),
+        ] {
+            let v = judged_log(&body, false);
+            assert!(!matches!(v, Verdict::Infra(_)), "{v:?} for {body}");
+        }
+        // Before the job line there is the boot, which is not looked at: but a marker there is still a sign.
+        let serial = log(&format!(
+            "HAIRSPRING_VIOLATION: early\n{BOOT}E {GLIBC}\nHS_EXIT 127 0\n"
+        ));
+        let v = judge_user_log(&serial, false, false, 5).unwrap().verdict;
+        assert!(!matches!(v, Verdict::Infra(_)), "{v:?}");
+    }
+
+    #[test]
+    fn a_truncated_log_is_never_a_missing_library() {
+        let serial =
+            crate::serial::parse(format!("{BOOT}E {GLIBC}\nHS_EXIT 127 0\n").as_bytes(), true);
+        let v = judge_user_log(&serial, false, false, 5).unwrap().verdict;
+        assert!(!matches!(v, Verdict::Infra(_)), "{v:?}");
+    }
+
+    #[test]
+    fn a_loader_line_shape_is_needed_and_other_exit_codes_are_the_programs_own() {
+        let musl_without_needed =
+            "E Error loading shared library libfoo.so.1: gone\nHS_EXIT 127 0\n";
+        assert!(matches!(
+            judged_log(musl_without_needed, false),
+            Verdict::Violation(_)
+        ));
+        assert!(matches!(
+            judged_log(&format!("E {MUSL}\nHS_EXIT 1 0\n"), false),
+            Verdict::Violation(_)
+        ));
+        assert!(matches!(
+            judged_log(
+                "E some words: error while loading shared libraries: libfoo.so.1: gone\nHS_EXIT 127 0\n",
+                false
+            ),
+            Verdict::Violation(_)
+        ));
+    }
+
+    #[test]
+    fn a_program_that_exits_127_for_its_own_reasons_stays_a_finding() {
+        for body in [
+            "HS_EXIT 127 0\n",
+            "E not found\nHS_EXIT 127 0\n",
+            "E /app/hello: error while loading shared libraries: libfoo.so.1: gone\nE and then more\nHS_EXIT 127 0\n",
+        ] {
+            assert!(matches!(judged_log(body, false), Verdict::Violation(_)), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_line_shown_is_shortened_and_has_no_control_characters() {
+        let long = format!(
+            "/a: error while loading shared libraries: {}: x",
+            "l".repeat(500)
+        );
+        let text = infra_text(&format!("E {long}\nHS_EXIT 127 0\n"));
+        assert!(text.chars().count() < 400, "{}", text.len());
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+
+    #[test]
+    fn a_child_that_prints_the_loader_line_while_the_program_exits_otherwise_is_not_a_missing_library(
+    ) {
+        let line = "E /app/child: error while loading shared libraries: libfoo.so.1: gone\n";
+        assert!(matches!(
+            judged_log(&format!("{line}HS_EXIT 1 0\n"), false),
+            Verdict::Violation(_)
+        ));
+        assert_eq!(
+            judged_log(&format!("{line}HS_EXIT 0 0\n"), false),
+            Verdict::Pass
+        );
     }
 
     #[test]

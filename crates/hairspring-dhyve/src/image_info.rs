@@ -30,10 +30,6 @@ impl Features {
             Features::Both => "both",
         }
     }
-
-    fn preempts(self) -> bool {
-        matches!(self, Features::OneB | Features::Both)
-    }
 }
 
 /// An image's own account of itself.
@@ -58,6 +54,8 @@ impl GuestImage {
 /// What a run says at the start, once the prepare has shown the image: nothing in it is stronger than the image.
 pub const NOTICE_1A: &str = "Experimental. Seeds do not directly choose thread switches on this backend. Trials differ only in HAIRSPRING_SEED, the guest's random numbers and start timing.";
 pub const NOTICE_PREEMPT: &str = "Experimental. This guest image also preempts threads at seeded points, which has not been shown to work on the target machine. Trials differ in HAIRSPRING_SEED, the guest's random numbers, start timing and where threads are preempted.";
+/// The default image (random numbers, start timing and seeded preemption).
+pub const NOTICE_BOTH: &str = "Experimental. In this guest image the seed chooses the program's random numbers, its start timing and where its threads are preempted, on one guest core. Trying many seeds can expose a bug but does not promise to, and a run that finds nothing does not show that there is none.";
 pub const RDRAND_NOTICE: &str =
     "Direct use of the RDRAND instruction returns the same values in every trial.";
 
@@ -111,10 +109,10 @@ pub fn notice_lines(image: Option<&GuestImage>) -> Vec<String> {
     // A test image gets its own line instead of the notice of its features: what it does is what its build switched off.
     if image.launch_off.is_empty() {
         lines.push(
-            if image.features.preempts() {
-                NOTICE_PREEMPT
-            } else {
-                NOTICE_1A
+            match image.features {
+                Features::Both => NOTICE_BOTH,
+                Features::OneB => NOTICE_PREEMPT,
+                Features::OneA => NOTICE_1A,
             }
             .to_string(),
         );
@@ -174,13 +172,16 @@ mod tests {
             notice_lines(Some(&img(Features::OneA, &[]))),
             vec![NOTICE_1A.to_string(), RDRAND_NOTICE.to_string()]
         );
-        for f in [Features::OneB, Features::Both] {
-            let lines = notice_lines(Some(&img(f, &[])));
-            assert_eq!(lines[0], NOTICE_PREEMPT);
+        let one_b = notice_lines(Some(&img(Features::OneB, &[])));
+        assert_eq!(one_b[0], NOTICE_PREEMPT);
+        let both = notice_lines(Some(&img(Features::Both, &[])));
+        assert_eq!(both[0], NOTICE_BOTH);
+        for lines in [&one_b, &both] {
             assert!(!lines[0].contains("do not directly choose"));
         }
+        assert!(NOTICE_BOTH.contains("one guest core") && NOTICE_BOTH.contains("the seed chooses"));
         assert!(NOTICE_1A.contains("do not directly choose thread switches"));
-        for text in [NOTICE_1A, NOTICE_PREEMPT] {
+        for text in [NOTICE_1A, NOTICE_PREEMPT, NOTICE_BOTH] {
             // A threaded program cannot ignore its start timing or preemption: no such promise is made.
             assert!(!text.contains("ignores") && !text.contains("same way every time"));
         }
@@ -189,7 +190,9 @@ mod tests {
         // Instead of the notice of its features, never beside it, and a preempting test image gets no preemption notice.
         assert_eq!(test.len(), 2);
         let both_off = notice_lines(Some(&img(Features::Both, &["preempt"])));
-        assert!(both_off.iter().all(|l| l != NOTICE_PREEMPT));
+        assert!(both_off
+            .iter()
+            .all(|l| l != NOTICE_PREEMPT && l != NOTICE_BOTH));
         assert_eq!(notice_lines(None), vec![NOTICE_1A.to_string()]);
     }
 }

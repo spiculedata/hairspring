@@ -1,0 +1,338 @@
+//! A sweep on the dhyve backend keeps each finding's bundle on disk the moment it is judged, so that Ctrl-C or a crash
+//! later in the sweep does not lose it. Run against the stand-in VM programs: build them first with
+//! `cargo build -p hairspring-dhyve --features fake-vmm --bin dhyve-fake-vmm`, or name them in
+//! `HAIRSPRING_TEST_FAKE_VMM`.
+#![cfg(all(unix, feature = "dhyve-fake"))]
+use hairspring_core::bundle::Bundle;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(180);
+const EXIT_INTERRUPTED: i32 = 130;
+/// A Unix socket path is short, so the rig lives directly under /tmp.
+const ROOT: &str = "/tmp";
+
+struct Rig {
+    root: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+fn fake_vmm() -> PathBuf {
+    if let Some(p) = std::env::var_os("HAIRSPRING_TEST_FAKE_VMM") {
+        return PathBuf::from(p);
+    }
+    // The test program is in target/<profile>/deps; the stand-in is in target/<profile>.
+    let exe = std::env::current_exe().unwrap();
+    let path = exe
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("dhyve-fake-vmm");
+    assert!(
+        path.is_file(),
+        "{} is missing: run `cargo build -p hairspring-dhyve --features fake-vmm --bin dhyve-fake-vmm` first",
+        path.display()
+    );
+    path
+}
+
+fn write_program(path: &Path) {
+    let mut header = vec![0u8; 64];
+    header[..4].copy_from_slice(b"\x7fELF");
+    header[4] = 2;
+    header[5] = 1;
+    header[6] = 1;
+    header[18..20].copy_from_slice(&62u16.to_le_bytes());
+    std::fs::write(path, header).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+impl Rig {
+    fn new(name: &str, modes: &[&str], trial_secs: u64) -> Rig {
+        let root = PathBuf::from(format!("{ROOT}/hsc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (fake, lib) = (root.join("fake"), root.join("lib"));
+        for dir in [&fake, &lib, &root.join("img"), &root.join("rootfs/bin")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for program in ["bhyve", "bhyvectl", "env", "kldstat", "cpuset"] {
+            std::os::unix::fs::symlink(fake_vmm(), fake.join(program)).unwrap();
+        }
+        std::fs::write(fake.join("lib"), lib.display().to_string()).unwrap();
+        std::fs::write(fake.join("modes"), modes.join("\n") + "\n").unwrap();
+        let vmmctl = root.join("vmmctl");
+        std::fs::write(&vmmctl, b"").unwrap();
+        std::fs::set_permissions(&vmmctl, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let run_dir = root.join("bhyve-run");
+        std::fs::create_dir(&run_dir).unwrap();
+        std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(fake.join("run-dir"), run_dir.display().to_string()).unwrap();
+        let vmm_dir = root.join("vmm");
+        std::fs::create_dir(&vmm_dir).unwrap();
+        std::fs::write(fake.join("vm-dir"), vmm_dir.display().to_string()).unwrap();
+        std::fs::write(root.join("img/kernel"), b"kernel").unwrap();
+        std::fs::write(root.join("img/initrd"), b"initrd").unwrap();
+        write_program(&root.join("rootfs/bin/app"));
+        std::fs::write(
+            root.join("hairspring.toml"),
+            format!(
+                "[target.t]\nkind = \"process\"\nbackend = \"dhyve\"\ncommand = [\"/bin/app\"]\nrootfs = \"rootfs\"\ntrial_timeout_secs = {trial_secs}\n"
+            ),
+        )
+        .unwrap();
+        let path = |p: &Path| p.display().to_string();
+        let env = [
+            ("HAIRSPRING_DHYVE_BHYVE", path(&fake.join("bhyve"))),
+            ("HAIRSPRING_DHYVE_BHYVECTL", path(&fake.join("bhyvectl"))),
+            ("HAIRSPRING_DHYVE_LIB", path(&lib)),
+            ("HAIRSPRING_DHYVE_STATE", path(&root.join("st"))),
+            ("HAIRSPRING_DHYVE_KERNEL", path(&root.join("img/kernel"))),
+            ("HAIRSPRING_DHYVE_INITRD", path(&root.join("img/initrd"))),
+            ("HAIRSPRING_DHYVE_VMMCTL", path(&vmmctl)),
+            ("HAIRSPRING_DHYVE_RUN_DIR", path(&run_dir)),
+            ("HAIRSPRING_DHYVE_VMM_DIR", path(&vmm_dir)),
+            ("HAIRSPRING_DHYVE_ENV", path(&fake.join("env"))),
+            ("HAIRSPRING_DHYVE_KLDSTAT", path(&fake.join("kldstat"))),
+            ("HAIRSPRING_DHYVE_CPUSET", path(&fake.join("cpuset"))),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .to_vec();
+        Rig { root, env }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_hairspring"));
+        c.args(args).current_dir(&self.root).envs(self.env.clone());
+        c
+    }
+
+    fn spawn(&self, args: &[&str], extra_env: &[(&str, &str)]) -> Child {
+        self.command(args)
+            .envs(extra_env.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("binary runs")
+    }
+
+    fn bundles(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(self.root.join(".hairspring/bundles"))
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn text(o: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn seeds_of(files: &[PathBuf]) -> Vec<u64> {
+    let mut seeds: Vec<u64> = files
+        .iter()
+        .map(|f| {
+            Bundle::decode(&std::fs::read_to_string(f).unwrap())
+                .unwrap()
+                .seed
+        })
+        .collect();
+    seeds.sort();
+    seeds
+}
+
+fn wait_for_bundles(rig: &Rig, count: usize) {
+    let until = Instant::now() + PATIENCE;
+    while rig.bundles().len() < count {
+        assert!(
+            Instant::now() < until,
+            "bundles never appeared: {:?}",
+            rig.bundles()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What `show` and `replay` say about what a cut-short sweep left: the run is listed, and the bundle is refused with the
+/// backend's own words rather than read as a replay.
+fn the_leftovers_are_handled(rig: &Rig, bundle: &Path) {
+    let results = rig.command(&["results", "--limit", "1"]).output().unwrap();
+    let listing = text(&results);
+    let run_id = listing
+        .split_whitespace()
+        .find(|w| w.starts_with("run_"))
+        .unwrap_or_else(|| panic!("no run listed: {listing}"))
+        .to_string();
+    let shown = rig.command(&["show", &run_id]).output().unwrap();
+    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown));
+    assert!(text(&shown).contains(&run_id), "{}", text(&shown));
+    let replayed = rig
+        .command(&["replay", &bundle.display().to_string()])
+        .output()
+        .unwrap();
+    let said = text(&replayed);
+    assert_ne!(replayed.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("not available on the dhyve backend"),
+        "{said}"
+    );
+}
+
+/// Odd seeds are findings; seed 4 does not end, which keeps the sweep busy while the test acts.
+const MODES: [&str; 2] = ["user", "user exit_odd hang_seed=4"];
+
+#[test]
+fn ctrl_c_after_two_findings_leaves_both_bundles() {
+    let rig = Rig::new("sigint", &MODES, 3);
+    let cli = rig.spawn(
+        &[
+            "test", "t", "--sweep", "--seeds", "1..9", "--format", "text",
+        ],
+        &[],
+    );
+    wait_for_bundles(&rig, 2);
+    let sent = Command::new("kill")
+        .args(["-INT", &cli.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let o = cli.wait_with_output().unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(EXIT_INTERRUPTED), "{said}");
+    let files = rig.bundles();
+    assert_eq!(seeds_of(&files), vec![1, 3], "{said}");
+    for f in &files {
+        assert!(
+            said.contains(&f.display().to_string())
+                || said.contains(&f.file_name().unwrap().to_string_lossy().to_string()),
+            "{f:?} is not named in: {said}"
+        );
+    }
+    the_leftovers_are_handled(&rig, &files[0]);
+}
+
+#[test]
+fn a_panic_in_a_later_trial_leaves_both_bundles() {
+    let rig = Rig::new("panic", &["user exit_odd"], 3);
+    // The panic comes before the fifth trial (seed 5): seeds 1 and 3 have been judged findings by then.
+    let o = rig
+        .spawn(
+            &[
+                "test", "t", "--sweep", "--seeds", "1..9", "--format", "text",
+            ],
+            &[("HAIRSPRING_DHYVE_FAKE_PANIC_AT_TRIAL", "4")],
+        )
+        .wait_with_output()
+        .unwrap();
+    let said = text(&o);
+    assert_ne!(o.status.code(), Some(0), "{said}");
+    // A prepare takes minutes, so a crashed sweep is not run again: the crash happened once, and the text says so.
+    assert_eq!(said.matches("asked for by a test").count(), 1, "{said}");
+    assert!(
+        said.contains("not run again")
+            && said.contains("leave out the trials judged before the crash"),
+        "{said}"
+    );
+    let files = rig.bundles();
+    assert_eq!(seeds_of(&files), vec![1, 3], "{said}");
+    for f in &files {
+        assert!(
+            said.contains(&f.file_name().unwrap().to_string_lossy().to_string()),
+            "{f:?} is not named in: {said}"
+        );
+    }
+    the_leftovers_are_handled(&rig, &files[0]);
+}
+
+/// Seeds 1 and 3 are findings; from seed 4 on the host fails to read an exit report, three times in a row.
+const HOST_ERRORS: [&str; 1] = ["user exit_odd no_exit_from=4"];
+
+#[test]
+fn three_host_errors_after_two_findings_say_why_in_text_and_json() {
+    let rig = Rig::new("host-errors", &HOST_ERRORS, 3);
+    let text_run = rig
+        .spawn(
+            &[
+                "test", "t", "--sweep", "--seeds", "1..9", "--format", "text",
+            ],
+            &[],
+        )
+        .wait_with_output()
+        .unwrap();
+    let said = text(&text_run);
+    assert_eq!(text_run.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("ended early: 3 trials in a row failed in the host"),
+        "{said}"
+    );
+    // Both findings are still shown, each with its bundle.
+    assert!(
+        said.contains("hairspring test t --sweep --seeds 1..2") && said.contains("--seeds 3..4"),
+        "{said}"
+    );
+    let json_run = rig
+        .spawn(
+            &[
+                "test", "t", "--sweep", "--seeds", "1..9", "--format", "json",
+            ],
+            &[],
+        )
+        .wait_with_output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&json_run.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", text(&json_run)));
+    let outcome = &doc[0]["outcome"];
+    assert!(
+        outcome["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("3 trials in a row failed in the host"),
+        "{outcome}"
+    );
+    assert_eq!(outcome["status"], "failed", "{outcome}");
+    assert_eq!(outcome["trials"], 6, "{outcome}");
+}
+
+#[test]
+fn an_unwritable_bundle_directory_is_refused_before_any_vm_starts() {
+    let rig = Rig::new("no-dir", &MODES, 3);
+    std::fs::write(rig.root.join("a-file"), b"x").unwrap();
+    let o = rig
+        .spawn(
+            &[
+                "test",
+                "t",
+                "--sweep",
+                "--seeds",
+                "1..9",
+                "--bundle-dir",
+                "a-file/bundles",
+            ],
+            &[],
+        )
+        .wait_with_output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("cannot write to the bundle directory"),
+        "{said}"
+    );
+    assert!(
+        !rig.root.join("fake/starts.log").exists(),
+        "a VM was started"
+    );
+}

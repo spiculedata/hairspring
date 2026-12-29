@@ -276,6 +276,7 @@ fn execute(
         seed: job.seed,
         budget: job.budget,
         mode: job.mode,
+        finding_sink: None,
     };
     inputs::report(api, engine, worker_id, secret, job);
     let interrupted = Cell::new(false);

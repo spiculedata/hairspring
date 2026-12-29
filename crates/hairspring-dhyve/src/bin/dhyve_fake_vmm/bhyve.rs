@@ -2,7 +2,7 @@
 //!
 //! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N` (make runs);
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`,
-//! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `exit=N`, `signal=N` (restore runs).
+//! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
 //!
 //! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
 //! unprivileged `bhyve` writes to its standard error: sixty-four `/dev/pci` ones and one about the LPC, in the words and
@@ -742,11 +742,18 @@ fn guest(vm: &mut Vm) -> i32 {
     for line in vm.fake.events(seed) {
         vm.uart_line(&line);
     }
-    if vm.has("events_hang") {
+    if vm.has("events_hang")
+        || word_value(&vm.words, "hang_seed").is_some_and(|h| i32::try_from(seed).ok() == Some(h))
+    {
         return vm.idle_until_destroyed();
     }
-    if !vm.has("no_exit") {
-        let code = word_value(&vm.words, "exit").unwrap_or(0);
+    // `no_exit_from=N`: the guest of every seed from N on ends with no exit report, which is a fault of the host.
+    let no_exit_from = word_value(&vm.words, "no_exit_from")
+        .is_some_and(|n| i32::try_from(seed).is_ok_and(|s| s >= n));
+    if !vm.has("no_exit") && !no_exit_from {
+        // `exit_odd`: a result that depends on the seed alone, so that a seed gives the same result alone and in a sweep.
+        let by_seed = i32::from(vm.has("exit_odd") && seed % 2 == 1);
+        let code = word_value(&vm.words, "exit").unwrap_or(by_seed);
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
         vm.uart_line(&format!("HS_EXIT {code} {signal}"));
         if vm.has("exit_past_log_bound") {

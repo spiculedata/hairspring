@@ -94,8 +94,8 @@ directory, or any of the three checkpoint files is a link when the command is ap
 later, so this is not a guarantee against someone who can write to the state directory in between; keep it writable
 only by the backend's user. A plain restore approves no checkpoint command at all.
 
-Every capability flag is `false`, including replay. Sweeps, replay, branching, bundles that can be replayed, workers and
-`hairspring gc` do not use this backend. A config may name `backend = "dhyve"` (below); a run is reached through
+Every capability flag is `false`, including replay and confirm. Replay, branching, bundles that can be replayed, workers and
+`hairspring gc` do not use this backend. A sweep runs (`hairspring test --sweep`, below). A config may name `backend = "dhyve"` (below); a run is reached through
 `hairspring test`, through the session driver below, or through the Rust API. Runs on this backend are never used to back
 a claim.
 
@@ -210,19 +210,82 @@ line that the guest does not write, make a clean exit inconclusive (a finding is
 access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A branch limit trial is not cut short: it ends at the trial's time limit. Roughly 3.57
 billion branches remain after the prepare, about 14 seconds of guest time.
 
-**What a run prints and what it does not do.** The default guest image has the random-number stream and start timing
-(feature 1a) and not seeded preemption (1b), which has not been shown to work on FreeBSD. The image says which it has on a
-console line and the run prints the notice that matches: for 1a, "Experimental. Seeds do not directly choose thread
-switches on this backend. Trials differ only in HAIRSPRING_SEED, the guest's random numbers and start timing."; for an
-image that also preempts, a notice that says so and that this has not been shown to work on the target machine. An image
+**What a run prints and what it does not do.** The default guest image has the random-number stream, the start timing and
+seeded preemption (`both`). The image says which it has on a console line and the run prints the notice that matches. For
+`both`: "Experimental. In this guest image the seed chooses the program's random numbers, its start timing and where its
+threads are preempted, on one guest core. Trying many seeds can expose a bug but does not promise to, and a run that finds
+nothing does not show that there is none." An image built with `--features 1a` (random numbers and start timing only) prints
+"Experimental. Seeds do not directly choose thread switches on this backend. Trials differ only in HAIRSPRING_SEED, the
+guest's random numbers and start timing."; one built with `--features 1b` (preemption only) prints a notice that says so and
+that this has not been shown to work on the target machine. An image
 built for a control run (`--launch-off`, below) prints a `TEST IMAGE:` line instead of either notice and its failure bundles record `image_features` and `image_launch_off`. A program that reads the random-number instruction itself
 (`RDRAND`) gets the same values in every trial. If the prepare's log says the CPU cannot trap that instruction, the run ends
 with an error before any trial. A bundle from this backend cannot be replayed, so a failure says to run the seed again
-(`hairspring test TARGET --seed SEED --trials 1`) and not to replay it. The default wall budget is 60 seconds and starts
+(`hairspring test TARGET --sweep --seeds SEED..NEXT`, where NEXT is SEED plus one) and not to replay it. The default wall budget is 60 seconds and starts
 after the prepare, which is one trial at the longest trial time (100 seconds), and as many as fit when trials are shorter. A run that judged no trial, or only inconclusive
 trials, is an error, never a pass. The host warnings for Hermit are not printed for a target of this backend. This is for
 `hairspring test` on the FreeBSD host only; a mixed deployment (a server that dispatches runs to other machines) is not
 covered.
+
+**Trying many seeds.** Use a sweep: one prepare (about two minutes), then one trial per seed (about three seconds each), and
+a finding does not end the run.
+
+```
+hairspring test myapp --sweep --seeds 1..21 --budget-secs 400
+```
+
+`--seeds A..B` runs the seeds A up to but not including B, in order, so `--seeds 7..8` runs seed 7 alone. `--sweep --seed A
+--trials N` runs N seeds from A. The wall budget (`--budget-secs`, default 60 seconds) starts after the prepare and ends the sweep
+between trials, so give it at least three seconds a seed; a sweep it cuts short says how many seeds it ran. The summary
+gives counts that add up to the seeds run, and the first failing seeds (at most ten, lowest first); a hang is counted as
+`inconclusive`, a trial whose output could not be used as `unusable` and an error in one seed as `infra`, each apart from
+the passes:
+
+Example output, made-up figures and not a result (20 seeds from 1, two of them findings):
+
+```
+  sweep: 20 trials: 18 pass, 2 violation, 0 inconclusive, 0 unusable, 0 infra
+  failing seeds: 4, 11
+```
+
+The lowest failing seed is the failure with its bundle; each later failing seed has a bundle of its own, up to the same
+ten. The intent is that a seed gives the same verdict alone and in a sweep: the fake VM tests check that the verdict and its
+reason are equal, and no run on the real machine has shown it yet. Each command prepares for itself and removes its
+checkpoint when it ends: nothing is kept between commands, so running a failing seed again (`--sweep --seeds 4..5`)
+starts from a fresh prepare. `--confirm` is refused before the prepare starts, with a message that names that command.
+
+*Bundles are written as the sweep goes.* Each finding's bundle is written to `--bundle-dir` as soon as the seed is judged,
+before the next seed starts, so an early end (below) or a crash of Hairspring later in the sweep cannot lose it. A
+bundle that cannot be written (the disk is full, say) is reported at once and ends the sweep with an error that names the
+seed; the finding is still in the result. The bundle directory is checked before the prepare starts, so two minutes are not
+spent on a sweep whose findings could not be kept. If a bundle cannot be written when the run is over, the command still
+prints the failure, the run id it is stored under (see it with `hairspring show RUN_ID`) and the write error, and exits 2,
+the error status, which takes precedence over the violation status (1) because a violation was found and the command could
+not keep what it is for.
+
+*How a sweep can end early.* When it ends for one of the first three reasons below, the trials judged so far, every finding
+and its bundle are kept, and the checkpoint is removed:
+
+- Ctrl-C takes effect between trials (a trial that is running ends first, at the latest at its time limit). The run is
+  stored as cancelled with its trial rows, the bundles already written are named, and the exit code is the one the other
+  backends use for an interrupted run.
+- Three trials in a row that fail in the host (not in the program) end the sweep. The text output says so,
+  `ended early: 3 trials in a row failed in the host; the last: ...`, and a sweep that had found something is still
+  reported as failed (exit 1). A pass or any other verdict between them starts the count again. A sweep that ends this way
+  prints counts and no summary line of its own; they cover the trials judged, not the seeds asked for.
+- The wall budget ends it between trials, and the summary says how many seeds were run.
+- A crash of Hairspring (a panic) is different: the trials judged before it are not stored, so the counts leave them
+  out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
+  minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
+
+*A program that may be missing a library.* If the program exits 127 and everything it printed is one line in the shape of
+the dynamic loader's message (glibc's `NAME: error while loading shared libraries: LIB: ...`, or musl's `Error loading
+shared library LIB: ... (needed by ...)`), the seed is reported as an error, not a finding. The message says the program
+"appears" to need a shared library that is not in the directory it was given, and shows the line. The name in the line is
+not compared with the program's: a script's child can print such a line, and musl ignores the name. Any sign of a finding
+in what was read (a property failure anywhere in the output, output that was cut or could not be read back, a line written
+straight to the console) wins over this reading, and so does an exit code other than 127: cut or incomplete output is never
+taken for a missing library.
 
 Known gaps: a program running as root in the guest can still use the hypercall that reaches the VM and can write to the
 console (see above). Children the program leaves behind are killed as soon as the program ends, before the output is read
@@ -233,7 +296,7 @@ still pass.
 the launcher and the init script with a static x86-64 musl compiler, appends them to the base initial RAM disk with the
 small newc writer in `guest/dhyve/tools/cpio_newc.py` (standard library only; byte for byte the same archive as the
 earlier tool, which `guest/dhyve/tests/test_cpio_newc.py` checks when `HS_REFERENCE_CPIO_TOOL` names it), and writes
-`MANIFEST.txt`. `--features` is `1a` (default), `1b` or `both`. `--launch-off LIST` (`rng`, `phase`, `preempt`, `all`) is
+`MANIFEST.txt`. `--features` is `both` (default), `1a` or `1b`. `--launch-off LIST` (`rng`, `phase`, `preempt`, `all`) is
 for a control run only: it builds the launcher with those mechanisms off, records `launch-off:` in the manifest, and the
 image says so on the console, so a run prints the `TEST IMAGE:` line and a normal run can never be a control by mistake.
 `guest/dhyve/tests/qemu_e2e.py` builds a target image with the backend's own code (`dhyve-user-tool`, built with the
