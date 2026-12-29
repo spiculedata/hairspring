@@ -20,13 +20,15 @@ not theirs**, and they have not reviewed it.
 - **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE, an account in `wheel` with `sudo` (used for the
   root steps only; the backend never calls it). **Not tried:** a restart of the machine, an account outside `wheel`, other
   Intel models, **AMD**, and any FreeBSD release other than 15.2-RELEASE.
-- **A guest kernel and initial RAM disk are yours to supply.** `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name
-  them. Nothing fetches them. `guest/dhyve/build_image.sh` builds the guest image from a base initial RAM disk, a static musl
-  cross compiler and our launcher, but the base RAM disk and a kernel are not provided or published, so a new tester cannot get
-  them from this repository today. Only one kernel and one base RAM disk of ours have been used.
-- **A `hairspring` for FreeBSD is yours to build.** No FreeBSD binary is published. Build it with the `dhyve` feature (see
-  "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot; building on a FreeBSD machine
-  itself has not been tried.
+- **The guest kernel and initial RAM disk come from `guest/dhyve/get_guest_image.sh`**, which downloads two Ubuntu packages after
+  you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest
+  kit, which a release job builds; the kit will be attached to the first release that has it, and there is none yet, so today
+  the kit is built with `guest/dhyve/build_kit.sh`. The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its real downloads from Ubuntu's archive (our kit was given with `--kit`; downloading the kit from a release has not been tried, as no release has it yet), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on the same machine. Nothing more has been tried.
+  `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name the two files it makes.
+- **A `hairspring` for FreeBSD is not published yet.** The release workflow has a `freebsd-x86_64` job that builds one with the
+  `dhyve` feature; it will be attached to the first release that has it, and there is none yet. Until then build it with the
+  `dhyve` feature (see "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot; building
+  on a FreeBSD machine itself has not been tried.
 
 ### Building it
 
@@ -165,7 +167,11 @@ tree gives the same bytes. The image is removed when the run ends, on every path
 refused and left alone. A run's bundle records the SHA-256 of the base image, the kernel and the built image.
 
 **A seed repeats only with the same input.** The same seed gives the same execution only with the same files, the same
-permissions (copying a folder can change them), the same command and environment, and the same guest image. At the start of
+permissions (copying a folder can change them), the same command and environment, and the same guest image. Plainly: **a seed
+repeats only with the same guest image, the same kernel, the same program and the same Hairspring build.** A seed that fails
+with one image can pass with another, even when the program is the same: the guest's own programs (`hs-launch`, `hsctl3`) are
+part of the image, and a different compiler gives them different code, which can change when the run is interrupted. Take seeds from a sweep made with the image you will use, and do not carry them to another image, a rebuilt kit or a
+new Hairspring build. At the start of
 a run, before any VM starts, the backend prints one line on standard error, `dhyve input <12 hex digits>: ...`, and every
 finding's bundle records the full `input_id` with the parts it was made from: `image_sha256` (the built image, which holds
 the program's files, their permissions, the command, the environment and the directory), `kernel_sha256`, `bhyve_sha256`,
@@ -329,6 +335,16 @@ Known gaps: a program running as root in the guest can still use the hypercall t
 console (see above). Children the program leaves behind are killed as soon as the program ends, before the output is read
 to its end. A child that is still writing when the program exits can therefore lose its output, and the run can then
 still pass.
+
+**Getting the guest image on a FreeBSD machine.** `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
+
+**The guest kit.** `guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 55696 bytes with SHA-256 `ee72ce1d0e8e53d5f9f233ad8f99e33934f29953f1e1185a435bdd39578882ce`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `18091521972c3092877e5a63e798e3c7bb4fcb3a41a0fb3bc6c515899fd4f826`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
+
+**FreeBSD binary.** The release workflow's `freebsd-x86_64` job cross-builds `hairspring` (with `--features dhyve` and the web interface compiled in) for FreeBSD 15 on x86-64 from the released commit, against a sysroot unpacked from FreeBSD 15.2's `base.txz` after its size and SHA-256 are checked, and attaches `hairspring-freebsd-x86_64` with its `.sha256` to the release; no release is drafted unless this job and the guest-kit job both succeed. Neither file is published yet: they come with the first release that has them. The job cannot run the binary; it checks the ELF header and that the web assets are inside. Both jobs can be tried without making a release by running the Release workflow by hand.
+
+Maintainers: set `KIT_TAG` in `guest/dhyve/get_guest_image.sh` in the commit that is tagged; the release workflow fails before any build if it is empty or differs from the tag (`scripts/check-kit-tag.sh`, tested by `guest/dhyve/tests/test_check_kit_tag.sh`).
+
+`guest/dhyve/tests/test_get_guest_image.sh` runs the script against stand-in archives and a stand-in `fetch` (bad hash, short or truncated file, links, paths that leave the folder, an extra archive member, interrupted download, second run, a reused folder, locks, signals, a full disk). These tests use stand-ins and are not the real run stated under "Setting up a machine".
 
 **Building the guest image.** `guest/dhyve/build_image.sh --base BASE.cpio --cc x86_64-linux-musl-gcc --out DIR` compiles
 the launcher and the init script with a static x86-64 musl compiler, appends them to the base initial RAM disk with the

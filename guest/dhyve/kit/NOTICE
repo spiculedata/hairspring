@@ -1,0 +1,14 @@
+Hairspring guest kit (experimental)
+
+This kit holds four programs and scripts that Hairspring puts into the small Linux guest image used by the dhyve backend:
+  hsctl3      reads the guest's configuration and makes the exit call to the host (guest/dhyve/src/hsctl3_*.c)
+  hs-launch   starts the program under test inside the guest (guest/dhyve/src/hs_*.c)
+  init        the generic guest init script (guest/dhyve/init/init.sh)
+  base-init   the base archive's init script, replaced at boot by init (guest/dhyve/init/base-init.sh)
+
+All four are part of Hairspring and are licensed under the Apache License 2.0 (the LICENSE file of the repository). The source
+is in the public repository at the commit the release names. hsctl3 and hs-launch are linked statically with the musl C
+library, which is licensed under the MIT licence; its copyright notice is in MUSL-COPYRIGHT in this kit.
+
+The image is completed on your machine with two files from Ubuntu's package archive (the Linux kernel and BusyBox, both
+GPL-2.0). They are downloaded by get_guest_image.sh after you agree, not shipped here.

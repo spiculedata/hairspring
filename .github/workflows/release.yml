@@ -3,10 +3,15 @@ name: Release
 # Builds the `hairspring` command line for Linux x86-64 and macOS arm64 when a version tag is pushed, and attaches the
 # binaries and a SHA256SUMS file to a DRAFT GitHub release for a maintainer to review and publish. It publishes nothing
 # to any package registry. The workflow never creates a tag; it only reacts to one.
+# Maintainers: set KIT_TAG in guest/dhyve/get_guest_image.sh in the commit that is tagged; the first job fails the release if it differs.
 
+# The two experimental jobs (freebsd-x86_64 and guest-kit) can be tried without making a release: run this workflow by hand
+# (Actions, Release, Run workflow, on any branch). A manual run builds everything and keeps the files as workflow artifacts for
+# seven days; the draft-release job runs only for a pushed tag.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 # No permissions by default; each job asks for what it needs.
 permissions: {}
@@ -15,8 +20,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Fails before any build when the guest image script would point at another release than the one being made.
+  kit-tag:
+    name: Kit tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: KIT_TAG matches the release tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then sh scripts/check-kit-tag.sh "$REF_NAME"
+          else sh scripts/check-kit-tag.sh "$REF_NAME" --warn; fi
+
   web:
     name: Web UI
+    needs: kit-tag
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -180,9 +205,147 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Experimental. Cross-builds the command line for FreeBSD 15 on x86-64, with the web interface compiled in, from the commit
+  # being released. No test can run here (the binary is for FreeBSD); the checks are the ELF header and the embedded UI files.
+  freebsd-x86_64:
+    name: FreeBSD x86-64 (experimental)
+    needs: kit-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      # FreeBSD's own base system for 15.2, the sysroot to compile and link against. Checked before it is unpacked.
+      FREEBSD_BASE_URL: https://download.freebsd.org/releases/amd64/15.2-RELEASE/base.txz
+      FREEBSD_BASE_BYTES: 166394484
+      FREEBSD_BASE_SHA256: 832a89c513861f73a8e5c13ef36be481dc06e4d3375c82c306ec76c239437a17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web UI
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Install the cross tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld llvm xz-utils
+          # The same Rust version the other jobs use. rustup is on the runner; a toolchain action is not needed.
+          rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-freebsd
+          rustup default 1.99.1
+      # The sysroot is downloaded over HTTPS and its size and SHA-256 are checked BEFORE anything is unpacked; only the three
+      # folders the build needs are unpacked.
+      - name: Fetch and check the FreeBSD sysroot
+        run: |
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$RUNNER_TEMP/base.txz" "$FREEBSD_BASE_URL"
+          [ "$(wc -c < "$RUNNER_TEMP/base.txz" | tr -d ' ')" = "$FREEBSD_BASE_BYTES" ] || { echo "base.txz has the wrong size" >&2; exit 1; }
+          echo "$FREEBSD_BASE_SHA256  $RUNNER_TEMP/base.txz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sysroot"
+          tar -xf "$RUNNER_TEMP/base.txz" -C "$RUNNER_TEMP/sysroot" ./lib ./usr/lib ./usr/include
+          rm -f "$RUNNER_TEMP/base.txz"
+      - name: Record the build commit
+        run: |
+          echo "HAIRSPRING_BUILD_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+          date="$(git show -s --format=%cs "$GITHUB_SHA")"
+          echo "HAIRSPRING_BUILD_DATE=$date" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          FREEBSD_SYSROOT: ${{ runner.temp }}/sysroot
+          CC_x86_64_unknown_freebsd: ${{ github.workspace }}/scripts/freebsd-cc.sh
+          CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER: ${{ github.workspace }}/scripts/freebsd-cc.sh
+          AR_x86_64_unknown_freebsd: llvm-ar
+        run: cargo build --release --locked -p hairspring-cli --features dhyve --target x86_64-unknown-freebsd
+      - name: Check the binary
+        run: |
+          bin=target/x86_64-unknown-freebsd/release/hairspring
+          readelf -h "$bin" | grep -E 'Machine:.*X86-64'
+          readelf -h "$bin" | grep -E 'OS/ABI:.*FreeBSD'
+          # The UI is compiled in: every asset of this commit's web build must be named inside the binary.
+          for f in web/dist/assets/*; do
+            grep -aqF "$(basename "$f")" "$bin" || { echo "the binary does not hold $f" >&2; exit 1; }
+          done
+          grep -aqF "$GITHUB_SHA" "$bin" || grep -aqF "${GITHUB_SHA:0:7}" "$bin" || { echo "the binary does not name this commit" >&2; exit 1; }
+      - name: Stage the asset and its checksum
+        run: |
+          mkdir -p dist
+          cp target/x86_64-unknown-freebsd/release/hairspring dist/hairspring-freebsd-x86_64
+          (cd dist && sha256sum hairspring-freebsd-x86_64 > hairspring-freebsd-x86_64.sha256 && cat hairspring-freebsd-x86_64.sha256)
+          {
+            echo "### FreeBSD x86-64 (experimental)"
+            echo "- rustc: $(rustc --version)"
+            echo "- sysroot: FreeBSD 15.2 base.txz, SHA-256 $FREEBSD_BASE_SHA256"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-freebsd-x86_64
+          path: dist/hairspring-freebsd-x86_64*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Experimental. Builds the programs and scripts that go into the dhyve guest image (the kit) from public source with a static
+  # musl compiler, twice, and stops unless the two builds are byte for byte equal. The archive holds musl's notice and SHA-256 sums.
+  guest-kit:
+    name: Guest kit (experimental)
+    needs: kit-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # One toolchain for the kit, here and on a developer's machine: the official Alpine Linux 3.21 container image for x86-64
+      # (Docker Hub, library/alpine, pinned by its digest) with these exact package versions from Alpine's own v3.21 repository.
+      # If Alpine has replaced a version the install fails, which is the safe outcome; update these lines, the pins in
+      # guest/dhyve/get_guest_image.sh and docs/experimental-dhyve-backend.md together.
+      ALPINE_IMAGE: alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+      ALPINE_PACKAGES: gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the kit twice and pack it
+        run: |
+          mkdir -p "$RUNNER_TEMP/kit"
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/kit:/out" "$ALPINE_IMAGE" \
+            sh -ec "apk add --no-cache $ALPINE_PACKAGES > /dev/null; sh /src/guest/dhyve/build_kit.sh --cc gcc --out /out/k"
+      # The archive must be the one the image pins in get_guest_image.sh were made from.
+      - name: Check the archive against the pinned size and SHA-256
+        run: |
+          archive="$RUNNER_TEMP/kit/k/hairspring-dhyve-guest-kit.tar.gz"
+          want_sha="$(sed -n 's/^KIT_ARCHIVE_SHA256=//p' guest/dhyve/get_guest_image.sh)"
+          want_bytes="$(sed -n 's/^KIT_ARCHIVE_BYTES=//p' guest/dhyve/get_guest_image.sh)"
+          got_sha="$(sha256sum "$archive" | cut -d' ' -f1)"
+          got_bytes="$(wc -c < "$archive" | tr -d ' ')"
+          echo "built: $got_sha $got_bytes bytes; pinned: $want_sha $want_bytes bytes"
+          [ "$got_sha" = "$want_sha" ] && [ "$got_bytes" = "$want_bytes" ]
+      - name: Stage the asset
+        run: |
+          mkdir -p dist
+          cp "$RUNNER_TEMP/kit/k/hairspring-dhyve-guest-kit.tar.gz" dist/
+          (cd dist && sha256sum hairspring-dhyve-guest-kit.tar.gz | tee hairspring-dhyve-guest-kit.tar.gz.sha256)
+          {
+            echo "### Guest kit (experimental)"
+            echo "- toolchain: $ALPINE_IMAGE with $ALPINE_PACKAGES"
+            echo "- archive: $(cat dist/hairspring-dhyve-guest-kit.tar.gz.sha256)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-guest-kit
+          path: dist/hairspring-dhyve-guest-kit.tar.gz*
+          if-no-files-found: error
+          retention-days: 7
+
   draft-release:
     name: Draft release
-    needs: [linux-x86_64, macos-arm64]
+    # No release is drafted unless all four builds succeeded, the experimental FreeBSD binary and guest kit included.
+    needs: [linux-x86_64, macos-arm64, freebsd-x86_64, guest-kit]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.linux-x86_64.result == 'success' && needs.macos-arm64.result == 'success' && needs.freebsd-x86_64.result == 'success' && needs.guest-kit.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -216,10 +379,18 @@ jobs:
             echo "  checksums come from the same place as the binaries, so they catch a corrupted download but do not"
             echo "  prove who built it. To pin a hash you obtained some other way, pass it to the installer with \`--sha256\`."
             echo
+            echo
+            echo "Experimental, not covered by the support matrix: \`hairspring-freebsd-x86_64\` (with \`hairspring-freebsd-x86_64.sha256\`)"
+            echo "is the command line for FreeBSD 15 on x86-64, dhyve backend and web interface included, and"
+            echo "\`hairspring-dhyve-guest-kit.tar.gz\` (with its \`.sha256\`) holds the guest programs that the dhyve guest-image"
+            echo "script downloads. See docs/experimental-dhyve-backend.md."
+            echo
             echo "\`hairspring --version\` on these binaries prints \`(${COMMIT:0:7} <commit date>)\` after the version."
             echo
             echo "\`scripts/install.sh --version ${TAG}\` downloads the right asset, verifies it and installs it."
             echo "The \`process\` backend needs Linux x86-64 and a separately built Hermit; see docs/quickstart.md."
           } > notes.md
           gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md \
-            dist/hairspring-linux-x86_64 dist/hairspring-macos-arm64 dist/SHA256SUMS
+            dist/hairspring-linux-x86_64 dist/hairspring-macos-arm64 dist/SHA256SUMS \
+            dist/hairspring-freebsd-x86_64 dist/hairspring-freebsd-x86_64.sha256 \
+            dist/hairspring-dhyve-guest-kit.tar.gz dist/hairspring-dhyve-guest-kit.tar.gz.sha256

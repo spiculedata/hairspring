@@ -168,8 +168,17 @@ int main(int argc, char **argv)
 		if (len == 0 || line[0] == '#')
 			continue;
 		if (strncmp(line, "fixture ", 8) == 0) {
-			snprintf(name, sizeof(name), "%s", line + 8);
-			snprintf(root, sizeof(root), "%s/%s", scratch, name);
+			size_t name_len = strlen(line + 8);
+
+			/* A fixture name or path that does not fit is an error in the fixture file, not something to cut. */
+			if (name_len >= sizeof(name) || strlen(scratch) + 1 + name_len >= sizeof(root)) {
+				fprintf(stderr, "fixture name too long: %s\n", line + 8);
+				return 2;
+			}
+			memcpy(name, line + 8, name_len + 1);
+			memcpy(root, scratch, strlen(scratch));
+			root[strlen(scratch)] = '/';
+			memcpy(root + strlen(scratch) + 1, name, name_len + 1);
 			mkdirs(root);
 			active = 1;
 			fixtures++;
