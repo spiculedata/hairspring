@@ -11,6 +11,7 @@ Hairspring can run your tests in different ways, and which one you can use depen
 |---|---|---|---|
 | A Mac (Apple silicon) or a Linux x86-64 laptop | The demos, to see what Hairspring does | [Quick start](../README.md#quick-start): a download that takes about a minute | Works |
 | A Mac or Linux laptop | Your own logic | Write it as a [WebAssembly module](guides/test-logic-with-wasm.md) (`wasm`) or [model it in Rust](guides/model-it-in-rust.md) (`sim`) | `wasm` working; `sim` stable core |
+| A Mac or Linux laptop with Python 3.12 or newer | Your own `asyncio` code | [Test Python async code](python-asyncio.md) with the Python SDK. You don't need the `hairspring` command | Experimental. It is outside the support matrix and we have published no results |
 | A Linux x86-64 machine with hardware performance counters (bare metal, or a virtual machine that passes them through) | A real, unmodified Linux program, with [Hermit](https://github.com/facebookexperimental/hermit) | [Is my machine suitable?](guides/is-my-machine-suitable.md), then the [quickstart](quickstart.md) | Experimental. Languages: [support matrix](support-matrix.md) |
 | A bare-metal Intel x86-64 machine running FreeBSD 15.2 (we haven't tried AMD) | A real, unmodified Linux program, in a small virtual machine (the `dhyve` backend) | [the set-up page](../packaging/dhyve/README.md) | Experimental. It is outside the support matrix and we have published no results. You can't follow the page to the end yet, because no release has the files it needs |
 
