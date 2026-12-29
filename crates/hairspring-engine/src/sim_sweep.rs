@@ -48,6 +48,12 @@ pub(crate) fn run(
                 ReportedVerdict::Violation,
                 format!("invariant violated after {} steps", f.steps_executed),
             ),
+            // A round that had fewer steps than a whole round, because the run's step budget was nearly spent, did not
+            // run its seed: recorded as cut. A violation it found stays one.
+            None if max_steps < ROUND_STEPS => (
+                ReportedVerdict::Cut,
+                format!("cut after {max_steps} steps: the run's step budget was spent"),
+            ),
             None => (ReportedVerdict::Pass, String::new()),
         };
         steps_total += found.as_ref().map_or(max_steps, |f| f.steps_executed);

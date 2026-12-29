@@ -44,7 +44,7 @@ impl TrialClass {
     ) -> TrialClass {
         match verdict {
             TrialVerdict::Violation => TrialClass::Violation,
-            TrialVerdict::Inconclusive => TrialClass::Inconclusive,
+            TrialVerdict::Inconclusive | TrialVerdict::Cut => TrialClass::Inconclusive,
             TrialVerdict::Unusable => TrialClass::Unusable,
             TrialVerdict::Infra => TrialClass::Infra,
             TrialVerdict::Pass if rated && !degraded && !report_missing => TrialClass::Pass,

@@ -21,6 +21,7 @@ pub struct Engine {
     config: Arc<Config>,
     backends: Vec<Arc<dyn Backend>>,
     finding_sink: Option<FindingSink>,
+    wall_cap_secs: u64,
 }
 
 impl Engine {
@@ -29,6 +30,7 @@ impl Engine {
             config: Arc::new(config),
             backends: vec![Arc::new(SimBackend::new(registry.clone()))],
             finding_sink: None,
+            wall_cap_secs: crate::config::MAX_WALL_SECS_CAP,
             registry,
         }
     }
@@ -41,6 +43,7 @@ impl Engine {
             config: self.config,
             backends,
             finding_sink: self.finding_sink,
+            wall_cap_secs: self.wall_cap_secs,
         }
     }
 
@@ -49,6 +52,22 @@ impl Engine {
     pub fn with_finding_sink(self, sink: FindingSink) -> Engine {
         Engine {
             finding_sink: Some(sink),
+            ..self
+        }
+    }
+
+    /// Longest wall clock, in seconds, a run of this engine may be given. 600 unless [`Engine::with_wall_cap_secs`] said
+    /// otherwise.
+    pub fn wall_cap_secs(&self) -> u64 {
+        self.wall_cap_secs
+    }
+
+    /// Lets runs of this engine be given a wall clock of up to `secs` (at least one). Only for an engine that runs on
+    /// its owner's own machine at their request: a server or an MCP server keeps the default of 600, so that a caller
+    /// that is not the owner cannot hold a worker for longer.
+    pub fn with_wall_cap_secs(self, secs: u64) -> Engine {
+        Engine {
+            wall_cap_secs: secs.max(1),
             ..self
         }
     }
@@ -155,7 +174,10 @@ impl Engine {
             .get(&req.target)
             .ok_or_else(|| EngineError::UnknownTarget(req.target.clone()))?;
         let backend = self.backend_for(spec)?;
-        let budget = req.budget.unwrap_or(spec.budget).clamp();
+        let budget = req
+            .budget
+            .unwrap_or(spec.budget)
+            .clamp_to(self.wall_cap_secs);
         match (&req.finding_sink, &self.finding_sink) {
             (None, Some(sink)) => backend.run(
                 spec,

@@ -1,3 +1,4 @@
+use crate::coverage::SeedCoverage;
 use crate::sweep::SweepSummary;
 use crate::trial_log::TrialReport;
 use hairspring_props::{PropertyStat, RunSummary};
@@ -9,6 +10,9 @@ pub enum RunStatus {
     Passed,
     Failed,
     Error,
+    /// A sweep over a range the caller named ended before the last seed with no failure, so it is not a result for the
+    /// range. Only `hairspring test` sets it on what it prints; it is never stored and never reported by a worker.
+    Inconclusive,
 }
 
 impl RunStatus {
@@ -17,6 +21,7 @@ impl RunStatus {
             RunStatus::Passed => "passed",
             RunStatus::Failed => "failed",
             RunStatus::Error => "error",
+            RunStatus::Inconclusive => "inconclusive",
         }
     }
 }
@@ -91,6 +96,10 @@ pub struct RunOutcome {
     /// Set by the server when it rebuilds a stored run; not stored.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rate_withheld: bool,
+    /// For a sweep: how many seeds were asked for, how many ran, why it stopped and the seed to go on from. `None` for
+    /// a run that is not a sweep. Set by the server when it rebuilds a stored run; absent in older stored runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<SeedCoverage>,
 }
 
 impl RunOutcome {
@@ -98,6 +107,44 @@ impl RunOutcome {
     pub fn with_rate_withheld(self) -> Self {
         RunOutcome {
             rate_withheld: true,
+            ..self
+        }
+    }
+
+    /// [`RunOutcome::with_named_range`] when `named`, else the outcome as it is.
+    pub fn named_if(self, named: bool) -> Self {
+        match named {
+            true => self.with_named_range(),
+            false => self,
+        }
+    }
+
+    /// For a sweep over a range the caller named (`--seeds`, or `--trials`): a pass that did not run every seed asked for
+    /// becomes [`RunStatus::Inconclusive`], and its coverage says the range was named. Anything else is unchanged: a
+    /// failure stays a failure, and a sweep whose seed count the budget decided stays a pass (with its coverage).
+    pub fn with_named_range(self) -> Self {
+        let Some(c) = self.coverage else { return self };
+        let short = self.status == RunStatus::Passed && !c.is_complete();
+        // A sweep in which every trial was cut ran no seed at all. The rule that a sweep with no rated trial tested
+        // nothing (an error) still holds for a range nobody named, but a named range that was cut short is
+        // inconclusive like any other, not an error.
+        let none_ran = self.status == RunStatus::Error
+            && c.seeds_run == 0
+            && c.ended_because == crate::coverage::EndedBecause::TimeOrStepLimit
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(crate::sweep::NOTHING_RATED));
+        RunOutcome {
+            status: if short || none_ran {
+                RunStatus::Inconclusive
+            } else {
+                self.status
+            },
+            coverage: Some(SeedCoverage {
+                range_named: true,
+                ..c
+            }),
             ..self
         }
     }
@@ -202,6 +249,7 @@ impl RunOutcome {
             trials_reported: None,
             sweep: None,
             rate_withheld: false,
+            coverage: None,
         }
     }
     pub fn failed(
@@ -228,6 +276,7 @@ impl RunOutcome {
             trials_reported: None,
             sweep: None,
             rate_withheld: false,
+            coverage: None,
         }
     }
     pub fn error(message: impl Into<String>) -> Self {
@@ -249,6 +298,7 @@ impl RunOutcome {
             trials_reported: None,
             sweep: None,
             rate_withheld: false,
+            coverage: None,
         }
     }
 }

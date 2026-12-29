@@ -110,7 +110,9 @@ pub struct TestArgs {
     /// Override the step budget.
     #[arg(long)]
     pub budget_steps: Option<u64>,
-    /// Override the wall-clock budget in seconds.
+    /// Override the wall-clock budget in seconds. Up to 86400 on this machine (a server or MCP server holds a run to
+    /// 600). A sweep over a range you named with --seeds or --trials that ends before the last seed with no failure
+    /// exits 3, not 0, and says how many seeds ran and where to go on.
     #[arg(long)]
     pub budget_secs: Option<u64>,
     /// Run the whole trial budget past every failure and store every trial, so the report can state a rate with an

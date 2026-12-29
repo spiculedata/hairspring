@@ -29,7 +29,7 @@ pub const MAX_CATALOG_TEXT_BYTES: usize = 1024;
 /// Longest catalog kind name, in bytes.
 pub const MAX_KIND_NAME_BYTES: usize = 32;
 
-string_enum!(TrialVerdict { Pass => "pass", Violation => "violation", Inconclusive => "inconclusive", Unusable => "unusable", Infra => "infra" });
+string_enum!(TrialVerdict { Pass => "pass", Violation => "violation", Inconclusive => "inconclusive", Cut => "cut", Unusable => "unusable", Infra => "infra" });
 string_enum!(KeptState { NotKept => "none", Kept => "kept", DroppedCap => "dropped_cap" });
 
 /// One row of the run catalog.

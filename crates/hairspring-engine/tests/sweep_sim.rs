@@ -115,7 +115,7 @@ fn search_stays_the_default_and_stops_at_its_first_failure() {
 fn a_sweep_ends_at_the_step_budget_and_says_how_many_trials_it_ran() {
     let req = RunRequest::new("pubsub-atomic", 1)
         .with_budget(Budget {
-            max_steps: 50_000,
+            max_steps: 150_000,
             max_trials: 10,
             wall_secs: 30,
         })
@@ -124,7 +124,15 @@ fn a_sweep_ends_at_the_step_budget_and_says_how_many_trials_it_ran() {
     assert_eq!(out.status, RunStatus::Passed, "{out:?}");
     assert!(out.trials >= 1 && out.trials < 10, "{}", out.trials);
     assert_eq!(out.trial_log.len() as u64, out.trials);
-    assert_eq!(out.sweep.unwrap().passes, out.trials);
+    // The last round had only what was left of the step budget (50,000 of its 100,000 steps): it is recorded as cut,
+    // not as a pass, and the counts still add up.
+    let last = out.trial_log.last().unwrap();
+    assert_eq!(
+        last.verdict,
+        hairspring_engine::trial_log::ReportedVerdict::Cut
+    );
+    let s = out.sweep.unwrap();
+    assert_eq!((s.passes, s.inconclusive), (out.trials - 1, 1));
 }
 
 #[test]

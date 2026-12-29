@@ -216,6 +216,10 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
             ));
         }
     }
+    // `inconclusive` is what `hairspring test` prints for a short named range; a worker never reports it.
+    if outcome.status == RunStatus::Inconclusive {
+        return Err(invalid("a worker cannot report an inconclusive status"));
+    }
     if let Some(e) = &outcome.error {
         bounded(e, MAX_MESSAGE_CHARS, "error text")?;
     }
@@ -245,6 +249,8 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
         trial_log: Vec::new(),
         // The server's own summary is counted from the stored rows when a run is read.
         sweep: None,
+        // The server works the seed coverage out from the rows it holds, as it does the summary.
+        coverage: None,
         ..outcome.clone().without_properties()
     })
 }

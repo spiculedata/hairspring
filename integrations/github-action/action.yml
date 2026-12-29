@@ -189,6 +189,10 @@ runs:
             echo "hairspring found a property violation (exit 1). Replay with: hairspring replay <bundle>"
             exit 1
             ;;
+          3)
+            echo "hairspring was inconclusive (exit 3): the sweep ended before the last seed you asked for and found no failure, so it is not a result for the whole range. The step still fails. See the line saying how many seeds ran and where to go on."
+            exit 1
+            ;;
           *)
             echo "hairspring did not finish (exit ${CODE:-unknown}, an error rather than a violation, or an earlier step failed). See the log above."
             exit 1

@@ -13,6 +13,10 @@ pub enum ReportedVerdict {
     Violation,
     /// Timed out, or cut short by the wall-clock budget. Neither a pass nor a finding.
     Inconclusive,
+    /// Cut short by what was left of the run's own budget (its wall clock or its steps), not by the trial's own limit.
+    /// The seed did not run, so it is not counted as run; it is inconclusive in every count. Recorded by the code that
+    /// cuts the trial, never worked out afterwards.
+    Cut,
     /// Finished, but its events could not be used. Neither a pass nor a finding.
     Unusable,
     /// The host or Hermit failed; the run cannot go on.
@@ -25,6 +29,7 @@ impl ReportedVerdict {
             ReportedVerdict::Pass => "pass",
             ReportedVerdict::Violation => "violation",
             ReportedVerdict::Inconclusive => "inconclusive",
+            ReportedVerdict::Cut => "cut",
             ReportedVerdict::Unusable => "unusable",
             ReportedVerdict::Infra => "infra",
         }
@@ -87,7 +92,10 @@ impl TrialReport {
         let digest = TrialDigest {
             flags: DigestFlags {
                 excluded: true,
-                inconclusive: verdict == ReportedVerdict::Inconclusive,
+                inconclusive: matches!(
+                    verdict,
+                    ReportedVerdict::Inconclusive | ReportedVerdict::Cut
+                ),
                 ..DigestFlags::default()
             },
             ..TrialDigest::default()

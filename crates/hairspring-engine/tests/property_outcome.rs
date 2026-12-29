@@ -190,3 +190,18 @@ fn a_passed_run_whose_record_says_it_stopped_at_its_first_failure_prints_no_rate
         "{text}"
     );
 }
+
+#[test]
+fn an_inconclusive_sweep_still_prints_its_unmet_section() {
+    // A passed run with a property that was never hit says UNMET; the same run read as inconclusive (a named range
+    // that was cut short) must not lose that section.
+    let trial = TrialEvents::from_output(report(AssertKind::Sometimes).as_bytes()).fold();
+    let run = RunProps::new().add(1, &trial);
+    let summary = run.summary();
+    let mut outcome = RunOutcome::passed(1, 1, 1).with_properties(run.finish(), summary);
+    let passed = hairspring_engine::format::to_text("svc", &outcome);
+    assert!(passed.contains("UNMET (run-level"), "{passed}");
+    outcome.status = hairspring_engine::report::RunStatus::Inconclusive;
+    let text = hairspring_engine::format::to_text("svc", &outcome);
+    assert!(text.contains("UNMET (run-level"), "{text}");
+}

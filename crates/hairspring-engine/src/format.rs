@@ -24,6 +24,10 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
             "ERROR   {target}: {}\n",
             outcome.error.as_deref().unwrap_or("unknown error")
         )),
+        (RunStatus::Inconclusive, _) => out.push_str(&format!(
+            "INCONCLUSIVE  {target}  ({} steps, {} trials, {} ms): no failure was found, but not every seed asked for ran\n",
+            outcome.steps_executed, outcome.trials, outcome.elapsed_ms
+        )),
         _ => out.push_str(&format!(
             "PASSED  {target}  ({} steps, {} trials, {} ms)\n",
             outcome.steps_executed, outcome.trials, outcome.elapsed_ms
@@ -90,6 +94,9 @@ pub fn to_junit(results: &[(String, RunOutcome)]) -> String {
                     xml_escape(o.error.as_deref().unwrap_or("error"))
                 ));
             }
+            (RunStatus::Inconclusive, _) => {
+                out.push_str("    <skipped message=\"not every seed asked for ran\"/>\n");
+            }
             _ => {}
         }
         out.push_str("  </testcase>\n");
@@ -101,7 +108,7 @@ pub fn to_junit(results: &[(String, RunOutcome)]) -> String {
 pub fn to_sarif(results: &[(String, RunOutcome)]) -> String {
     let items: Vec<_> = results
         .iter()
-        .filter(|(_, o)| o.status != RunStatus::Passed)
+        .filter(|(_, o)| matches!(o.status, RunStatus::Failed | RunStatus::Error))
         .map(|(target, o)| {
             let (rule, text) = match (&o.status, &o.failure) {
                 (RunStatus::Failed, Some(f)) => ("hairspring/violation", format!("{target}: {} ({} steps)", f.message, f.shrunk_len)),

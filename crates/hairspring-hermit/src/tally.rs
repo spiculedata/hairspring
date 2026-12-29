@@ -234,6 +234,14 @@ impl Tally {
         self.inconclusive += 1;
     }
 
+    /// Records that the trial just logged was cut short by the run's own budget, so its seed did not run. The cutter
+    /// calls it; nothing works it out afterwards.
+    pub fn mark_last_cut(&mut self) {
+        if let Some(last) = self.log.last_mut() {
+            last.verdict = hairspring_engine::trial_log::ReportedVerdict::Cut;
+        }
+    }
+
     pub fn cut_by_budget(&mut self) {
         self.hang();
         self.budget_cut = true;

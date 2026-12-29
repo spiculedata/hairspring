@@ -213,6 +213,19 @@ impl Service {
         req: &StartRun,
         mode: RunMode,
     ) -> Result<RunRecord> {
+        self.start_run_in(engine, req, mode, false)
+    }
+
+    /// [`Service::start_run_with_mode`], recording whether the caller named the seed range or trial count. Only the
+    /// command line says so: a sweep over a named range that ends before its last seed with no failure then reads as
+    /// inconclusive instead of passed.
+    pub fn start_run_in(
+        &self,
+        engine: &Engine,
+        req: &StartRun,
+        mode: RunMode,
+        range_named: bool,
+    ) -> Result<RunRecord> {
         if req.target.is_empty() || req.target.len() > MAX_TARGET_LEN {
             return Err(ServiceError::InvalidRequest(
                 "target must be 1-64 characters".to_string(),
@@ -231,8 +244,13 @@ impl Service {
             target: req.target.clone(),
             seed: req.seed.unwrap_or_else(random_seed),
             // The budget the run is held to is recorded in full, so it does not depend on the target's default later.
-            budget: Some(req.budget.unwrap_or(spec.budget).clamp()),
+            budget: Some(
+                req.budget
+                    .unwrap_or(spec.budget)
+                    .clamp_to(engine.wall_cap_secs()),
+            ),
             mode,
+            range_named,
         };
         let json = serde_json::to_string(&payload)
             .map_err(|e| ServiceError::InvalidRequest(e.to_string()))?;
@@ -376,25 +394,31 @@ impl Service {
             .property_summary_json
             .as_deref()
             .and_then(|j| serde_json::from_str(j).ok());
-        Ok(Some(RunOutcome {
-            status,
-            steps_executed: run.steps,
-            trials,
-            inconclusive,
-            distinct_schedules: run.distinct_schedules,
-            work: run.work,
-            elapsed_ms,
-            failure,
-            more_failures,
-            error,
-            stopped_at_first_failure: run.stopped_at_first_failure,
-            properties,
-            property_run,
-            trial_log: Vec::new(),
-            trials_reported: None,
-            sweep,
-            rate_withheld,
-        }))
+        let cuts = self.cut_rows(&run, inconclusive)?;
+        let coverage = completion::seed_coverage(&run, trials, cuts);
+        Ok(Some(
+            RunOutcome {
+                status,
+                steps_executed: run.steps,
+                trials,
+                inconclusive,
+                distinct_schedules: run.distinct_schedules,
+                work: run.work,
+                elapsed_ms,
+                failure,
+                more_failures,
+                error,
+                stopped_at_first_failure: run.stopped_at_first_failure,
+                properties,
+                property_run,
+                trial_log: Vec::new(),
+                trials_reported: None,
+                sweep,
+                rate_withheld,
+                coverage,
+            }
+            .named_if(sweep::range_named_of(&run.config_json)),
+        ))
     }
 
     pub fn events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>> {

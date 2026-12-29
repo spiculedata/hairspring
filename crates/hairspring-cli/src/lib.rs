@@ -22,11 +22,14 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-/// Exit codes: 0 success, 1 a property was violated, 2 usage or runtime error, 130 interrupted by Ctrl-C.
+/// Exit codes: 0 success, 1 a property was violated, 2 usage or runtime error, 3 inconclusive (see below), 130
+/// interrupted by Ctrl-C.
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_VIOLATION: i32 = 1;
 pub const EXIT_ERROR: i32 = 2;
-/// A replay did not reproduce the failure, but the host differs from the recording, so it does not show the bug is fixed.
+/// A replay did not reproduce the failure, but the host differs from the recording, so it does not show the bug is fixed;
+/// a check ended on its state or depth limit; a sweep over a range named with `--seeds` or `--trials` ended before its
+/// last seed with no failure.
 pub const EXIT_INCONCLUSIVE: i32 = 3;
 /// `doctor --process-backend`: this machine cannot run the process backend. Not a found bug and not a usage error.
 pub const EXIT_UNSUPPORTED_HOST: i32 = 4;

@@ -280,7 +280,7 @@ hairspring test myapp --sweep --seeds 1..21 --budget-secs 400
 
 `--seeds A..B` runs the seeds A up to but not including B, in order, so `--seeds 7..8` runs seed 7 alone. `--sweep --seed A
 --trials N` runs N seeds from A. The wall budget (`--budget-secs`, default 60 seconds) starts after the prepare and ends the sweep
-between trials, so give it at least three seconds a seed; a sweep it cuts short says how many seeds it ran. The summary
+between trials, so give it at least three seconds a seed; a sweep it cuts short says how many seeds it ran, out of how many asked for, why it stopped and the seed to go on from (`coverage` in the JSON, one line in the text; the exit status is 3 when you named the range and nothing failed, 0 when you did not). `--budget-secs` goes above 600 for this command on your own machine, to 86,400. The summary
 gives counts that add up to the seeds run, and the first failing seeds (at most ten, lowest first); a hang is counted as
 `inconclusive`, a trial whose output could not be used as `unusable` and an error in one seed as `infra`, each apart from
 the passes:

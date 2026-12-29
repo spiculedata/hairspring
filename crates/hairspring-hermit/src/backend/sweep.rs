@@ -187,14 +187,14 @@ impl HermitBackend {
         progress: &mut dyn FnMut(Progress) -> bool,
     ) -> Option<String> {
         let cut_by_budget = j.trial.timed_out && j.clipped;
-        // Out of budget, not out of patience: inconclusive, never a finding.
-        let verdict = self.verdict(j.p, j.trial, j.timeout);
-        let verdict = if cut_by_budget {
-            verdict.cut_by_budget()
-        } else {
-            verdict
-        };
+        // Out of budget, not out of patience: a hang the run's own clock caused is never a finding, and the seed is
+        // recorded as cut, not as run. The trial was killed, so whatever it had printed decides nothing.
+        let verdict = self.sweep_verdict(j.p, j.trial, j.timeout, cut_by_budget);
+        let cut = cut_by_budget && matches!(verdict, Verdict::Hang(_) | Verdict::Inconclusive(_));
         tally.on_trial(j.index, j.seed, j.trial, &verdict);
+        if cut {
+            tally.mark_last_cut();
+        }
         found.infra_run = match verdict {
             Verdict::Infra(_) => found.infra_run + 1,
             _ => 0,
@@ -208,6 +208,7 @@ impl HermitBackend {
             }
             Verdict::Inconclusive(_) => {
                 tally.unusable();
+                tally.budget_cut |= cut;
                 None
             }
             Verdict::Hang(_) if cut_by_budget => {

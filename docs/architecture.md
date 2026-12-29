@@ -231,8 +231,9 @@ Stored run mode).
   simulation target), run in the same batches of `parallelism`, judged in seed order, bounded by the trial budget, the
   wall-clock budget and, for simulations, the step budget. The progress callback is called after every batch and a
   cancel keeps the trials judged so far.
-- **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout or a trial cut short by
-  the wall-clock budget, `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
+- **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout, `cut` for a trial the
+  run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
+  it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
   digest. The simulation and WebAssembly backends have no guest events, so their rows carry the excluded digest, as a
   process trial whose guest sent no events does.
 - **Confirmation.** A violating trial is confirmed by re-running its seed, as in search, but the sweep goes on. Only the
@@ -263,6 +264,31 @@ Stored run mode).
   report prints the counts, the failing seeds and the rate lines of the merged report code (Wilson interval, or the
   upper bound for zero violations, and the sensitivity line when trials were left out). A stored run's summary is counted
   by the server from the verdicts and seeds of its rows, never taken from a worker.
+- **Seed coverage.** A sweep's rebuilt outcome carries `coverage`: `seeds_requested`, `seeds_run`, `first_seed`,
+  `next_seed` (the lowest seed that did not run; null when all did; seeds are decimal strings), `ended_because` (one of
+  `complete`, `time_or_step_limit`, `ended_early`, `aborted`) and `range_named`. A seed counts as run only if its trial
+  ended by itself or by the trial's own limit (`trial_timeout_secs`, its own fuel, or a whole simulation round of
+  steps). A trial cut short by what was left of the run's budget, in wall-clock time or in steps, is stored with the
+  verdict `cut`, written by the code that cuts it (Hermit, WebAssembly and simulation sweeps; the VM backend does not
+  shorten a trial, so it has none). `cut` counts with the inconclusive trials in every count, so the counts still add up,
+  and the seed is not run. A trial killed by the run's limit decides nothing, whatever it had printed (docs/guest-protocol.md): no violation and no bundle come from it. A simulation that found its violation before its step budget ended was not killed, and stays a violation. A sweep in which every trial was cut ran no seed: with a named range it is inconclusive (exit 3), with none it is the existing error that nothing was rated (exit 2); a simulation sweep under 100,000 steps ends the same way, because a round needs that many. A coverage line for seeds with a hole in them (one cut, later ones run) names the lowest seed not run and no range. `next_seed` is the lowest seed
+  that did not run: with trials running side by side, seeds after it may already have run, and they run again if the
+  sweep goes on from `next_seed`. A backend that cannot tell must record the trial as cut. The server reads the verdicts
+  of the rows it holds (and the run's seed and recorded trial budget), for every backend; the figure is not stored, is
+  absent for a run that is not a sweep or is still going, and a worker's own figure is never read. A run stored before
+  `cut` existed holds none, so its cut trials count as run. `hairspring test` prints one line from it when `seeds_run`
+  is less than `seeds_requested` (standard output in text format, standard error otherwise), and `hairspring show` prints
+  the same line.
+- **Named range.** `range_named` is recorded in the run's payload by `hairspring test` alone (`--seeds` or `--trials`;
+  false for every other caller and for older runs). For a named range, a pass that did not run every seed is read back
+  with the status `inconclusive` and `hairspring test` exits 3 (`RunStatus::Inconclusive`: never stored as a run state,
+  and a worker may not report it); `show` reads the stored run the same way. A failure keeps status `failed` and exit 1;
+  with several targets an error beats a violation, which beats 3. A sweep whose seed count the budget decided stays
+  `passed`, exit 0, with the line.
+- **Wall-clock cap.** `Budget::clamp` holds `wall_secs` to 600 for every caller that starts a run through the service
+  (the server, its worker route and the MCP server), which protects a shared worker from being held by one request.
+  `Engine::with_wall_cap_secs` widens it for one engine; only `hairspring test` does, and only to what the person at the
+  keyboard asked for with `--budget-secs` or the target's budget (at most 86,400), since that run is on their own machine.
 - **What the server decides.** The stored `stopped_at_first_failure` flag is false for a sweep, from the run's mode and
   not from the outcome, so its properties have rates. A failed sweep that holds fewer rows than its budget without
   having reached its wall-clock or step limit (what a worker that predates sweeps produces: it ignores the mode and

@@ -175,3 +175,16 @@ fn a_sweep_is_listed_and_shown_as_a_sweep_and_a_search_as_a_search() {
         (json!("search"), json!("search"))
     );
 }
+
+#[test]
+fn a_run_asked_for_more_than_600_seconds_over_http_is_held_to_600() {
+    let srv = boot();
+    let c = Client::new(&srv);
+    let (status, run) = c.post(
+        "/api/runs",
+        &json!({"target": "lock-lease", "seed": 7, "budget": {"wall_secs": 86400}}),
+    );
+    assert_eq!(status, 201, "{run}");
+    let config = run["run"]["config_json"].as_str().unwrap();
+    assert!(config.contains(r#""wall_secs":600"#), "{config}");
+}

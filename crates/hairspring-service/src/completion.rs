@@ -4,6 +4,7 @@
 //! the trials it never ran cannot back a claim, or it ran out of time or steps, and the trials it did run are all
 //! there is: nothing is missing, so a result that is true for those trials stays true and is stated as such.
 use hairspring_engine::config::Budget;
+use hairspring_engine::coverage::{EndedBecause, SeedCoverage};
 use hairspring_store::{RunRecord, RunState};
 use serde::Serialize;
 
@@ -120,7 +121,49 @@ pub fn completion_of(run: &RunRecord) -> RunCompletion {
     }
 }
 
+/// What a finished sweep says about its seeds, from the trial rows the server holds (`trials` of them). `None` for a
+/// run that is not a sweep, one that has not finished, or one whose budget was not recorded.
+pub(crate) fn seed_coverage(
+    run: &RunRecord,
+    trials: u64,
+    cuts: (u64, Option<u64>),
+) -> Option<SeedCoverage> {
+    if !crate::sweep::mode_of(&run.config_json).is_sweep() || !run.state.is_terminal() {
+        return None;
+    }
+    let requested = budget_of(run)?.max_trials;
+    let why = match completion_of(run) {
+        RunCompletion::TimeOrStepLimited { .. } => EndedBecause::TimeOrStepLimit,
+        RunCompletion::Aborted => EndedBecause::Aborted,
+        _ => EndedBecause::EndedEarly,
+    };
+    Some(SeedCoverage::with_cuts(
+        run.seed, requested, trials, cuts.0, cuts.1, why,
+    ))
+}
+
 impl crate::Service {
+    /// How many of a finished sweep's rows are seeds the run's own budget cut short, and the sequence number of the first.
+    /// Read from the verdict the cutter recorded in each row. Nothing is read for a run with no inconclusive trial.
+    pub(crate) fn cut_rows(
+        &self,
+        run: &RunRecord,
+        not_rated: u64,
+    ) -> crate::Result<(u64, Option<u64>)> {
+        if not_rated == 0 || !run.state.is_terminal() {
+            return Ok((0, None));
+        }
+        let (mut count, mut first) = (0u64, None);
+        self.scan_strip_rows(&run.id, None, |row| {
+            if row.verdict == hairspring_store::TrialVerdict::Cut {
+                count += 1;
+                first.get_or_insert(row.seq);
+            }
+            Ok(crate::scan::Flow::Continue)
+        })?;
+        Ok((count, first))
+    }
+
     /// [`completion_of`], except that a run that stored an empty stand-in for any digest says its digest allowance was
     /// used up instead of "ended early", which would blame its caller. Such a run still withholds every UNMET result.
     pub fn completion_for(&self, run: &RunRecord) -> crate::Result<RunCompletion> {

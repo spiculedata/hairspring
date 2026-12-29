@@ -172,6 +172,8 @@ describe('trial-level words use the same vocabulary as the property table', () =
     expect(verdictFilterLabel('pass')).toBe('held');
     expect(verdictFilterLabel('infra')).toBe('infrastructure error');
     expect(verdictFilterLabel('inconclusive')).toBe('inconclusive');
+    expect(verdictFilterLabel('cut')).toBe('cut short');
+    expect(trialTitle('cut', '5')).toBe("Seed 5 was cut short by the run's limit and did not run");
   });
 });
 

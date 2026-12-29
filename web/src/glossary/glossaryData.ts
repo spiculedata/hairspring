@@ -117,7 +117,7 @@ export const GLOSSARY = {
   },
   verdict: {
     term: 'Verdict',
-    definition: 'How a trial ended: pass, violation, inconclusive, unusable or infra.',
+    definition: 'How a trial ended: pass, violation, inconclusive, cut, unusable or infra. Cut means the own time or step limit of the run ended the trial, so its seed did not run.',
     wiki: 'Glossary: Verdict',
   },
   witness: {

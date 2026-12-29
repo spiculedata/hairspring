@@ -100,7 +100,7 @@ pub fn sections(outcome: &RunOutcome) -> String {
     if outcome.properties.is_empty() {
         return String::new();
     }
-    let unmet = if outcome.status == RunStatus::Passed {
+    let unmet = if matches!(outcome.status, RunStatus::Passed | RunStatus::Inconclusive) {
         unmet_section(outcome)
     } else {
         String::new()

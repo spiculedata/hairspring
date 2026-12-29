@@ -126,6 +126,33 @@ fn budget_clamp_caps_runaway_values() {
     assert_eq!(Budget::default().clamp(), Budget::default());
 }
 
+#[test]
+fn a_wider_wall_cap_lets_a_longer_wall_through_and_still_caps() {
+    let long = Budget {
+        max_steps: 10,
+        max_trials: 10,
+        wall_secs: 3_600,
+    };
+    // Every caller that does not ask for more keeps the 600 s cap.
+    assert_eq!(long.clamp().wall_secs, 600);
+    assert_eq!(long.clamp_to(86_400).wall_secs, 3_600);
+    let runaway = Budget {
+        wall_secs: u64::MAX,
+        ..long
+    };
+    assert_eq!(runaway.clamp_to(86_400).wall_secs, 86_400);
+    // A cap below the default cannot be used to lift anything, and the other two limits stay as they were.
+    assert_eq!(long.clamp_to(60).wall_secs, 60);
+    assert_eq!(long.clamp_to(86_400).max_trials, 10);
+}
+
+#[test]
+fn an_engine_caps_the_wall_clock_at_600_s_unless_it_was_built_to_allow_more() {
+    assert_eq!(engine().wall_cap_secs(), 600);
+    assert_eq!(engine().with_wall_cap_secs(7_200).wall_cap_secs(), 7_200);
+    assert_eq!(engine().with_wall_cap_secs(0).wall_cap_secs(), 1);
+}
+
 // ---- engine / sim backend ----
 #[test]
 fn engine_finds_shrinks_and_reports_the_lock_bug() {
