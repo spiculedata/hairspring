@@ -91,7 +91,7 @@ impl DhyveBackend {
 fn settings_error(e: SettingError) -> EngineError {
     let what_to_do = match e {
         SettingError::Missing(_) => {
-            ". Load the settings file that `dhyve-write-env.sh` wrote (`. FILE`; step 6 of packaging/dhyve/README.md)"
+            ". Load the settings file that `dhyve-write-env.sh` wrote (`. FILE`; step 11 of packaging/dhyve/README.md)"
         }
         SettingError::Removed(..) => "",
     };

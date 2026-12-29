@@ -124,3 +124,16 @@ fn a_dhyve_target_whose_program_is_not_an_absolute_path_is_refused() {
     let why = refused(&relative);
     assert!(why.contains("absolute path"), "{why}");
 }
+
+/// The ready configuration shipped in the guest kit must load, and name the program the kit ships.
+#[test]
+fn the_example_config_in_the_guest_kit_loads() {
+    let text = include_str!("../../../guest/dhyve/kit/hairspring.toml");
+    let config = parse(text).unwrap();
+    let kind = &config.targets["lost-update"].kind;
+    assert_eq!(kind.backend_id(), "dhyve");
+    assert!(matches!(
+        kind,
+        TargetKind::Process { command, rootfs: Some(r), .. } if command[0] == "/lost-update" && r == "rootfs"
+    ));
+}

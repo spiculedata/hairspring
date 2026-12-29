@@ -329,6 +329,9 @@ jobs:
           mkdir -p dist
           cp "$RUNNER_TEMP/kit/k/hairspring-dhyve-guest-kit.tar.gz" dist/
           (cd dist && sha256sum hairspring-dhyve-guest-kit.tar.gz | tee hairspring-dhyve-guest-kit.tar.gz.sha256)
+          # The source of the tagged commit, for the FreeBSD set-up scripts (packaging/dhyve) and guest scripts (guest/dhyve).
+          git archive --format=tar.gz --prefix=hairspring/ -o dist/hairspring-src.tar.gz "$GITHUB_SHA"
+          (cd dist && sha256sum hairspring-src.tar.gz | tee hairspring-src.tar.gz.sha256)
           {
             echo "### Guest kit (experimental)"
             echo "- toolchain: $ALPINE_IMAGE with $ALPINE_PACKAGES"
@@ -337,7 +340,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: asset-guest-kit
-          path: dist/hairspring-dhyve-guest-kit.tar.gz*
+          path: dist/hairspring-*.tar.gz*
           if-no-files-found: error
           retention-days: 7
 
@@ -383,7 +386,8 @@ jobs:
             echo "Experimental, not covered by the support matrix: \`hairspring-freebsd-x86_64\` (with \`hairspring-freebsd-x86_64.sha256\`)"
             echo "is the command line for FreeBSD 15 on x86-64, dhyve backend and web interface included, and"
             echo "\`hairspring-dhyve-guest-kit.tar.gz\` (with its \`.sha256\`) holds the guest programs that the dhyve guest-image"
-            echo "script downloads. See docs/experimental-dhyve-backend.md."
+            echo "script downloads, and \`hairspring-src.tar.gz\` (with its \`.sha256\`) is the source of this commit, which holds the"
+            echo "FreeBSD set-up scripts. See docs/experimental-dhyve-backend.md and packaging/dhyve/README.md."
             echo
             echo "\`hairspring --version\` on these binaries prints \`(${COMMIT:0:7} <commit date>)\` after the version."
             echo
@@ -393,4 +397,5 @@ jobs:
           gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md \
             dist/hairspring-linux-x86_64 dist/hairspring-macos-arm64 dist/SHA256SUMS \
             dist/hairspring-freebsd-x86_64 dist/hairspring-freebsd-x86_64.sha256 \
-            dist/hairspring-dhyve-guest-kit.tar.gz dist/hairspring-dhyve-guest-kit.tar.gz.sha256
+            dist/hairspring-dhyve-guest-kit.tar.gz dist/hairspring-dhyve-guest-kit.tar.gz.sha256 \
+            dist/hairspring-src.tar.gz dist/hairspring-src.tar.gz.sha256

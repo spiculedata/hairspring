@@ -10,20 +10,24 @@ trial. It reports no capability, and nothing it does can back a claim.
 
 ### Setting up a machine
 
-`packaging/dhyve/README.md` has the steps, and `packaging/dhyve/THIRD-PARTY.md` the credit and licence of every file in the
+`packaging/dhyve/README.md` has the steps, in order, from the release files to a first run of an example program with a planted
+race, in which some seeds may fail (who does each step, what it takes and how long), and `packaging/dhyve/THIRD-PARTY.md` the credit and licence of every file in the
 patch. In short, on a bare-metal Intel machine running **FreeBSD 15.2-RELEASE**: apply our patch (`patches/dhyve-port.patch`) to
 the release source, build the five files (`bhyve`, `bhyvectl`, `vmm.ko` and two libraries), install them as root, write the
 settings file, load the module and hand `/dev/vmmctl` and `/var/run/bhyve` to one dedicated account, and take it all out again
 with the remover. The patch is **our port of dhyve, a fork of FreeBSD's bhyve by Peter Graugaard and Nicholas Kristiansen; it is
 not theirs**, and they have not reviewed it.
 
-- **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE, an account in `wheel` with `sudo` (used for the
-  root steps only; the backend never calls it). **Not tried:** a restart of the machine, an account outside `wheel`, other
-  Intel models, **AMD**, and any FreeBSD release other than 15.2-RELEASE.
+- **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE. Short test runs as an account in `wheel` with `sudo` (used for the
+  root steps only; the backend never calls it), and again as an account outside `wheel` with no `sudo`, with the root steps done
+  from another login. One restart was done with the module loaded; after it the module was loaded again, `hairspring doctor`
+  was ok, and the same failing seed and the same passing seed gave the same results as before. **Not tried:** other
+  Intel models, **AMD**, any FreeBSD release other than 15.2-RELEASE, and downloading the program and the kit from a release.
 - **The guest kernel and initial RAM disk come from `guest/dhyve/get_guest_image.sh`**, which downloads two Ubuntu packages after
   you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest
-  kit, which a release job builds; the kit will be attached to the first release that has it, and there is none yet, so today
-  the kit is built with `guest/dhyve/build_kit.sh`. The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its real downloads from Ubuntu's archive (our kit was given with `--kit`; downloading the kit from a release has not been tried, as no release has it yet), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on the same machine. Nothing more has been tried.
+  kit, which a release job builds (the kit also holds the example program, see "Running your own program"); the kit will be
+  attached to the first release that includes FreeBSD files, and there is none yet, so today the kit is built with
+  `guest/dhyve/build_kit.sh`. The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its real downloads from Ubuntu's archive (our kit was given with `--kit`; downloading the kit from a release has not been tried, as no release has it yet), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on the same machine. Nothing more has been tried.
   `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name the two files it makes.
 - **A `hairspring` for FreeBSD is not published yet.** The release workflow has a `freebsd-x86_64` job that builds one with the
   `dhyve` feature; it will be attached to the first release that has it, and there is none yet. Until then build it with the
@@ -39,8 +43,11 @@ cargo build -p hairspring-cli --features dhyve
 ### Checking a machine
 
 ```bash
+. ~/hs/env.sh        # the settings file (see "Settings"); load it in every shell, before doctor and before test
 hairspring doctor --backend dhyve
 ```
+
+The settings file is the one `dhyve-write-env.sh` wrote; without it the check cannot find the two programs.
 
 This reads a few facts about the machine and prints one line for each prerequisite, then says what is missing and how to
 fix it. It reads files and asks `kldstat` and `sysctl` questions with a five second limit each. It never loads or
@@ -50,7 +57,10 @@ unloads a kernel module, never starts a virtual machine and never changes a sett
 - On FreeBSD on x86-64 it checks the CPU's virtualisation features, that a `vmm` kernel module is loaded, that the two
   programs named by `HAIRSPRING_DHYVE_BHYVE` and `HAIRSPRING_DHYVE_BHYVECTL` exist (with their SHA-256), that no
   virtual machine from an earlier run is left, that this account may use `/dev/vmmctl` and `/var/run/bhyve` (see "Running without root"), and the `machdep.panic_on_nmi` setting.
-- Exit 0 means the prerequisites it can read are met. It does not show that the backend works.
+- Exit 0 means the prerequisites it can read are met. It does not show that the backend works. With the module loaded and the
+  device handed over, every prerequisite line says `ok` (the `module kind`, `space` and `nmi` lines are `note` lines) and the
+  last line is `result: ok: prerequisites met; this backend is experimental and its results are unproven. No virtual machine was started, so this does not show that dhyve runs correctly here`.
+  With the module not loaded it says `FAIL` on `module` and `access`, ends `CANNOT RUN the dhyve backend (experimental) on this machine:` and exits 4.
 
 A build without the feature answers `unknown backend` for this name, as for any other name it does not have.
 
@@ -143,6 +153,9 @@ a claim.
 
 A `process` target with `backend = "dhyve"` and a `rootfs` runs a Linux program of your own in the guest:
 
+The configuration file is `hairspring.toml` in the folder you run `hairspring` from (`--config FILE` names another one). A
+relative `rootfs` is read from that same folder. Load the settings file first (see "Settings").
+
 ```toml
 [target.myapp]
 kind = "process"
@@ -153,6 +166,11 @@ env = { MODE = "test" }
 cwd = "/work"                             # optional, defaults to /
 trial_timeout_secs = 30                   # at most 100
 ```
+
+**An example you can run.** The guest kit holds `lost-update`, a small static Linux x86-64 program with a planted race (two
+threads each add one to a shared counter and some updates can be lost); `lost-update.c`, its source (also
+`guest/dhyve/programs/lost_update.c`); and a ready `hairspring.toml` for it. It exits 0 when no update was lost and 1 when one
+was, and prints `counter=<n> expected=<m>`. `packaging/dhyve/README.md` (step 13) shows how to set it up and run it.
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
 above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
@@ -271,7 +289,7 @@ trials, is an error, never a pass. The host warnings for Hermit are not printed 
 `hairspring test` on the FreeBSD host only; a mixed deployment (a server that dispatches runs to other machines) is not
 covered.
 
-**Trying many seeds.** Use a sweep: one prepare (about two minutes), then one trial per seed (about three seconds each), and
+**Trying many seeds.** Use a sweep: one prepare (about two minutes; the guest is booted, stopped and checkpointed once for each command), then one trial per seed (about three seconds each), and
 a finding does not end the run.
 
 ```
@@ -285,16 +303,37 @@ gives counts that add up to the seeds run, and the first failing seeds (at most 
 `inconclusive`, a trial whose output could not be used as `unusable` and an error in one seed as `infra`, each apart from
 the passes:
 
-Example output, made-up figures and not a result (20 seeds from 1, two of them findings):
+The text output of a sweep names the result, then the counts. Nothing is printed on screen during the prepare (about two minutes).
+When a seed failed, the shape is as follows (the counts are from one test run of the example program, 50 seeds from 1001, with a
+different build; your counts and seeds will differ; the bundle text is cut):
 
 ```
-  sweep: 20 trials: 18 pass, 2 violation, 0 inconclusive, 0 unusable, 0 infra
-  failing seeds: 4, 11
+hairspring: sweeping lost-update (seeds 1001..1051)
+FAILED  lost-update (dhyve)
+  exit code 1
+  steps (0):
+  bundle:
+    hairspring-bundle v2
+    seed=1003
+    ... (the other lines of the bundle)
+  sweep: 50 trials: 42 pass, 8 violation, 0 inconclusive, 0 unusable, 0 infra
+  failing seeds: 1003, 1018, 1026, 1034, 1036, 1039, 1042, 1048
+  hits: ... (a count of failing seeds out of the rated trials, with an interval)
+  bundle written: .hairspring/bundles/lost-update-XXXXXXXX.hairspring  (run again with: hairspring test lost-update --sweep --seeds 1003..1004)
 ```
+
+The bundle shown is the lowest failing seed's, and a `bundle written` line follows for each failing seed. When no seed failed the
+first line is `PASSED  lost-update  (N steps, T trials, M ms)`, followed by the `sweep:` line and a `hits:` line, with no
+`failing seeds:` line. The shapes were checked against the stand-in VM programs; the counts come from the real machine run.
+
+`--format json` prints the same counts as JSON (`sweep` has `passes`, `violations`, `inconclusive`, `unusable`, `infra`,
+`trials` and `first_failing_seeds`), and `--bundle-dir DIR` says where the bundle files go (default `.hairspring/bundles`).
+Load the settings file in every shell before a sweep. One seed alone takes about two to three minutes, because the prepare is
+done for each command; 50 seeds took five minutes. A sweep that gave no answer for some seed is `INCONCLUSIVE` and exits 3.
 
 The lowest failing seed is the failure with its bundle; each later failing seed has a bundle of its own, up to the same
 ten. The intent is that a seed gives the same verdict alone and in a sweep: the fake VM tests check that the verdict and its
-reason are equal, and no run on the real machine has shown it yet. Each command prepares for itself and removes its
+reason are equal, and on the real machine, two seeds (one that failed and one that passed) gave the same verdict alone and in a sweep. That is two seeds, not a proof. Each command prepares for itself and removes its
 checkpoint when it ends: nothing is kept between commands, so running a failing seed again (`--sweep --seeds 4..5`)
 starts from a fresh prepare. `--confirm` is refused before the prepare starts, with a message that names that command.
 
@@ -338,7 +377,7 @@ still pass.
 
 **Getting the guest image on a FreeBSD machine.** `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
 
-**The guest kit.** `guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 55696 bytes with SHA-256 `ee72ce1d0e8e53d5f9f233ad8f99e33934f29953f1e1185a435bdd39578882ce`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `18091521972c3092877e5a63e798e3c7bb4fcb3a41a0fb3bc6c515899fd4f826`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
+**The guest kit.** `guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then builds the example program `lost-update` (`guest/dhyve/programs/lost_update.c`) the same way and compares its two builds too, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`), the example's source and its ready `hairspring.toml` (`guest/dhyve/kit/hairspring.toml`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. The archive has ten plain files and no top folder: unpack it into a folder of its own, and give that folder to `--kit`. The guest image uses `hsctl3`, `hs-launch`, `base-init` and `init`; the example does not go into it. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 73881 bytes with SHA-256 `9185a6c8dbdc258004354c3fc10af7a0317130abacd386c46f7a43314de65e73`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `18091521972c3092877e5a63e798e3c7bb4fcb3a41a0fb3bc6c515899fd4f826`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
 
 **FreeBSD binary.** The release workflow's `freebsd-x86_64` job cross-builds `hairspring` (with `--features dhyve` and the web interface compiled in) for FreeBSD 15 on x86-64 from the released commit, against a sysroot unpacked from FreeBSD 15.2's `base.txz` after its size and SHA-256 are checked, and attaches `hairspring-freebsd-x86_64` with its `.sha256` to the release; no release is drafted unless this job and the guest-kit job both succeed. Neither file is published yet: they come with the first release that has them. The job cannot run the binary; it checks the ELF header and that the web assets are inside. Both jobs can be tried without making a release by running the Release workflow by hand.
 
@@ -378,7 +417,11 @@ others.
 The backend runs as an ordinary user, with no `sudo`. A VM program is started directly by that user, so the VM, its
 checkpoint files and its control socket all belong to that user. Setting up the host is a job for an operator, and it has to be done again after every restart of the machine, because the
 module is not loaded at boot. As root, run `dhyve-module.sh load --user NAME` in `packaging/dhyve`, where NAME is the account
-that will run Hairspring (see "Setting up a machine" for what to install first). The script checks the machine before it loads
+that will run Hairspring (see "Setting up a machine" for what to install first), from a copy of the folder that root has
+checked and the ordinary account cannot change (`packaging/dhyve/README.md`, steps 8, 9 and 15). Right after a restart the
+device is gone: `dhyve-host-check.sh --loaded` says `FAIL  vmm  no vmm module is loaded; run dhyve-module.sh load`, and
+`hairspring test` is refused until root has loaded the module again. The load then says that `module.state (loaded)` is left
+from an earlier boot, puts the paths back, removes the record and goes on. The installed files stay. The script checks the machine before it loads
 anything and puts everything back if a step fails. Or by hand, only if `sysctl hw.apic.x2apic_mode` is 1 (a load by hand skips
 the script's other checks): run `kldload PATH/vmm.ko`, where `PATH/vmm.ko` is the full path of the patched `vmm.ko` that belongs
 to this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first), then
@@ -398,6 +441,8 @@ backend refuses, with a message that names the path and the fix, and leaves noth
 - `/var/run/bhyve` is missing, is a link, is not a directory, is not owned by this account, can be written to by a
   group or by others, or lacks write and search permission for its owner.
 
+### If a run is refused
+
 `hairspring test` prints the refusal short, reason first and then what to do, and points to `hairspring doctor --backend dhyve`
 for the full steps. For a module that is not loaded it reads:
 
@@ -406,7 +451,9 @@ ERROR   t: no vmm module is loaded (/dev/vmmctl does not exist. As root, run `dh
 ```
 
 A device that this account cannot open or does not own, and a socket directory that is wrong, are reported the same way, each
-with its own reason and a short fix. `hairspring doctor` shows the full text: the script first, then the same steps by hand
+with its own reason and a short fix. For a device the reason reads: `/dev/vmmctl cannot be opened for reading and writing by
+this account (uid N) as its owner.`, and the fix is to run `chown` to the account that runs Hairspring and `chmod 0600` on it
+as root. `hairspring doctor` says the same in its `access` line. `hairspring doctor` shows the full text: the script first, then the same steps by hand
 (`kldload`, `chown`, `chmod`, `mkdir`), which are only safe to run when `sysctl hw.apic.x2apic_mode` is 1, because the script
 checks the machine before it loads anything and a load by hand does not.
 

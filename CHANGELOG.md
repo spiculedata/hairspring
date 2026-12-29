@@ -4,6 +4,19 @@
 
 ### Added
 
+- The release now also attaches `hairspring-src.tar.gz` (the source of the tagged commit, with its `.sha256`), which holds the
+  FreeBSD set-up scripts for the experimental dhyve backend; `packaging/dhyve/README.md` fetches it from the release.
+- Experimental, off by default: the dhyve guest kit now holds an example, `lost-update` (a static Linux x86-64 program with a
+  planted race, built twice and compared like the kit's other programs), its source `lost-update.c` and a ready
+  `hairspring.toml`, so a first run needs no program of your own. The kit archive is now ten files, 73,881 bytes; the image
+  it builds is unchanged. Not covered by the support matrix; see `packaging/dhyve/README.md`.
+- Experimental: `packaging/dhyve/README.md` is now one path in order, each step marked "ordinary user" or "administrator":
+  get and check the release files and the source archive, unpack the kit, build, have root check the hashes and run a root-owned
+  copy, load the module, make the guest image, write and load the settings file, `hairspring doctor`, a first run, a sweep,
+  repeat a failing seed, what to do after a restart, and unload. It has a table of times, download sizes and free space.
+  Root works from a copy in `/root`, checks copies of the five built files against the pin before installing, and the check is run
+  from the README itself by a script test. `docs/experimental-dhyve-backend.md` now says where `hairspring.toml` is read from, shows the real summary lines of a sweep
+  and the shape of a sweep's text output, the real text of a refused run, and records that an account outside `wheel` and one restart have now been tried.
 - Experimental, off by default: the dhyve backend can run a Linux program of your own. A `process` target with
   `backend = "dhyve"` and a `rootfs` directory builds a reproducible archive of that tree, appended to the guest image, and
   judges each trial from the program's exit status and framed output. Hermit-only keys are refused for such a target,

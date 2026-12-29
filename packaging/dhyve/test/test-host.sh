@@ -175,6 +175,21 @@ assert_eq "$(snapshot "$SB/root")" "$before" "the root is untouched"
 assert_eq "$(mutations)" "" "no change call"
 t_end
 
+t_begin "host-setup: accepts the build record the README has root write from the pin"
+setup_box
+# The pin of this box's build, then the README's own awk line turns it into the record root writes.
+awk '$1 == "sha256" { print "BUILT", $2, $3 }' "$SB/bo/build.manifest" >"$SB/pin"
+line=$(grep -F "awk '\$1 == \"BUILT\" { print \"sha256\"" "$PKG/README.md")
+[ -n "$line" ] || fail_now "the README has no line that writes the build record from the pin"
+line=$(printf '%s' "$line" | sed "s|hairspring/packaging/dhyve/dhyve.pin|$SB/pin|; s|build/build.manifest|$SB/record|")
+(eval "$line")
+assert_eq "$(grep -c '^sha256 ' "$SB/record")" 5 "five lines"
+cp "$SB/record" "$SB/bo/build.manifest"
+hs --dry-run
+assert_rc 0
+assert_out_has "Changes needed:"
+t_end
+
 t_begin "host-setup: needs root unless --dry-run"
 setup_box
 printf '1000\n' >"$SB/uid"

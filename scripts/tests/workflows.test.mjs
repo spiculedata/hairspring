@@ -164,3 +164,15 @@ describe("pr-metrics.yml, quality-report.yml and coverage-gate.yml", () => {
     assert.match(read("coverage-gate.yml"), /rust:\n[\s\S]*?if: github\.event_name == 'workflow_dispatch'/);
   });
 });
+
+describe("release.yml", () => {
+  it("publishes the source archive of the tagged commit and its checksum with the dhyve kit", () => {
+    const text = code(read("release.yml"));
+    assert.match(text, /git archive --format=tar\.gz --prefix=hairspring\/ -o dist\/hairspring-src\.tar\.gz "\$GITHUB_SHA"/);
+    assert.match(text, /sha256sum hairspring-src\.tar\.gz/);
+    assert.match(text, /path: dist\/hairspring-\*\.tar\.gz\*/);
+    const create = text.slice(text.indexOf("gh release create"));
+    assert.ok(create.includes("dist/hairspring-src.tar.gz "), "the archive is in the release file list");
+    assert.ok(create.includes("dist/hairspring-src.tar.gz.sha256"), "its checksum is in the release file list");
+  });
+});

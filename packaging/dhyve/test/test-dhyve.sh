@@ -4,7 +4,7 @@
 #
 #   sh packaging/dhyve/test/test-dhyve.sh              run every test
 #   TEST_SH=dash sh packaging/dhyve/test/test-dhyve.sh run the scripts under another shell
-#   PARTS=module sh packaging/dhyve/test/test-dhyve.sh run one part (tree, host, module, remove)
+#   PARTS=module sh packaging/dhyve/test/test-dhyve.sh run one part (tree, host, module, remove, readme)
 #
 # The scripts are POSIX sh; this runner is too. Nothing here touches the real machine or the network, and the
 # patches used are synthetic ones made on the fly.
@@ -21,14 +21,15 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 . "$HERE/tree-fixture.sh"
 link_real_tools
 
-# PARTS="host module" runs only some parts (tree host module remove); the default is all of them.
-parts=${PARTS:-tree host module remove}
+# PARTS="host module" runs only some parts (tree host module remove readme); the default is all of them.
+parts=${PARTS:-tree host module remove readme}
 for _part in $parts; do
   case $_part in
     tree) . "$HERE/test-tree-build.sh" ;;
     host) . "$HERE/test-host.sh" ;;
     module) . "$HERE/test-env-module.sh" ;;
     remove) [ ! -f "$HERE/test-remove.sh" ] || . "$HERE/test-remove.sh" ;;
+    readme) . "$HERE/test-readme.sh" ;;
     *) printf 'unknown part %s\n' "$_part" >&2; exit 2 ;;
   esac
 done
