@@ -5,6 +5,8 @@
 //! chroot). A device node, a FIFO or a socket is skipped under `dev/`, where the guest has its own, and refused anywhere
 //! else. Nothing is read from a file here; only its size is taken, so the whole tree can be checked before anything is
 //! written.
+use crate::shape::TreeLimits;
+use hairspring_engine::config::{DHYVE_DEFAULT_MEMORY_MIB, DHYVE_MAX_MEMORY_MIB};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -12,10 +14,12 @@ use std::path::{Path, PathBuf};
 
 /// The size of a page, which is what the guest's memory gives a file, and a link, to hold its contents.
 pub const PAGE_BYTES: u64 = 4096;
-/// The most bytes a tree may count, in whole pages (see `Tree::totals`). The kernel unpacks the archive into memory and
-/// drops, without an error, what does not fit, so a tree over this is refused here and the guest recounts what it got.
+/// The most bytes a tree may count at the default memory, in whole pages (see `Tree::totals`). The kernel unpacks the archive
+/// into memory and drops, without an error, what does not fit, so a tree over its limit is refused here and the guest recounts
+/// what it got. A larger `memory_mib` raises the limit (see [`TreeLimits`]).
 pub const MAX_TREE_BYTES: u64 = 48 * 1024 * 1024;
-/// The most entries a tree may hold, the directories the host adds included. Each one costs the guest an inode and a name.
+/// The most entries a tree may hold at the default memory, the entries the host adds included. Each one costs the guest an
+/// inode and a name.
 pub const MAX_ENTRIES: usize = 15_000;
 /// The longest name or link target accepted: the kernel drops a longer one without an error.
 pub const MAX_NAME_BYTES: usize = 4095;
@@ -25,6 +29,23 @@ const MOUNT_MODE: u32 = 0o755;
 /// A directory the program may write to, made when the tree has none.
 const TMP: &str = "tmp";
 const TMP_MODE: u32 = 0o1777;
+const ETC: &str = "etc";
+const FILE_MODE: u32 = 0o644;
+/// The one file the host fills when the tree has it empty, which is what `docker export` leaves of `etc/hosts`. An empty
+/// `etc/passwd` or `etc/group` is the user's own and is left alone.
+const FILLED_WHEN_EMPTY: &str = "etc/hosts";
+/// What the host gives a tree that has none of these files. A name that resolves to the machine itself, and the one account and group every guest has.
+const ETC_FILES: [(&str, &[u8]); 3] = [
+    (
+        "etc/hosts",
+        b"127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n",
+    ),
+    (
+        "etc/passwd",
+        b"root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/bin/false\n",
+    ),
+    ("etc/group", b"root:x:0:\nnogroup:x:65534:\n"),
+];
 const DEV_PREFIX: &[u8] = b"dev/";
 const SHOWN_PATH_BYTES: usize = 160;
 
@@ -32,8 +53,16 @@ const SHOWN_PATH_BYTES: usize = 160;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeKind {
     Dir,
-    File { size: u64 },
-    Link { target: Vec<u8> },
+    File {
+        size: u64,
+    },
+    Link {
+        target: Vec<u8>,
+    },
+    /// A file the host adds, with its text.
+    Text {
+        data: &'static [u8],
+    },
 }
 
 /// One entry of the tree. `rel` is its path below the root, with no leading slash.
@@ -69,6 +98,9 @@ impl Node {
         match &self.kind {
             NodeKind::Dir => 0,
             NodeKind::File { size } => size.div_ceil(PAGE_BYTES).saturating_mul(PAGE_BYTES),
+            NodeKind::Text { data } => (data.len() as u64)
+                .div_ceil(PAGE_BYTES)
+                .saturating_mul(PAGE_BYTES),
             NodeKind::Link { .. } => PAGE_BYTES,
         }
     }
@@ -94,8 +126,27 @@ pub enum TreeError {
     Special(String),
     NameTooLong(String),
     MountPoint(String),
-    TooManyEntries,
-    TooBig(u64),
+    /// More entries than the guest memory takes. `fit` is the smallest `memory_mib` that would take them, if any.
+    TooManyEntries {
+        count: u64,
+        limit: u64,
+        memory_mib: u32,
+        fit: Option<u32>,
+    },
+    /// More bytes (in whole pages) than the guest memory takes, with the same `fit`.
+    TooBig {
+        counted: u64,
+        limit: u64,
+        memory_mib: u32,
+        fit: Option<u32>,
+    },
+}
+
+fn fit_hint(fit: Option<u32>) -> String {
+    match fit {
+        Some(mib) => format!("; `memory_mib` = {mib} would fit it"),
+        None => format!("; no `memory_mib` up to {DHYVE_MAX_MEMORY_MIB} would fit it"),
+    }
 }
 
 impl std::fmt::Display for TreeError {
@@ -111,10 +162,25 @@ impl std::fmt::Display for TreeError {
                 write!(f, "`{p}` has a name or link target over {MAX_NAME_BYTES} bytes")
             }
             TreeError::MountPoint(p) => write!(f, "`{p}` must be a directory"),
-            TreeError::TooManyEntries => write!(f, "the tree holds more than {MAX_ENTRIES} entries"),
-            TreeError::TooBig(n) => write!(
+            TreeError::TooManyEntries {
+                count,
+                limit,
+                memory_mib,
+                fit,
+            } => write!(
                 f,
-                "the files count {n} bytes, in whole pages; the most allowed is {MAX_TREE_BYTES}"
+                "the tree holds {count} entries, more than the {limit} that `memory_mib` = {memory_mib} allows{}",
+                fit_hint(*fit)
+            ),
+            TreeError::TooBig {
+                counted,
+                limit,
+                memory_mib,
+                fit,
+            } => write!(
+                f,
+                "the files count {counted} bytes, in whole pages; the most allowed with `memory_mib` = {memory_mib} is {limit}{}",
+                fit_hint(*fit)
             ),
         }
     }
@@ -211,6 +277,68 @@ fn check_name(rel: &[u8]) -> Result<(), TreeError> {
     Err(TreeError::NameTooLong(escape(rel)))
 }
 
+fn find<'a>(nodes: &'a [Node], rel: &str) -> Option<&'a Node> {
+    nodes.iter().find(|n| n.rel == rel.as_bytes())
+}
+
+/// A file of the host's own text, in place of an empty one.
+fn text_node(rel: &str, data: &'static [u8], mode: u32) -> Node {
+    Node {
+        rel: rel.as_bytes().to_vec(),
+        path: PathBuf::new(),
+        mode,
+        kind: NodeKind::Text { data },
+    }
+}
+
+/// The node itself, except that an empty `etc/hosts` gets the text, in its own place and with its own mode.
+fn filled(node: Node) -> Node {
+    let text = ETC_FILES.iter().find(|(rel, _)| {
+        *rel == FILLED_WHEN_EMPTY
+            && node.rel == rel.as_bytes()
+            && node.kind == NodeKind::File { size: 0 }
+    });
+    match text {
+        Some((rel, data)) => text_node(rel, data, node.mode),
+        None => node,
+    }
+}
+
+/// Gives a tree the `etc` files it lacks, never changing one it has, except an empty `etc/hosts` (what `docker export` leaves), which gets
+/// the text: a missing file is added right after its parent. Nothing is added when `etc` is not a
+/// directory.
+fn with_etc_files(nodes: Vec<Node>) -> Vec<Node> {
+    let etc = find(&nodes, ETC).map(|n| n.kind.clone());
+    if etc.as_ref().is_some_and(|kind| *kind != NodeKind::Dir) {
+        return nodes;
+    }
+    let missing: Vec<Node> = ETC_FILES
+        .iter()
+        .filter(|(rel, _)| find(&nodes, rel).is_none())
+        .map(|(rel, data)| text_node(rel, data, FILE_MODE))
+        .collect();
+    let mut out = Vec::with_capacity(nodes.len() + missing.len() + 1);
+    if etc.is_none() {
+        out.push(Node {
+            rel: ETC.as_bytes().to_vec(),
+            path: PathBuf::new(),
+            mode: MOUNT_MODE,
+            kind: NodeKind::Dir,
+        });
+        out.extend(missing);
+        out.extend(nodes);
+        return out;
+    }
+    for node in nodes {
+        let is_etc = node.rel == ETC.as_bytes();
+        out.push(filled(node));
+        if is_etc {
+            out.extend(missing.iter().cloned());
+        }
+    }
+    out
+}
+
 /// Adds the directories the guest mounts over, and `tmp`, where the tree has none, and checks the mount points are
 /// directories where it has them.
 fn with_mount_points(mut nodes: Vec<Node>) -> Result<Vec<Node>, TreeError> {
@@ -237,12 +365,33 @@ fn with_mount_points(mut nodes: Vec<Node>) -> Result<Vec<Node>, TreeError> {
     Ok(added)
 }
 
-/// Walks `root`, which may itself be a link and is resolved once.
+/// Walks `root`, which may itself be a link and is resolved once, for a guest of the default memory.
 pub fn walk(root: &Path) -> Result<Tree, TreeError> {
+    walk_for(root, DHYVE_DEFAULT_MEMORY_MIB)
+}
+
+/// Walks `root` for a guest of `memory_mib`: the same, with the limits that memory allows. A tree over them is refused with
+/// the `memory_mib` that would take it, when there is one.
+pub fn walk_for(root: &Path, memory_mib: u32) -> Result<Tree, TreeError> {
+    let limits = TreeLimits::for_memory(memory_mib);
+    // Past the largest memory's limits nothing would fit, so the walk stops there and the size is not counted any further.
+    let ceiling = TreeLimits::for_memory(DHYVE_MAX_MEMORY_MIB);
     let root = std::fs::canonicalize(root).map_err(|_| TreeError::NotADirectory)?;
     if !std::fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_dir()) {
         return Err(TreeError::NotADirectory);
     }
+    let too_many = |count: u64, fit| TreeError::TooManyEntries {
+        count,
+        limit: limits.entries as u64,
+        memory_mib,
+        fit,
+    };
+    let too_big = |counted: u64, fit| TreeError::TooBig {
+        counted,
+        limit: limits.bytes,
+        memory_mib,
+        fit,
+    };
     let mut nodes = Vec::new();
     let mut counted = 0u64;
     let mut pending = vec![(root, Vec::new())];
@@ -262,21 +411,27 @@ pub fn walk(root: &Path) -> Result<Tree, TreeError> {
                 subdirs.push((path, child_rel));
             }
             nodes.push(node);
-            if nodes.len() > MAX_ENTRIES {
-                return Err(TreeError::TooManyEntries);
+            if nodes.len() > ceiling.entries {
+                return Err(too_many(nodes.len() as u64, None));
+            }
+            if counted > ceiling.bytes {
+                return Err(too_big(counted, None));
             }
         }
         pending.extend(subdirs.into_iter().rev());
     }
-    let nodes = with_mount_points(nodes)?;
-    if nodes.len() > MAX_ENTRIES {
-        return Err(TreeError::TooManyEntries);
+    let nodes = with_etc_files(with_mount_points(nodes)?);
+    let tree = Tree { nodes };
+    let totals = tree.totals();
+    let fit = || TreeLimits::memory_that_fits(totals.bytes, totals.entries);
+    // What the host adds counts like what the user has: a tree that only just fits without it is refused with it.
+    if totals.bytes > limits.bytes {
+        return Err(too_big(totals.bytes, fit()));
     }
-    // A link in the mount points' place, or a mount point's own page, adds nothing: the added ones are directories.
-    if counted > MAX_TREE_BYTES {
-        return Err(TreeError::TooBig(counted));
+    if totals.entries > limits.entries as u64 {
+        return Err(too_many(totals.entries, fit()));
     }
-    Ok(Tree { nodes })
+    Ok(tree)
 }
 
 #[cfg(test)]
@@ -308,7 +463,11 @@ mod tests {
         let at = |n: &str| names.iter().position(|x| x == n).unwrap();
         assert!(at("b") < at("b/c") && at("b/c") < at("b/c/f"));
         assert!(at("a") < at("b"));
-        assert_eq!(tree.totals().bytes, 2 * PAGE_BYTES);
+        assert_eq!(
+            tree.totals().bytes,
+            5 * PAGE_BYTES,
+            "two files and the three the host adds"
+        );
         assert_eq!(walk(&root).unwrap(), tree);
     }
 
@@ -462,11 +621,13 @@ mod tests {
         let root = scratch("big");
         let f = std::fs::File::create(root.join("sparse")).unwrap();
         f.set_len(MAX_TREE_BYTES + 1).unwrap();
-        assert_eq!(
-            walk(&root).unwrap_err(),
-            TreeError::TooBig(MAX_TREE_BYTES + PAGE_BYTES)
+        let refused = walk(&root).unwrap_err();
+        assert!(
+            matches!(refused, TreeError::TooBig { counted, limit, memory_mib: 256, fit: Some(320) }
+                if counted > MAX_TREE_BYTES && limit == MAX_TREE_BYTES),
+            "{refused:?}"
         );
-        f.set_len(MAX_TREE_BYTES).unwrap();
+        f.set_len(MAX_TREE_BYTES - 4 * PAGE_BYTES).unwrap();
         assert!(walk(&root).is_ok());
     }
 }

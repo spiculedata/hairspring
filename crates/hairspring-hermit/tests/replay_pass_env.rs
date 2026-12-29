@@ -61,6 +61,8 @@ fn engine(host: &Path, hermit_args: &[&str], pass_env: bool, script: &str) -> En
             parallelism: 1,
             pass_env,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: None,
         },
         budget: Budget {

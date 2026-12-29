@@ -51,6 +51,8 @@ fn hermit_engine(guest: &str) -> Engine {
             parallelism: 1,
             pass_env: true,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: None,
         },
         budget: Budget {

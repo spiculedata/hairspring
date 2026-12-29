@@ -137,3 +137,77 @@ fn the_example_config_in_the_guest_kit_loads() {
         TargetKind::Process { command, rootfs: Some(r), .. } if command[0] == "/lost-update" && r == "rootfs"
     ));
 }
+
+#[test]
+fn memory_mib_and_branch_limit_are_read_and_default_to_nothing() {
+    let plain = parse(DHYVE).unwrap();
+    assert!(matches!(
+        &plain.targets["p"].kind,
+        TargetKind::Process {
+            memory_mib: None,
+            branch_limit: None,
+            ..
+        }
+    ));
+    let json = serde_json::to_string(&plain.targets["p"]).unwrap();
+    assert!(
+        !json.contains("memory_mib") && !json.contains("branch_limit"),
+        "{json}"
+    );
+    let sized = format!("{DHYVE}memory_mib = 1024\nbranch_limit = 3000000000\n");
+    let config = parse(&sized).unwrap();
+    assert!(matches!(
+        &config.targets["p"].kind,
+        TargetKind::Process {
+            memory_mib: Some(1024),
+            branch_limit: Some(3_000_000_000),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn memory_mib_must_be_a_whole_number_of_64_mib_between_256_and_2048() {
+    for ok in [256, 320, 512, 1024, 2048] {
+        assert!(
+            parse(&format!("{DHYVE}memory_mib = {ok}\n")).is_ok(),
+            "{ok}"
+        );
+    }
+    for bad in [0, 64, 255, 257, 300, 2049, 2112, 4096] {
+        let text = refused(&format!("{DHYVE}memory_mib = {bad}\n"));
+        assert!(
+            text.contains("`memory_mib`") && text.contains("256") && text.contains("2048"),
+            "{bad}: {text}"
+        );
+        assert!(
+            !text.contains(&bad.to_string()) || bad < 1000,
+            "the message repeats the value: {text}"
+        );
+    }
+}
+
+#[test]
+fn branch_limit_stays_within_its_bounds() {
+    for ok in [1_000_000_000u64, 4_000_000_000, 4_294_967_296] {
+        assert!(
+            parse(&format!("{DHYVE}branch_limit = {ok}\n")).is_ok(),
+            "{ok}"
+        );
+    }
+    for bad in [0u64, 1, 999_999_999, 4_294_967_297, 100_000_000_000] {
+        let text = refused(&format!("{DHYVE}branch_limit = {bad}\n"));
+        assert!(text.contains("`branch_limit`"), "{bad}: {text}");
+    }
+}
+
+#[test]
+fn the_vm_keys_are_refused_without_the_dhyve_backend_and_on_other_kinds() {
+    let hermit = "[target.p]\nkind = \"process\"\ncommand = [\"/bin/true\"]\n";
+    for key in ["memory_mib = 512", "branch_limit = 4000000000"] {
+        let text = refused(&format!("{hermit}{key}\n"));
+        assert!(text.contains("only valid with backend"), "{key}: {text}");
+        let sim = refused(&format!("[target.p]\nkind = \"sim\"\nsim = \"x\"\n{key}\n"));
+        assert!(sim.contains("only valid for kind"), "{key}: {sim}");
+    }
+}

@@ -8,7 +8,8 @@ What it needs (the test is skipped, with the list of what is missing, when any i
   HS_E2E_CC       a static x86-64 musl C compiler            qemu-system-x86_64 on PATH (or HS_E2E_QEMU)
   HS_E2E_TOOL     the built `dhyve-user-tool`; when unset it is built with cargo (`--features driver`)
   HS_E2E_GUEST    the guest/dhyve folder to build the image from; defaults to the one this file is in
-Run: python3 -B tests/qemu_e2e.py [-v] [TestName ...]     Scratch files go to a new folder under $TMPDIR and are removed
+Run: python3 -B tests/qemu_e2e.py [-v] [TestName ...]   (a run for tests named on the command line fails when all of them were skipped)
+         Scratch files go to a new folder under $TMPDIR and are removed
 unless HS_E2E_KEEP=1. Each boot is capped and stopped by its own handle."""
 import os
 import re
@@ -285,5 +286,18 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.prepare_check(r), "ok both -")
 
 
+def named_on_the_command_line(argv):
+    """True when the run was asked for tests by name (anything that is not an option)."""
+    return any(not a.startswith("-") for a in argv[1:])
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # The default run skips, with the list of what is missing, on a machine that has not the inputs. A run for tests named on the
+    # command line must not look like a pass when nothing ran: it fails when every test was skipped.
+    program = unittest.main(exit=False)
+    result = program.result
+    ran = result.testsRun - len(result.skipped)
+    if named_on_the_command_line(sys.argv) and ran <= 0:
+        sys.stderr.write("FAILED: tests were asked for by name and all were skipped; nothing ran\n")
+        sys.exit(1)
+    sys.exit(0 if result.wasSuccessful() else 1)

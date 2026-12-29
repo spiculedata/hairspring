@@ -4,12 +4,23 @@
 
 ### Added
 
+- Experimental, off by default: dhyve targets can run real programs from container images without trimming them. New target
+  keys `memory_mib` (256 to 2048 in steps of 64; the default, 256, is unchanged) and `branch_limit` (1,000,000,000 to
+  4,294,967,296 (2^32, the width of the kernel module's counter); default 4,000,000,000) are refused on other backends and kinds. The tree limit follows the memory (a quarter
+  of the memory above 64 MiB, 15,000 entries per 256 MiB), is checked before any VM starts, and a refusal names the
+  `memory_mib` that would fit; the run's waits, free-space check, input id and bundle follow the memory. The guest now brings
+  loopback up, sizes the root RAM disk at 60% of the memory, gives `/dev/shm` a tmpfs of 25%, adds `/dev/ptmx` and `/dev/tty`,
+  and the host adds `etc/hosts`, `etc/passwd` and `etc/group` when the tree has none (an empty `hosts` is filled). The guest
+  image and kit change, so seeds from an earlier image do not carry over (no release has carried the earlier one).
+  A prepare now checks free space for twice the memory plus logs plus the image before it starts, and a trial that does not
+  pass no longer keeps `state_mem.bin`, a full copy of the guest's memory. `dhyve-host-check.sh` gains `--memory MIB`. Shown to run untouched `python:3.12-slim` and `postgres:16-alpine` under QEMU
+  (function only). Not covered by the support matrix; see `docs/experimental-dhyve-backend.md`, "The guest's memory" and
+  "Bringing a program from a container image". Larger sizes are not yet timed on the real machine.
 - The release now also attaches `hairspring-src.tar.gz` (the source of the tagged commit, with its `.sha256`), which holds the
   FreeBSD set-up scripts for the experimental dhyve backend; `packaging/dhyve/README.md` fetches it from the release.
 - Experimental, off by default: the dhyve guest kit now holds an example, `lost-update` (a static Linux x86-64 program with a
   planted race, built twice and compared like the kit's other programs), its source `lost-update.c` and a ready
-  `hairspring.toml`, so a first run needs no program of your own. The kit archive is now ten files, 73,881 bytes; the image
-  it builds is unchanged. Not covered by the support matrix; see `packaging/dhyve/README.md`.
+  `hairspring.toml`, so a first run needs no program of your own. The kit archive is now ten files, 74,297 bytes (with the guest changes in the first entry above). Not covered by the support matrix; see `packaging/dhyve/README.md`.
 - Experimental: `packaging/dhyve/README.md` is now one path in order, each step marked "ordinary user" or "administrator":
   get and check the release files and the source archive, unpack the kit, build, have root check the hashes and run a root-owned
   copy, load the module, make the guest image, write and load the settings file, `hairspring doctor`, a first run, a sweep,

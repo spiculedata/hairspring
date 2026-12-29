@@ -401,6 +401,8 @@ pub fn user_spec(rig: &Rig, timeout_secs: u64) -> hairspring_engine::config::Tar
             pass_env: true,
             backend: Some("dhyve".into()),
             rootfs: Some(rig.rootfs().display().to_string()),
+            memory_mib: None,
+            branch_limit: None,
         },
         budget: Budget::default(),
     }

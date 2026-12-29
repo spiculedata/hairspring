@@ -46,6 +46,8 @@ pub struct DirectorSpec {
     pub shutdown_delay: Duration,
     /// A chained restore: how long after the start of its VM program (`Director::start`) the VM has to reach its second stop.
     pub second_stop_limit: Duration,
+    /// The branch count the RESUME answer arms the fence at: the session's branch limit.
+    pub branch_target: u64,
 }
 
 /// Why the connection was closed.
@@ -527,7 +529,10 @@ fn restore(
         close(report, conn, CloseWhy::Other);
         return Ok(());
     }
-    send(conn, &Message::answer(Kind::Resume, event))?;
+    send(
+        conn,
+        &Message::answer_at(Kind::Resume, event, ctx.spec.branch_target),
+    )?;
     report.resume_sent += 1;
     let mut scan = RestoreScan::new(keys.clone());
     let started = Instant::now();

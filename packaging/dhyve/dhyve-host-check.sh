@@ -2,9 +2,13 @@
 # Step 3. Reads the machine and says what is missing for the dhyve backend. Read only: it changes nothing, loads
 # nothing and starts nothing.
 #
-#   dhyve-host-check.sh [--state DIR] [--loaded]
+#   dhyve-host-check.sh [--state DIR] [--memory MIB] [--loaded]
 #
 # --state DIR  also check the free space under DIR (2 GiB, as the backend does).
+# --memory MIB with --state: the guest memory a target asks for (`memory_mib`, 256 to 2048). A prepare writes the memory to a
+#              file and keeps a checkpoint as big again, the logs may take 272 MiB, and the image built for the run is
+#              about (MIB - 64) / 4 MiB of tree and 4 MiB of base, a little more with very many files. So the need is twice the memory plus 272 MiB plus that,
+#              and never under 2 GiB.
 # --loaded     expect the dhyve module to be loaded already (the check after dhyve-module.sh load).
 #
 # Prints one PASS, FAIL or NOTE line for each item. Exit 0 when nothing failed, 1 when something did, and 4 when this is
@@ -17,14 +21,25 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 
 MIN_CPUS=4
 MIN_FREE_KIB=2097152
-state='' loaded=0
+LOGS_KIB=278528
+state='' memory='' loaded=0
 while [ $# -gt 0 ]; do
   case $1 in
     --state) [ $# -ge 2 ] || dh_usage "--state needs a directory"; state=$2; shift 2 ;;
+    --memory) [ $# -ge 2 ] || dh_usage "--memory needs a number of MiB"; memory=$2; shift 2 ;;
     --loaded) loaded=1; shift ;;
-    *) dh_usage "usage: dhyve-host-check.sh [--state DIR] [--loaded]" ;;
+    *) dh_usage "usage: dhyve-host-check.sh [--state DIR] [--memory MIB] [--loaded]" ;;
   esac
 done
+
+case $memory in
+  '') ;;
+  *[!0-9]* | 0*) dh_usage "--memory wants a whole number of MiB from 256 to 2048" ;;
+  *) [ "$memory" -ge 256 ] && [ "$memory" -le 2048 ] || dh_usage "--memory wants a whole number of MiB from 256 to 2048"
+     [ -n "$state" ] || dh_usage "--memory is for the free space check: give --state DIR too"
+     need=$((memory * 2 * 1024 + LOGS_KIB + (memory - 64) * 256 + 4096))
+     [ "$need" -le "$MIN_FREE_KIB" ] || MIN_FREE_KIB=$need ;;
+esac
 
 dh_platform_check
 

@@ -58,6 +58,8 @@ fn engine(dir: &Path, script: &str, trials: u64, parallelism: u32, timeout: Opti
             parallelism,
             pass_env: true,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: None,
         },
         budget: Budget {

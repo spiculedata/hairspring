@@ -357,6 +357,7 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: self.chain.second_stop,
+                branch_target: self.host.shape.branch_limit(),
             },
             save_c2(
                 spawner.clone(),

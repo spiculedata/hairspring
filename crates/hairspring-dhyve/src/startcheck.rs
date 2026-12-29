@@ -6,9 +6,8 @@
 use crate::fwcfg::FIELDS;
 use crate::host::HostConfig;
 use crate::layout::StateLayout;
-use crate::vmargs::{CMDLINE, CPUS, LOG_MASK, MEMORY, READY_PATTERN, UUID};
+use crate::vmargs::{CMDLINE, CPUS, LOG_MASK, READY_PATTERN, UUID};
 use crate::vmname::{Stamp, VmName};
-use crate::wire::RESUME_BRANCH_TARGET;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -60,7 +59,7 @@ pub(crate) fn start_args_ok(
         let fixed = |want: &str| (value == want).then(|| flag.clone());
         let key = match flag.as_str() {
             "-c" => fixed(CPUS),
-            "-m" => fixed(MEMORY),
+            "-m" => fixed(&host.shape.memory_arg()),
             "-s" => fixed("31,lpc"),
             "-l" => fixed("com1,det"),
             "-r" => fixed(&ckpt),
@@ -99,7 +98,7 @@ fn option_ok(host: &HostConfig, run: &crate::layout::RunPaths, key: &str, value:
                 }
         });
     }
-    let branches = RESUME_BRANCH_TARGET.to_string();
+    let branches = host.shape.branch_limit().to_string();
     match key {
         "dhyve.director.enabled" => value == "true",
         "dhyve.director.control" => value == shown(&run.control_sock),

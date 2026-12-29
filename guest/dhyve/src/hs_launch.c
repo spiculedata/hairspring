@@ -273,6 +273,8 @@ static int check_mode(void)
 	int rc;
 
 	say_image();
+	if (hs_root_resize(&f) != 0)
+		return report_fail(f.stage, f.err);
 	if (load_target(&f) != 0)
 		return report_fail(f.stage, f.err);
 	rc = check_unpacked();

@@ -62,6 +62,8 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
             parallelism: 1,
             pass_env: false,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: None,
         },
         budget: Budget {
@@ -93,6 +95,8 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
                 hang_is_violation: false,
                 pass_env: false,
                 rootfs: None,
+                memory_mib: None,
+                branch_limit: None,
                 backend: None,
                 parallelism: 1,
             },

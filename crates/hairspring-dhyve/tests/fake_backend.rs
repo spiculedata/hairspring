@@ -46,6 +46,8 @@ fn spec(timeout_secs: u64) -> TargetSpec {
             parallelism: 1,
             pass_env: false,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: Some(BACKEND_ID.into()),
         },
         budget: Budget::default(),

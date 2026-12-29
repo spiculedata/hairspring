@@ -230,6 +230,8 @@ impl HermitBackend {
                 pass_env,
                 backend: _,
                 rootfs: _,
+                memory_mib: _,
+                branch_limit: _,
             } => Ok(ProcessSpec {
                 target: &spec.name,
                 command,

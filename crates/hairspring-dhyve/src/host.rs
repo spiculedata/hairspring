@@ -1,4 +1,5 @@
 //! Where the pinned programs and the state directory are on this host, and the limits the run path works within.
+use crate::shape::VmShape;
 use crate::vmname::Stamp;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -83,6 +84,8 @@ pub struct HostConfig {
     pub pins: Pins,
     /// Refuse a `bhyve` or `bhyvectl` that is a symbolic link.
     pub require_regular_files: bool,
+    /// The memory and the branch limit of the VMs a session starts: what the target asked for, or the defaults.
+    pub shape: VmShape,
 }
 
 /// A required setting that is missing.
@@ -150,7 +153,13 @@ impl HostConfig {
             session_stamp: None,
             pins: Pins::default(),
             require_regular_files: true,
+            shape: VmShape::default(),
         }
+    }
+
+    /// The same settings for a VM of `shape`.
+    pub fn with_shape(self, shape: VmShape) -> HostConfig {
+        HostConfig { shape, ..self }
     }
 
     /// Reads the settings from the environment. The six paths have no default.
@@ -259,6 +268,24 @@ impl Timings {
             watch_every: Duration::from_millis(500),
             lock_wait: Duration::from_secs(60),
             helper_cap: Duration::from_secs(60),
+        }
+    }
+
+    /// The waits that depend on how much memory the guest has, taken from a guest of `from` times the default memory to one of
+    /// `to` times it (`VmShape::wait_factor`): the connection, the prepare, the checkpoint files, the first line after a resume,
+    /// the ending of a VM and the helper commands. Saving, loading and checking memory take time in proportion to its size;
+    /// how long they take on a host is not measured yet, so these are upper bounds that cost only time when something is wrong.
+    /// The trial cap and the other waits are the program's and the host's, not the memory's.
+    pub fn scaled(self, from: u32, to: u32) -> Timings {
+        let by = |d: Duration| d * to / from.max(1);
+        Timings {
+            connect_wait: by(self.connect_wait),
+            prepare_cap: by(self.prepare_cap),
+            checkpoint_wait: by(self.checkpoint_wait),
+            resume_limit: by(self.resume_limit),
+            kill_grace: by(self.kill_grace),
+            helper_cap: by(self.helper_cap),
+            ..self
         }
     }
 
@@ -379,6 +406,23 @@ mod tests {
         assert_eq!(host.vmmctl, PathBuf::from("/opt/vmmctl"));
         assert_eq!(host.run_dir, PathBuf::from("/opt/run"));
         assert_eq!(host.vmm_dir, PathBuf::from("/opt/vmm"));
+    }
+
+    #[test]
+    fn the_waits_that_depend_on_the_memory_grow_with_it_and_the_others_do_not() {
+        let std = Timings::standard();
+        let big = std.scaled(1, 8);
+        assert_eq!(big.prepare_cap, Duration::from_secs(420 * 8));
+        assert_eq!(big.connect_wait, Duration::from_secs(240));
+        assert_eq!(big.checkpoint_wait, Duration::from_secs(960));
+        assert_eq!(big.resume_limit, Duration::from_secs(80));
+        assert_eq!(
+            (big.trial_cap, big.lock_wait),
+            (std.trial_cap, std.lock_wait)
+        );
+        assert_eq!(std.scaled(1, 1), std);
+        assert_eq!(big.scaled(8, 1), std, "scaling back gives the first waits");
+        assert_eq!(std.scaled(1, 2).scaled(2, 4), std.scaled(1, 4));
     }
 
     #[test]

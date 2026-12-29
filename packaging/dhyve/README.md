@@ -18,13 +18,13 @@ tag; they work from the first release that includes FreeBSD files, and not befor
 
 | Step | Who | What it takes |
 |---|---|---|
-| 2 Download the release files and the source archive | ordinary user | the FreeBSD program about 36 MB; the guest kit 73,881 bytes; the source archive (size not measured) |
+| 2 Download the release files and the source archive | ordinary user | the FreeBSD program about 36 MB; the guest kit 74,297 bytes; the source archive (size not measured) |
 | 5 Download the FreeBSD source | ordinary user | `src.txz`, 229,020,428 bytes; about 8 GiB free in your home folder for source, build and image; the administrator's copy in `/root` needs a few MB more |
 | 5 Unpack and patch the source | ordinary user | under 2 minutes on the test machine |
 | 6 Build | ordinary user | about 2 to 3 minutes |
 | 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; about a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
-| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it) |
+| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.5 GiB at 1024 and 4.8 GiB at 2048 (`--state DIR --memory MIB` checks it) |
 
 Times are from one run on one Intel Xeon machine with a fast link; yours will differ. A single seed is slow because of the
 **prepare**: before the first trial, the run boots the guest, stops it and takes a checkpoint, and every `hairspring test`

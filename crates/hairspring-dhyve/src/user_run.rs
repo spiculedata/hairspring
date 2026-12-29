@@ -3,7 +3,7 @@
 use crate::error::{InfraError, InfraKind};
 use crate::host::HostConfig;
 use crate::image::build_image;
-use crate::rootwalk::walk;
+use crate::rootwalk::walk_for;
 use crate::session::Session;
 use crate::userdata::user_files;
 use crate::vmname::Stamp;
@@ -55,7 +55,7 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
     session.check_access()?;
     let files = user_files(program.command, program.env, program.cwd)
         .map_err(|m| InfraError::new(InfraKind::Settings, m))?;
-    let tree = walk(Path::new(program.rootfs))
+    let tree = walk_for(Path::new(program.rootfs), session.host.shape.memory_mib())
         .map_err(|e| InfraError::new(InfraKind::RootFs, e.to_string()))?;
     // Before any VM is started: the guest would find this out only at the end of a prepare.
     crate::program_check::check_program(&tree, program.rootfs, &program.command[0])

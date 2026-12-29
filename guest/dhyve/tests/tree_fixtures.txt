@@ -7,51 +7,59 @@
 #   bytes     for a regular file its size rounded up to whole 4096-byte pages (a file of 0 bytes counts 0); for a symbolic
 #             link one page whatever its target; for a directory 0. A hard link's bytes are counted once for each name.
 # Lines: `fixture NAME`, `d PATH`, `f PATH SIZE`, `l PATH TARGET`, `h PATH EXISTING` (a hard link), `mounts` (the four
-# directories proc, sys, dev and tmp, which the host adds when a tree lacks them), `expect ENTRIES BYTES`.
+# directories proc, sys, dev and tmp, which the host adds when a tree lacks them), `etc` (the directory etc and the files
+# etc/hosts, etc/passwd and etc/group, one page each, which the host adds when a tree lacks them), `expect ENTRIES BYTES`.
 
 fixture empty_tree_has_only_the_mount_points
 mounts
-expect 4 0
+etc
+expect 8 12288
 
 fixture files_count_whole_pages
 mounts
+etc
 f a 0
 f b 1
 f c 4096
 f d 4097
-expect 8 16384
+expect 12 28672
 
 fixture directories_cost_no_bytes
 mounts
+etc
 d x
 d x/y
 d x/y/z
-expect 7 0
+expect 11 12288
 
 fixture links_are_entries_of_one_page_each
 mounts
+etc
 f a 10
 l ln a
 l abs /etc/passwd
 l dangling /nowhere
-expect 8 16384
+expect 12 28672
 
 fixture hard_links_count_for_every_name
 mounts
+etc
 f a 5000
 h b a
 h c a
-expect 7 24576
+expect 11 36864
 
 fixture a_link_to_a_directory_is_not_followed
 mounts
+etc
 d real
 f real/f 1
 l alias real
-expect 7 8192
+expect 11 20480
 
 fixture a_usr_merged_layout
 mounts
+etc
 d usr
 d usr/bin
 d usr/lib
@@ -60,4 +68,4 @@ f usr/lib/libc.so 1500000
 l bin usr/bin
 l lib usr/lib
 l usr/bin/bash sh
-expect 12 1617920
+expect 16 1630208

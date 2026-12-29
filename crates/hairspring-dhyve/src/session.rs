@@ -8,6 +8,7 @@ use crate::host::{HostConfig, Timings};
 use crate::hostlock::{HostLock, LockError};
 use crate::layout::{RunPaths, StateLayout};
 use crate::logs::{len_now, Bounds, Breach};
+use crate::shape::VmShape;
 use crate::signal::Terminator;
 use crate::spawn::{SpawnLog, Spawner};
 use crate::vmname::{Stamp, VmName};
@@ -134,6 +135,17 @@ impl Session {
     /// The same session, saying its notices into `notices`.
     pub fn with_notices(self, notices: Arc<Mutex<Vec<String>>>) -> Session {
         Session { notices, ..self }
+    }
+
+    /// The same session for a VM of `shape`: the host's settings carry it, and the waits that depend on the memory are those of
+    /// that memory. Safe to call again: the waits are taken from the shape the session had.
+    pub fn with_shape(&self, shape: VmShape) -> Session {
+        let (from, to) = (self.host.shape.wait_factor(), shape.wait_factor());
+        Session {
+            host: self.host.clone().with_shape(shape),
+            timings: self.timings.scaled(from, to),
+            ..self.clone()
+        }
     }
 
     /// The same session, naming the build of Hairspring it runs in (what `hairspring --version` prints). Without it the
@@ -540,5 +552,36 @@ mod launch_line_tests {
             "framed output is the program's"
         );
         assert!(!holds(b""));
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    fn session() -> Session {
+        let host = HostConfig::new(
+            "/w/bhyve".into(),
+            "/w/bhyvectl".into(),
+            "/w/lib".into(),
+            "/w/state".into(),
+            "/w/kernel".into(),
+            "/w/initrd".into(),
+        );
+        Session::new(host, Timings::standard(), Bounds::interim())
+    }
+
+    #[test]
+    fn a_shape_sets_the_host_and_scales_the_waits_from_the_shape_the_session_had() {
+        let base = session();
+        let big = base.with_shape(VmShape::new(2048, 4_000_000_000).unwrap());
+        assert_eq!(big.host.shape.memory_mib(), 2048);
+        assert_eq!(big.timings.prepare_cap, base.timings.prepare_cap * 8);
+        assert_eq!(big.timings.trial_cap, base.timings.trial_cap);
+        // Asking again for the same shape changes nothing, and going back gives the first waits.
+        let again = big.with_shape(big.host.shape);
+        assert_eq!(again.timings, big.timings);
+        assert_eq!(big.with_shape(VmShape::default()).timings, base.timings);
+        assert!(base.with_shape(VmShape::default()).host.shape.is_default());
     }
 }

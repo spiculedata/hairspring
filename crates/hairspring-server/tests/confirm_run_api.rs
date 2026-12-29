@@ -125,6 +125,8 @@ fn process_target() -> TargetSpec {
             hang_is_violation: false,
             pass_env: false,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: None,
             parallelism: 1,
         },

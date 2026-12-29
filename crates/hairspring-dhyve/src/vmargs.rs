@@ -5,10 +5,8 @@ use crate::fwcfg::Files;
 use crate::host::HostConfig;
 use crate::layout::RunPaths;
 use crate::vmname::VmName;
-use crate::wire::RESUME_BRANCH_TARGET;
 
 pub(crate) const CPUS: &str = "1";
-pub(crate) const MEMORY: &str = "256M";
 pub(crate) const READY_PATTERN: &str = "HS_READY";
 pub(crate) const LOG_MASK: &str = "0xff7f";
 pub(crate) const UUID: &str = "9a1983b1-8f4e-5c2a-9c43-8f7e12d4b6a1";
@@ -33,7 +31,8 @@ fn control_options(run: &RunPaths) -> Vec<String> {
 }
 
 fn base(host: &HostConfig, run: &RunPaths, fwcfg: &Files, name: &VmName) -> Vec<String> {
-    let mut args: Vec<String> = ["-c", CPUS, "-m", MEMORY, "-s", "31,lpc", "-l", "com1,det"]
+    let memory = host.shape.memory_arg();
+    let mut args: Vec<String> = ["-c", CPUS, "-m", &memory, "-s", "31,lpc", "-l", "com1,det"]
         .map(String::from)
         .to_vec();
     args.extend(pair("lpc.fwcfg", "qemu"));
@@ -44,7 +43,10 @@ fn base(host: &HostConfig, run: &RunPaths, fwcfg: &Files, name: &VmName) -> Vec<
     args.extend(pair("linux.initrd", host.initrd.display()));
     args.extend(pair("linux.cmdline", CMDLINE));
     args.extend(pair("deterministic.seed", VM_SEED));
-    args.extend(pair("deterministic.max_branches", RESUME_BRANCH_TARGET));
+    args.extend(pair(
+        "deterministic.max_branches",
+        host.shape.branch_limit(),
+    ));
     args.extend(pair("uuid", UUID));
     args.extend(pair(
         "deterministic.state_manifest",
@@ -208,6 +210,35 @@ mod tests {
             assert!(opts.contains(&"deterministic.seed=1"));
             assert!(opts.contains(&"deterministic.max_branches=4000000000"));
             assert!(opts.contains(&"linux.kernel=/w/img/kernel"));
+            assert_eq!(
+                args[args.iter().position(|a| a == "-m").unwrap() + 1],
+                "256M"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shape_of_a_target_sets_the_memory_and_the_limit_in_both_shapes_and_nothing_else() {
+        let (run, files, name) = fixtures();
+        let small = host();
+        let big = small
+            .clone()
+            .with_shape(crate::shape::VmShape::new(1024, 3_000_000_000).unwrap());
+        for (a, b) in [
+            (
+                prepare_args(&small, &run, &files, &name),
+                prepare_args(&big, &run, &files, &name),
+            ),
+            (
+                restore_args(&small, &run, &files, &record(), &name),
+                restore_args(&big, &run, &files, &record(), &name),
+            ),
+        ] {
+            let differing: Vec<_> = a.iter().zip(&b).filter(|(x, y)| x != y).collect();
+            assert_eq!(a.len(), b.len());
+            assert_eq!(differing.len(), 2, "{differing:?}");
+            assert_eq!(b[b.iter().position(|x| x == "-m").unwrap() + 1], "1024M");
+            assert!(options(&b).contains(&"deterministic.max_branches=3000000000"));
         }
     }
 }

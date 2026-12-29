@@ -94,6 +94,39 @@ assert_log_lacks "kldload"
 assert_no_forbidden
 t_end
 
+t_begin "host-check: --memory is for the free space check, in whole MiB from 256 to 2048"
+freebsd_box
+mkdir "$SB/state"
+hc --memory 2048
+assert_rc 2
+assert_err_has "give --state DIR too"
+hc --state "$SB/state" --memory 99
+assert_rc 2
+assert_err_has "from 256 to 2048"
+hc --state "$SB/state" --memory 4096
+assert_rc 2
+hc --state "$SB/state" --memory 12x
+assert_rc 2
+hc --state "$SB/state" --memory 512
+assert_rc 0
+assert_out_has "PASS  state"
+t_end
+
+t_begin "host-check: --memory asks for twice the memory, the logs and the image"
+freebsd_box
+mkdir "$SB/state"
+# 2048 MiB: 2 x 2048 + 272 + 496 + 4 = 4868 MiB = 4984832 KiB. One KiB short fails; the sum passes.
+printf '4984831\n' >"$SB/df.kib"
+hc --state "$SB/state" --memory 2048
+assert_rc 1
+assert_out_has "4984832 are needed"
+printf '4984832\n' >"$SB/df.kib"
+hc --state "$SB/state" --memory 2048
+assert_rc 0
+assert_out_has "PASS  state"
+printf '99999999\n' >"$SB/df.kib"
+t_end
+
 t_begin "host-check: hw.splitlock_force must be 0 and must be readable"
 freebsd_box
 hc

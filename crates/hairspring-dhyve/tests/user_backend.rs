@@ -889,3 +889,108 @@ fn a_finding_that_cannot_be_kept_ends_the_run_at_once_and_says_so() {
         .collect();
     assert_eq!(seeds, vec![11, 13]);
 }
+
+fn with_vm_keys(
+    mut spec: hairspring_engine::config::TargetSpec,
+    memory: Option<u32>,
+    limit: Option<u64>,
+) -> hairspring_engine::config::TargetSpec {
+    if let TargetKind::Process {
+        memory_mib,
+        branch_limit,
+        ..
+    } = &mut spec.kind
+    {
+        *memory_mib = memory;
+        *branch_limit = limit;
+    }
+    spec
+}
+
+#[test]
+fn a_target_with_a_memory_and_a_branch_limit_starts_every_vm_with_them_and_the_finding_says_so() {
+    let rig = Rig::new("ub-shape");
+    rig.modes(&["user", "", "exit=3"]);
+    let spec = with_vm_keys(user_spec(&rig, 2), Some(1024), Some(3_000_000_000));
+    let out = run_with(&rig, 4, quick(), spec);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let starts = rig.start_words();
+    assert!(starts.len() >= 2, "{starts:?}");
+    for words in &starts {
+        let at = words.iter().position(|w| w == "-m").unwrap();
+        assert_eq!(words[at + 1], "1024M", "{words:?}");
+        assert!(
+            words
+                .iter()
+                .any(|w| w == "deterministic.max_branches=3000000000"),
+            "{words:?}"
+        );
+    }
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(bundle.params["vm_memory"], "1024M");
+    assert_eq!(bundle.params["branch_limit"], "3000000000");
+}
+
+#[test]
+fn a_target_with_no_vm_keys_starts_the_vm_as_it_always_did() {
+    let rig = Rig::new("ub-default-shape");
+    rig.modes(&["user"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    for words in rig.start_words() {
+        let at = words.iter().position(|w| w == "-m").unwrap();
+        assert_eq!(words[at + 1], "256M");
+        assert!(words
+            .iter()
+            .any(|w| w == "deterministic.max_branches=4000000000"));
+    }
+}
+
+#[test]
+fn a_tree_too_big_for_the_memory_is_refused_before_any_vm_starts_with_the_memory_that_would_fit() {
+    let rig = Rig::new("ub-toobig");
+    rig.modes(&["user"]);
+    let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
+    big.set_len(100 * 1024 * 1024).unwrap();
+    let out = run_with(&rig, 1, quick(), user_spec(&rig, 2));
+    assert_eq!(out.status, RunStatus::Error, "{out:?}");
+    let text = out.error.unwrap();
+    assert!(text.contains("`memory_mib` = 256"), "{text}");
+    assert!(text.contains("`memory_mib` = 512 would fit it"), "{text}");
+    assert!(rig.start_words().is_empty(), "a VM was started");
+    assert!(images_left(&rig).is_empty());
+    // With the memory it names, the same tree is accepted.
+    let rig = Rig::new("ub-fits");
+    rig.modes(&["user"]);
+    let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
+    big.set_len(100 * 1024 * 1024).unwrap();
+    let spec = with_vm_keys(user_spec(&rig, 2), Some(512), None);
+    let out = run_with(&rig, 1, quick(), spec);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+}
+
+/// Every file named `name` under `dir`.
+fn find_named(dir: &std::path::Path, name: &str, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            find_named(&path, name, found);
+        } else if path.file_name().is_some_and(|n| n == name) {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_trial_that_does_not_pass_leaves_no_copy_of_the_guests_memory_behind() {
+    let rig = Rig::new("ub-statemem");
+    rig.modes(&["user", "", "exit=3"]);
+    let out = run(&rig, 4);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let mut found = Vec::new();
+    find_named(&rig.host.state_dir, "state_mem.bin", &mut found);
+    assert!(found.is_empty(), "left behind: {found:?}");
+}

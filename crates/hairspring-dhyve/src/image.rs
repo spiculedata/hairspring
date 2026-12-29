@@ -43,6 +43,7 @@ fn write_node<W: Write>(w: &mut Writer<W>, node: &Node) -> Result<(), InfraError
     match &node.kind {
         NodeKind::Dir => w.entry(&name, S_IFDIR | (node.mode & MODE_BITS), &[]),
         NodeKind::Link { target } => w.entry(&name, S_IFLNK | 0o777, target),
+        NodeKind::Text { data } => w.entry(&name, S_IFREG | (node.mode & MODE_BITS), data),
         NodeKind::File { size } => {
             let mut file = open_regular(&node.path).map_err(io)?;
             w.entry_from(&name, S_IFREG | (node.mode & MODE_BITS), *size, &mut file)
