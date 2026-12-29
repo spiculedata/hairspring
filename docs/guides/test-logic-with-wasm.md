@@ -8,7 +8,7 @@ can replay them later, and it shrinks a failing run to a minimal list of decisio
 This backend works, but it can't run your real program under real threads: see [what wasm cannot do](#what-wasm-cannot-do).
 To run an unmodified Linux program you need the `process` backend ([is my machine suitable?](is-my-machine-suitable.md)).
 
-The output below is the same from the v0.1-RC2 download and from a source build. We built the compiled guests later in this
+The output below is the same from the v0.1-RC3 download and from a source build. We built the compiled guests later in this
 guide in a `linux/amd64` Ubuntu 24.04 container and then ran them on an Apple silicon Mac.
 
 ## The guest contract

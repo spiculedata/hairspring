@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets
+  the new release, in which an undecided run exits 3 and not 0.
+
 ## v0.1-RC3 (2026-12-29)
 
 ### Added

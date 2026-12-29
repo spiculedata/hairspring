@@ -148,7 +148,7 @@ jobs:
       contents: read
       security-events: write
     env:
-      HAIRSPRING_VERSION: v0.1-RC2
+      HAIRSPRING_VERSION: v0.1-RC3
       HAIRSPRING_ASSET: hairspring-linux-x86_64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -330,7 +330,7 @@ body of a job in GitLab CI, Jenkins, CircleCI or anything else that can run a sh
 
 ```sh
 set -eu
-version=v0.1-RC2
+version=v0.1-RC3
 asset=hairspring-linux-x86_64
 base="https://github.com/spiculedata/hairspring/releases/download/$version"
 

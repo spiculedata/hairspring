@@ -39,7 +39,7 @@ properties first fail at different seeds, the sweep keeps a failure row and a bu
 |---|---|
 | 0 | no trial failed and the sweep is a pass of what it ran |
 | 1 | at least one trial was a violation |
-| 3 | no violation, but a seed gave no answer, or a range you named did not finish (not in v0.1-RC2, which says `PASSED` and exits 0) |
+| 3 | no violation, but a seed gave no answer, or a range you named did not finish |
 | 130 | You pressed Ctrl-C. The run is left cancelled and its Hermit processes are killed |
 
 ## Over HTTP and MCP

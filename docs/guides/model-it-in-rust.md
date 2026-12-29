@@ -115,5 +115,5 @@ binary has only the targets you register, so the built-in demos aren't in it. Th
 
 ## Going further
 
-`hairspring check` visits every state your model can reach (not in v0.1-RC2). It needs your model to implement `Sim::state_key`,
+`hairspring check` visits every state your model can reach. It needs your model to implement `Sim::state_key`,
 and it refuses a target that doesn't. See [check.md](../check.md).

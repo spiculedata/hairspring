@@ -5,57 +5,61 @@ upgrade or remove it. Hairspring is experimental and changes quickly. This page 
 the pre-release binary and a build of `main`, what happens to your results database when you upgrade, and how to remove
 Hairspring again. For running a server see [deploy.md](deploy.md).
 
-Everything on this page about commands was checked by running them on macOS (Apple silicon), with the v0.1-RC2 and
-v0.1-RC1 macOS binaries and a build of `main`. Anything that needs Linux x86-64 is marked "not run here".
+We checked the commands on this page by running them on macOS (Apple silicon), with the v0.1-RC2 and v0.1-RC1 macOS
+binaries and a build of `main`. We haven't run anything that needs Linux x86-64 ourselves.
 
 ## Which build do I have?
 
 ```console
 $ hairspring --version
-hairspring 0.1.0 (c2687b8 2026-11-05)
+hairspring 0.1.0 (cabf318 2026-12-29)
 ```
 
-That line is what the v0.1-RC2 binary prints. `hairspring --version` (or `-V`) prints the crate version, then the commit
-the binary was built from and that commit's date. v0.1-RC2 was built from commit `c2687b8`. The v0.1-RC1 binary was
-built before the commit and date were added and prints only `hairspring 0.1.0`, so a bare `hairspring 0.1.0` with no
-commit means v0.1-RC1 (or another build older than the change); it also means you cannot tell two such builds apart from
-the version alone. The release notes for v0.1-RC1 name its commit: `f819c1a`, committed on 24 October 2026. A build from
-a source archive, or any build that had no git history, prints
+That line is what the v0.1-RC3 binary prints. `hairspring --version` (or `-V`) prints the crate version, then the commit
+the binary was built from and that commit's date. v0.1-RC3 was built from commit `cabf318`. The v0.1-RC2 binary prints
+`hairspring 0.1.0 (c2687b8 2026-11-05)`. The v0.1-RC1 binary was built before the commit and date were added, so it prints
+only `hairspring 0.1.0`. A bare `hairspring 0.1.0` with no commit therefore means v0.1-RC1 (or another build older than
+that change), and you can't tell two such builds apart from the version alone. The release notes for v0.1-RC1 name its
+commit: `f819c1a`, committed on 24 October 2026. A build from a source archive, or any build with no git history, prints
 `hairspring 0.1.0 (unknown)`. The commit comes from git at build time, or from `HAIRSPRING_BUILD_COMMIT` and
 `HAIRSPRING_BUILD_DATE` if you set them. The release workflow sets them, and the Dockerfile takes them as `--build-arg`
 because the image build can't see `.git`. The date is the commit's date, not the time of the build, so building the same
 commit again prints the same line. When you report a problem, quote the whole line (see
 [Getting started and getting help](../README.md#getting-started-and-getting-help)).
 
-## Pre-release binary or a build of `main`?
+## Release binary or a build of `main`?
 
-The documentation in this repository describes `main`. The current pre-release is v0.1-RC2, which
-`bash scripts/install.sh --version v0.1-RC2` installs. Comparing `--help` of the v0.1-RC2 macOS binary with a build of
-`main` at commit `63857efc` (the program name on the `Usage:` line aside, which is the downloaded file's name) shows these
-differences, and no others on the command line:
-
-- the top level lists `hairspring check` (RC2: `error: unrecognized subcommand 'check'`);
-- `test --budget-secs` has longer help text, and a named range that ends early exits 3;
-- `serve --max-confirmations` exists (in neither v0.1-RC1 nor v0.1-RC2);
-- `gc --state` accepts `inconclusive`;
-- `doctor --backend NAME` exists;
-- `replay` and `confirm` exit 3 for a bundle recorded on another backend.
-
-Behaviour that differs: `hairspring test pubsub-atomic --sweep --seeds 1..10000 --budget-secs 1` prints `PASSED` and exits 0 on
-RC2, and prints `INCONCLUSIVE` and exits 3 on `main`. RC2 rejects the target keys `backend` and `pass_env` (a TOML parse
-error). In `GET /api/targets` RC2 has no `backend` or `capabilities`; in `GET /api/me` RC2 has no `can.confirm`;
-`POST /api/failures/x/confirm` is 404 on RC2 and 403 on `main` (not enabled). `main` can also differ in behaviour that
-neither `--help` nor this list shows: the "Unreleased" and "v0.1-RC3" sections of
-[CHANGELOG.md](../CHANGELOG.md) lists what has changed since v0.1-RC2 where it is visible to a user. The database
-schema is the same (version 8). If a page of the documentation describes something your binary does not do, check
-`hairspring --help` and `hairspring <command> --help` first, then your `hairspring --version`, and if the behaviour is
-in `main` only, build from source to use it:
+The documentation in this repository describes `main`. At release time `main` and v0.1-RC3 are the same, and
+`bash scripts/install.sh --version v0.1-RC3` installs that release. After that, `main` can move ahead of the release.
+The "Unreleased" section of [CHANGELOG.md](../CHANGELOG.md) lists what has changed since the release, where a user can see it.
+If a page of the documentation describes something your binary doesn't do, check `hairspring --help` and
+`hairspring <command> --help` first, then your `hairspring --version`. If the behaviour is in `main` only, build from
+source to use it:
 
 ```bash
 git clone https://github.com/spiculedata/hairspring && cd hairspring
 bash scripts/install.sh --with-ui      # builds the web UI (needs Node.js and npm) and the CLI, installs to ~/.local/bin
 # Leave --with-ui out for a build without the web UI: the server then shows a placeholder page.
 ```
+
+### If you still have v0.1-RC2
+
+v0.1-RC3 has everything in the table below, and v0.1-RC2 doesn't. We compared `--help` of the v0.1-RC2 macOS binary with a
+build of `main` at commit `63857efc` (leaving aside the program name on the `Usage:` line, which is the downloaded file's
+name) and ran the commands in the table. The database schema is the same in both (version 8).
+
+| What v0.1-RC2 lacks | What v0.1-RC2 does instead |
+|---|---|
+| `hairspring check` | `error: unrecognized subcommand 'check'` |
+| The `INCONCLUSIVE` result and exit 3: for example `hairspring test pubsub-atomic --sweep --seeds 1..10000 --budget-secs 1` | Prints `PASSED` and exits 0 |
+| `test --budget-secs` help text that says a named range that ends early exits 3 | Shorter help text |
+| `serve --max-confirmations` (also not in v0.1-RC1) | Not recognised |
+| `gc --state inconclusive` | Not accepted |
+| `doctor --backend NAME` | Not recognised |
+| `replay` and `confirm` exit 3 for a bundle recorded on another backend | Exit 2 |
+| The target keys `backend` and `pass_env` | A TOML parse error |
+| `backend` and `capabilities` in `GET /api/targets`; `can.confirm` in `GET /api/me` | Missing |
+| `POST /api/failures/x/confirm` answers 403 (not enabled) | Answers 404 |
 
 ### If you have v0.1-RC1
 
@@ -72,7 +76,7 @@ subcommand's options) shows these differences, and no others on the command line
 | the commit and date in `hairspring --version` | prints `hairspring 0.1.0` only |
 
 Changes inside the server and the web UI are not in this table: only the command line was compared. To get them, install
-v0.1-RC2 or build from source as above.
+v0.1-RC3 or build from source as above.
 
 You need Rust 1.96 or newer, a C compiler and linker, and for `--with-ui` Node.js 20.19 or newer (or 22.12 or newer) with npm (see [quickstart.md](quickstart.md#what-you-need)). A pre-release
 binary is checked against the release's `SHA256SUMS` before it is installed, which catches a damaged download but does

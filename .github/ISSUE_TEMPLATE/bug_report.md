@@ -27,7 +27,7 @@ will fill it in before anyone starts work on it.
 
 ## Environment
 
-- Output of `hairspring --version` (the whole line; v0.1-RC2 prints `hairspring 0.1.0 (c2687b8 2026-11-05)`, and a bare `hairspring 0.1.0` with no commit is v0.1-RC1):
+- Output of `hairspring --version` (the whole line; v0.1-RC3 prints `hairspring 0.1.0 (cabf318 2026-12-29)`, v0.1-RC2 prints `hairspring 0.1.0 (c2687b8 2026-11-05)`, and a bare `hairspring 0.1.0` with no commit is v0.1-RC1):
 - OS and kernel (`uname -a`):
 - Backend: sim / wasm / process
 - Hermit version or commit (process backend only):
