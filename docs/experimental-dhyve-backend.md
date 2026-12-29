@@ -24,14 +24,11 @@ been proven about any language or program on this backend.
 `hairspring gc`, and bundles that can be replayed.
 
 The backend is off by default. A normal build and the Linux and macOS release binaries leave it out, and a default build
-answers `unknown backend` for this name. The FreeBSD release binary (when a release carries it) has the backend compiled in;
+answers `unknown backend` for this name. The FreeBSD release binary has the backend compiled in;
 it is still off until a target sets `backend = "dhyve"`.
 
-> **You cannot follow the set-up to the end yet.** The files it downloads (the FreeBSD `hairspring` program, the guest kit
-> and the source archive) are not attached to any release. Releases up to v0.1-RC2 do not have them. The first release whose
-> notes list `hairspring-freebsd-x86_64`, `hairspring-dhyve-guest-kit.tar.gz` and `hairspring-src.tar.gz` has them, and its tag
-> is the `TAG` the set-up page asks for. Watch <https://github.com/spiculedata/hairspring/releases>. Until then the page is for
-> reading.
+> **You need v0.1-RC3 or later to set this up.** That is the first release with the files the set-up page downloads: the FreeBSD
+> `hairspring` program, the guest kit and the source archive. Releases up to v0.1-RC2 don't have them.
 
 ## What fits, and what does not
 
@@ -44,8 +41,8 @@ it is still off until a target sets `backend = "dhyve"`.
 - **A program is started by an absolute path.** There is no `PATH` search for `command[0]`.
 - **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
-  of 256 MiB the folder may hold 48 MiB and 15,000 entries. More memory allows more (see "The guest's memory"), and every
-  value other than the default is untested on a real machine.
+  of 256 MiB the folder may hold 48 MiB and 15,000 entries. More memory allows more (see "The guest's memory"), and we have
+  run 256, 512, 1024 and 2048 on one real machine.
 - **A program that exits is the test.** See "Running your own program" for what counts as a failure.
 
 ## Setting up a machine
@@ -67,15 +64,14 @@ not theirs**, and they have not reviewed it. See [the patch notes](../packaging/
   release.
 - **The guest kernel and initial RAM disk come from `guest/dhyve/get_guest_image.sh`**, which downloads two Ubuntu packages after
   you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest
-  kit, which a release job builds and which also holds the example program. The kit will be attached to the first release that
-  includes FreeBSD files, and there is none yet, so today the kit is built with `guest/dhyve/build_kit.sh` (see
+  kit, which a release job builds and which also holds the example program. The kit is attached to releases
+  from v0.1-RC3 on, and you can also build it with `guest/dhyve/build_kit.sh` (see
   [dhyve-internals.md](dhyve-internals.md)). The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its
-  real downloads from Ubuntu's archive (our kit was given with `--kit`; downloading the kit from a release has not been tried, as
-  no release has it yet), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on
+  real downloads from Ubuntu's archive (our kit was given with `--kit`; we haven't tried downloading the
+  kit from a release), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on
   the same machine. Nothing more has been tried. `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name the two files it makes.
-- **A `hairspring` for FreeBSD is not published yet.** The release workflow has a `freebsd-x86_64` job that builds one with the
-  `dhyve` feature; its output will be attached to the first release that has it, and there is none yet. Until then build it with
-  the `dhyve` feature (see "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot;
+- **A `hairspring` for FreeBSD** is attached to releases from v0.1-RC3 on. You can also build it yourself with the `dhyve`
+  feature (see "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot;
   building on a FreeBSD machine itself has not been tried.
 
 ### Building it
@@ -170,8 +166,8 @@ was, and prints `counter=<n> expected=<m>`. [packaging/dhyve/README.md](../packa
 
 `memory_mib` and `branch_limit` are for this backend only: they are refused on any other backend and any other kind, and a value
 out of range is refused when the file is loaded. Leave them out and the target is as it was before they existed. See "The guest's
-memory" below for what `memory_mib` changes and what it costs. **No `memory_mib` above the default and no `branch_limit`
-other than the default has been run on a real machine.**
+memory" below for what `memory_mib` changes and what it costs. **We have run
+`memory_mib` at 256, 512, 1024 and 2048 on one real machine. We have not run any `branch_limit` other than the default.**
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
 above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
@@ -289,13 +285,13 @@ that this has not been shown to work on the target machine. An image
 built for a control run (`--launch-off`, see [dhyve-internals.md](dhyve-internals.md)) prints a `TEST IMAGE:` line instead of either notice and its failure bundles record `image_features` and `image_launch_off`. A program that reads the random-number instruction itself
 (`RDRAND`) gets the same values in every trial. If the prepare's log says the CPU cannot trap that instruction, the run ends
 with an error before any trial. A bundle from this backend cannot be replayed, so a failure says to run the seed again
-(`hairspring test TARGET --sweep --seeds SEED..NEXT`, where NEXT is SEED plus one) and not to replay it. The default wall budget is 60 seconds. It starts after the prepare, and it holds about 20 seeds at three seconds each: give
-`--budget-secs` about three seconds for every seed you ask for. A run that judged no trial, or only inconclusive
+(`hairspring test TARGET --sweep --seeds SEED..NEXT`, where NEXT is SEED plus one) and not to replay it. The default wall budget is 60 seconds. It starts after the prepare, and it holds about 20 seeds at three seconds each, which is the time at the default memory: give
+`--budget-secs` about three seconds for every seed you ask for, and more with a larger memory. A run that judged no trial, or only inconclusive
 trials, is an error, never a pass. The host warnings for Hermit are not printed for a target of this backend. This is for
 `hairspring test` on the FreeBSD host only; a mixed deployment (a server that dispatches runs to other machines) is not
 covered.
 
-**Trying many seeds.** Use a sweep: one prepare (about two minutes; the guest is booted, stopped and checkpointed once for each command), then one trial per seed (about three seconds each), and
+**Trying many seeds.** Use a sweep: one prepare (about two minutes; the guest is booted, stopped and checkpointed once for each command), then one trial per seed (about three seconds each at the default memory), and
 a finding does not end the run.
 
 ```
@@ -304,7 +300,7 @@ hairspring test myapp --sweep --seeds 1..21 --budget-secs 400
 
 `--seeds A..B` runs the seeds A up to but not including B, in order, so `--seeds 7..8` runs seed 7 alone. `--sweep --seed A
 --trials N` runs N seeds from A. The wall budget (`--budget-secs`, default 60 seconds) starts after the prepare and ends the sweep
-between trials, so give it at least three seconds a seed; a sweep it cuts short says how many seeds it ran, out of how many asked for, why it stopped and the seed to go on from (`coverage` in the JSON, one line in the text; the exit status is 3 when you named the range and nothing failed, 0 when you did not). A sweep in which no seed failed but one or more seeds were counted as `inconclusive`, `unusable` or `infra` (a hang, an out-of-memory kill, a branch limit, unusable output, a host error) gave no answer for those seeds: it is `INCONCLUSIVE` and exits 3, not `PASSED`. `--budget-secs` goes above 600 for this command on your own machine, to 86,400. The summary
+between trials, so give it at least three seconds a seed at the default memory; a sweep it cuts short says how many seeds it ran, out of how many asked for, why it stopped and the seed to go on from (`coverage` in the JSON, one line in the text; the exit status is 3 when you named the range and nothing failed, 0 when you did not). A sweep in which no seed failed but one or more seeds were counted as `inconclusive`, `unusable` or `infra` (a hang, an out-of-memory kill, a branch limit, unusable output, a host error) gave no answer for those seeds: it is `INCONCLUSIVE` and exits 3, not `PASSED`. `--budget-secs` goes above 600 for this command on your own machine, to 86,400. The summary
 gives counts that add up to the seeds run, and the first failing seeds (at most ten, lowest first); a hang is counted as
 `inconclusive`, a trial whose output could not be used as `unusable` and an error in one seed as `infra`, each apart from
 the passes:
@@ -428,8 +424,9 @@ What else changes with the memory, and what does not:
   memory holds; the guest then ends as out of memory (`HS_OOM`), which is inconclusive.
 - **The checkpoint is as big as the memory**, and its time to take and to restore grows with it. The waits of the run (the
   prepare, the checkpoint, the restore, the shutdown) are multiplied by `memory_mib` divided by 256, rounded up. These
-  multipliers are upper bounds chosen for safety, **not measured**: nobody has timed a prepare or a restore at 512, 1024 or
-  2048 MiB on the real machine. Expect a longer prepare and a larger state folder.
+  multipliers are upper bounds chosen for safety, not times to expect. On the one machine we have timed, a prepare took about two and a half minutes at each of 256, 512, 1024 and 2048
+  MiB, and a restore under two seconds. Each seed also has checks that grow with the memory, so a seed of a small
+  program took about 3 seconds at 256 MiB and about 19 at 2048. Expect a larger state folder.
 - **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
   twice the memory, plus 272 MiB for logs, plus the image built for the run (about the tree limit and 4 MiB, a little more with very many files), and never
   less than 2 GiB: about 2.5 GiB at 1024 MiB and 4.8 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.

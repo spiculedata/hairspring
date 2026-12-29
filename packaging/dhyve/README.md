@@ -9,14 +9,15 @@ doesn't do. Nothing here is covered by the [support matrix](../../docs/support-m
 way doesn't back any claim about a language or a program. Further down you'll find
 [what has and has not been tried](#what-has-and-has-not-been-tried) and [words used here](#words-used-here).
 
-## Read this first: you cannot follow this page to the end yet
+## Read this first: which release you need
 
-> **The steps below can't be finished today.** Steps 2 and 8 download three files from a release:
-> `hairspring-freebsd-x86_64` (the FreeBSD `hairspring` program), `hairspring-dhyve-guest-kit.tar.gz` (the guest kit) and
-> `hairspring-src.tar.gz` (the source, which holds the scripts). **No release has these files.** Releases up to v0.1-RC2 don't.
-> `TAG` in the addresses below means the first release whose notes list those three files. The addresses work from that
-> release on, and not before, so a tag without the files will fail. You can watch
-> <https://github.com/spiculedata/hairspring/releases> for it. Until then, treat this page as something to read.
+> You need **v0.1-RC3 or later**. Steps 2 and 8 download three files from a release: `hairspring-freebsd-x86_64` (the FreeBSD
+> `hairspring` program), `hairspring-dhyve-guest-kit.tar.gz` (the guest kit) and `hairspring-src.tar.gz` (the source, which
+> holds the scripts). Releases up to v0.1-RC2 don't have them. `TAG` in the addresses below means the release you're using, for
+> example `v0.1-RC3`. Use the page that comes inside that release's source archive if it differs from this one.
+>
+> We haven't followed this page from the first download to the end on a clean machine yet. See
+> [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
 
@@ -70,7 +71,7 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 
 | Step | Who | What it takes |
 |---|---|---|
-| 2 Download the release files and the source archive | ordinary user | the FreeBSD program about 36 MB; the guest kit 74,297 bytes; the source archive (size not measured) |
+| 2 Download the release files and the source archive | ordinary user | the FreeBSD program about 36 MB; the guest kit 74,297 bytes; the source archive about 5 MB |
 | 5 Download the FreeBSD source | ordinary user | `src.txz`, 229,020,428 bytes; about 8 GiB free in your home folder for source, build and image; the administrator's copy in `/root` needs a few MB more |
 | 5 Unpack and patch the source | ordinary user | under 2 minutes on the test machine |
 | 6 Build | ordinary user | about 2 to 3 minutes |
@@ -79,14 +80,14 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.5 GiB at 1024 and 4.8 GiB at 2048 (`--state DIR --memory MIB` checks it) |
 
 These times come from one run on one Intel Xeon machine with a fast link, with the guest at its default memory of 256 MiB.
-Yours will differ, and we haven't timed a larger memory on a real machine. A single seed is slow because of the **prepare**.
+Yours will differ. On the same machine a prepare took about two and a half minutes at 512, 1024 and 2048 MiB too. A single seed is slow because of the **prepare**.
 Before the first trial, the run boots the guest, stops it and takes a checkpoint. Every `hairspring test` command does this
 again, because it keeps nothing between commands. That's most of the 2 to 3 minutes, and the run prints nothing while it
-waits. After the prepare, each seed takes about three seconds, so a sweep of many seeds costs only one prepare.
+waits. After the prepare, each seed takes about three seconds at the default memory, so a sweep of many seeds costs only one prepare.
 
 ## The path, step by step
 
-Start only when a release has the three files (see "Read this first" at the top). Every command is `sh`. Each block says above it who runs it. Replace `TAG` and `NAME`. Each script prints what it did and
+Every command is `sh`. Each block says above it who runs it. Replace `TAG` and `NAME`. Each script prints what it did and
 stops at the first problem.
 
 **Open a root shell first** (`su -`, or `sudo -i` if you have `sudo`), then type `sh`, and do every administrator step in
@@ -342,7 +343,7 @@ hairspring test lost-update --sweep --seeds 1001..1051 --budget-secs 400
 ```
 
 The `--budget-secs 400` is there because the default budget (60 seconds) holds only about 20 seeds: give about three seconds
-for every seed you ask for. The run prints `hairspring: sweeping lost-update (seeds 1001..1051)` and nothing else on screen
+for every seed you ask for at the default memory, and more with a larger one. The run prints `hairspring: sweeping lost-update (seeds 1001..1051)` and nothing else on screen
 while it prepares (about two minutes); a `dhyve input NNNNNNNNNNNN` line and the notice that starts `Experimental. In this guest image the seed chooses ...`
 go to the error output. Then it runs 50 seeds. If a seed failed, the result is as below (the counts are from one test run with a
 different build of the program, and your seeds will differ; the bundle text is cut):
@@ -432,10 +433,8 @@ stay. To take them out, see "Removing it again".
 
 ## Next: your own program
 
-We haven't run anything in this section on a real machine. The example in steps 13 and 14 ran on one machine as a different
-build (see "What has and has not been tried"), and we haven't run any program of your own through these steps. We also haven't
-run any values other than the defaults on a real machine, meaning a `memory_mib` above 256 or a `branch_limit` other than
-4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
+We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048. We haven't published
+results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
 **1. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
 programs, which the guest can't run. Build on a Linux machine or in a Linux container (we built the example in the kit in
@@ -475,8 +474,10 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 - **Size.** The tree goes into the guest's memory. At the default `memory_mib` of 256 it may hold 48 MiB and 15,000
   entries. `memory_mib` goes from 256 to 2048 in steps of 64. The table in the reference gives the tree each size
   allows (112 MiB and 30,000 entries at 512; 240 MiB and 60,000 at 1024; 496 MiB and 120,000 at 2048). If the tree is too big, Hairspring refuses
-  it before anything starts and names the `memory_mib` that would hold it. More memory makes the prepare slower and the state
-  folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB). We haven't timed either on a real machine.
+  it before anything starts and names the `memory_mib` that would hold it. More memory makes the state
+  folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
+  we've timed, a small program took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048, and longer with a big
+  tree or more work. Raise `--budget-secs` to match: the default 60 seconds holds only about three seeds at 2048.
 - **One CPU core**, loopback networking only, everything owned by root, a trial of 100 seconds at most, hard links counted in full.
 - **A program that makes the guest run out of memory** ends the trial as inconclusive, not as a failure.
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
@@ -510,8 +511,8 @@ administrator, `sh dhyve-module.sh unload` (step 16), then `dhyve-host-remove.sh
 - **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE. The build, set-up, load, image, settings, doctor, sweep, repeat,
   restart and unload steps, with the ordinary steps done by an account that is not in `wheel`, has no `sudo` and no password,
   and the administrator steps done from another login. The FreeBSD source and the two Ubuntu packages were really downloaded.
-  The FreeBSD program, the guest kit and the Hairspring source were copied to the machine, not downloaded, because no release has
-  them yet. The example ran as a different build of the same source, with its own configuration file. One restart was done with
+  The FreeBSD program, the guest kit and the Hairspring source were copied to the machine, not downloaded, because no release
+  had them at the time. The example ran as a different build of the same source, with its own configuration file. One restart was done with
   the module loaded; after it the module was loaded again, `hairspring doctor` was ok, and a failing seed and a passing seed gave
   the same results as before the restart. An earlier run used an account in `wheel` with `sudo`.
 - **Not tried:** the source archive's download and root's check of it (steps 2, 3 and 8); the copy-and-check commands of step 8 on the machine; the `lost-update` program and
