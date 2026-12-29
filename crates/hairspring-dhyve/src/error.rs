@@ -18,6 +18,8 @@ pub enum InfraKind {
     LowSpace,
     SerialMissing,
     NoExitStatus,
+    /// The console log holds an exit report, and the VM did not end as that report says.
+    ExitReportMismatch,
     InputFiles,
     Checkpoint,
     ShutdownFailed,
@@ -53,6 +55,9 @@ impl InfraKind {
             InfraKind::LowSpace => "not enough free space for the logs",
             InfraKind::SerialMissing => "the serial log is missing or empty",
             InfraKind::NoExitStatus => "the VM ended without reporting an exit status",
+            InfraKind::ExitReportMismatch => {
+                "the program's exit report does not match how the VM ended"
+            }
             InfraKind::InputFiles => "the input files were not as written",
             InfraKind::Checkpoint => "the checkpoint could not be made or read",
             InfraKind::ShutdownFailed => "the VM did not end cleanly after the shutdown command",
@@ -114,7 +119,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 30] = [
+    const ALL: [InfraKind; 31] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -128,6 +133,7 @@ mod tests {
         InfraKind::LowSpace,
         InfraKind::SerialMissing,
         InfraKind::NoExitStatus,
+        InfraKind::ExitReportMismatch,
         InfraKind::InputFiles,
         InfraKind::Checkpoint,
         InfraKind::ShutdownFailed,

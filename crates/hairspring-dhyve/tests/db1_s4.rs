@@ -218,6 +218,7 @@ fn run_and_the_driver_give_the_same_class_and_reason_for_every_way_a_restore_can
         ("stale_stop", "stale_stop", "infra"),
         ("other_line", "other_line", "infra"),
         ("rip_mismatch", "rip_mismatch", "infra"),
+        ("stop_logged", "stop_logged", "infra"),
         ("limit_log", "limit_log", "infra"),
         ("limit_open", "limit_open", "infra"),
         ("stop_then_exit", "stop_then_exit", "infra"),

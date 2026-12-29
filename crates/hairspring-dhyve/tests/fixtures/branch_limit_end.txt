@@ -1,0 +1,17 @@
+[det_counter=3] fence armed at target=4000000000
+[det_counter=14] director stop kind=1 stop_seq=1 branch_count=431974732 probe_id=0
+[det_counter=37] director runtime connected control=/run/example/ctl.sock
+[det_counter=249915] VMEXIT reason=INOUT(0) rip=0xffffffff812f0666
+[det_counter=249916]   INOUT port=0xed out bytes=1
+[det_counter=249917] VTIME 16014904714 -> 16014904726 (+3 branches)
+[det_counter=249918] VMEXIT reason=INOUT(0) rip=0xffffffff812f0666
+[det_counter=249919]   INOUT port=0xed out bytes=1
+[det_counter=249920] VTIME 16014904726 -> 16015014991 (+27561 branches)
+[det_counter=249921] FENCE_TIMER vlapic enabled=0 vtsc=0x77359400001 base=0 target=0 period=0 target_ticks=0 div=0 ccr=0 icr=0 dcr=0
+[det_counter=249922] FENCE_TIMER pit enabled=0 vtsc=0 target=0 period=0 target_ticks=0 mode=0 initial=0x499
+[det_counter=249923] FENCE_TIMER hpet enabled=1 vtsc=0x773594000 base=0 config=0 isr=0 t0=0 p0=0 t1=0 p1=0 t2=0 p2=0 t3=0 p3=0
+[det_counter=249924] FENCE_TIMER rtc enabled=1 vtsc=0x773594000 target=0 period=0 rega=0x20 regb=0x2 regc=0
+[det_counter=249925] VMEXIT reason=DET_FENCE(29) rip=0xffffffff817fbde2
+[det_counter=249926] STATE_HASH final_regs=0xd9bde4cf51dc27f2
+[det_counter=249927] STATE_HASH final_mem=0x665b4a39b1f789e3
+[det_counter=249928] STATE_HASH final_devices=0xfbd5ceceb019033

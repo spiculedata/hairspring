@@ -198,7 +198,7 @@ fn a_stop_logged_after_the_connect_line_is_a_stop_again_and_not_a_hang() {
         ..quick()
     });
     let prepared = session.prepare(INPUTS).unwrap();
-    rig.modes(&["", "limit_log"]);
+    rig.modes(&["", "stop_logged"]);
     let run = session.restore_trial(&prepared, 0, INPUTS).unwrap();
     assert_eq!(
         judge_trial(&run, 1, false).unwrap_err().kind,

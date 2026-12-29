@@ -7,7 +7,7 @@ use crate::layout::RunPaths;
 use crate::logs::{dir_bytes, keep_tail, len_now};
 use crate::pins::verify;
 use crate::prepare::Prepared;
-use crate::runlog::{stop_after_connect, RestoreScanKeys, StopLine};
+use crate::runlog::{log_end, stop_after_connect, LogEnd, RestoreScanKeys, StopLine};
 use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
 use crate::session::{Ended, Session, Watch};
@@ -35,6 +35,10 @@ pub struct TrialRun {
     /// A control stop was logged after the connect line: the VM stopped again after it was resumed. The kind says which
     /// stop it was.
     pub stop_after_resume: Option<StopLine>,
+    /// How the VM ended as its run log shows it, read only when the VM ended by itself: the end bhyve makes when the program
+    /// has used up the branch limit, the guest's own exit call, or anything else (see [`crate::runlog::log_end`]). Positive proof
+    /// only: a log that cannot be read whole is `Other`.
+    pub log_end: LogEnd,
     pub run_log_len: u64,
     pub uart_len: u64,
     pub elapsed: Duration,
@@ -206,6 +210,12 @@ impl Session {
                 .ok()
                 .and_then(|f| stop_after_connect(BufReader::new(f), &sock))
         };
+        let log_end = if matches!(c.ended, Ended::Exited(_)) {
+            open_regular(&c.run.run_log)
+                .map_or(LogEnd::Other, |f| log_end(BufReader::new(f), &sock))
+        } else {
+            LogEnd::Other
+        };
         let run_log_len = len_now(&c.run.run_log);
         let uart_len = len_now(&c.run.uart_log);
         if !self.keep_all {
@@ -222,6 +232,7 @@ impl Session {
             vm_exit: c.vm_exit,
             serial,
             stop_after_resume,
+            log_end,
             run_log_len,
             uart_len,
             elapsed: c.started.elapsed(),

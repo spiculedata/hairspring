@@ -135,6 +135,149 @@ pub fn stop_after_connect<R: std::io::BufRead>(reader: R, sock: &str) -> Option<
     None
 }
 
+/// The branch count the VM's fence is armed at for every trial: the restore's `deterministic.max_branches`, and the target the
+/// RESUME answer carries.
+const FENCE_ARMED_TEXT: &str = "fence armed at target=4000000000";
+const FENCE_EXIT_TEXT: &str = "VMEXIT reason=DET_FENCE(29) ";
+const VMEXIT_TEXT: &str = "VMEXIT reason=";
+const FINAL_HASHES: [&str; 3] = [
+    "STATE_HASH final_regs=0x",
+    "STATE_HASH final_mem=0x",
+    "STATE_HASH final_devices=0x",
+];
+const DEVICE_CAPTURE_TEXT: &str = "DEVICE_CAPTURE empty ";
+/// How many of the last det lines are kept to read the end from: the fence exit, three hashes, and one note.
+const END_LINES: usize = 8;
+
+fn is_hash(text: &str, prefix: &str) -> bool {
+    text.strip_prefix(prefix).is_some_and(|hex| {
+        !hex.is_empty() && hex.len() <= 16 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// How the VM of a restore ended, as far as its run log shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogEnd {
+    /// Not read: the caller has no run log (a console log alone), so nothing is said about the end.
+    #[default]
+    Unchecked,
+    /// The program used up the branch limit: the fence fired and the VM ended (see [`log_end`]).
+    BranchLimit,
+    /// The guest asked the VM to exit with this status (`VMCALL_EXIT`), and the log ends there.
+    Exit(i32),
+    /// Anything else, including a log that cannot be read whole.
+    Other,
+}
+
+/// The text bhyve writes to its standard error, which shares the run log, when it cannot tell its director that the fence fired
+/// because the host has closed the connection (`director_runtime.c`, `director_runtime_send_event`). It has no det prefix.
+const EVENT_WRITE_FAILED: &str = "director event write failed";
+const VMCALL_EXIT_REASON: &str = "VMEXIT reason=VMCALL(26) ";
+const VMCALL_LINE: &str = "VMCALL ";
+const VMCALL_EXIT_TEXT: &str = "VMCALL_EXIT: code=";
+/// Marks a line of the end that is not a det line.
+const NOT_DET: char = '\u{0}';
+
+/// Reads how the VM of a restore ended from its run log, as positive proof only; anything not shown whole is [`LogEnd::Other`].
+///
+/// Both ends below need a log that is whole (every line ends in a newline), the connect line of `sock`, and no line of the
+/// VM talking to its director after it. After the last exit line the log holds only the lines bhyve writes on that end, then the
+/// three final state hashes in order, then at most the note that no device state was captured:
+///
+/// * [`LogEnd::BranchLimit`]: the fence was armed at [`FENCE_ARMED_TEXT`] before the connect line, the last exit is
+///   `VMEXIT reason=DET_FENCE(29)`, and after the note may come the one line `director event write failed` that bhyve writes
+///   (with no det prefix) when the host has closed its end; nothing else. Which of that line or death by SIGPIPE follows is not
+///   shown by the log, so both are accepted and the exit status is not read.
+/// * [`LogEnd::Exit`]: the last exit is `VMEXIT reason=VMCALL(26)`, followed by `VMCALL` lines and, last of them,
+///   `VMCALL_EXIT: code=<n>`. A guest that exits in the normal way ends so, with `n` equal to
+///   the reported code (or 128 plus the signal).
+///
+/// A guest halt or power-off, a VM that was destroyed, a log cut short and a log with more after the hashes are `Other`.
+pub fn log_end<R: std::io::BufRead>(mut reader: R, sock: &str) -> LogEnd {
+    let connect = connect_text(sock);
+    let (mut armed, mut connected) = (false, false);
+    let mut end: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => return LogEnd::Other,
+        }
+        if raw.last() != Some(&b'\n') {
+            return LogEnd::Other;
+        }
+        raw.pop();
+        let line = String::from_utf8_lossy(&raw).into_owned();
+        let body = parse_det(&line).map(|(_, body)| body);
+        if !connected {
+            match body {
+                Some(b) if b == FENCE_ARMED_TEXT => armed = true,
+                Some(b) if b == connect => connected = true,
+                _ => {}
+            }
+            continue;
+        }
+        // The VM talking to its director after the resume (a stop, a refusal) is not the VM ending on its own.
+        if body.is_some_and(|b| b.starts_with("director ")) {
+            return LogEnd::Other;
+        }
+        if end.len() == END_LINES {
+            end.pop_front();
+        }
+        end.push_back(body.map_or_else(|| format!("{NOT_DET}{line}"), str::to_string));
+    }
+    if !connected {
+        return LogEnd::Other;
+    }
+    // Everything after the last exit line, as the hashes and what may follow them; the exit lines before it are read below.
+    let Some(exit) = end.iter().rposition(|l| l.starts_with(VMEXIT_TEXT)) else {
+        return LogEnd::Other;
+    };
+    let tail: Vec<&str> = end.iter().skip(exit).map(String::as_str).collect();
+    let Some(hashes) = tail.iter().position(|l| is_hash(l, FINAL_HASHES[0])) else {
+        return LogEnd::Other;
+    };
+    let (before, from_hashes) = tail.split_at(hashes);
+    let mut rest = from_hashes.iter().copied();
+    let all_hashes = rest.next().is_some()
+        && FINAL_HASHES[1..]
+            .iter()
+            .all(|prefix| rest.next().is_some_and(|l| is_hash(l, prefix)));
+    if !all_hashes {
+        return LogEnd::Other;
+    }
+    let after: Vec<&str> = rest.collect();
+    let (note, failed) = match after.as_slice() {
+        [] => (false, false),
+        [n] if n.starts_with(DEVICE_CAPTURE_TEXT) => (true, false),
+        [w] if is_write_failed(w) => (false, true),
+        [n, w] if n.starts_with(DEVICE_CAPTURE_TEXT) && is_write_failed(w) => (true, true),
+        _ => return LogEnd::Other,
+    };
+    let _ = note;
+    match before {
+        [fence] if armed && fence.starts_with(FENCE_EXIT_TEXT) => LogEnd::BranchLimit,
+        [first, middle @ .., last] if first.starts_with(VMCALL_EXIT_REASON) && !failed => {
+            let code = last
+                .strip_prefix(VMCALL_EXIT_TEXT)
+                .filter(|c| !c.is_empty() && c.len() <= 4 && c.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|c| c.parse().ok());
+            let others_are_vmcalls = middle.iter().all(|l| l.starts_with(VMCALL_LINE));
+            match code {
+                Some(code) if others_are_vmcalls => LogEnd::Exit(code),
+                _ => LogEnd::Other,
+            }
+        }
+        _ => LogEnd::Other,
+    }
+}
+
+fn is_write_failed(line: &str) -> bool {
+    line.strip_prefix(NOT_DET) == Some(EVENT_WRITE_FAILED)
+}
+
 /// What the scan has decided so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanState {
@@ -563,5 +706,174 @@ mod tests {
         let moved = [stop(), det(2, "x")].concat();
         assert_eq!(stop_held_in(moved.as_bytes(), 3, 1000), Some(false));
         assert_eq!(stop_held_in(&b""[..], 3, 1000), None);
+    }
+
+    // The end of a real run whose program spun until the branch limit: the log of a restore (its first lines, the connect line
+    // with the socket path replaced, and its last fourteen lines). Nothing else is added or changed.
+    const LIMIT_END: &str = include_str!("../tests/fixtures/branch_limit_end.txt");
+    const FIXTURE_SOCK: &str = "/run/example/ctl.sock";
+
+    fn ends(text: &str) -> bool {
+        log_end(text.as_bytes(), FIXTURE_SOCK) == LogEnd::BranchLimit
+    }
+
+    fn without_lines_containing(text: &str, needle: &str) -> String {
+        text.lines()
+            .filter(|l| !l.contains(needle))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    #[test]
+    fn the_real_end_at_the_branch_limit_is_recognised() {
+        assert!(ends(LIMIT_END));
+    }
+
+    #[test]
+    fn a_log_that_is_cut_short_anywhere_in_that_end_is_not_a_branch_limit() {
+        // Cut in the middle of the last line, or with whole lines missing from the end.
+        assert!(!ends(&LIMIT_END[..LIMIT_END.len() - 1]));
+        assert!(!ends(&LIMIT_END[..LIMIT_END.len() - 10]));
+        let mut kept = LIMIT_END.to_string();
+        while let Some(cut) = kept[..kept.len() - 1].rfind('\n') {
+            kept.truncate(cut + 1);
+            if kept.contains("DET_FENCE") && kept.matches("STATE_HASH").count() == 3 {
+                continue;
+            }
+            assert!(!ends(&kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn the_same_hash_lines_after_a_normal_end_or_a_halt_are_not_a_branch_limit() {
+        let hashes = "STATE_HASH final_regs=0x1\n[det_counter=9] STATE_HASH final_mem=0x2\n[det_counter=9] STATE_HASH final_devices=0x3\n";
+        for before in [
+            "VMEXIT reason=VMCALL(26) rip=0x4003a7\n[det_counter=8] VMCALL_EXIT: code=0",
+            "VMEXIT reason=HLT(1) rip=0x1",
+            "VMEXIT reason=SUSPENDED(14) rip=0x1",
+        ] {
+            let head = LIMIT_END.lines().take(3).collect::<Vec<_>>().join("\n");
+            let text = format!("{head}\n[det_counter=7] {before}\n[det_counter=9] {hashes}");
+            assert!(!ends(&text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_killed_vm_is_not_a_branch_limit() {
+        // The VM was destroyed while it ran: its log ends with a suspend, not with the fence and the state hashes.
+        let text = without_lines_containing(LIMIT_END, "STATE_HASH")
+            .replace("DET_FENCE(29)", "SUSPENDED(14)");
+        assert!(!ends(&text));
+        assert!(!ends(&without_lines_containing(LIMIT_END, "STATE_HASH")));
+    }
+
+    #[test]
+    fn the_fence_must_have_been_armed_at_our_limit_and_the_connect_line_must_be_ours() {
+        assert!(!ends(&without_lines_containing(LIMIT_END, "fence armed")));
+        assert!(!ends(
+            &LIMIT_END.replace("target=4000000000", "target=4000000001")
+        ));
+        assert_eq!(
+            log_end(LIMIT_END.as_bytes(), "/other/ctl.sock"),
+            LogEnd::Other
+        );
+    }
+
+    #[test]
+    fn anything_after_the_hashes_or_between_them_is_not_a_branch_limit() {
+        assert!(!ends(&format!(
+            "{LIMIT_END}[det_counter=249929] VMEXIT reason=INOUT(0) rip=0x1\n"
+        )));
+        assert!(!ends(&format!("{LIMIT_END}stray text\n")));
+        assert!(!ends(&LIMIT_END.replace(
+            "[det_counter=249927]",
+            "[det_counter=249927] VMEXIT reason=HLT(1) rip=0x1\n[det_counter=249927]"
+        )));
+        // The only thing allowed after the hashes is the note that no device state was captured.
+        assert!(ends(&format!(
+            "{LIMIT_END}[det_counter=249929] DEVICE_CAPTURE empty detail=none\n"
+        )));
+    }
+
+    #[test]
+    fn a_stop_logged_after_the_connect_line_is_not_a_branch_limit() {
+        let text = LIMIT_END.replace(
+            "[det_counter=249915]",
+            "[det_counter=249914] director stop kind=2 stop_seq=9 branch_count=4000000000 probe_id=0\n[det_counter=249915]",
+        );
+        assert!(!ends(&text));
+    }
+
+    // The end of a real run whose program exited: the guest's exit call, then the three hashes (taken from real logs).
+    const EXIT_END: &str = "[det_counter=1] fence armed at target=4000000000\n\
+[det_counter=2] director runtime connected control=/run/example/ctl.sock\n\
+[det_counter=24387] VMEXIT reason=VMCALL(26) rip=0x4003a7\n\
+[det_counter=24388] VMCALL nr=0xff rbx=0 rcx=0x65 rdx=0xfffffff3\n\
+[det_counter=24389] VMCALL_EXIT: code=1\n\
+[det_counter=24390] STATE_HASH final_regs=0x10b8a092f329ec41\n\
+[det_counter=24391] STATE_HASH final_mem=0xb39aab212f488a4\n\
+[det_counter=24392] STATE_HASH final_devices=0x553e8fc8660d404c\n";
+
+    fn end_of(text: &str) -> LogEnd {
+        log_end(text.as_bytes(), FIXTURE_SOCK)
+    }
+
+    #[test]
+    fn the_real_end_of_a_program_that_exited_carries_its_status() {
+        assert_eq!(end_of(EXIT_END), LogEnd::Exit(1));
+        assert_eq!(end_of(LIMIT_END), LogEnd::BranchLimit);
+    }
+
+    #[test]
+    fn an_exit_end_that_is_cut_changed_or_followed_by_more_is_not_an_exit() {
+        assert_eq!(end_of(&EXIT_END[..EXIT_END.len() - 1]), LogEnd::Other);
+        assert_eq!(
+            end_of(&without_lines_containing(EXIT_END, "VMCALL_EXIT")),
+            LogEnd::Other
+        );
+        assert_eq!(
+            end_of(&without_lines_containing(EXIT_END, "final_mem")),
+            LogEnd::Other
+        );
+        assert_eq!(
+            end_of(&EXIT_END.replace("VMCALL(26)", "HLT(1)")),
+            LogEnd::Other
+        );
+        assert_eq!(end_of(&EXIT_END.replace("code=1", "code=x")), LogEnd::Other);
+        assert_eq!(
+            end_of(&format!("{EXIT_END}director event write failed\n")),
+            LogEnd::Other
+        );
+        assert_eq!(
+            end_of(&format!(
+                "{EXIT_END}[det_counter=9] VMEXIT reason=INOUT(0) rip=0x1\n"
+            )),
+            LogEnd::Other
+        );
+    }
+
+    #[test]
+    fn the_fence_end_may_carry_the_one_line_bhyve_writes_when_it_cannot_tell_its_director() {
+        let failed = "director event write failed\n";
+        assert_eq!(end_of(&format!("{LIMIT_END}{failed}")), LogEnd::BranchLimit);
+        let note = "[det_counter=249929] DEVICE_CAPTURE empty detail=none\n";
+        assert_eq!(
+            end_of(&format!("{LIMIT_END}{note}{failed}")),
+            LogEnd::BranchLimit
+        );
+        // No other text, not twice, not before the note, and not after the exit end.
+        assert_eq!(
+            end_of(&format!("{LIMIT_END}{failed}{failed}")),
+            LogEnd::Other
+        );
+        assert_eq!(
+            end_of(&format!("{LIMIT_END}director event write failed: x\n")),
+            LogEnd::Other
+        );
+        assert_eq!(end_of(&format!("{LIMIT_END}{failed}{note}")), LogEnd::Other);
+        assert_eq!(
+            end_of(&format!("{LIMIT_END}{failed}stray\n")),
+            LogEnd::Other
+        );
     }
 }

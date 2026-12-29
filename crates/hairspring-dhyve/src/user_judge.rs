@@ -7,13 +7,12 @@
 use crate::error::{InfraError, InfraKind};
 use crate::frames::{decode, is_frame, Decoded};
 use crate::judge::{first_marker, infra_of, props_of_lines, unusable, Judged};
+use crate::runlog::LogEnd;
 use crate::serial::Serial;
 use crate::session::Ended;
 use crate::trial::TrialRun;
 use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
 
-/// The kind of control stop the VM logs when the guest has used its branch count.
-pub const BRANCH_LIMIT_STOP_KIND: u64 = 2;
 const CUT: &str = "HS_CUT";
 const OOM: &str = "HS_OOM";
 const LAUNCH_FAIL: &str = "HS_LAUNCH_FAIL ";
@@ -83,14 +82,9 @@ fn judged(verdict: Verdict, serial: Option<&Serial>) -> Judged {
     }
 }
 
-fn is_branch_limit(run: &TrialRun) -> bool {
-    run.stop_after_resume
-        .is_some_and(|s| s.kind == BRANCH_LIMIT_STOP_KIND)
-}
-
 /// Judges `run`, a trial of a user's program. `timeout_secs` is the time the trial was allowed.
 pub fn judge_user_trial(run: &TrialRun, timeout_secs: u64) -> Result<Judged, InfraError> {
-    let limit = is_branch_limit(run);
+    let limit = run.log_end == LogEnd::BranchLimit;
     if let Some(e) = infra_of(run, limit) {
         return Err(e);
     }
@@ -98,11 +92,11 @@ pub fn judge_user_trial(run: &TrialRun, timeout_secs: u64) -> Result<Judged, Inf
         .serial
         .as_ref()
         .ok_or_else(|| InfraError::bare(InfraKind::SerialMissing))?;
-    judge_user_log(serial, run.ended == Ended::Cap, limit, timeout_secs)
+    judge_user_log(serial, run.ended == Ended::Cap, run.log_end, timeout_secs)
 }
 
 /// What the console log of one trial means. `ended_at_cap` is that the trial ended because its time ran out, and
-/// `branch_limit` that the VM stopped because the program used its branch count.
+/// `end` how the run log shows the VM ended.
 ///
 /// The log is the program's to write to as well as the launcher's (a program can open the console through
 /// `/proc/1/fd/1`), so a line the launcher writes is believed only when it is the only one of its kind: a trial that
@@ -111,7 +105,7 @@ pub fn judge_user_trial(run: &TrialRun, timeout_secs: u64) -> Result<Judged, Inf
 pub fn judge_user_log(
     serial: &Serial,
     ended_at_cap: bool,
-    branch_limit: bool,
+    end: LogEnd,
     timeout_secs: u64,
 ) -> Result<Judged, InfraError> {
     let marks = marks_of(&serial.lines);
@@ -123,8 +117,33 @@ pub fn judge_user_log(
         };
         return Ok(judged(judge(&facts), Some(serial)));
     }
-    if branch_limit {
-        return Ok(judged(Verdict::Inconclusive(BUDGET_USED.into()), None));
+    if end == LogEnd::BranchLimit {
+        // The VM ended at the fence. Whatever exit report is in the console log, the VM did not end by exiting, and the report is
+        // not believed (a program can write one itself). What the program wrote before that still counts: a
+        // finding in it wins, and a marker written straight to the console is not trusted and not hidden (it is an error).
+        let decoded = decode(&serial.lines);
+        let props = props_of_lines(&decoded.ordered);
+        if let Some(marker) = first_of(&decoded).filter(|_| props.verdict().is_empty()) {
+            let facts = TrialFacts {
+                timeout_secs,
+                marker_line: Some(marker),
+                ..TrialFacts::default()
+            };
+            return Ok(judged(judge(&facts), None));
+        }
+        if !props.verdict().is_empty() {
+            let facts = TrialFacts {
+                timeout_secs,
+                property_failures: props.verdict(),
+                marker_line: first_of(&decoded),
+                ..TrialFacts::default()
+            };
+            return Ok(judged(judge(&facts), None));
+        }
+        if first_marker(&serial.lines).is_none() {
+            return Ok(judged(Verdict::Inconclusive(BUDGET_USED.into()), None));
+        }
+        return Err(InfraError::bare(InfraKind::NoExitStatus));
     }
     if marks.oom {
         return Ok(judged(Verdict::Inconclusive(OUT_OF_MEMORY.into()), None));
@@ -136,9 +155,17 @@ pub fn judge_user_log(
     if !timed_out && exit_reports(&serial.lines) > 1 {
         return Ok(judged(Verdict::Inconclusive(MANY_EXITS.into()), None));
     }
-    let exit = serial.exit.filter(|_| !timed_out);
+    let mut exit = serial.exit.filter(|_| !timed_out);
     let decoded = decode(&serial.lines);
     let props = props_of_lines(&decoded.ordered);
+    // A pass needs an exit report and an end of the VM that agrees with it: the guest's exit call with the same status. An
+    // exit report on any other end is not believed, and a finding in the output still counts.
+    if exit.is_some_and(|e| !end_agrees(end, e.code, e.signal)) {
+        if props.verdict().is_empty() && first_of(&decoded).is_none() {
+            return Err(InfraError::bare(InfraKind::ExitReportMismatch));
+        }
+        exit = None;
+    }
     let unusable_evidence = if marks.cut {
         Some(CUT_TEXT.to_string())
     } else if decoded.malformed > 0 {
@@ -182,6 +209,22 @@ pub fn judge_user_log(
         ..TrialFacts::default()
     };
     Ok(judged(judge(&facts), exit.as_ref().and(Some(serial))))
+}
+
+/// Whether the end of the VM agrees with a reported exit: the log was not read, or it shows the guest's exit call with the status
+/// the report gives (a signal is 128 plus its number, as the guest's exit call carries it).
+fn end_agrees(end: LogEnd, code: Option<i32>, signal: Option<i32>) -> bool {
+    match end {
+        LogEnd::Unchecked => true,
+        LogEnd::Exit(status) => {
+            let reported = match signal.unwrap_or(0) {
+                0 => code,
+                s => Some(128 + s),
+            };
+            reported == Some(status)
+        }
+        LogEnd::BranchLimit | LogEnd::Other => false,
+    }
 }
 
 /// The exit code the dynamic loader gives a program it could not start.
@@ -302,7 +345,9 @@ mod tests {
 
     fn judged_log(body: &str, at_cap: bool) -> Verdict {
         let serial = log(&format!("{BOOT}{body}"));
-        judge_user_log(&serial, at_cap, false, 5).unwrap().verdict
+        judge_user_log(&serial, at_cap, LogEnd::Unchecked, 5)
+            .unwrap()
+            .verdict
     }
 
     fn infra_text(body: &str) -> String {
@@ -360,7 +405,9 @@ mod tests {
         let serial = log(&format!(
             "HAIRSPRING_VIOLATION: early\n{BOOT}E {GLIBC}\nHS_EXIT 127 0\n"
         ));
-        let v = judge_user_log(&serial, false, false, 5).unwrap().verdict;
+        let v = judge_user_log(&serial, false, LogEnd::Unchecked, 5)
+            .unwrap()
+            .verdict;
         assert!(!matches!(v, Verdict::Infra(_)), "{v:?}");
     }
 
@@ -368,7 +415,9 @@ mod tests {
     fn a_truncated_log_is_never_a_missing_library() {
         let serial =
             crate::serial::parse(format!("{BOOT}E {GLIBC}\nHS_EXIT 127 0\n").as_bytes(), true);
-        let v = judge_user_log(&serial, false, false, 5).unwrap().verdict;
+        let v = judge_user_log(&serial, false, LogEnd::Unchecked, 5)
+            .unwrap()
+            .verdict;
         assert!(!matches!(v, Verdict::Infra(_)), "{v:?}");
     }
 
@@ -503,7 +552,9 @@ mod tests {
         let serial =
             log("[ 0.1] kernel noise\nHS_USER_GUEST 1\nHS_READY\nHS_JOB 1 rc=0\nHS_EXIT 0 0\n");
         assert_eq!(
-            judge_user_log(&serial, false, false, 5).unwrap().verdict,
+            judge_user_log(&serial, false, LogEnd::Unchecked, 5)
+                .unwrap()
+                .verdict,
             Verdict::Pass
         );
     }
