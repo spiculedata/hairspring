@@ -64,11 +64,13 @@ It depends on the machine you have and what you want to test.
 |---|---|---|---|
 | A Mac (Apple silicon) or a Linux x86-64 laptop | The demos, to see what Hairspring does | [Quick start](#quick-start): a download that takes about a minute | Works |
 | A Mac or Linux laptop | Your own logic | Write it as a [WebAssembly module](docs/guides/test-logic-with-wasm.md) (`wasm`) or [model it in Rust](docs/guides/model-it-in-rust.md) (`sim`) | `wasm` working; `sim` stable core |
+| A Mac or Linux laptop with Python 3.12 or newer | Your own `asyncio` code | [Test Python async code](docs/python-asyncio.md) with the Python SDK. You don't need the `hairspring` command | Experimental. It is outside the support matrix and we have published no results |
 | A Linux x86-64 machine with hardware performance counters (bare metal, or a virtual machine that passes them through) | A real, unmodified Linux program, with [Hermit](https://github.com/facebookexperimental/hermit) | [Is my machine suitable?](docs/guides/is-my-machine-suitable.md), then the [quickstart](docs/quickstart.md) | Experimental. Languages: [support matrix](docs/support-matrix.md) |
 | A bare-metal Intel x86-64 machine running FreeBSD 15.2 | A real, unmodified Linux program, in a small virtual machine (the `dhyve` backend) | [The set-up page](packaging/dhyve/README.md) | Experimental. It is outside the support matrix and we have published no results. You can't follow the page to the end yet, because no release has the files it needs |
 
 **If you have a Mac**, you can't test an unmodified Linux program on it, even with Docker Desktop, because macOS can't run
-Hermit or the `dhyve` backend. Everything else works: the command line, the web UI, `sim` and `wasm` targets, and the SDKs.
+Hermit or the `dhyve` backend. Everything else works: the command line, the web UI, `sim` and `wasm` targets,
+the Python async route, and the SDKs.
 
 We haven't tried AMD processors with Hermit or with `dhyve`, so we don't know whether they work.
 

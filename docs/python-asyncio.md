@@ -1,36 +1,41 @@
 # Python asyncio exploration
 
-**Experimental. Not covered by the [support matrix](support-matrix.md), and no results are published for it.** Python's
-status in that matrix is unchanged: not supported on that build (the probe program did not complete under Hermit).
+**This is experimental. It is not covered by the [support matrix](support-matrix.md), and we have published no results for
+it.** Python's status in that matrix is unchanged: not supported on that build (the probe program did not complete under
+Hermit).
 
-`hairspring.explore` (in the [Python SDK](python-sdk.md) package, `sdks/python`) explores the schedules of a small
-`asyncio` program on a deterministic event loop and, when it finds an ordering or cancellation bug, writes one file that
-replays the same steps. It needs CPython 3.12 or newer, the standard library only, on Linux or macOS. No Hermit, no VM.
+Some `asyncio` bugs only appear when two things finish in an unlucky order, or when a task is cancelled at the wrong
+moment. `hairspring.explore` runs a small `asyncio` program many times on an event loop it controls, and tries different
+timings and cancellation points. When a run fails, it saves a file that replays the same steps.
 
-What it is, and is not:
+You need CPython 3.12 or newer, on Linux or macOS, and nothing outside the standard library. You don't need Hermit, a
+virtual machine or the `hairspring` command. The code is part of the [Python SDK](python-sdk.md), in `sdks/python`.
 
-* It explores **one event loop in one process**. It does not explore threads, processes, sockets or real time. It
-  refuses all of those (see "What is refused").
-* It is **separate from the `process` backend** and from the Rust CLI: nothing here is run by `hairspring test`, no
-  bundle is written, no store row is made. The failure file is its own format (`hairspring-asyncio-failure/1`).
-* A pass says only that the schedules and cancellation points that were tried did not fail. It does not show the
-  program is correct.
-* The loop is a controlled version of the stock `asyncio` loop; a failure can still be a lead and not a fact. See
-  "Checking a failure against the stock event loop". `--order free` is the one mode that can report impossible orders.
+Before you rely on it, you should know that:
+
+* **It covers one event loop in one process.** It doesn't explore threads, other processes, sockets or real time, and it
+  stops with an error if your program uses them. "What is refused, and what is pinned" has the full list.
+* **It's separate from the rest of Hairspring.** `hairspring test` doesn't run it, and its results don't appear in the web
+  UI or the results store. It saves failures in a format of its own (`hairspring-asyncio-failure/1`), not as bundles.
+* **A pass doesn't show that your program is correct.** It only means that the schedules and cancellation points it tried
+  didn't fail.
+* **A failure is a lead until you've checked it.** The loop is a controlled version of the standard `asyncio` loop, so see
+  "Checking a failure against the stock event loop". With `--order free` it can report orders that can't really happen.
 
 ## Try it
 
-From the repository root (the examples need nothing else):
+Run these from the root of a copy of this repository. The first and third commands are meant to find a bug and exit with
+code 1. The last one replays the failure, so it exits with code 1 too:
 
 ```bash
 export PYTHONPATH=sdks/python/src
 EX=sdks/python/examples/explore
 
-# (a) a wake-up lost when the releasing task is cancelled: cancel the task named "holder" at each suspension point
+# A wake-up is lost when the releasing task is cancelled: cancel the task named "holder" at each suspension point
 python3 -m hairspring.explore $EX/lost_wakeup.py:buggy --cancel holder
 python3 -m hairspring.explore $EX/lost_wakeup.py:fixed --cancel holder
 
-# (d) a worker removes a map entry that is no longer its own: 50 seeded schedules
+# A worker removes a map entry that is no longer its own: 50 seeded schedules
 python3 -m hairspring.explore $EX/map_entry.py:buggy --seeds 50
 python3 -m hairspring.explore --replay .hairspring/asyncio/<the file it printed>.json
 ```
@@ -42,8 +47,8 @@ python3 -m hairspring.explore --replay .hairspring/asyncio/<the file it printed>
 | `cache_poison.py` | a cancelled load leaves its key "in flight" for ever | `--cancel first` | deadlock |
 | `map_entry.py` | a finishing worker deletes whatever is stored under its key | `--seeds 50` | failed `always` |
 
-Each file has `buggy` and `fixed`. The tests run the same search on both: the buggy one is found, the fixed one is quiet.
-These were written for this project; they are not copied from any other.
+Each file has a `buggy` and a `fixed` version. Our tests run the same search on both, and it finds the bug in the first and
+reports nothing for the second. We wrote these examples for this project.
 
 ## Writing a scenario
 

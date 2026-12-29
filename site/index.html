@@ -163,7 +163,7 @@ footer.site p { max-width: 42rem; }
   <div class="wrap">
     <h2 id="how-h">Which route is yours?</h2>
     <p>That depends on the machine you have and what you want to test. If you&rsquo;d just like a look around, <a href="#try">try the built-in demos</a> on a Mac or a Linux laptop.</p>
-    <div class="grid three">
+    <div class="grid two">
       <div class="card">
         <h3>Your own logic, on a Mac or Linux laptop</h3>
         <p>You write the part you want to test as a WebAssembly module, or model it in Rust.</p>
@@ -173,6 +173,16 @@ footer.site p { max-width: 42rem; }
           <li>You&rsquo;re testing that piece of logic, not your whole program.</li>
         </ul>
         <p>Start with the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/guides/test-logic-with-wasm.md">WebAssembly guide</a> or the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/guides/model-it-in-rust.md">Rust guide</a>.</p>
+      </div>
+      <div class="card">
+        <h3>Python async code, on a Mac or Linux laptop</h3>
+        <p>You write a small test around your <code>asyncio</code> code. Hairspring tries different timings, or cancels a task at each point where it waits.</p>
+        <ul class="plain">
+          <li>You need Python 3.12 or newer and a copy of the repository. You don&rsquo;t need the <code>hairspring</code> command.</li>
+          <li>It covers one event loop in one process. It refuses threads, other processes and real network connections.</li>
+          <li>It&rsquo;s experimental. The support matrix doesn&rsquo;t cover it and we haven&rsquo;t published any results.</li>
+        </ul>
+        <p>Start with the <a href="https://github.com/spiculedata/hairspring/blob/main/docs/python-asyncio.md">Python async guide</a>.</p>
       </div>
       <div class="card">
         <h3>A real Linux program, on Linux</h3>
