@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+## v0.1-RC3 (2026-12-29)
+
 ### Added
 
+- Experimental: the release attaches `hairspring-freebsd-x86_64` (the `dhyve` backend and web UI included) and
+  `hairspring-dhyve-guest-kit.tar.gz`, each with a `.sha256`. `packaging/dhyve` holds our port of dhyve as one patch for
+  FreeBSD 15.2-RELEASE, and scripts to build, install, check, load, unload and remove it. `guest/dhyve/get_guest_image.sh`
+  builds the guest image from two pinned Ubuntu packages.
 - Documentation: a new index at `docs/README.md` that starts with which route fits your machine; the FreeBSD (dhyve) pages are
   rewritten for a new reader, with the maintainer detail moved to `docs/dhyve-internals.md`; the early design papers `SPEC.md`
   and `PLAN.md` moved to `docs/design/`.
@@ -17,7 +23,7 @@
   image and kit change, so seeds from an earlier image do not carry over (no release has carried the earlier one).
   A prepare now checks free space for twice the memory plus logs plus the image before it starts, and a trial that does not
   pass no longer keeps `state_mem.bin`, a full copy of the guest's memory. `dhyve-host-check.sh` gains `--memory MIB`. Not covered by the support matrix; see `docs/experimental-dhyve-backend.md`, "The guest's memory" and
-  "Bringing a program from a container image". Larger sizes are not yet timed on the real machine.
+  "Bringing a program from a container image". All four sizes in the table there have been run on one real machine.
 - The release now also attaches `hairspring-src.tar.gz` (the source of the tagged commit, with its `.sha256`), which holds the
   FreeBSD set-up scripts for the experimental dhyve backend; `packaging/dhyve/README.md` fetches it from the release.
 - Experimental, off by default: the dhyve guest kit now holds an example, `lost-update` (a static Linux x86-64 program with a
@@ -54,10 +60,10 @@
 - `hairspring doctor --backend NAME` runs that backend's machine check and prints what is met and what is missing, with
   how to fix each. Exit 0 when nothing is missing, 4 when something is, 2 for a name no backend has (the error lists the
   names). `--backend hermit` prints exactly what `--process-backend` prints, which is unchanged. Every backend now has a
-  `probe()`; the default has nothing to check, and only the Hermit backend checks anything today. The Hermit host
+  `probe()`; the default has nothing to check, and only the Hermit backend and the experimental dhyve backend (in builds that have it) check anything. The Hermit host
   checks moved from the CLI crate into `hairspring-hermit` with their output unchanged.
 - Backends are now chosen by id. A `process` target may carry an optional `backend` key; without it the target runs
-  under Hermit, as before, and every existing config means what it did. `"hermit"` is the only value accepted today; any
+  under Hermit, as before, and every existing config means what it did. `"hermit"` is the only value a default build runs (`"dhyve"` needs a build with that feature); any
   other value is refused when the config is read, and, for a string value, the message does not repeat it (a value of another type gets the TOML library's snippet, as for every other key). A target is never moved to
   another backend when the one it names is missing: the run stops with `backend choice refused: ...`. Two backends
   registered under one id, or a backend that cannot run the target's kind, are refused the same way.
@@ -88,6 +94,9 @@
 
 ### Changed
 
+- **Exit status change.** `hairspring test --sweep` with a named `--seeds` range that stops before its last seed, with no
+  failure, is now `INCONCLUSIVE` and exits 3; it printed `PASSED` and exited 0. The output says how many seeds ran, why it
+  stopped and where to go on from. `--budget-secs` goes up to 86,400 for a local run; the server, its workers and MCP keep 600.
 - A run (a sweep, or a plain search on the Hermit and dhyve backends) with no failure in which any trial gave no answer
   is now `inconclusive`, not `passed`: `hairspring test` exits 3 and says how many seeds gave no answer and why (a trial that reached its own limit, output that could not be used, a
   failure in the host). A trial that ran out of time after printing a violation marker is named UNPROVEN, with a hint to
@@ -127,6 +136,9 @@
   written by a newer build and counts it as a changed environment, so a replay that does not reproduce exits `3`, and one that
   reproduces still exits `1`. An unknown field is treated as one that must match unless the bundle marks it
   informational. A list that names a field twice, or names a known field the bundle does not record, counts as changed.
+  Builds from before this change do not read the list and cannot give this protection. The environment
+  fields are now declared in a registry, one table per owner, with a comparison rule each; all existing fields keep
+  their names, value forms and results.
 
 ### Fixed
 
@@ -147,9 +159,6 @@
   it with a report: each must be a finite number greater than 0 and at most 100. A malformed value (`null`, a numeric
   string, zero, a negative number or a number above 100) used to be coerced in the comparison and silently disabled
   that metric's floor; the checker now refuses it with exit 2.
-  Builds from before this change do not read the list and cannot give this protection. The environment
-  fields are now declared in a registry, one table per owner, with a comparison rule each; all existing fields keep
-  their names, value forms and results.
 - The error for a target whose backend is not available in the build now reads `backend choice refused: backend
   `hermit` is not available in this build`; it used to read `no backend available for target kind `process``. The
   same words are used when a hand-built target names a backend this build does not know, without repeating the name.

@@ -54,10 +54,10 @@ BASE_SHA256=c4f36d05e3d0f1281215ab28a653d05fddb8cc940ac2273b40aeeaf497c29fcc
 BOTH_BYTES=2238464
 BOTH_SHA256=8e40a6a8c33e6e1aa02242b60a985023b2d0bcb1596c2914684b9bce6011c2ff
 KIT_FILES="hsctl3 hs-launch base-init init NOTICE"
-# The kit archive built by CI (build_kit.sh) and attached to the release. KIT_TAG is BLANK until the first release exists; the
-# download is refused while any of the three is empty, and --kit DIR still works.
+# The kit archive built by CI (build_kit.sh) and attached to the release. KIT_TAG names that release (scripts/check-kit-tag.sh
+# checks it when a release is made). The download is refused while any of the three is empty, and --kit DIR still works.
 KIT_URL=https://github.com/spiculedata/hairspring/releases/download
-KIT_TAG=""
+KIT_TAG="v0.1-RC3"
 KIT_ARCHIVE=hairspring-dhyve-guest-kit.tar.gz
 KIT_ARCHIVE_BYTES=74297
 KIT_ARCHIVE_SHA256=04439168f28884b59055a879227b770ac7f60c67b432ded1e6af1104f21d2a02

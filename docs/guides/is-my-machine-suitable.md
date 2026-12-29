@@ -178,7 +178,7 @@ security module may be in the way. Whether and how to change it is the machine o
 | Bare-metal cloud instances | We haven't tested them |
 | A virtual machine that passes the CPU's counters through | The [quickstart](../quickstart.md#what-you-need) names it as acceptable, but we haven't tested it |
 | GitHub-hosted runners | We haven't tested them |
-| A bare-metal Intel x86-64 machine running FreeBSD 15.2 | The experimental `dhyve` backend, which runs a real Linux program in a small virtual machine and does not use Hermit. It is outside the support matrix, no results are published, and no release has its files yet. Steps: [packaging/dhyve/README.md](../../packaging/dhyve/README.md) |
+| A bare-metal Intel x86-64 machine running FreeBSD 15.2 | The experimental `dhyve` backend, which runs a real Linux program in a small virtual machine and does not use Hermit. It is outside the support matrix, no results are published, and it needs v0.1-RC3 or later. Steps: [packaging/dhyve/README.md](../../packaging/dhyve/README.md) |
 | AMD processors | We haven't tried them, with Hermit or with the `dhyve` backend |
 | Any other CPU, kernel or distribution | We haven't tested them. The matrix makes no claim about other hosts, kernels or Hermit builds |
 

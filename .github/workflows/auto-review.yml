@@ -8,7 +8,7 @@ name: auto-review
 # branch with persisted write credentials and then installs dependencies from it, so PR-controlled
 # lifecycle scripts, build scripts (`build.rs`) and build hooks would execute before the agent starts, on a
 # runner that holds a write token and the AI credential. A maintainer's label authorises a review attempt,
-# not the code on the branch, and this repository is public. (The same finding made kinetic disable its copy.)
+# not the code on the branch, and this repository is public.
 # This file therefore contains no checkout, no install, no agent step and no write permission. The label is
 # `apply-review`; the workflow name is kept so the AGENTS.md and docs/ai-workflows.md references stay true.
 #

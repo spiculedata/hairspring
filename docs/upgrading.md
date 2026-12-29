@@ -45,7 +45,7 @@ Behaviour that differs: `hairspring test pubsub-atomic --sweep --seeds 1..10000 
 RC2, and prints `INCONCLUSIVE` and exits 3 on `main`. RC2 rejects the target keys `backend` and `pass_env` (a TOML parse
 error). In `GET /api/targets` RC2 has no `backend` or `capabilities`; in `GET /api/me` RC2 has no `can.confirm`;
 `POST /api/failures/x/confirm` is 404 on RC2 and 403 on `main` (not enabled). `main` can also differ in behaviour that
-neither `--help` nor this list shows: the "Unreleased" section of
+neither `--help` nor this list shows: the "Unreleased" and "v0.1-RC3" sections of
 [CHANGELOG.md](../CHANGELOG.md) lists what has changed since v0.1-RC2 where it is visible to a user. The database
 schema is the same (version 8). If a page of the documentation describes something your binary does not do, check
 `hairspring --help` and `hairspring <command> --help` first, then your `hairspring --version`, and if the behaviour is

@@ -22,7 +22,7 @@ import { MARKER, buildComment, buildResolved, cleanLine, collect, excerpt, fetch
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SHA = "0123456789abcdef0123456789abcdef01234567";
-const REPO = "spiculedata/kinetic";
+const REPO = "example/app";
 
 describe("cleaning a log line", () => {
   it("drops colour codes and the timestamp", () => {
@@ -39,12 +39,12 @@ describe("choosing the lines that explain a failure", () => {
     const log = [
       "2026-10-13T14:00:00.0Z Compiling app v0.1.0",
       "2026-10-13T14:00:01.0Z \u001b[91merror[E0658]\u001b[0m: cannot call conditionally-const operator in constants",
-      "2026-10-13T14:00:02.0Z Diff in /home/runner/work/keel/src/observability.rs:94:",
+      "2026-10-13T14:00:02.0Z Diff in /home/runner/work/app/src/observability.rs:94:",
       "2026-10-13T14:00:03.0Z ##[error]Process completed with exit code 101.",
     ].join("\n");
     assert.deepEqual(excerpt(log), [
       "error[E0658]: cannot call conditionally-const operator in constants",
-      "Diff in /home/runner/work/keel/src/observability.rs:94:",
+      "Diff in /home/runner/work/app/src/observability.rs:94:",
     ]);
   });
 

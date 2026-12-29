@@ -99,7 +99,7 @@ prerequisites are met. It doesn't mean anyone has run a program under Hermit on 
 `hairspring doctor --backend NAME` (not in v0.1-RC2) runs the machine check for the backend with that id, with no target
 involved. It prints what it finds in the same shape: one line per prerequisite, then the result. For each prerequisite
 that isn't met, it says which one and how to fix it. The exit code is 0 when nothing is missing and 4 when something is.
-The ids are `sim`, `hermit` and `wasm`. A build made with the experimental `dhyve` cargo feature, which is off by default, adds `dhyve`, so release binaries don't have it (on a machine that isn't FreeBSD 15 on x86-64 it says it cannot run and exits 4). Any other name is an error that lists the ids your build has. `--backend hermit` prints exactly
+The ids are `sim`, `hermit` and `wasm`. A build made with the experimental `dhyve` cargo feature, which is off by default, adds `dhyve`, so the Linux and macOS release binaries don't have it; the FreeBSD one, from v0.1-RC3 on, does (on a machine that isn't FreeBSD 15 on x86-64 it says it cannot run and exits 4). Any other name is an error that lists the ids your build has. `--backend hermit` prints exactly
 what `--process-backend` prints, and you can't give both flags together. Only `hermit` checks anything today. `sim` and
 `wasm` report that they check no prerequisites on this machine, which tells you nothing about whether a target will run.
 This check doesn't add support for any language or backend beyond the ones in [the support matrix](support-matrix.md).

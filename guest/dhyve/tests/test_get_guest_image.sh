@@ -262,7 +262,8 @@ rm -rf "$T/sc"; printf 'n\n' > "$T/no"
 expect "the prompt says where files come from" 1 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/sc" < "$T/no"
 
 # ---- The kit from a release: pinned by name, size and hash; only the ten plain files ----
-expect "no --kit and no release pinned" 2 -- sh "$ORIG" --out "$T/k0" --from "$T/dl"
+sed 's/^KIT_TAG=.*/KIT_TAG=""/' "$ORIG" > "$T/notag.sh"
+expect "no --kit and no release pinned" 2 -- sh "$T/notag.sh" --out "$T/k0" --from "$T/dl"
 rm -rf "$T/kitsrc"; mkdir "$T/kitsrc"; cp "$T/kit"/* "$T/kitsrc/"; printf 'm\n' > "$T/kitsrc/MUSL-COPYRIGHT"; printf 'sums\n' > "$T/kitsrc/SHA256SUMS"
 printf 'prog\n' > "$T/kitsrc/lost-update"; printf 'src\n' > "$T/kitsrc/lost-update.c"; printf 'cfg\n' > "$T/kitsrc/hairspring.toml"
 KITFILES="MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hairspring.toml hs-launch hsctl3 init lost-update lost-update.c"
