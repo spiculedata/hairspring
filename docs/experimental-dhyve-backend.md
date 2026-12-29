@@ -208,7 +208,7 @@ another script, a file of no known kind) it says nothing and the guest decides. 
 
 - is not there: `/no-such-program is not in the rootfs DIR, so the program cannot start`;
 - is not a regular file (a directory, a link loop, a link that leads nowhere in the tree);
-- has no execute permission at all: `... has no execute permission (mode 0644); run chmod +x on it`;
+- has no execute permission at all: `no execute permission (mode 0644) on /bin/app in the rootfs DIR; run chmod +x on it`;
 - is an ELF file for another processor (anything but x86-64 and 32-bit x86, which the guest kernel runs; only the machine field decides), or is a Mach-O or Windows executable;
 - needs an interpreter that the tree does not hold, whether the dynamic loader of a dynamically linked program or the
   interpreter of a `#!` line: `/bin/app needs /lib64/ld-linux-x86-64.so.2, which is not in the rootfs DIR`. When a script's
@@ -377,9 +377,14 @@ others.
 
 The backend runs as an ordinary user, with no `sudo`. A VM program is started directly by that user, so the VM, its
 checkpoint files and its control socket all belong to that user. Setting up the host is a job for an operator, and it has to be done again after every restart of the machine, because the
-module is not loaded at boot. As root, run `kldload PATH/vmm.ko`, where `PATH/vmm.ko` is the full path of the patched `vmm.ko` that belongs to this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first), then hand the device to the account that will run Hairspring (NAME):
-`chown NAME /dev/vmmctl` and `chmod 0600 /dev/vmmctl`, and `mkdir -p /var/run/bhyve`, `chown NAME /var/run/bhyve` and
-`chmod 0700 /var/run/bhyve` (a link at `/var/run/bhyve` is removed first). `packaging/dhyve/` has scripts that do all of this (see "Setting up a machine"). Hairspring never does any of it.
+module is not loaded at boot. As root, run `dhyve-module.sh load --user NAME` in `packaging/dhyve`, where NAME is the account
+that will run Hairspring (see "Setting up a machine" for what to install first). The script checks the machine before it loads
+anything and puts everything back if a step fails. Or by hand, only if `sysctl hw.apic.x2apic_mode` is 1 (a load by hand skips
+the script's other checks): run `kldload PATH/vmm.ko`, where `PATH/vmm.ko` is the full path of the patched `vmm.ko` that belongs
+to this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first), then
+hand the device to NAME: `chown NAME /dev/vmmctl` and `chmod 0600 /dev/vmmctl`, and `mkdir -p /var/run/bhyve`,
+`chown NAME /var/run/bhyve` and `chmod 0700 /var/run/bhyve` (a link at `/var/run/bhyve` is removed first). Hairspring never
+does any of it.
 
 **An account that can open `/dev/vmmctl` can create and control virtual machines on that machine,** and so reaches the
 kernel's virtual machine interface directly. Use a dedicated account on a machine that nobody else uses.
@@ -392,6 +397,29 @@ backend refuses, with a message that names the path and the fix, and leaves noth
 - `/dev/vmmctl` is missing, is not owned by this account, or cannot be opened for reading and writing by it;
 - `/var/run/bhyve` is missing, is a link, is not a directory, is not owned by this account, can be written to by a
   group or by others, or lacks write and search permission for its owner.
+
+`hairspring test` prints the refusal short, reason first and then what to do, and points to `hairspring doctor --backend dhyve`
+for the full steps. For a module that is not loaded it reads:
+
+```
+ERROR   t: no vmm module is loaded (/dev/vmmctl does not exist. As root, run `dhyve-module.sh load --user NAME` in packaging/dhyve, where NAME is the account that runs Hairspring (its README.md says what to install first); `hairspring doctor --backend dhyve` has the full steps.)
+```
+
+A device that this account cannot open or does not own, and a socket directory that is wrong, are reported the same way, each
+with its own reason and a short fix. `hairspring doctor` shows the full text: the script first, then the same steps by hand
+(`kldload`, `chown`, `chmod`, `mkdir`), which are only safe to run when `sysctl hw.apic.x2apic_mode` is 1, because the script
+checks the machine before it loads anything and a load by hand does not.
+
+Whatever a backend reports as an error, the program cuts to 500 characters, with `...` at the end of a text that was cut,
+before the server checks it, so a long reason is never replaced by "the result was refused". The server's check of what
+a remote worker sends is unchanged. A finding's message is cut the same way, so a long reason from the guest, or several
+long property messages, still give a finding with its bundle and exit status 1. The Hermit backend cuts the guest's own
+words first, so that "reproduced 3/3" and "not reproducible" are never the part that is lost. A step's label and state are
+cut the same way, to 500 and 4,000 characters. This backend stores no trial output on the server, so the guest's whole
+line is only in the finding's `uart.log`, under `<state>/runs/`, where the last 1 MiB is kept. On the Hermit backend
+the guest's whole line is in the trial's kept output (the web UI, or
+`GET /api/runs/{id}/trials/{seq}/output/{stream}`), which holds the last 64 KiB of each stream at most, and a property's
+whole message is in the trial's record (`GET /api/runs/{id}/trials/{seq}`).
 
 Group membership never makes one of these checks pass. The machine check has an `access` row for the same conditions, except the module, which has its own row.
 

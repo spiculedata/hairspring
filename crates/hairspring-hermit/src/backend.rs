@@ -101,6 +101,23 @@ pub struct HermitBackend {
     probe: EnvironmentProbe,
 }
 
+/// Most characters of the guest's own reason kept in a failure message, so that the counts and the "not reproducible"
+/// note that follow it, in the longest message there can be, still fit the 500 characters a result may carry.
+const MAX_GUEST_REASON_CHARS: usize = 150;
+
+/// One line of at most `max` characters, with `...` at the end of a text that was cut.
+fn cut_for_message(text: &str, max: usize) -> String {
+    let line = hairspring_engine::trial_log::one_line_marked(text);
+    if line.chars().count() <= max {
+        return line;
+    }
+    let kept: String = line
+        .chars()
+        .take(max - hairspring_engine::trial_log::CUT_MARK.len())
+        .collect();
+    format!("{kept}{}", hairspring_engine::trial_log::CUT_MARK)
+}
+
 impl HermitBackend {
     pub fn new(settings: HermitSettings) -> HermitBackend {
         let summaries = settings
@@ -392,6 +409,8 @@ impl HermitBackend {
             FailureKind::Violation => "property violated",
             FailureKind::Deadlock => "deadlock",
         };
+        // The guest's words are cut, never what follows them: the confirmation counts must survive the server's limit.
+        let reason = cut_for_message(reason, MAX_GUEST_REASON_CHARS);
         let mut message =
             format!("{lead} at sched-seed {seed} ({reason}); reproduced {reproduced}/{total}");
         if inconclusive > 0 {

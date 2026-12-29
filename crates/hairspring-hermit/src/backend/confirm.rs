@@ -15,10 +15,15 @@ pub(super) struct Confirmation {
     pub(super) first_error: Option<String>,
 }
 
+/// Most characters of a host error kept in a failure message (see `MAX_GUEST_REASON_CHARS`).
+const MAX_FIRST_ERROR_CHARS: usize = 80;
+
 /// The failure message's account of reruns that could not be judged.
 pub(super) fn inconclusive_text(count: u32, first_error: Option<&str>) -> String {
     let reruns = if count == 1 { "rerun" } else { "reruns" };
-    let cause = first_error.map(|e| format!(": {e}")).unwrap_or_default();
+    let cause = first_error
+        .map(|e| format!(": {}", super::cut_for_message(e, MAX_FIRST_ERROR_CHARS)))
+        .unwrap_or_default();
     format!("; {count} {reruns} inconclusive (host or infrastructure, not the program{cause})")
 }
 

@@ -83,7 +83,10 @@ fn a_missing_device_is_refused_as_an_unloaded_module_naming_the_path_and_the_fix
     let err = rig.session().prepare(INPUTS).unwrap_err();
     assert_eq!(err.kind, InfraKind::VmmNotLoaded);
     assert!(err.detail.contains(&rig.host.vmmctl.display().to_string()));
-    assert!(err.detail.contains("kldload PATH/vmm.ko"), "{err}");
+    assert!(
+        err.detail.contains("dhyve-module.sh load --user NAME"),
+        "{err}"
+    );
     assert_eq!(starts_and_destroys(&rig), 0);
 }
 
@@ -264,7 +267,7 @@ fn a_refused_run_of_a_users_program_writes_nothing_and_runs_nothing() {
             )
             .unwrap();
     let text = format!("{outcome:?}");
-    assert!(text.contains("chmod 0700"), "{text}");
+    assert!(text.contains("mode 0700"), "{text}");
     assert!(rig.calls().is_empty(), "{:?}", rig.calls());
     assert!(!rig.host.state_dir.exists());
 }
@@ -286,7 +289,7 @@ fn a_refused_session_driver_of_any_kind_writes_nothing_and_runs_nothing() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(!output.status.success(), "{extra:?}: {text}");
-        assert!(text.contains("chmod 0700"), "{extra:?}: {text}");
+        assert!(text.contains("mode 0700"), "{extra:?}: {text}");
         assert!(
             !rig.host.state_dir.exists(),
             "{extra:?}: a refused session leaves nothing behind"

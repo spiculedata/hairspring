@@ -9,8 +9,8 @@
 //! decides what a line holding them means, through [`LineRules`].
 use super::markers::is_marker_line;
 
-/// Most bytes of a line kept to report it. A longer line is cut; a marker's reason this long is already clipped
-/// further on.
+/// Most bytes of a line kept to report it. A longer line is cut. A marker's reason this long is not clipped here: the
+/// backend cuts it again to fit its failure message, and the server's limit on a message is 500 characters.
 const LINE_HEAD_BYTES: usize = 1024;
 
 /// What a backend notes about each line, beyond the violation marker.

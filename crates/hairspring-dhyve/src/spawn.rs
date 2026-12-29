@@ -273,9 +273,13 @@ impl Spawner {
             return Err(InfraError::new(
                 InfraKind::VmmNotLoaded,
                 format!(
-                    "the module list answered with status {:?}; {}",
-                    loaded.code,
-                    crate::access::LOAD_FIX
+                    "the module list command {}. {}; {}.",
+                    match loaded.code {
+                        Some(code) => format!("exited {code}"),
+                        None => "was ended by a signal".to_string(),
+                    },
+                    crate::access::load_short!(),
+                    crate::access::doctor_pointer!()
                 ),
             ));
         }

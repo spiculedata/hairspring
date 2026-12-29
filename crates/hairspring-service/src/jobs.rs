@@ -591,7 +591,9 @@ impl Service {
             };
         match (result, abort.get()) {
             (Ok(_), Abort::Stop) => self.fail(&job.job_id, worker_id, "interrupted by shutdown")?,
-            (Ok(Ok(outcome)), _) => self.complete_or_error(&job.job_id, worker_id, &outcome)?,
+            (Ok(Ok(outcome)), _) => {
+                self.complete_or_error(&job.job_id, worker_id, &outcome.with_texts_fitted())?
+            }
             (Ok(Err(e)), _) => {
                 self.complete(&job.job_id, worker_id, &RunOutcome::error(e.to_string()))?
             }
