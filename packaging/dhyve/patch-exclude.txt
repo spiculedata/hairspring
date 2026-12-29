@@ -1,0 +1,5 @@
+# Files in the port repository that are not part of the patch: they are not FreeBSD source and the build does not use them.
+.gitignore
+README.md
+bisect.sh
+tools/

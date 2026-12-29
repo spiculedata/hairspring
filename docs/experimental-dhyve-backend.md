@@ -8,6 +8,26 @@ mentions it. It makes no statement about any language or program, and `docs/supp
 What exists today is a machine check and the smallest shape of a test run: one prepare and then one restore for each
 trial. It reports no capability, and nothing it does can back a claim.
 
+### Setting up a machine
+
+`packaging/dhyve/README.md` has the steps, and `packaging/dhyve/THIRD-PARTY.md` the credit and licence of every file in the
+patch. In short, on a bare-metal Intel machine running **FreeBSD 15.2-RELEASE**: apply our patch (`patches/dhyve-port.patch`) to
+the release source, build the five files (`bhyve`, `bhyvectl`, `vmm.ko` and two libraries), install them as root, write the
+settings file, load the module and hand `/dev/vmmctl` and `/var/run/bhyve` to one dedicated account, and take it all out again
+with the remover. The patch is **our port of dhyve, a fork of FreeBSD's bhyve by Peter Graugaard and Nicholas Kristiansen; it is
+not theirs**, and they have not reviewed it.
+
+- **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE, an account in `wheel` with `sudo` (used for the
+  root steps only; the backend never calls it). **Not tried:** a restart of the machine, an account outside `wheel`, other
+  Intel models, **AMD**, and any FreeBSD release other than 15.2-RELEASE.
+- **A guest kernel and initial RAM disk are yours to supply.** `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name
+  them. Nothing fetches them. `guest/dhyve/build_image.sh` builds the guest image from a base initial RAM disk, a static musl
+  cross compiler and our launcher, but the base RAM disk and a kernel are not provided or published, so a new tester cannot get
+  them from this repository today. Only one kernel and one base RAM disk of ours have been used.
+- **A `hairspring` for FreeBSD is yours to build.** No FreeBSD binary is published. Build it with the `dhyve` feature (see
+  "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot; building on a FreeBSD machine
+  itself has not been tried.
+
 ### Building it
 
 ```bash
@@ -34,8 +54,9 @@ A build without the feature answers `unknown backend` for this name, as for any 
 
 ### The run path
 
-The run path starts virtual machines. Everything here was written against a stand-in for the VM programs and has not been
-run on FreeBSD as part of this change.
+The run path starts virtual machines. Most of what is described here was written and tested against a stand-in for the VM
+programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU model, for short test runs only (see "Setting up
+a machine"). That shows it ran there; it says nothing about any program, and no results are published.
 
 - **One prepare.** The guest is booted once, up to its first stop. A checkpoint is taken there, the VM is shut down, and
   the files, the values a restore must be given and the instruction pointer the guest resumes at are recorded.
@@ -342,8 +363,7 @@ The backend runs as an ordinary user, with no `sudo`. A VM program is started di
 checkpoint files and its control socket all belong to that user. Setting up the host is a job for an operator, and it has to be done again after every restart of the machine, because the
 module is not loaded at boot. As root, run `kldload PATH/vmm.ko`, where `PATH/vmm.ko` is the full path of the patched `vmm.ko` that belongs to this bhyve (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first), then hand the device to the account that will run Hairspring (NAME):
 `chown NAME /dev/vmmctl` and `chmod 0600 /dev/vmmctl`, and `mkdir -p /var/run/bhyve`, `chown NAME /var/run/bhyve` and
-`chmod 0700 /var/run/bhyve` (a link at `/var/run/bhyve` is removed first). A setup script for this is not yet included.
-Hairspring never does any of this.
+`chmod 0700 /var/run/bhyve` (a link at `/var/run/bhyve` is removed first). `packaging/dhyve/` has scripts that do all of this (see "Setting up a machine"). Hairspring never does any of it.
 
 **An account that can open `/dev/vmmctl` can create and control virtual machines on that machine,** and so reaches the
 kernel's virtual machine interface directly. Use a dedicated account on a machine that nobody else uses.
