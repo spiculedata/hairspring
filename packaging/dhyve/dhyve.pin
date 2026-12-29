@@ -1,0 +1,148 @@
+# Pins for the dhyve install scripts. Hashes only. The patch is patches/dhyve-port.patch.
+# Line forms (one per line, fields separated by single spaces):
+#   SRC_TXZ_SHA256 <sha256>        src.txz of the FreeBSD release, as the release MANIFEST lists it
+#   PATCH 1 <sha256>               the one patch file (patch -p1 from the top of the unpacked source)
+#   BASE  <sha256> <path>          a file the patch modifies, as it is in the release source
+#   AFTER 1 <sha256> <path>        every file the patch modifies or adds, as it is after the patch
+#   BUILT <sha256> <name>          what one of our own builds produced; a build is compared with these and never fails on a
+#                                  difference
+# dhyve-make-patch.sh writes the SRC_TXZ_SHA256, PATCH, BASE and AFTER lines.
+SRC_TXZ_SHA256 721bdb69c0a33db4269120b7870b30a229bbc7d2831faf7fc222eca60984ad1d
+PATCH 1 2da5de36ad1b59009d8de4fbc5e5a27308276fd8dd5294c4171ce635ab81ab0a
+BASE 9e754ed564f8478ec29c5af471529b0df64e71e874d8e2b2c6684ae1cb387a12 lib/libvmmapi/Makefile
+BASE f8a9e2d61c26a04fcf24d70f111842e782a606aef43fa48d6516fe9ddaa37ccc lib/libvmmapi/amd64/vmmapi_machdep.c
+BASE 554a8a53a25aac1f5de6068982e8a48cbcc5b9ed144f4a263a629c6362c11e22 lib/libvmmapi/vmmapi.c
+BASE a5c6e2681b087bb1495cea0b02aa21e9b07f887103c42f3bcda4bb6e179640ef lib/libvmmapi/vmmapi.h
+BASE e0ee6869361ec264bf0df0ee764c50819957e2066168f43b6e1b45d665dbff60 sys/amd64/include/vmm.h
+BASE 55cba5bf14b9c8a3417363012d5058cce5b6e095b9ca439adf63e6712676681b sys/amd64/include/vmm_dev.h
+BASE fc935a92c3c7478b11912d264b01fdc43f3657a2e37159d3b0f759b6ed5d6289 sys/amd64/vmm/intel/ept.c
+BASE 37a9b0169d4f15924334d535b49e3347508d32f0d63a34e81e9e5a18d9c8084d sys/amd64/vmm/intel/ept.h
+BASE 9ab20a5f83006382bb4b6be826b07abbb23d75568f492285a6c023f6c3831632 sys/amd64/vmm/intel/vmx.c
+BASE d5a0d109a742dd5b89358124f9a57436d0a365d345f30f2e3c150067dcf9840a sys/amd64/vmm/intel/vmx.h
+BASE a688a6a73536fb48e8b2f7de7276fd6177f1c1c628f8780c4ae1fb94f4a393e6 sys/amd64/vmm/intel/vmx_controls.h
+BASE 603138ffa1ce41b98636b24d5065065ff0ec357392dd32a83ed8af9e40598854 sys/amd64/vmm/intel/vmx_msr.c
+BASE 5e84b6a1b3e74d92555eaee3047dc6a3c2947cbf209f8eb46fbe7b957e67780b sys/amd64/vmm/io/vatpic.c
+BASE c711c48f3246008c5ed2501fe7ace45bc452827db150716a70c98bde2db26fd9 sys/amd64/vmm/io/vatpit.c
+BASE c03e4a30205ed5899eebc589aef445e965acbea81c30d3c5f067ac3db87a2e18 sys/amd64/vmm/io/vatpit.h
+BASE a19c163068c9d4e154561821b9a1bf92c16048c7b71c43de3f7c6dedeed2639f sys/amd64/vmm/io/vhpet.c
+BASE d69011c36481fe9dc1bf828caca1329146ad94e74c137666c0e537953a1d8d47 sys/amd64/vmm/io/vhpet.h
+BASE e56f29efa89017b2761d17daad2029634764a1fcff2c94802d1dc6387f68fb1a sys/amd64/vmm/io/vioapic.c
+BASE 9bb89b7b3ffa857d70b482f444dfbe7da6fa88685e872279069a41bffe821b5f sys/amd64/vmm/io/vlapic.c
+BASE 1b87b8510067a574c551b396123551639571f5fbce12639049f954f49641305a sys/amd64/vmm/io/vlapic.h
+BASE 81193c79448efb0a6903a4e072f8758adbdbab252d59792ed8a658ab593d2fa6 sys/amd64/vmm/io/vlapic_priv.h
+BASE fe91232599eb1baadc8e005276541b811c7b50196f183e5866869cbc2ca60590 sys/amd64/vmm/io/vpmtmr.c
+BASE 59bb67b4f222e9324d83a1ae48b54eedab14adceb4d8fc46d0241286f33de4f2 sys/amd64/vmm/io/vpmtmr.h
+BASE a3a6d201f2690398ba692bfc20b0dbafa1c2e1caf40bb2369d20b8a1b1468a49 sys/amd64/vmm/io/vrtc.c
+BASE 90c92cb94be6f1df1fb6b2e3617412258959a20f514351b640786b3c7806cf29 sys/amd64/vmm/io/vrtc.h
+BASE 1e5bceeaa10495427fefeb88473c9c68b42e6086219a5380eb76cbdaa786770f sys/amd64/vmm/vmm.c
+BASE d33ea21b898b775fcf594ab35372df90e6ea46fcb7bf8ab65dcfa46b16551d22 sys/amd64/vmm/vmm_dev_machdep.c
+BASE 1f59e8d4046c499b6e7c2f3e34bde7648d853b4edb5fae61f513cc8616eba60e sys/amd64/vmm/x86.c
+BASE fa0e6943d31f6b8ec7b4f8d91b18eb1604a5c052480dd956f5952acc3624a6c7 sys/amd64/vmm/x86.h
+BASE 7a5d2f936c6e18c9f481c0dddda97a4d447846766ef0add7c773cd4424dd32e3 sys/dev/vmm/vmm_dev.c
+BASE c41c89993a8a830cc1bf31078b20de42811efae35367a34b88a136dd7e9b3083 sys/dev/vmm/vmm_mem.h
+BASE ed1675bfb1a4b89c2c7f792979e4b3c426f903033c0cf66a9014eca9b80e02c7 sys/modules/vmm/Makefile
+BASE c72b76899c3d10ba95ff735cda1f9ec02e4d40e04a80d7a6ba308cd50fe07691 sys/x86/include/specialreg.h
+BASE 48679568319c95dbcfe603e5290c60083c21d155e6667b20a259b01abcfcb8d6 usr.sbin/bhyve/Makefile
+BASE d0e1d03ef53f2d129df68017214b491d44a7d82f0cbb1e09616a08c889d0e5f4 usr.sbin/bhyve/amd64/bhyverun_machdep.c
+BASE 9f4c1a80a914afffd2387c892083eee9c40e81d65b65c2a70eb31cb8d911de4b usr.sbin/bhyve/amd64/rtc.c
+BASE 64a98ca47565e79a87832ca8ba2fafa1028199420a8091418b0d2d54f9f5f1ee usr.sbin/bhyve/amd64/vmexit.c
+BASE c7494eccfc59f73bee0ef5fdf870d71a0d6b259f405e8fc16d933704f14811ba usr.sbin/bhyve/amd64/xmsr.c
+BASE aeef158b005955c18927a32836216fa80fceab9e7d03ce6b8f9f69233da7b470 usr.sbin/bhyve/bhyverun.c
+BASE 6562b5232c8f0bb9739e7f1a04a57a315ac7a72feee3057853ab07d70b1f21b9 usr.sbin/bhyve/bhyverun.h
+BASE eddd08c2674436c15e06502257af0d31bac0a6ba729d7801ba79237e5af52620 usr.sbin/bhyve/bootrom.c
+BASE 4e95cbf09ff7828e3e1674681c90fad69e38c74a3d7f006f9438aec48d2a543f usr.sbin/bhyve/bootrom.h
+BASE 130c8b54d4556c7afcf5ee4dffafda1b5bc4a54fb9dc491f42d26e2678f03834 usr.sbin/bhyve/gdb.c
+BASE b63cafa944a4c3ce5b23e5e90c3d7058b5a90f6a5bd713f4a177ce5014bd1684 usr.sbin/bhyve/pci_emul.c
+BASE ca609973f18efed6b64354c7065402d3a133ab21744835d4342faaef94e8d5a4 usr.sbin/bhyve/pci_virtio_rnd.c
+BASE af4c6dfd5643e64abbb50b827ae9bcdfc62e4db9ce82db363422e1136637149f usr.sbin/bhyve/snapshot.c
+BASE 9c5b4c6f761867a7c9379f68676979b91472a4d404c82e3e6ca01fcf4a3f93ee usr.sbin/bhyve/uart_backend.c
+BASE 75060ed5f2bb4bd1c1fcf8f43a64dc8b45be0274cf2b22c2d36c7f9df8e54966 usr.sbin/bhyve/uart_backend.h
+BASE 4144ecf7d28888c4dad477c3a88b8ae06cb4a58a136da1700ac87b146208c31e usr.sbin/bhyve/uart_emul.c
+BASE f15b473e3c88ecdab4a48eda7dc168f898ac755acfae7be9ca12c63b0836d83c usr.sbin/bhyve/vmgenc.c
+AFTER 1 cce931987c4e52720b155f40f3709cd57e86c9dee71ed61eb3e94ae9332fd4a9 lib/libvmmapi/Makefile
+AFTER 1 08f7cacbed2c230a7bb6f50116c51e64e8aa1fe3ba189a5c56a9d44cc00afd2e lib/libvmmapi/amd64/vmmapi_machdep.c
+AFTER 1 7a60c40ed6e46ca6ea12d7ffdc266f964b81501fe8f09deb13849a53874eab23 lib/libvmmapi/dhyve_klog.c
+AFTER 1 a92900a01af8b011ca4584c09196c64083662f9f6d64157167a0a9d2d51faa04 lib/libvmmapi/machine/vmm.h
+AFTER 1 63a7ac8ecdfb90a2dccb8327e3abe08fd38a0336b17a4988d966041889e44a92 lib/libvmmapi/machine/vmm_dev.h
+AFTER 1 a9a896fe3446ddb67906cd09e742fd68b96a473332e3aa95c8257516e60a3cb5 lib/libvmmapi/vmmapi.c
+AFTER 1 0c66fbf4767c60a84e0c13ae14b97c66d0876dc009c455c91889e39aba29a4fe lib/libvmmapi/vmmapi.h
+AFTER 1 f74f19921183a61196f70ef558de518f782ba6a310e397f49179f21aee9375ca sys/amd64/include/vmm.h
+AFTER 1 23930e38612d7af263a68263eb7bce1869694100f48870994bc2d8eb9d612431 sys/amd64/include/vmm_dev.h
+AFTER 1 20e9a81335a4e4a69c49dcd6582651ef162384e3c5b218a8b77250edc5ce2813 sys/amd64/vmm/dhyve_klog.c
+AFTER 1 17d32e0ca754a02fdb4f06058b7c9e530723d50e028532b969ec65539ed11eea sys/amd64/vmm/dhyve_klog.h
+AFTER 1 a006441e3374eb0d6dd8b9fc661f115be4eb6151a1a1a97012cf14f243f92e10 sys/amd64/vmm/intel/ept.c
+AFTER 1 0516a242765bc81451c061938fbae4e7f53784062089a02e6530913d1141bb40 sys/amd64/vmm/intel/ept.h
+AFTER 1 62d445b1e7e0973c822d53b67258a78b0d59e0733ff42a7d70c272470e11ab59 sys/amd64/vmm/intel/vmx.c
+AFTER 1 ed565ddc0cd6c57f05be66b825f182bb521186654f77f1111851528881773da0 sys/amd64/vmm/intel/vmx.h
+AFTER 1 372a9e66382f15d58c35ac4af9026f5f37bc9adffa096c8d486b2a4abf671385 sys/amd64/vmm/intel/vmx_controls.h
+AFTER 1 a40a30cb9610114ae4701a4018c5cd19a40e9eaed2b9c79cfa9ff272c7604af0 sys/amd64/vmm/intel/vmx_det.c
+AFTER 1 03a84f34a588f8013ce292621362950f74fafb43140c9b15a6fa72a6fd843d9d sys/amd64/vmm/intel/vmx_det.h
+AFTER 1 cb35667db23f170e1f4917420595ab2bcc49f827d0d60042cbd5ac70befe400f sys/amd64/vmm/intel/vmx_msr.c
+AFTER 1 6610e67036aa69ef0610609a8e5baad0043dafcd045555e5cc539e9aa48d684f sys/amd64/vmm/io/vatpic.c
+AFTER 1 59e6146605e083b2fc17abd4bfa0d488859d7f47036ff0014ed7cf0a0c131977 sys/amd64/vmm/io/vatpit.c
+AFTER 1 c86efc9978ca5cb72becfd13cb02d15621c0ee950f3e81057401b36f13902279 sys/amd64/vmm/io/vatpit.h
+AFTER 1 b491fcc2f54b49bd173d350c469493f0343b8851242724dc53d5cc3140731bb7 sys/amd64/vmm/io/vhpet.c
+AFTER 1 302b7d63db5a88a09c269b7d831cb7f8d75e3f7d2fb4b6326f9525fcb7721c6f sys/amd64/vmm/io/vhpet.h
+AFTER 1 30db4a952466389476e07660bce64fbfa11b0d66a9910e120922a34e4f271730 sys/amd64/vmm/io/vioapic.c
+AFTER 1 7be33ad4dfdfdf6b9a978909b956bc468b9d87eb249b8c94bb4ec17fcbeaa2bb sys/amd64/vmm/io/vlapic.c
+AFTER 1 f6e77407ce029061e36520266db4b5ad5a3f9fd44b7d5bc4328425e06952281f sys/amd64/vmm/io/vlapic.h
+AFTER 1 9a9ecb1e63d96bcd666b4de062928a13c70739422a050ffeb02b73b940282630 sys/amd64/vmm/io/vlapic_priv.h
+AFTER 1 f5a5f1960523d67474edcab013a6974a4416c50452cb3a76fb667de4e89172cc sys/amd64/vmm/io/vpmtmr.c
+AFTER 1 4d60560e36e65979ec5b4e5b7bcaed94e38a191a45814df46860134ab2dd24b3 sys/amd64/vmm/io/vpmtmr.h
+AFTER 1 d7c00e6ada7111182a8a6fcc0116149b65cbdc8cd3ed5838bfb7a074fa46f62b sys/amd64/vmm/io/vrtc.c
+AFTER 1 409dc094b19f4d58369697222c60afc1890ed920b3ed0d0198a93449c4d8c0f6 sys/amd64/vmm/io/vrtc.h
+AFTER 1 8374c70da24ad4960e6c717abb363b07c9c65e11cafda0665191d16f221da90e sys/amd64/vmm/vmm.c
+AFTER 1 45ead23be3a3b91340a8d2cac8d10df246f3b7716d050a4a78c1953588399a82 sys/amd64/vmm/vmm_dev_machdep.c
+AFTER 1 0d2d4c957e831a03951306c1207a67d3c37aa55774c484e8ce49216211fbf29e sys/amd64/vmm/x86.c
+AFTER 1 b06ae1c0e2625023300ab2152310cd212ed3940245b4991496650ba70d818c69 sys/amd64/vmm/x86.h
+AFTER 1 1a63eb28639756fde3326ef713e9f2946836067298e8df782f841aa5a307a16a sys/dev/vmm/vmm_dev.c
+AFTER 1 034a3c47cbcf236fa3be2f5bb5c7920a99d1437ce451009efc47db1f0a338d47 sys/dev/vmm/vmm_mem.h
+AFTER 1 75b8fe6b2231c5ee628038d77fb4178ea01b7d7a331b7fadbc29d885e35e66d4 sys/modules/vmm/Makefile
+AFTER 1 55a3d2e06963eeb1c207a83eab4403447e22d1242a1a59678e7463fb21be1aad sys/x86/include/specialreg.h
+AFTER 1 38a37deadbf08e96334c367da3d04831b2c560dd378239e9d5134444fc8b60ad usr.sbin/bhyve/Makefile
+AFTER 1 d79c3bb0fff1cf1a02b86c96cd1a96dedfa54ddcfc373378409b2ec9b6048531 usr.sbin/bhyve/amd64/bhyverun_machdep.c
+AFTER 1 fc4112e3a6f66c793d5f572bf2b3a813834570b0863e6831ecb1e4e9af80b7b9 usr.sbin/bhyve/amd64/rtc.c
+AFTER 1 bc5df7d86720751c9f78f7b435721dbe62bffce37b17ca86e59616212d161731 usr.sbin/bhyve/amd64/vmexit.c
+AFTER 1 295a89f23f9377b6f6bd693c6c3c72ff4f0a0567ec8788bc9507aa58fc77b85b usr.sbin/bhyve/amd64/xmsr.c
+AFTER 1 c231609d58e74a885c69a35b40fc630268ead0f22471255a95c552318aec8a1f usr.sbin/bhyve/bhyverun.c
+AFTER 1 93c60e59f5badc8bbd4103ee89b0911f49d55585d337de037eb1692ecb0e0211 usr.sbin/bhyve/bhyverun.h
+AFTER 1 2662873bd79ca8d3e8c711712d8b4ec15e92ffb2284529b73d9739e05f04e161 usr.sbin/bhyve/bootrom.c
+AFTER 1 4e94b6b5f8383257dabbede43e8485f8c0046db9e6a9354a571083f7fadae4ae usr.sbin/bhyve/bootrom.h
+AFTER 1 9acbd4f8c347fa28c3da4d2f3742c024bf3ccc0e9d080404799582ecf762f812 usr.sbin/bhyve/det_rand.c
+AFTER 1 a3d685f074a282be6a8124d20fdc4657a742296426420dc1dc8aa4891881452b usr.sbin/bhyve/det_rand.h
+AFTER 1 2cf477f10be1167029d99a05a490bcf674dae8e383f31c844db4d5703b6db664 usr.sbin/bhyve/det_state.c
+AFTER 1 de2cca3a261525feab159a4cfa35a9c474bf916d9f2d023d1e8c0f8459051133 usr.sbin/bhyve/det_state.h
+AFTER 1 b6d25f107010f31ed7c40eed195a8e4f1db3919859b3c9aed199c45a81e323c9 usr.sbin/bhyve/det_timer.c
+AFTER 1 f721c1bfb8300b98a0e61d5d20d7a0ade586acda139732127656b9d716f75743 usr.sbin/bhyve/det_timer.h
+AFTER 1 006ccba017107faec32c3a5eaa9b49b7cd680d1834dff6370333e69758813e30 usr.sbin/bhyve/dhyve_klog_drain.c
+AFTER 1 4cb868d8923d419c0fafa86fb64bafec52611b923f5576bfbf8b64b07e7955a7 usr.sbin/bhyve/dhyve_klog_drain.h
+AFTER 1 84b076cf4c2ced526db3dbf480d3098486be1fa893f32a3e7ea178c3ea5fdf2e usr.sbin/bhyve/dhyve_log.c
+AFTER 1 983a3e9dc45cf6d3bfeaab640ed66dcb075674a230727cb4fe4a09313d856f2d usr.sbin/bhyve/dhyve_log.h
+AFTER 1 1711545de07efe4365bc9683e98a628661b429f410f56b72fbc2b2089d5adaa7 usr.sbin/bhyve/director_runtime.c
+AFTER 1 8810085b2a62af6711227ac23690f6a50055a5e3e3314e92e255f4fdc38eeeab usr.sbin/bhyve/director_runtime.h
+AFTER 1 60058f0027525cd0ce68fb4a14366c42a432e349addfe81f078294888b4661ab usr.sbin/bhyve/gdb.c
+AFTER 1 dbc74eaaaeeee777a2e2f210d926dd87582595a3bb28fee8aad1707006c9b9ea usr.sbin/bhyve/linux_loader.c
+AFTER 1 aad12ad5b56441f6c71799c572d2bf1691768779543a65b7b0c17609ee27c7ee usr.sbin/bhyve/linux_loader.h
+AFTER 1 4da99c068dd7fea87c55f50b300437ccf204b16e2cee346370616572c4063d2f usr.sbin/bhyve/pci_emul.c
+AFTER 1 4442ee6d728d71de9052bdd5627809c60fbd10e129d4e7c42f61dff67ecb44a2 usr.sbin/bhyve/pci_virtio_rnd.c
+AFTER 1 9a01f91ea59b32c04e53f11a36d589453664b33ab382080d76af0a56a4cb0c45 usr.sbin/bhyve/pmem_image.c
+AFTER 1 34b05faa43cba84ff6ff3f2abab673b5b2e129b13068e18ae0273acb7bd770ce usr.sbin/bhyve/pmem_image.h
+AFTER 1 451dfc5a498d67b2598f9c8c4162b01285605df93df2ca7c9f6c72cea287973e usr.sbin/bhyve/snapshot.c
+AFTER 1 8c3725ea3a53d4e0d59a99e2f77f3b092c256fed8321ef101a5d3c571d4c9037 usr.sbin/bhyve/uart_backend.c
+AFTER 1 1478783cacdc5e0a567d33ec6780966ccfe41977084d55b06ac5b80d5d89628e usr.sbin/bhyve/uart_backend.h
+AFTER 1 30fd984315287f11cb48e108976f3468eb34794e4f47d1ded638c8e88d23097d usr.sbin/bhyve/uart_backend_det.c
+AFTER 1 f0805d6265bee391b5bf5b9da69f9631bfc099b16fad07bb2cabc936617cdf94 usr.sbin/bhyve/uart_backend_det.h
+AFTER 1 ac2d5bb8d858f3fd61eae51b15a5725693dfb59f1b884f4a165ee0cfa8040216 usr.sbin/bhyve/uart_emul.c
+AFTER 1 7ed5e4d702086f20125c67abf2abbc0fde9749614eec42d9c5ea36e01e7e80d4 usr.sbin/bhyve/vmcall.c
+AFTER 1 a3c7548c2c31442fa035eca131a16926f266a8ddc7787e223765a8863f9edf82 usr.sbin/bhyve/vmcall.h
+AFTER 1 3ac32c20009413383ddafde80278f4be3c9ebfa35f3b8cd5f07373bc86988e56 usr.sbin/bhyve/vmgenc.c
+AFTER 1 ff9c95cd4c6b6d0943bcfe7d813f9b659851019bb8021e6fbd6810ba62be9fa1 usr.sbin/bhyve/vtime.c
+AFTER 1 1eea5d108d84a044898cdba716c8c75a22e64f7075bd881e78390b03ade189f8 usr.sbin/bhyve/vtime.h
+# From the 15.2 rebuild that was tested (made as an ordinary user on a 15.2 machine, from the pinned source). A tester build may
+# differ; that is reported, never an error. All five have been installed, loaded and run in a short test on that machine. The
+# hash of libuvmem.so.1 is that of a second build from the same source: the same code as in the first build, not the same bytes.
+BUILT 2abebec91732e44096d9290b8c4ada21644675990468357b63dd6f7dac655818 bhyve
+BUILT 2fe4889729e7d33b0a74cacffa51be3186cbc873c405d254b5f91e61b7773f91 bhyvectl
+BUILT b82105e08fceeebe76cef67ca5b18ff08d19d595930ab2c124ec8f19d3721cae libvmmapi.so.7
+BUILT 5d0ae8099fb38fcb1acb63f5a8a8c1d7d51a4aed0a5fa37705dd2242dcc22b88 libuvmem.so.1
+BUILT 7d7eba2b62ec178010639fdf5ea4cd3de1e36dd6b235ba1ad067df2fc1557e6e vmm.ko
