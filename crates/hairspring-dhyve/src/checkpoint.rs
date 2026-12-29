@@ -1,6 +1,7 @@
 //! The record of a checkpoint: the three files' hashes, the keys a restore must be given, and the instruction pointer the
 //! restored CPU resumes at. The files themselves stay in the state directory.
 use crate::ckptmeta;
+use crate::seal::seal_file;
 use crate::vmname::Stamp;
 use crate::wire::Message;
 use hairspring_core::environment::sha256_file;
@@ -70,6 +71,9 @@ pub struct CheckpointRecord {
     pub dir: PathBuf,
     /// SHA-256 of `boot`, `boot.kern` and `boot.meta`, in that order.
     pub hashes: [String; 3],
+    /// What the memory file, `boot`, is checked with before each restore (see [`crate::seal`]): it covers every byte of the
+    /// file, as the SHA-256 in `hashes` does, in a small part of the time.
+    pub memory_seal: String,
     pub keys: RestoreKeys,
     pub rip: u64,
 }
@@ -86,12 +90,21 @@ fn read_small(path: &Path) -> Result<Vec<u8>, RecordError> {
     std::fs::read(path).map_err(io)
 }
 
+fn hash_file(dir: &Path, name: &str) -> Result<String, RecordError> {
+    sha256_file(&dir.join(name)).map_err(|e| RecordError::Io(e.kind().to_string()))
+}
+
 /// The SHA-256 of the three files of the checkpoint in `dir`.
 pub fn hash_files(dir: &Path) -> Result<[String; 3], RecordError> {
-    let one = |name: &str| {
-        sha256_file(&dir.join(name)).map_err(|e| RecordError::Io(e.kind().to_string()))
-    };
-    Ok([one("boot")?, one("boot.kern")?, one("boot.meta")?])
+    Ok([
+        hash_file(dir, "boot")?,
+        hash_file(dir, "boot.kern")?,
+        hash_file(dir, "boot.meta")?,
+    ])
+}
+
+fn seal_memory(dir: &Path) -> Result<String, RecordError> {
+    seal_file(&dir.join("boot")).map_err(|e| RecordError::Io(e.kind().to_string()))
 }
 
 impl CheckpointRecord {
@@ -106,18 +119,29 @@ impl CheckpointRecord {
         let meta = String::from_utf8_lossy(&meta);
         let rip = ckptmeta::restored_rip(&meta, &kern).map_err(RecordError::Rip)?;
         ckptmeta::check_module(&meta).map_err(RecordError::Module)?;
+        // The seal is taken before the hashes: a file that changes in between does not match it at the first restore.
+        let memory_seal = seal_memory(dir)?;
         Ok(CheckpointRecord {
             stamp: stamp.clone(),
             dir: dir.to_path_buf(),
             hashes: hash_files(dir)?,
+            memory_seal,
             keys,
             rip,
         })
     }
 
-    /// Whether the files on disk are still the ones recorded.
+    /// Whether the files on disk are still the ones recorded. All three are read whole each time; one that cannot be read
+    /// counts as changed.
     pub fn unchanged(&self) -> bool {
-        hash_files(&self.dir).is_ok_and(|now| now == self.hashes)
+        let [_, kern, meta] = &self.hashes;
+        let same = |name: &str, recorded: &String| {
+            hash_file(&self.dir, name).is_ok_and(|now| now == *recorded)
+        };
+        // The memory takes the longest, so it goes first and the small files are read last, right before the restore.
+        seal_memory(&self.dir).is_ok_and(|now| now == self.memory_seal)
+            && same("boot.kern", kern)
+            && same("boot.meta", meta)
     }
 }
 
@@ -182,6 +206,35 @@ mod tests {
         assert!(record.unchanged());
         std::fs::write(dir.join("boot"), b"changed").unwrap();
         assert!(!record.unchanged());
+    }
+
+    #[test]
+    fn a_change_to_any_one_of_the_three_files_is_seen_and_undoing_it_is_too() {
+        let dir = scratch("each");
+        write_checkpoint(&dir, 1);
+        let record = CheckpointRecord::read(&Stamp::from_counter(1), &dir, keys()).unwrap();
+        for name in ["boot", "boot.kern", "boot.meta"] {
+            let path = dir.join(name);
+            let was = std::fs::read(&path).unwrap();
+            let mut one_bit = was.clone();
+            *one_bit.last_mut().unwrap() ^= 1;
+            std::fs::write(&path, &one_bit).unwrap();
+            assert!(!record.unchanged(), "{name} with one bit changed");
+            std::fs::remove_file(&path).unwrap();
+            assert!(!record.unchanged(), "{name} missing");
+            std::fs::write(&path, &was).unwrap();
+            assert!(record.unchanged(), "{name} as it was");
+        }
+    }
+
+    #[test]
+    fn the_recorded_hash_of_the_memory_is_still_its_plain_sha256() {
+        let dir = scratch("plain");
+        write_checkpoint(&dir, 1);
+        let record = CheckpointRecord::read(&Stamp::from_counter(1), &dir, keys()).unwrap();
+        let plain = hairspring_core::point::encoding::sha256_hex(b"memory");
+        assert_eq!(record.hashes[0], plain);
+        assert_ne!(record.memory_seal, plain);
     }
 
     #[test]

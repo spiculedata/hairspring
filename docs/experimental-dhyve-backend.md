@@ -426,7 +426,7 @@ What else changes with the memory, and what does not:
   prepare, the checkpoint, the restore, the shutdown) are multiplied by `memory_mib` divided by 256, rounded up. These
   multipliers are upper bounds chosen for safety, not times to expect. On the one machine we have timed, a prepare took about two and a half minutes at each of 256, 512, 1024 and 2048
   MiB, and a restore under two seconds. Each seed also has checks that grow with the memory, so a seed of a small
-  program took about 3 seconds at 256 MiB and about 19 at 2048. Expect a larger state folder.
+  program took about 2 seconds at 256 MiB and about 6 at 2048 (v0.1-RC3 takes about 3 and about 19). Expect a larger state folder.
 - **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
   twice the memory, plus 272 MiB for logs, plus the image built for the run (about the tree limit and 4 MiB, a little more with very many files), and never
   less than 2 GiB: about 2.5 GiB at 1024 MiB and 4.8 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.

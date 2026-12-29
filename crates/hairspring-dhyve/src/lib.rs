@@ -47,6 +47,7 @@ pub mod rootwalk;
 mod run;
 pub mod runlog;
 mod safe_open;
+mod seal;
 pub mod serial;
 pub mod session;
 pub mod shape;

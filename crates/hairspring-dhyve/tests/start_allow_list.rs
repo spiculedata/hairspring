@@ -39,6 +39,7 @@ fn rig(tag: &str) -> Rig {
         stamp: stamp.clone(),
         dir: StateLayout::new(&host.state_dir, false).checkpoint_dir(&stamp),
         hashes: ["a".into(), "b".into(), "c".into()],
+        memory_seal: String::new(),
         keys: RestoreKeys {
             stop_seq: 1,
             branch_count: 395_000,
@@ -283,6 +284,7 @@ fn restore_of(rig: &Rig, dir: PathBuf, stop_seq: u64) -> Vec<String> {
         stamp: stamp(),
         dir,
         hashes: ["a".into(), "b".into(), "c".into()],
+        memory_seal: String::new(),
         keys: RestoreKeys {
             stop_seq,
             branch_count: 395_000,

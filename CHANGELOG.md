@@ -6,6 +6,10 @@
 
 - The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets
   the new release, in which an undecided run exits 3 and not 0.
+- Experimental, off by default: the dhyve backend checks the checkpoint before each trial much faster. The check still
+  covers every byte, but it hashes only the memory pages that are not all zeros, on up to four threads. On the one machine we
+  have timed, a seed of a small program took about 2 seconds at 256 MiB (it was about 3) and about 6 at 2048 (it was about
+  19). The guest, the bundle format and `checkpoint_sha256` are unchanged. Not covered by the support matrix.
 
 ## v0.1-RC3 (2026-12-29)
 

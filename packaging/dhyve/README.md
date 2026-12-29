@@ -476,8 +476,9 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
   allows (112 MiB and 30,000 entries at 512; 240 MiB and 60,000 at 1024; 496 MiB and 120,000 at 2048). If the tree is too big, Hairspring refuses
   it before anything starts and names the `memory_mib` that would hold it. More memory makes the state
   folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
-  we've timed, a small program took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048, and longer with a big
-  tree or more work. Raise `--budget-secs` to match: the default 60 seconds holds only about three seeds at 2048.
+  we've timed, a small program run with v0.1-RC3 took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048. Builds
+  of `main` after v0.1-RC3 check the memory faster: about 2 seconds at 256 and about 6 at 2048. A big tree or more work takes
+  longer. Raise `--budget-secs` to match: with v0.1-RC3, the default 60 seconds holds only about three seeds at 2048.
 - **One CPU core**, loopback networking only, everything owned by root, a trial of 100 seconds at most, hard links counted in full.
 - **A program that makes the guest run out of memory** ends the trial as inconclusive, not as a failure.
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
