@@ -316,6 +316,8 @@ fn resolve<'a>(tree: &'a Tree, path: &[u8]) -> Resolved<'a> {
             NodeKind::Dir => {}
             NodeKind::File { .. } if pending.is_empty() => return Resolved::File(node),
             NodeKind::File { .. } => return Resolved::Missing,
+            // A text file of the host's own is never a program.
+            NodeKind::Text { .. } => return Resolved::NotAFile,
         }
     }
     Resolved::NotAFile

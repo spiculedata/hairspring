@@ -170,6 +170,8 @@ fn a_backend_that_does_not_support_the_kind_is_refused() {
             parallelism,
             pass_env,
             rootfs: None,
+            memory_mib: None,
+            branch_limit: None,
             backend: Some("sim".to_string()),
         },
         other => other,

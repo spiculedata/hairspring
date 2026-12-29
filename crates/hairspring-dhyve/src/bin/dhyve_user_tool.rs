@@ -2,7 +2,7 @@
 //! console log with the backend's own judge, so the test checks the real thing and not a copy of it in another language.
 //!
 //! ```text
-//! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... -- COMMAND [ARG]...
+//! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... [--memory-mib N] -- COMMAND [ARG]...
 //! dhyve-user-tool judge LOG [--cap] [--timeout SECS]
 //! dhyve-user-tool check-prepare LOG
 //! ```
@@ -15,7 +15,7 @@
 //! Built only with the `driver` feature.
 use hairspring_dhyve::image::build_image;
 use hairspring_dhyve::prepare_log_verdict;
-use hairspring_dhyve::rootwalk::walk;
+use hairspring_dhyve::rootwalk::walk_for;
 use hairspring_dhyve::serial;
 use hairspring_dhyve::user_judge::judge_user_log;
 use hairspring_dhyve::userdata::user_files;
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 5;
-const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
+const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
 
 fn kind_and_reason(v: &Verdict) -> (&'static str, String) {
     match v {
@@ -42,10 +42,17 @@ fn build(args: &[String]) -> Result<(), String> {
         return Err(USAGE.to_string());
     };
     let (mut cwd, mut env, mut command) = (None, BTreeMap::new(), Vec::new());
+    let mut memory_mib = 256u32;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--cwd" => cwd = it.next().cloned(),
+            "--memory-mib" => {
+                memory_mib = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("--memory-mib wants a number")?;
+            }
             "--env" => {
                 let kv = it.next().ok_or(USAGE)?;
                 let (k, v) = kv.split_once('=').ok_or("--env wants NAME=VALUE")?;
@@ -58,7 +65,7 @@ fn build(args: &[String]) -> Result<(), String> {
         }
     }
     let files = user_files(&command, &env, cwd.as_deref())?;
-    let tree = walk(Path::new(rootfs)).map_err(|e| e.to_string())?;
+    let tree = walk_for(Path::new(rootfs), memory_mib).map_err(|e| e.to_string())?;
     build_image(Path::new(base), Path::new(out), &files, &tree).map_err(|e| e.to_string())?;
     let totals = tree.totals();
     println!("built entries={} bytes={}", totals.entries, totals.bytes);

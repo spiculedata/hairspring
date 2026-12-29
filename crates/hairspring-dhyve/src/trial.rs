@@ -7,7 +7,7 @@ use crate::layout::RunPaths;
 use crate::logs::{dir_bytes, keep_tail, len_now};
 use crate::pins::verify;
 use crate::prepare::Prepared;
-use crate::runlog::{log_end, stop_after_connect, LogEnd, RestoreScanKeys, StopLine};
+use crate::runlog::{log_end_at, stop_after_connect, LogEnd, RestoreScanKeys, StopLine};
 use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
 use crate::session::{Ended, Session, Watch};
@@ -163,6 +163,7 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: Duration::ZERO,
+                branch_target: self.host.shape.branch_limit(),
             },
             Box::new(|_| Ok(())),
         )
@@ -211,8 +212,9 @@ impl Session {
                 .and_then(|f| stop_after_connect(BufReader::new(f), &sock))
         };
         let log_end = if matches!(c.ended, Ended::Exited(_)) {
-            open_regular(&c.run.run_log)
-                .map_or(LogEnd::Other, |f| log_end(BufReader::new(f), &sock))
+            open_regular(&c.run.run_log).map_or(LogEnd::Other, |f| {
+                log_end_at(BufReader::new(f), &sock, self.host.shape.branch_limit())
+            })
         } else {
             LogEnd::Other
         };
@@ -242,13 +244,16 @@ impl Session {
     }
 
     /// Removes a trial's files, or leaves its kept tails for a finding or an error. A session that keeps everything
-    /// removes nothing.
+    /// removes nothing. What is kept never holds the memory file (`state_mem.bin`, a whole copy of the guest's memory, up to
+    /// 2 GiB): nothing reads it once the trial is judged (a chained or crash-point slice saves into a checkpoint directory of
+    /// its own, and the bundle records the files' sizes before this runs).
     pub fn clean_trial(&self, trial: &TrialRun, keep: bool) {
         if self.keep_all {
             return;
         }
         if keep {
             let _ = std::fs::remove_dir_all(&trial.run.fwcfg_dir);
+            let _ = std::fs::remove_file(&trial.run.state_mem);
         } else {
             let _ = std::fs::remove_dir_all(&trial.run.dir);
         }

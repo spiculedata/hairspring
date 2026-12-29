@@ -137,7 +137,7 @@ pub fn stop_after_connect<R: std::io::BufRead>(reader: R, sock: &str) -> Option<
 
 /// The branch count the VM's fence is armed at for every trial: the restore's `deterministic.max_branches`, and the target the
 /// RESUME answer carries.
-const FENCE_ARMED_TEXT: &str = "fence armed at target=4000000000";
+const FENCE_ARMED_PREFIX: &str = "fence armed at target=";
 const FENCE_EXIT_TEXT: &str = "VMEXIT reason=DET_FENCE(29) ";
 const VMEXIT_TEXT: &str = "VMEXIT reason=";
 const FINAL_HASHES: [&str; 3] = [
@@ -184,7 +184,7 @@ const NOT_DET: char = '\u{0}';
 /// VM talking to its director after it. After the last exit line the log holds only the lines bhyve writes on that end, then the
 /// three final state hashes in order, then at most the note that no device state was captured:
 ///
-/// * [`LogEnd::BranchLimit`]: the fence was armed at [`FENCE_ARMED_TEXT`] before the connect line, the last exit is
+/// * [`LogEnd::BranchLimit`]: the fence was armed at the branch limit (`fence armed at target=<limit>`) before the connect line, the last exit is
 ///   `VMEXIT reason=DET_FENCE(29)`, and after the note may come the one line `director event write failed` that bhyve writes
 ///   (with no det prefix) when the host has closed its end; nothing else. Which of that line or death by SIGPIPE follows is not
 ///   shown by the log, so both are accepted and the exit status is not read.
@@ -193,7 +193,17 @@ const NOT_DET: char = '\u{0}';
 ///   the reported code (or 128 plus the signal).
 ///
 /// A guest halt or power-off, a VM that was destroyed, a log cut short and a log with more after the hashes are `Other`.
-pub fn log_end<R: std::io::BufRead>(mut reader: R, sock: &str) -> LogEnd {
+pub fn log_end<R: std::io::BufRead>(reader: R, sock: &str) -> LogEnd {
+    log_end_at(
+        reader,
+        sock,
+        hairspring_engine::config::DHYVE_DEFAULT_BRANCH_LIMIT,
+    )
+}
+
+/// [`log_end`] for a VM whose fence was armed at `limit` branches (the target's `branch_limit`).
+pub fn log_end_at<R: std::io::BufRead>(mut reader: R, sock: &str, limit: u64) -> LogEnd {
+    let armed_text = format!("{FENCE_ARMED_PREFIX}{limit}");
     let connect = connect_text(sock);
     let (mut armed, mut connected) = (false, false);
     let mut end: std::collections::VecDeque<String> = std::collections::VecDeque::new();
@@ -213,7 +223,7 @@ pub fn log_end<R: std::io::BufRead>(mut reader: R, sock: &str) -> LogEnd {
         let body = parse_det(&line).map(|(_, body)| body);
         if !connected {
             match body {
-                Some(b) if b == FENCE_ARMED_TEXT => armed = true,
+                Some(b) if b == armed_text => armed = true,
                 Some(b) if b == connect => connected = true,
                 _ => {}
             }
@@ -777,6 +787,16 @@ mod tests {
             log_end(LIMIT_END.as_bytes(), "/other/ctl.sock"),
             LogEnd::Other
         );
+    }
+
+    #[test]
+    fn a_fence_armed_at_the_targets_own_limit_is_a_branch_limit_and_only_at_that_limit() {
+        let at = |limit: u64, text: &str| log_end_at(text.as_bytes(), FIXTURE_SOCK, limit);
+        let raised = LIMIT_END.replace("target=4000000000", "target=12000000000");
+        assert_eq!(at(12_000_000_000, &raised), LogEnd::BranchLimit);
+        assert_eq!(at(4_000_000_000, &raised), LogEnd::Other);
+        assert_eq!(at(12_000_000_000, LIMIT_END), LogEnd::Other);
+        assert_eq!(at(4_000_000_000, LIMIT_END), LogEnd::BranchLimit);
     }
 
     #[test]

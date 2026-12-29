@@ -172,7 +172,14 @@ impl Session {
         if self.saves.is_some() && StateLayout::checkpoint_present(&ckpt_dir) {
             return Err(InfraError::bare(InfraKind::SecondPrepare));
         }
-        self.check_space(&spawner, 0)?;
+        // The run writes the guest's memory to a file and keeps a checkpoint as big again, beside the image built for it.
+        self.check_space(
+            &spawner,
+            crate::logs::Bounds::prepare_bytes(
+                self.host.shape.memory_bytes(),
+                crate::logs::len_now(&self.host.initrd),
+            ),
+        )?;
         let fwcfg = inputs
             .write(&run.fwcfg_dir)
             .map_err(crate::trial::inputs_error)?;
@@ -220,6 +227,7 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: Duration::ZERO,
+                branch_target: self.host.shape.branch_limit(),
             },
             on_ready(
                 spawner.clone(),

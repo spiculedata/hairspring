@@ -165,12 +165,18 @@ rootfs = "/srv/myapp-root"                # a directory on the host that holds t
 env = { MODE = "test" }
 cwd = "/work"                             # optional, defaults to /
 trial_timeout_secs = 30                   # at most 100
+memory_mib = 512                          # optional: the guest's memory, 256 (the default) to 2048 in steps of 64
+branch_limit = 4000000000                 # optional: 1,000,000,000 to 4,294,967,296 (the default is 4,000,000,000)
 ```
 
 **An example you can run.** The guest kit holds `lost-update`, a small static Linux x86-64 program with a planted race (two
 threads each add one to a shared counter and some updates can be lost); `lost-update.c`, its source (also
 `guest/dhyve/programs/lost_update.c`); and a ready `hairspring.toml` for it. It exits 0 when no update was lost and 1 when one
 was, and prints `counter=<n> expected=<m>`. `packaging/dhyve/README.md` (step 13) shows how to set it up and run it.
+
+`memory_mib` and `branch_limit` are for this backend only: they are refused on any other backend and any other kind, and a value
+out of range is refused when the file is loaded. Leave them out and the target is as it was before they existed. See "The guest's
+memory" below for what `memory_mib` changes and what it costs.
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
 above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
@@ -215,7 +221,10 @@ on standard error only; the run's JSON output has no field for it.
 The tree is read without following links (a link is stored as a link, verbatim), refuses a device, FIFO or socket outside
 `dev/`, keeps the setuid bits, and does not keep owners (every entry is owned by root in the guest, so a program that
 refuses to run as root will not work). `proc`, `sys` and `dev` (mode 0755) and `tmp` (mode 1777) are added when the tree
-lacks them. `hs/argv` and `hs/env` hold NUL-terminated strings and `hs/cwd` one absolute path with a closing NUL, 128 KiB at most between them. A target that sets `HAIRSPRING_SEED` or `HAIRSPRING_PROC` in its `env` is refused, because the launcher sets both itself. A relative `command[0]`, a tree over 48 MiB or 15,000 entries, a name over 4,095 bytes, or a NUL in the command, an
+lacks them, and so are `etc/hosts` (`localhost` for 127.0.0.1 and ::1), `etc/passwd` (root and nobody) and `etc/group` (root and
+nogroup) with `etc` itself; an empty `etc/hosts`, which `docker export` leaves, is filled in the same way. Any other file the tree
+has, an empty `etc/passwd` or `etc/group` included, is never changed, and nothing is added when `etc` is not a directory or a file is a link. What the host adds is counted like the rest
+(four entries and 12 KiB when the tree has no `etc`). `hs/argv` and `hs/env` hold NUL-terminated strings and `hs/cwd` one absolute path with a closing NUL, 128 KiB at most between them. A target that sets `HAIRSPRING_SEED` or `HAIRSPRING_PROC` in its `env` is refused, because the launcher sets both itself. A relative `command[0]`, a tree over what `memory_mib` allows (48 MiB and 15,000 entries at the default), a name over 4,095 bytes, or a NUL in the command, an
 environment name or value, or the directory is refused before any virtual machine starts (and a relative `command[0]` is
 refused when the configuration is loaded).
 
@@ -239,8 +248,8 @@ the libraries a program loads later. A program the host accepts can still fail i
 `the program could not be started in the guest (stage exec, error N)`, and the prepare ends as soon as the guest's console
 holds that complete line, instead of waiting out its time limit.
 
-**What is counted.** The guest's RAM disk has to hold the archive and the unpacked tree at once, so the caps are what the
-guest can unpack, counted the way the guest counts them. Entries: every directory, regular file, symbolic link and every
+**What is counted.** The guest's memory has to hold the archive and the unpacked tree at once, so the caps are what the
+guest can unpack, counted the way the guest counts them (they follow `memory_mib`: see "The guest's memory"). Entries: every directory, regular file, symbolic link and every
 name of a hard link below the root, including the `proc`, `sys`, `dev` and `tmp` directories the host adds; not the root
 itself. Bytes: each regular file's size rounded up to whole 4,096-byte pages (an empty file counts nothing), each symbolic
 link one page, a directory nothing, and each name of a hard link in full. A tree of many small files is therefore counted
@@ -249,7 +258,9 @@ again and ends the prepare with `HS_LAUNCH_FAIL unpack 0` if the two differ, and
 "Initramfs unpacking failed". So a tree the guest could not unpack whole is never run as if it were whole.
 
 **What the guest does.** A launcher in the guest image (`hs-launch`) changes root into `hs/root`, mounts `proc`, `sys` and
-`dev`, sets the environment and directory, and runs `command` with the guest's seed in `HAIRSPRING_SEED`; there is no
+`dev` (a small tmpfs with `null`, `zero`, `full`, `random`, `urandom`, `tty`, the `fd`, `stdin`, `stdout` and `stderr` links,
+`pts` with `ptmx` linked to it, and `shm`, a tmpfs of its own of a quarter of the memory), brings the loopback interface up
+(127.0.0.1 and ::1: the guest starts with it down, and no other interface exists), sets the environment and directory, and runs `command` with the guest's seed in `HAIRSPRING_SEED`; there is no
 `PATH` search, so `command[0]` must be absolute. The environment is the one the Hermit backend gives (`PATH`, `LANG`,
 `LC_ALL`, `TZ`, the Python pins) plus `HAIRSPRING_PROC=p1` and `HOME=/` when unset, and the target's own `env`.
 
@@ -377,7 +388,7 @@ still pass.
 
 **Getting the guest image on a FreeBSD machine.** `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
 
-**The guest kit.** `guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then builds the example program `lost-update` (`guest/dhyve/programs/lost_update.c`) the same way and compares its two builds too, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`), the example's source and its ready `hairspring.toml` (`guest/dhyve/kit/hairspring.toml`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. The archive has ten plain files and no top folder: unpack it into a folder of its own, and give that folder to `--kit`. The guest image uses `hsctl3`, `hs-launch`, `base-init` and `init`; the example does not go into it. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 73881 bytes with SHA-256 `9185a6c8dbdc258004354c3fc10af7a0317130abacd386c46f7a43314de65e73`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `18091521972c3092877e5a63e798e3c7bb4fcb3a41a0fb3bc6c515899fd4f826`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
+**The guest kit.** `guest/dhyve/build_kit.sh --cc gcc --out DIR` builds `hsctl3` and `hs-launch` (public source in `guest/dhyve/src`, Apache-2.0) with a static musl compiler twice and stops unless the two builds are byte for byte equal, then builds the example program `lost-update` (`guest/dhyve/programs/lost_update.c`) the same way and compares its two builds too, then packs them with the two init scripts, a `NOTICE`, musl's `COPYRIGHT` (the file from the musl 1.2.5 source, kept in `guest/dhyve/kit/MUSL-COPYRIGHT`), the example's source and its ready `hairspring.toml` (`guest/dhyve/kit/hairspring.toml`) and SHA-256 sums into `hairspring-dhyve-guest-kit.tar.gz`. The archive has ten plain files and no top folder: unpack it into a folder of its own, and give that folder to `--kit`. The guest image uses `hsctl3`, `hs-launch`, `base-init` and `init`; the example does not go into it. One toolchain is used for the kit everywhere: the official Alpine Linux 3.21 container image for x86-64 (Docker Hub `library/alpine`, digest `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`) with `gcc=14.2.0-r4 musl-dev=1.2.5-r12 linux-headers=6.6-r1 tar=1.35-r2` from Alpine's v3.21 repository (`docker run --platform linux/amd64 ... sh -c "apk add --no-cache <those>; sh guest/dhyve/build_kit.sh --cc gcc --out /out/k"` reproduces it on any machine with Docker). The kit archive is 74297 bytes with SHA-256 `04439168f28884b59055a879227b770ac7f60c67b432ded1e6af1104f21d2a02`; two separate container runs gave it. The release workflow's `guest-kit` job runs the same build, fails if its archive differs from the size and hash pinned in `get_guest_image.sh`, and attaches the archive to the release; the script downloads it by exact name, size and hash once the release tag is filled in (blank until the first release; `--kit DIR` works without it, and `--from DIR` does not replace the kit: pass `--kit` too or the kit is downloaded). If Alpine removes one of those package versions the install fails; update the versions, the pins and this paragraph together. The programs and the image pinned in the script (`initrd-both.cpio`, 2238464 bytes, SHA-256 `8e40a6a8c33e6e1aa02242b60a985023b2d0bcb1596c2914684b9bce6011c2ff`) are what the script builds from the kit above and the two downloaded packages. They are not the bytes of any earlier hand-built image: a different compiler gives `hsctl3` and `hs-launch` different code, so a seed taken with an earlier image does not carry over.
 
 **FreeBSD binary.** The release workflow's `freebsd-x86_64` job cross-builds `hairspring` (with `--features dhyve` and the web interface compiled in) for FreeBSD 15 on x86-64 from the released commit, against a sysroot unpacked from FreeBSD 15.2's `base.txz` after its size and SHA-256 are checked, and attaches `hairspring-freebsd-x86_64` with its `.sha256` to the release; no release is drafted unless this job and the guest-kit job both succeed. Neither file is published yet: they come with the first release that has them. The job cannot run the binary; it checks the ELF header and that the web assets are inside. Both jobs can be tried without making a release by running the Release workflow by hand.
 
@@ -395,6 +406,113 @@ image says so on the console, so a run prints the `TEST IMAGE:` line and a norma
 `guest/dhyve/tests/qemu_e2e.py` builds a target image with the backend's own code (`dhyve-user-tool`, built with the
 `driver` feature), boots it in QEMU and judges the real console log with the backend's own judge. It tests function only,
 not dhyve, and skips with a message naming what is missing when QEMU, a kernel, a base image or a compiler is absent.
+
+### The guest's memory
+
+`memory_mib` sets the guest's memory: 256 (the default, and what every earlier target had) to 2048, in steps of 64. The tree
+you may pack follows from it by one rule: **the tree may take a quarter of the memory above 64 MiB, and at most 15,000 entries
+for every 256 MiB.** The guest unpacks the archive into a RAM disk while the archive is still in memory, so the peak is about
+twice the tree, plus 64 MiB for the kernel and the launcher.
+
+| `memory_mib` | most bytes in the tree | most entries | free space in the root, tree at its limit |
+|---|---|---|---|
+| 256 (default) | 48 MiB | 15,000 | about 75 MiB |
+| 512 | 112 MiB | 30,000 | about 162 MiB |
+| 1024 | 240 MiB | 60,000 | about 335 MiB |
+| 2048 | 496 MiB | 120,000 | about 683 MiB |
+
+The last column is what a program could still write to the root before it filled (`/tmp` is part of it). It was measured
+under QEMU with a tree of that size and one 1 MiB file at a time written until the disk was full; the guest's own memory use
+differs a little between QEMU and the real machine, so read it as about right and not exact. A tree over the limit is
+refused before any VM starts and the message names the size, the limit and the smallest `memory_mib` that would hold it
+(`memory_mib` = 960 would fit it), or says that no value up to 2048 would.
+
+What else changes with the memory, and what does not:
+
+- **The root RAM disk** is 60% of the guest's memory (the kernel's own default is half). `/dev/shm` is a tmpfs of its own of
+  25% of the memory, where it used to be a directory in a 1 MiB tmpfs. Both are shares of the memory, so they are the same on
+  every boot of a guest of one size. A program that writes to the root and to shared memory can together ask for more than the
+  memory holds; the guest then ends as out of memory (`HS_OOM`), which is inconclusive.
+- **The checkpoint is as big as the memory**, and its time to take and to restore grows with it. The waits of the run (the
+  prepare, the checkpoint, the restore, the shutdown) are multiplied by `memory_mib` divided by 256, rounded up. These
+  multipliers are upper bounds chosen for safety, **not measured**: nobody has timed a prepare or a restore at 512, 1024 or
+  2048 MiB on the real machine. Expect a longer prepare and a larger state folder.
+- **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
+  twice the memory, plus 272 MiB for logs, plus the image built for the run (about the tree limit and 4 MiB, a little more with very many files), and never
+  less than 2 GiB: about 2.5 GiB at 1024 MiB and 4.8 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.
+  After it the checkpoint stays, and each trial asks again for room for one more copy of the memory and the logs.
+  `dhyve-host-check.sh --state DIR --memory MIB` checks it ahead of time.
+  A trial that does not pass keeps its logs for you to read but not `state_mem.bin`, a whole copy of the guest's memory: it is
+  removed once the trial is judged (nothing reads it again; the session-driver tool, which keeps everything, still has it).
+- **The input id and the bundle** record the memory (`vm_memory`), the branch limit and the VM arguments, so a finding made at
+  one memory is never mistaken for one made at another.
+- The chained and crash-point drivers (below) are only used by the session-driver test tool and always use the default memory
+  and branch limit. A `hairspring test` target sets the shape.
+
+`branch_limit` is the number of branches a trial may use before it is ended (see "The branch limit"). It runs from
+1,000,000,000 to 4,294,967,296 (2^32); the default is 4,000,000,000. The prepare itself uses about 430 million, and the run
+refuses a limit the prepare has already used up. The ceiling is there because the counter is 32 bits wide: the kernel module
+(`packaging/dhyve/patches/dhyve-port.patch`) keeps the performance counter that counts branches at 32 bits (`vmx_pmc_mask()` is
+`UINT32_MAX`) and `vmx_det_fence_rearm_internal` programs the countdown modulo 2^32, so a limit above 2^32 would
+make the counter's interrupt come far too early, and the VM could then run one instruction at a time, too slowly to finish.
+More than that needs a change to the module, not only to this key. No value other than the default has been run on a real
+machine. Raise the limit only if a trial ends at it ("inconclusive: branch limit"), and expect a trial
+that uses all of it to take proportionally longer.
+
+### Bringing a program from a container image
+
+A container image is a convenient way to collect a program and everything it needs. `docker export` writes a container's files
+as a tar archive, which is the tree `rootfs` wants:
+
+```
+docker create --name myapp-tree myimage:tag
+mkdir tree && docker export myapp-tree | tar -xp -C tree
+docker rm myapp-tree
+```
+
+Unpacking as an ordinary user is enough: owners are not kept anyway. Then:
+
+1. **Set `memory_mib`** so the tree fits (see the table above, or let the refusal name the value). Two images measured under
+   QEMU: `python:3.12-slim` (about 123 MiB, 5,580 entries) fits at 576 MiB; `postgres:16-alpine` (about 310 MiB, 3,875
+   entries) fits at 1280 MiB. Trees this big are better trimmed if you can: a smaller tree needs less memory, a smaller
+   checkpoint and a shorter prepare.
+2. **Everything is owned by root.** The archive keeps no owners, so a program that refuses to run as root, or a data folder
+   that must belong to a user, needs a script as `command[0]` that makes the folders, hands them over (`chown`) and starts the
+   program as the user with whatever the image has for it (`su-exec`, `gosu` or `setpriv`). The image's own `/etc/passwd`
+   supplies the user. If it has none, the guest's minimal one has only `root` and `nobody`.
+3. **Several processes from one script.** `command[0]` is one program, so a database and the client that tests it go in a
+   shell script (`/bin/sh /run.sh`), started as `command = ["/bin/sh", "/run.sh"]`. The guest has one processor, so a script
+   that starts a server in the background must wait for it (`pg_ctl -w`, or a loop that tries to connect) before it uses it.
+   The script's exit status is the trial's.
+4. **Check the tree for what the guest provides.** Loopback is up with 127.0.0.1 and ::1; there is no other network
+   interface. `/etc/hosts`, `/etc/passwd` and `/etc/group` are added when the tree has none (or an empty `hosts`, which
+   `docker export` leaves). `/etc/resolv.conf` is not added: nothing can be resolved but the names in `/etc/hosts`.
+   `/dev/ptmx`, `/dev/pts`, `/dev/tty`, `/dev/shm` and `/dev/null` and its kin are there.
+5. **Go programs** see one processor, so Go sets `GOMAXPROCS` to 1 and the program runs one thread at a time. Set
+   `GOMAXPROCS` in `env` (`env = { GOMAXPROCS = "4" }`) if you want the runtime to use more worker threads, as it would on a
+   bigger machine; they still run on the one processor.
+6. **Hard links count in full.** Each name of a hard link counts its file's whole size and an entry, as the guest unpacks it.
+   A tree that keeps one binary under many names, as BusyBox does for its applets, is counted many times over and is refused
+   when it does not fit. Replace the links with symbolic links, which count one page each, or leave the extra names out.
+7. **A full disk is a finding.** The root is a RAM disk of a share of the memory, so a program that writes more than it holds
+   fails with "no space left on device". If it then exits with a non-zero status, that is judged like any other exit: a
+   finding, not an error of the run. Raise `memory_mib` (or write less) if the program is meant to have room.
+8. **Java and other runtimes** that size themselves from the memory see `memory_mib`, less the tree: give them a limit
+   (`-Xmx`) that leaves room for the program, the RAM disk and `/dev/shm`.
+
+Under QEMU, with the real guest kernel and the host's own image builder and judge, an untouched `python:3.12-slim` ran a
+script of threads, a thread pool, a loopback server with clients, a queue, SQLite and 8 MiB of shared memory, and an untouched
+`postgres:16-alpine` ran `initdb`, started the server, ran a query and stopped it, all as the `postgres` user from a script
+that made and handed over the folders. **QEMU shows that the program runs in the guest. It says nothing about dhyve: no
+checkpoint, no restore, no deterministic time, and QEMU's timing is not the real machine's.** Neither has been run on the real
+machine.
+
+**A failure to set up the program is a finding.** If the guest cannot start `command[0]` at all (`HS_LAUNCH_FAIL`), the run
+ends with an error, never a finding. But a script you wrote that fails to set up (a folder it could not make, a user it
+could not find, a server that never started) exits with an ordinary status, and that is judged like any other exit: a finding.
+To tell the two apart, read the output of the first trial: a set-up failure of a script shows its own messages on standard
+error and the same exit status for every seed, while a bug the seed exposes changes with the seed. Have the script print what
+it is about to do, and use a status of its own (such as 70) for "could not set up", so it can be told from the program's.
 
 ### Settings
 

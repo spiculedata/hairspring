@@ -44,6 +44,12 @@ impl Bounds {
         }
     }
 
+    /// What the bytes a prepare writes come to: the guest's memory twice (the memory file the run writes, and the checkpoint
+    /// that is kept from it) and the image built for the run. The logs and the floor are added by `required_free_kib`.
+    pub fn prepare_bytes(memory_bytes: u64, image_bytes: u64) -> u64 {
+        memory_bytes.saturating_mul(2).saturating_add(image_bytes)
+    }
+
     /// The free space a trial needs: both bounds plus the checkpoint it restores, but never under the floor.
     pub fn required_free_kib(&self, checkpoint_bytes: u64) -> u64 {
         let want = self
@@ -136,6 +142,20 @@ mod tests {
             (256 * MIB + 16 * MIB + big) / 1024
         );
         assert_eq!(b.required_free_kib(u64::MAX), u64::MAX / 1024);
+    }
+
+    #[test]
+    fn a_prepare_needs_the_memory_twice_and_the_image_and_the_logs() {
+        let b = Bounds::interim();
+        let need = b.required_free_kib(Bounds::prepare_bytes(2048 * MIB, 300 * MIB));
+        assert_eq!(
+            need,
+            (256 * MIB + 16 * MIB + 2 * 2048 * MIB + 300 * MIB) / 1024
+        );
+        // At the default memory the floor still decides.
+        let small = b.required_free_kib(Bounds::prepare_bytes(256 * MIB, 48 * MIB));
+        assert_eq!(small, 2_097_152);
+        assert_eq!(Bounds::prepare_bytes(u64::MAX, 1), u64::MAX);
     }
 
     #[test]

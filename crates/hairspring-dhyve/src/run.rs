@@ -9,6 +9,7 @@ use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::session::Session;
+use crate::shape::VmShape;
 use crate::trial::TrialRun;
 use crate::user_judge::judge_user_trial;
 use crate::user_run::{set_up, Program, UserRun};
@@ -45,6 +46,16 @@ impl InfraStreak {
         };
         self.0 >= MAX_INFRA_IN_A_ROW
     }
+}
+
+/// What to say when the guest had used `used` branches by the time the checkpoint was taken and the target's limit is not
+/// above that: every trial would end at once.
+fn limit_already_used(limit: u64, used: u64) -> Option<String> {
+    (limit <= used).then(|| {
+        format!(
+            "`branch_limit` is {limit}, and the guest had used {used} branches when it was ready; raise `branch_limit` well above that"
+        )
+    })
 }
 
 /// Removes a checkpoint directory when the run ends, on every path.
@@ -239,6 +250,8 @@ pub(crate) fn run_trials(
         cwd,
         rootfs,
         trial_timeout_secs,
+        memory_mib,
+        branch_limit,
         ..
     } = &spec.kind
     else {
@@ -250,6 +263,12 @@ pub(crate) fn run_trials(
         .unwrap_or(MAX_TRIAL_SECS)
         .min(MAX_TRIAL_SECS);
     let started = Instant::now();
+    // The shape is the target's, checked again here; every limit and wait that depends on the memory follows from it.
+    let shape = match VmShape::of_target(*memory_mib, *branch_limit) {
+        Ok(shape) => shape,
+        Err(e) => return Ok(Tally::default().errored(e, started)),
+    };
+    let session = &session.with_shape(shape);
     let user = match rootfs {
         Some(rootfs) => {
             let program = Program {
@@ -299,7 +318,7 @@ fn run_prepared(
         Ok(p) => p,
         Err(e) => return tally.errored(e.to_string(), started),
     };
-    // The checkpoint is 256 MiB, and nothing else removes it.
+    // The checkpoint is as big as the guest's memory (256 MiB by default), and nothing else removes it.
     let _checkpoint = (!session.keep_all).then(|| RemoveOnDrop(prepared.record.dir.clone()));
     for line in notice_lines(prepared.image.as_ref()) {
         eprintln!("{line}");
@@ -314,6 +333,14 @@ fn run_prepared(
             },
         );
         return tally.errored(e.to_string(), started);
+    }
+    // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
+    // at once. Said here, before any trial, with what to do.
+    if let Some(text) = limit_already_used(
+        session.host.shape.branch_limit(),
+        prepared.record.keys.branch_count,
+    ) {
+        return tally.errored(text, started);
     }
     let mut params = bundle_params(user, prepared.image.as_ref());
     params.push(("input_id", input.id.clone()));
@@ -456,6 +483,15 @@ fn run_prepared(
 #[cfg(test)]
 mod streak_tests {
     use super::*;
+
+    #[test]
+    fn a_limit_the_guest_had_already_passed_is_said_and_one_above_it_is_not() {
+        assert!(limit_already_used(1_000_000_000, 1_000_000_000).is_some());
+        assert!(limit_already_used(1_000_000_000, 1_400_000_000)
+            .unwrap()
+            .contains("1400000000 branches"));
+        assert_eq!(limit_already_used(4_000_000_000, 430_000_000), None);
+    }
 
     #[test]
     fn three_host_errors_in_a_row_end_a_sweep_and_two_do_not() {

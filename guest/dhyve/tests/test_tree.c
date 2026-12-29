@@ -80,6 +80,18 @@ static void apply(const char *root, char *line)
 		}
 		return;
 	}
+	if (strcmp(w[0], "etc") == 0) {
+		const char *const names[] = {"etc/hosts", "etc/passwd", "etc/group"};
+		size_t i;
+
+		snprintf(a, sizeof(a), "%s/etc", root);
+		mkdirs(a);
+		for (i = 0; i < 3; i++) {
+			snprintf(a, sizeof(a), "%s/%s", root, names[i]);
+			make_file(a, 40);
+		}
+		return;
+	}
 	snprintf(a, sizeof(a), "%s/%s", root, w[1]);
 	if (strcmp(w[0], "d") == 0)
 		mkdirs(a);

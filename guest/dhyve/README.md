@@ -11,13 +11,21 @@ program inside the VM, the init that calls it, and the build and tests for them.
 | `src/hs_rng.c` | One SplitMix64 stream per seed: 32 entropy bytes, a start phase, then change points. Pure C. |
 | `src/hs_frame.c` | Output framing and escaping, and a reference decoder. Pure C. |
 | `src/hs_args.c` | Parsing of the data files and the program's environment. Pure C. |
-| `src/hs_root.c` | `chroot` first, then the mounts. |
+| `src/hs_root.c` | `chroot` first, then the mounts (`/dev` with `shm` and `pts` of their own), and the loopback interface up. `hs-launch check` also resizes the root RAM disk to 60% of the memory (`hs_root_resize`). |
 | `src/hs_preempt.c` | Seeded preemption and demotion of threads. Can be left out of the build. |
 | `init/init.sh` | The generic init. |
 | `build_image.sh` | Builds the base image: a base initrd plus one appended archive (init and `hs-launch`). |
 | `programs/` | Test programs: `hs_case.c` (one case per name) and `lost_update.c` (two threads, never reads the seed). |
 | `tools/` | `cpio_newc.py`, the small deterministic newc archive writer the image build uses. |
 | `tests/` | Host unit tests, init model tests, build tests, the QEMU boot script and the end-to-end test. |
+
+## Size of the guest
+
+The host starts the guest with the memory the target asks for (`memory_mib`, 256 to 2048; see `docs/experimental-dhyve-backend.md`,
+"The guest's memory"). The guest does not read it: the RAM disk (`size=60%`) and `/dev/shm` (`size=25%`) are shares of whatever
+memory the kernel has, and the tree limit is checked by the host before the archive is built and again by the guest against
+`hs/tree`. When the host adds `etc/hosts`, `etc/passwd` or `etc/group` to the tree it counts them in `hs/tree`, so the guest's
+recount (`tests/test_tree.c`, with the `etc` line in `tests/tree_fixtures.txt`) agrees.
 
 ## What a seed changes
 

@@ -130,6 +130,14 @@ fn parse(args: &[String]) -> Option<Parsed> {
     Some(p)
 }
 
+/// The branch count the restore's `deterministic.max_branches` arms the fence at; the default when it is not given.
+fn fence_target(p: &Parsed) -> u64 {
+    p.options
+        .get("deterministic.max_branches")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(RESUME_BRANCH_TARGET)
+}
+
 struct Vm<'a> {
     fake: &'a Fake,
     words: Vec<String>,
@@ -489,7 +497,8 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         return 67;
     };
     // The real VM logs this first, from the restore's `deterministic.max_branches` option.
-    vm.det(&format!("fence armed at target={RESUME_BRANCH_TARGET}"));
+    let target = fence_target(&vm.p);
+    vm.det(&format!("fence armed at target={target}"));
     vm.det(&stop_text(stop.stop_seq, stop.branch_count));
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {
@@ -533,7 +542,7 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         m.kind() == Some(Kind::Resume)
             && m.stop_seq == expected
             && m.vcpu_id == stop.vcpu_id
-            && m.branch_count == RESUME_BRANCH_TARGET
+            && m.branch_count == target
     });
     if !taken {
         if vm.has("hostile_line") {

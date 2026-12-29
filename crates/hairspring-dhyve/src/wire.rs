@@ -86,16 +86,17 @@ impl Message {
         }
     }
 
-    /// The answer to `event`: its `stop_seq` and `vcpu_id` echoed, the fence target on a RESUME, a zero probe.
+    /// The answer to `event` with the default fence target (see [`Message::answer_at`]).
     pub fn answer(kind: Kind, event: &Message) -> Message {
+        Message::answer_at(kind, event, RESUME_BRANCH_TARGET)
+    }
+
+    /// The answer to `event`: its `stop_seq` and `vcpu_id` echoed, `target` as the fence on a RESUME, a zero probe.
+    pub fn answer_at(kind: Kind, event: &Message, target: u64) -> Message {
         Message {
             kind: kind.code(),
             stop_seq: event.stop_seq,
-            branch_count: if kind == Kind::Resume {
-                RESUME_BRANCH_TARGET
-            } else {
-                0
-            },
+            branch_count: if kind == Kind::Resume { target } else { 0 },
             vcpu_id: event.vcpu_id,
             ..Message::default()
         }

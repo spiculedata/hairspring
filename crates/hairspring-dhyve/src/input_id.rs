@@ -18,9 +18,8 @@ use crate::fwcfg::Files;
 use crate::host::HostConfig;
 use crate::layout::StateLayout;
 use crate::session::Session;
-use crate::vmargs::{prepare_args, restore_args, CPUS, MEMORY};
+use crate::vmargs::{prepare_args, restore_args, CPUS};
 use crate::vmname::{Stamp, VmName};
-use crate::wire::RESUME_BRANCH_TARGET;
 use hairspring_core::environment::sha256_file;
 use hairspring_core::point::encoding::sha256_hex;
 use std::os::unix::ffi::OsStrExt;
@@ -194,8 +193,8 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
         ),
         ("vm_args_sha256", sha256_hex(args_text(host).as_bytes())),
         ("vm_cpus", CPUS.to_string()),
-        ("vm_memory", MEMORY.to_string()),
-        ("branch_limit", RESUME_BRANCH_TARGET.to_string()),
+        ("vm_memory", host.shape.memory_arg()),
+        ("branch_limit", host.shape.branch_limit().to_string()),
         ("hairspring_build", context.build.clone()),
     ];
     let info = [
@@ -470,7 +469,7 @@ mod tests {
         assert_eq!(args(&a), args(&b), "stamp and state folder are not in it");
         let text = args_text(&h);
         assert!(text.contains(CMDLINE), "the guest command line is in it");
-        assert!(text.contains(&RESUME_BRANCH_TARGET.to_string()));
+        assert!(text.contains("4000000000"));
         assert!(text.contains("prepare") && text.contains("restore"));
         assert!(
             !text.contains("hs-dhyve-input"),

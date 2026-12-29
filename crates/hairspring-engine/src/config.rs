@@ -85,6 +85,13 @@ pub enum TargetKind {
         /// other backend.
         #[serde(skip_serializing_if = "Option::is_none")]
         rootfs: Option<String>,
+        /// The guest's memory in MiB, for the `dhyve` backend only. `None` means the default, [`DHYVE_DEFAULT_MEMORY_MIB`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        memory_mib: Option<u32>,
+        /// The branch count at which the guest's fence ends a trial, for the `dhyve` backend only. `None` means the default,
+        /// [`DHYVE_DEFAULT_BRANCH_LIMIT`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch_limit: Option<u64>,
     },
     Wasm {
         module: String,
@@ -97,6 +104,17 @@ pub const DHYVE_BACKEND_ID: &str = "dhyve";
 /// The longest a trial of the `dhyve` backend may run, in seconds. The backend cuts a longer one short, so a config that
 /// asks for more is refused.
 pub const DHYVE_MAX_TRIAL_SECS: u64 = 100;
+/// The guest memory of a `dhyve` target that names none, and the least and most it may name, in MiB. The step is the unit the
+/// guest's memory map is built in.
+pub const DHYVE_DEFAULT_MEMORY_MIB: u32 = 256;
+pub const DHYVE_MIN_MEMORY_MIB: u32 = DHYVE_DEFAULT_MEMORY_MIB;
+pub const DHYVE_MAX_MEMORY_MIB: u32 = 2048;
+pub const DHYVE_MEMORY_STEP_MIB: u32 = 64;
+/// The branch limit of a `dhyve` target that names none, and the least and most it may name. The most is 2^32: the kernel module counts down
+/// branches in a 32-bit counter (see `docs/experimental-dhyve-backend.md`).
+pub const DHYVE_DEFAULT_BRANCH_LIMIT: u64 = 4_000_000_000;
+pub const DHYVE_MIN_BRANCH_LIMIT: u64 = 1_000_000_000;
+pub const DHYVE_MAX_BRANCH_LIMIT: u64 = 4_294_967_296;
 
 /// The backends that can run a `process` target, by id. A config may name one of these as `backend`.
 pub const PROCESS_BACKENDS: [&str; 2] = [BackendKind::Hermit.as_str(), DHYVE_BACKEND_ID];
@@ -188,6 +206,8 @@ struct RawTarget {
     pass_env: Option<bool>,
     backend: Option<String>,
     rootfs: Option<String>,
+    memory_mib: Option<u32>,
+    branch_limit: Option<u64>,
     module: Option<String>,
     #[serde(default)]
     budget: Budget,
@@ -283,6 +303,22 @@ fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result
     if hermit_only {
         return refuse("`hermit_args`, scheduler options, `pass_env` and `hang_is_violation` are not used by the `dhyve` backend");
     }
+    if raw.memory_mib.is_some_and(|mib| {
+        !(DHYVE_MIN_MEMORY_MIB..=DHYVE_MAX_MEMORY_MIB).contains(&mib)
+            || mib % DHYVE_MEMORY_STEP_MIB != 0
+    }) {
+        return refuse(&format!(
+            "`memory_mib` must be a multiple of {DHYVE_MEMORY_STEP_MIB} from {DHYVE_MIN_MEMORY_MIB} to {DHYVE_MAX_MEMORY_MIB}"
+        ));
+    }
+    if raw
+        .branch_limit
+        .is_some_and(|n| !(DHYVE_MIN_BRANCH_LIMIT..=DHYVE_MAX_BRANCH_LIMIT).contains(&n))
+    {
+        return refuse(&format!(
+            "`branch_limit` must be from {DHYVE_MIN_BRANCH_LIMIT} to {DHYVE_MAX_BRANCH_LIMIT} (the default is {DHYVE_DEFAULT_BRANCH_LIMIT})"
+        ));
+    }
     if raw
         .trial_timeout_secs
         .is_some_and(|secs| secs > DHYVE_MAX_TRIAL_SECS)
@@ -322,6 +358,13 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             "target `{name}`: `rootfs` is only valid for kind = \"process\""
         )));
     }
+    if !matches!(raw.kind, RawKind::Process)
+        && (raw.memory_mib.is_some() || raw.branch_limit.is_some())
+    {
+        return Err(ConfigError::Invalid(format!(
+            "target `{name}`: `memory_mib` and `branch_limit` are only valid for kind = \"process\""
+        )));
+    }
     let kind = match raw.kind {
         RawKind::Sim => TargetKind::Sim {
             sim: raw
@@ -336,6 +379,10 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             } else if raw.rootfs.is_some() {
                 return Err(ConfigError::Invalid(format!(
                     "target `{name}`: `rootfs` is only valid with backend = \"{DHYVE_BACKEND_ID}\""
+                )));
+            } else if raw.memory_mib.is_some() || raw.branch_limit.is_some() {
+                return Err(ConfigError::Invalid(format!(
+                    "target `{name}`: `memory_mib` and `branch_limit` are only valid with backend = \"{DHYVE_BACKEND_ID}\""
                 )));
             }
             let command = raw
@@ -366,6 +413,8 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 pass_env,
                 backend,
                 rootfs: raw.rootfs,
+                memory_mib: raw.memory_mib,
+                branch_limit: raw.branch_limit,
             }
         }
         RawKind::Wasm => TargetKind::Wasm {

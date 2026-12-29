@@ -108,6 +108,7 @@ impl Env {
             resume_limit: Duration::from_millis(300),
             resume_poll: Duration::from_millis(5),
             shutdown_delay: Duration::from_millis(10),
+            branch_target: 4_000_000_000,
             second_stop_limit: self.second_limit,
         }
     }
