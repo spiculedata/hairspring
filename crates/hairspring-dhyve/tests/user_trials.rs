@@ -123,6 +123,114 @@ fn using_up_the_branch_limit_is_inconclusive_and_not_an_error() {
 }
 
 #[test]
+fn only_the_whole_end_of_the_fence_is_the_branch_limit_and_every_other_end_without_an_exit_report_is_an_error(
+) {
+    // The log is cut at the fence exit, a guest halts and logs the same hashes after another exit, or the VM says more after
+    // the hashes: none of them is shown to be the program using its branch limit.
+    for mode in ["limit_cut", "halt_end", "limit_noise"] {
+        let err = judged(&format!("u-{mode}"), mode, &[]).unwrap_err();
+        assert_eq!(err.kind, InfraKind::NoExitStatus, "{mode}");
+    }
+}
+
+const BUDGET: &str = "the program used its instruction budget";
+
+#[test]
+fn both_endings_the_source_allows_for_the_fence_are_the_branch_limit() {
+    // The write of the fence event fails: the VM says so on its standard error and ends by 4, or dies by SIGPIPE.
+    for mode in ["limit_exit4", "limit_log"] {
+        assert_eq!(
+            judged(&format!("u-{mode}"), mode, &[]),
+            Ok(Verdict::Inconclusive(BUDGET.into())),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn an_exit_line_written_by_the_program_does_not_turn_the_branch_limit_into_a_pass() {
+    // The program writes a raw exit report to the console and then spins until the fence fires.
+    for mode in ["limit_log", "limit_exit4"] {
+        assert_eq!(
+            judged(&format!("u-fake-{mode}"), mode, &["HS_EXIT 0 0"]),
+            Ok(Verdict::Inconclusive(BUDGET.into())),
+            "{mode}"
+        );
+    }
+    // The same through the guest's own exit path: the report is out, then the VM ends at the fence.
+    assert_eq!(
+        judged("u-exit-spin", "exit_then_spin", &[]),
+        Ok(Verdict::Inconclusive(BUDGET.into()))
+    );
+}
+
+#[test]
+fn an_exit_report_with_an_end_that_does_not_agree_with_it_is_not_a_pass() {
+    // A halt that logs the hashes after another exit, and a guest exit call with another status than the report.
+    for mode in ["exit_halt", "exit_status_differs"] {
+        let err = judged(&format!("u-{mode}"), mode, &[]).unwrap_err();
+        assert_eq!(err.kind, InfraKind::ExitReportMismatch, "{mode}");
+        assert_eq!(
+            err.to_string(),
+            "the program's exit report does not match how the VM ended"
+        );
+    }
+    // With no report at all the old text stays.
+    let err = judged("u-no-report", "no_exit", &[]).unwrap_err();
+    assert_eq!(err.kind, InfraKind::NoExitStatus);
+    assert_eq!(
+        err.to_string(),
+        "the VM ended without reporting an exit status"
+    );
+    // The finding in the output of such a trial is still a finding.
+    let verdict = judged(
+        "u-halt-finding",
+        "exit_halt",
+        &["E HAIRSPRING_VIOLATION: broken"],
+    )
+    .unwrap();
+    assert!(matches!(verdict, Verdict::Violation(_)), "{verdict:?}");
+}
+
+#[test]
+fn a_real_exit_call_agrees_with_every_kind_of_report() {
+    assert_eq!(judged("u-ok0", "", &[]), Ok(Verdict::Pass));
+    assert_eq!(
+        judged("u-ok1", "exit=1", &[]),
+        Ok(Verdict::Violation("exit code 1".into()))
+    );
+    assert_eq!(
+        judged("u-ok9", "signal=9", &[]),
+        Ok(Verdict::Violation("terminated by signal 9".into()))
+    );
+}
+
+#[test]
+fn a_stop_logged_after_the_resume_is_an_error_and_never_taken_for_the_branch_limit() {
+    let err = judged("u-stop-logged", "stop_logged", &[]).unwrap_err();
+    assert_eq!(err.kind, InfraKind::StoppedAgain);
+}
+
+#[test]
+fn a_finding_in_the_output_of_a_trial_that_used_its_branch_limit_still_wins() {
+    let verdict = judged(
+        "u-limit-finding",
+        "limit_log",
+        &["E HAIRSPRING_VIOLATION: broken"],
+    )
+    .unwrap();
+    assert!(matches!(verdict, Verdict::Violation(_)), "{verdict:?}");
+    // A marker written straight to the console is not trusted as the program's, and it is not hidden either.
+    let err = judged(
+        "u-limit-raw",
+        "limit_log",
+        &["HAIRSPRING_VIOLATION: broken"],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, InfraKind::NoExitStatus);
+}
+
+#[test]
 fn a_stop_that_is_not_the_branch_limit_is_still_an_error_of_the_host() {
     let err = judged("u-stop1", "stop_then_exit", &[]).unwrap_err();
     assert_eq!(err.kind, InfraKind::StoppedAgain);

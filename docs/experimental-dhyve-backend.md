@@ -49,7 +49,7 @@ run on FreeBSD as part of this change.
   is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
   not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
   command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
-  serial log is missing or empty; the VM ended without reporting an exit status; the VM program did not exit; the input
+  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the VM program did not exit; the input
   files were not as written; the checkpoint could not be made or read, or was not made by the expected module; and a
   second prepare was refused. A line the VM logged is never put in an error text.
 - **One VM at a time on a host.** A lock on a file in the state directory is held for the whole of a prepare and of each
@@ -67,8 +67,25 @@ run on FreeBSD as part of this change.
   bound is ended. Until a write rate has been measured on a host the bounds are 256 MiB and 16 MiB, a trial is cut off
   after 100 seconds at most, and at least 2 GiB must be free under the state directory. The last megabyte of a log is
   kept after an error or a finding; a session that keeps everything keeps every log and input file in full.
-- **A VM that stops again after it was resumed** is reported as that, and the kind of the stop is recorded. A branch limit
-  of 4,000,000,000 applies to every trial; this page does not say that a limit is what stopped a VM.
+- **A VM that stops again after it was resumed** is reported as that, and the kind of the stop is recorded. It is an error
+  of the host and never taken for the branch limit.
+- **The branch limit.** A limit of 4,000,000,000 branches applies to every trial. When a program uses it up, the VM ends by
+  itself, and its log ends with the fence exit (`VMEXIT reason=DET_FENCE(29)`) and the three final state hashes. The VM then
+  cannot tell its director, because the host has closed that connection, so it either writes `director event write failed`
+  to its standard error (which shares the log) and ends by status 4, or dies by SIGPIPE; the source does not say which, the
+  status is not recorded, and nothing here depends on it. Only that whole end, read from a log that is complete and was armed
+  at that limit, is judged as a trial that used its instruction budget, which is inconclusive and not an error. It
+  overrides an exit report in the console log, since a program can write one itself. A log that is cut short, that ends after
+  a different exit (a guest halt, a destroyed VM), or that says more after the hashes is an error of the host (the VM ended
+  without reporting an exit status); a finding in the program's output still counts first.
+- **A pass needs an end that agrees with the exit report.** When a guest exits in the normal way, the
+  log ends with the guest's exit call (`VMEXIT reason=VMCALL(26)`, `VMCALL_EXIT: code=<n>`) and the three hashes, and `n` is
+  the reported code (128 plus the signal for a signal). An exit report on any other end, or with another status, is not
+  believed and is an error of the host, unless the output holds a finding (the message is "the program's exit report does not match how the VM ended"; with no report
+  at all it stays "the VM ended without reporting an exit status"). This check does not stop a program that writes a forged
+  exit report and also makes the guest's exit call itself with the same status: that is judged as a pass. In the dhyve
+  source the kernel module's exit handling for that call (`vmx.c`) and the VM program's handler (`vmcall.c`) read no
+  privilege level, so any program in the guest can make it, not only one running as root.
 
 The backend never loads or unloads a kernel module; an operator does that. It runs as an ordinary user and never uses
 `sudo` (see "Running without root"). The three commands that drive a VM (start a VM, destroy a VM, checkpoint a VM) run as
@@ -207,7 +224,7 @@ its end however long that takes; only quiet time counts against the wait.
 is a hang whatever the console holds, so a program that writes `HS_EXIT 0 0` to the console itself (a root program can
 open it through `/proc/1/fd/1`) and then hangs is not a pass. Two unframed exit lines, or any unframed line after the job
 line that the guest does not write, make a clean exit inconclusive (a finding is still a finding). Denying the program
-access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A branch limit trial is not cut short: it ends at the trial's time limit. Roughly 3.57
+access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A trial that uses its branch limit ends when the limit is reached, not at the trial's time limit (see "The branch limit" above). Roughly 3.57
 billion branches remain after the prepare, about 14 seconds of guest time.
 
 **What a run prints and what it does not do.** The default guest image has the random-number stream, the start timing and

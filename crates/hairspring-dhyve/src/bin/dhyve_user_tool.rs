@@ -78,7 +78,12 @@ fn judge(args: &[String]) -> Result<(), String> {
         .unwrap_or(DEFAULT_TIMEOUT_SECS);
     let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
     let serial = serial::parse(&bytes, false);
-    match judge_user_log(&serial, cap, false, timeout) {
+    match judge_user_log(
+        &serial,
+        cap,
+        hairspring_dhyve::runlog::LogEnd::Unchecked,
+        timeout,
+    ) {
         Ok(j) => {
             let (kind, reason) = kind_and_reason(&j.verdict);
             println!("{kind} {reason}");

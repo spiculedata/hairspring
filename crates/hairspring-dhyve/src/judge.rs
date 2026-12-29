@@ -57,8 +57,7 @@ pub(crate) fn unusable(serial: &Serial, props: &TrialProps) -> Option<String> {
 }
 
 /// The infrastructure failure the control channel and the VM's end show, if any. A user program may use up the branch
-/// limit, which stops the VM again after it was resumed: that stop is not a fault of the host, and `limit` says it is the
-/// one the log showed.
+/// limit, which ends the VM: that is not a fault of the host, and `limit` says the log showed that end whole.
 pub(crate) fn infra_of(run: &TrialRun, limit: bool) -> Option<InfraError> {
     let c = &run.control;
     if !c.connected {
@@ -88,7 +87,7 @@ pub(crate) fn infra_of(run: &TrialRun, limit: bool) -> Option<InfraError> {
         return Some(InfraError::bare(InfraKind::LogBound));
     }
     // The VM ended without the guest's exit report and its log shows a control stop after the connect line: it stopped
-    // again after it was resumed. Whether that was the branch limit is the likely case and is not shown.
+    // again after it was resumed. Which stop it was is recorded and not guessed.
     if let Some(stop) = run.stop_after_resume.filter(|_| !limit) {
         return Some(InfraError::new(
             InfraKind::StoppedAgain,

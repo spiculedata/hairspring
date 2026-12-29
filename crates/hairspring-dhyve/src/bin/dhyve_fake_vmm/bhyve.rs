@@ -1,7 +1,7 @@
 //! The fake `bhyve`: connects to the control socket it is given and plays a VM's part, as scripted by the `modes` file.
 //!
 //! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N` (make runs);
-//! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`,
+//! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `stop_logged`,
 //! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
 //!
 //! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
@@ -488,6 +488,8 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         eprintln!("checkpoint unreadable");
         return 67;
     };
+    // The real VM logs this first, from the restore's `deterministic.max_branches` option.
+    vm.det(&format!("fence armed at target={RESUME_BRANCH_TARGET}"));
     vm.det(&stop_text(stop.stop_seq, stop.branch_count));
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {
@@ -576,7 +578,7 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     if CHAIN_WORDS.iter().any(|w| vm.has(w)) {
         return chain(vm, conn, &stop);
     }
-    guest(vm)
+    guest(vm, conn)
 }
 
 /// The VM's second event, as `chain_wrong_seq` and `chain_stopped` shape it.
@@ -636,6 +638,47 @@ fn chain(vm: &mut Vm, conn: &mut UnixStream, first: &Message) -> i32 {
     }
 }
 
+/// The end of a run as the real VM logs it when its fence fires at the branch limit, or (for `halt_end`) the end of a guest
+/// halt, which logs the same hashes after another exit. The status is 4: the write of the event to the closed connection fails.
+fn end_at_fence(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
+    sleep(Duration::from_millis(100));
+    vm.det("VTIME 16014904726 -> 16015014991 (+27561 branches)");
+    let halted = vm.has("halt_end") || vm.has("exit_halt");
+    let exit = if halted {
+        "VMEXIT reason=HLT(1) rip=0xffffffff817fbde2"
+    } else {
+        "VMEXIT reason=DET_FENCE(29) rip=0xffffffff817fbde2"
+    };
+    if !halted {
+        vm.det("FENCE_TIMER rtc enabled=1 vtsc=0x773594000 target=0 period=0 rega=0x20 regb=0x2 regc=0");
+    }
+    vm.det(exit);
+    if !vm.has("limit_cut") {
+        for name in ["final_regs", "final_mem", "final_devices"] {
+            vm.det(&format!("STATE_HASH {name}=0xd9bde4cf51dc27f2"));
+        }
+    }
+    if vm.has("limit_noise") {
+        vm.det("VMEXIT reason=INOUT(0) rip=0xffffffff812f0666");
+    }
+    // Wait for the host to close its end, as the real VM's failed write needs it closed.
+    let _ = recv(conn);
+    if vm.has("limit_exit4") {
+        // The VM could not tell its director: it says so on its standard error, which shares the run log, and ends by status 4.
+        eprintln!("director event write failed");
+        return 4;
+    }
+    if vm.has("limit_log") || vm.has("exit_then_spin") {
+        // The other ending the source allows: the write raises SIGPIPE, which nothing in the VM handles.
+        // SAFETY: `signal` and `raise` are given a signal number and the constant for the default action; no memory is shared.
+        unsafe {
+            signal(SIGPIPE, SIG_DFL);
+            raise(SIGPIPE);
+        }
+    }
+    4
+}
+
 /// A second READY written into a socket whose other end has closed. Rust starts a program with SIGPIPE ignored, so the
 /// write fails and the VM ends by status 4. `second_sigpipe` puts the default action back and raises the signal the
 /// kernel would have raised for the failed write (some platforms never raise it for a Rust socket), so that the VM dies by
@@ -683,7 +726,7 @@ fn seed_read(vm: &Vm) -> u64 {
         .unwrap_or(0)
 }
 
-fn guest(vm: &mut Vm) -> i32 {
+fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     let seed = seed_read(vm);
     // A user-program guest writes its job line, and none of the plain guest's lines, after it is resumed.
     let user_guest = !vm.fake.read("user_image.log").is_empty();
@@ -725,7 +768,9 @@ fn guest(vm: &mut Vm) -> i32 {
         }
         return vm.idle_until_destroyed();
     }
-    if vm.has("limit_log") {
+    // `stop_logged`: the VM logs a control stop after the connect line. The real VM can log one only while the host's end
+    // of the connection is open, which a restore's is not once the resume is taken; a chained session keeps it open.
+    if vm.has("stop_logged") {
         sleep(Duration::from_millis(100));
         vm.det("director stop kind=2 stop_seq=99 branch_count=4000000000 probe_id=0");
         return vm.idle_until_destroyed();
@@ -741,6 +786,22 @@ fn guest(vm: &mut Vm) -> i32 {
     }
     for line in vm.fake.events(seed) {
         vm.uart_line(&line);
+    }
+    // `limit_log`: the program spins until the fence fires. As bhyve does (`bhyverun.c`, the DET_FENCE case): the exit and the
+    // timer state are logged, then the three final hashes, then the VM tells its director, whose end of the connection is
+    // closed, and ends. `limit_cut` is the same with the log ending at the fence exit, `halt_end` a guest halt that logs its
+    // hashes after a different exit, and `limit_noise` the fence end followed by one more line.
+    if [
+        "limit_log",
+        "limit_exit4",
+        "limit_cut",
+        "halt_end",
+        "limit_noise",
+    ]
+    .iter()
+    .any(|w| vm.has(w))
+    {
+        return end_at_fence(vm, conn);
     }
     if vm.has("events_hang")
         || word_value(&vm.words, "hang_seed").is_some_and(|h| i32::try_from(seed).ok() == Some(h))
@@ -760,6 +821,19 @@ fn guest(vm: &mut Vm) -> i32 {
             // The exit report is out; then, in one write, more run-log output than any bound, so the VM is gone before a watcher
             // can see the size.
             vm.det(&"y".repeat(OVERRUN_BYTES));
+        }
+        // `exit_then_spin` and `exit_halt`: a program that wrote an exit report itself and then ended another way.
+        if vm.has("exit_then_spin") || vm.has("exit_halt") {
+            return end_at_fence(vm, conn);
+        }
+        // The guest's exit call ends the VM as the real one does: the exit and the three hashes, with the status the report gives.
+        let status = if signal > 0 { 128 + signal } else { code };
+        let status = status + i32::from(vm.has("exit_status_differs"));
+        vm.det("VMEXIT reason=VMCALL(26) rip=0x4003a7");
+        vm.det("VMCALL nr=0xff rbx=0 rcx=0x65 rdx=0xfffffff3");
+        vm.det(&format!("VMCALL_EXIT: code={status}"));
+        for name in ["final_regs", "final_mem", "final_devices"] {
+            vm.det(&format!("STATE_HASH {name}=0x10b8a092f329ec41"));
         }
     }
     0
