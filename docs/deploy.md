@@ -27,8 +27,8 @@ Hairspring is experimental. Before you expose a server beyond one machine, read 
 
 Install the `hairspring` command on the server and on every worker host. See [quickstart.md](quickstart.md#install) for
 the options and [upgrading.md](upgrading.md#which-build-do-i-have) for the difference between the pre-release binary and
-a build of `main`. The current pre-release is v0.1-RC2. Several options on this page are not in the older v0.1-RC1; each
-is marked "not in v0.1-RC1", and v0.1-RC2 has all of them except `--max-confirmations`, which is in neither.
+a build of `main`. The current pre-release is v0.1-RC3. Several options on this page are not in the older v0.1-RC1, and each
+is marked "not in v0.1-RC1". v0.1-RC3 has all of them, `--max-confirmations` included.
 
 ```bash
 # From a checkout (needs Rust, a C compiler and linker; --with-ui also builds the web UI, which needs Node.js and npm.
@@ -36,7 +36,7 @@ is marked "not in v0.1-RC1", and v0.1-RC2 has all of them except `--max-confirma
 bash scripts/install.sh --with-ui      # builds, installs to ~/.local/bin, then runs `hairspring doctor`
 
 # Or a pre-release binary, checked against the release's SHA256SUMS:
-bash scripts/install.sh --version v0.1-RC2
+bash scripts/install.sh --version v0.1-RC3
 
 hairspring --version
 ```
@@ -151,7 +151,7 @@ hairspring serve --addr 0.0.0.0:7878 --tokens-file /etc/hairspring/tokens --work
   from).
 - Not in v0.1-RC1: `--organisation NAME` (shown in the web UI's top bar), `--max-connections`, `--max-replays` and
   `--trusted-proxy`; see [`hairspring serve --help`](#reference-serve-options) and [the reverse proxy](#9-reverse-proxy-and-tls)
-  below. `--max-confirmations` is in neither v0.1-RC1 nor v0.1-RC2.
+  below. `--max-confirmations` is also not in v0.1-RC1.
 
 At start the server prints where it is listening. Open the address in a browser for the web UI and sign in with a token.
 Everything the server speaks is plain HTTP: put TLS in front of it before the address is reachable beyond one machine.
@@ -503,6 +503,6 @@ From `hairspring serve --help` on a build of `main`:
 | `--tokens-file FILE` | `token:role` or `token:role label` lines, an alternative to `HAIRSPRING_TOKENS` |
 | `--max-connections N` | Open connections at once, 1 to 1000000 (default 512). Not in v0.1-RC1 |
 | `--max-replays N` | Replays at once, 1 to 64 (default 2). Not in v0.1-RC1 |
-| `--max-confirmations N` | Confirmations a `run` token may start from the web UI or `POST /api/failures/{id}/confirm`, at once, 0 to 4 (default 0, which turns it off). Each runs a failure's `process` target on this server for up to two minutes, and its checks are trusted like the server's own workers'; see [SECURITY.md](../SECURITY.md#known-limitations-read-these). Not in v0.1-RC1 or v0.1-RC2 |
+| `--max-confirmations N` | Confirmations a `run` token may start from the web UI or `POST /api/failures/{id}/confirm`, at once, 0 to 4 (default 0, which turns it off). Each runs a failure's `process` target on this server for up to two minutes, and its checks are trusted like the server's own workers'; see [SECURITY.md](../SECURITY.md#known-limitations-read-these). Not in v0.1-RC1 |
 | `--organisation NAME` | Name shown in the web UI's top bar (also `HAIRSPRING_ORGANISATION`). Not in v0.1-RC1 |
 | `--trusted-proxy ADDR[,ADDR...]` | Proxies whose `X-Forwarded-For` is read (also `HAIRSPRING_TRUSTED_PROXY`). Not in v0.1-RC1 |

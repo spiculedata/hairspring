@@ -81,16 +81,16 @@ Hermit is an open-source tool from Meta that controls how a Linux program's thre
 ## Quick start
 
 **Option A: download the release binary** (Apple silicon Mac or Linux x86-64). The current
-pre-release is [v0.1-RC2](https://github.com/spiculedata/hairspring/releases/tag/v0.1-RC2). On a Mac:
+pre-release is [v0.1-RC3](https://github.com/spiculedata/hairspring/releases/tag/v0.1-RC3). On a Mac:
 
 ```bash
-curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/hairspring-macos-arm64
-curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC2/SHA256SUMS
+curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC3/hairspring-macos-arm64
+curl -fsSLO https://github.com/spiculedata/hairspring/releases/download/v0.1-RC3/SHA256SUMS
 grep macos SHA256SUMS | shasum -a 256 -c          # must print: hairspring-macos-arm64: OK
 chmod +x hairspring-macos-arm64
 mkdir -p ~/.local/bin && mv hairspring-macos-arm64 ~/.local/bin/hairspring
 export PATH="$HOME/.local/bin:$PATH"              # skip if ~/.local/bin is already on your PATH
-hairspring --version                              # hairspring 0.1.0 (c2687b8 2026-11-05)
+hairspring --version                              # hairspring 0.1.0 (cabf318 2026-12-29)
 ```
 
 On Linux x86-64, download `hairspring-linux-x86_64` instead and check it with `grep linux SHA256SUMS | sha256sum -c`. The
@@ -111,8 +111,7 @@ cargo build --release -p hairspring-cli
 export PATH="$PWD/target/release:$PATH"
 ```
 
-A source build can have features that the release doesn't. At the moment these include `hairspring check` and the
-`INCONCLUSIVE` result described below. [docs/upgrading.md](docs/upgrading.md) has the full list.
+A source build of `main` can be ahead of the release. [docs/upgrading.md](docs/upgrading.md) explains how to tell.
 
 **Then try the demos:**
 
@@ -137,7 +136,7 @@ hairspring serve                             # web UI, REST API and MCP at http:
 | 0 | Passed: none of the trials that ran failed |
 | 1 | A property was violated: a failure was found |
 | 2 | An error: a bad command, or nothing could be tested |
-| 3 | Inconclusive: nothing failed, but the run is not a pass (not in v0.1-RC2) |
+| 3 | Inconclusive: nothing failed, but the run is not a pass |
 | 130 | You pressed Ctrl-C, and the run was cancelled |
 
 `hairspring doctor --process-backend` also exits 4 when the machine cannot run the `process` backend.
@@ -157,8 +156,7 @@ hairspring serve                             # web UI, REST API and MCP at http:
 - **PASSED**: none of the trials that ran failed. There could still be a bug that those trials didn't hit. The report tells
   you how often a failure could still be happening, and after only two trials that is as much as 77.64% of the time.
 - **INCONCLUSIVE**: nothing failed, but you can't call it a pass. At least one trial gave no answer, perhaps because it timed
-  out, or Hairspring didn't get through all the seeds you asked for. v0.1-RC2 prints `PASSED` in these cases, while a build
-  of `main` prints `INCONCLUSIVE` and exits 3.
+  out, or Hairspring didn't get through all the seeds you asked for. It prints `INCONCLUSIVE` and exits 3.
 
 **What counts as a failure in your own program?** You decide, and how you say so depends on the kind of target:
 
@@ -203,7 +201,7 @@ acceptance test, and on what. These guides will help:
   instead of stopping at the first failure. See [measure a failure rate](docs/guides/measure-a-failure-rate.md).
 - **Check that a failure is real.** `hairspring confirm <run-or-failure-id>` runs the seed again and replays its bundle. It
   works for `process` targets only. See [confirming a failure](docs/determinism.md#confirming-a-failure).
-- **Try every state.** `hairspring check` visits every state a `sim` target can reach. It isn't in v0.1-RC2. See
+- **Try every state.** `hairspring check` visits every state a `sim` target can reach. See
   [docs/check.md](docs/check.md).
 - **Use the web UI.** `hairspring serve` starts it. Until you set up tokens, only your own machine can connect. See
   [docs/web-ui.md](docs/web-ui.md).
@@ -253,8 +251,8 @@ not part of the support matrix.
 
 If you're new here, start with the [wiki](https://github.com/spiculedata/hairspring/wiki), which is the beginner's guide. The
 [project page](https://spiculedata.github.io/hairspring/) gives you a short tour, and [docs/README.md](docs/README.md) lists all
-the reference documents. This README and `docs/` describe the `main` branch, which can be ahead of the current pre-release,
-v0.1-RC2. [docs/upgrading.md](docs/upgrading.md) explains how to tell which build you have.
+the reference documents. This README and `docs/` describe the `main` branch. At release time that is the same as the current pre-release,
+v0.1-RC3, but `main` can move ahead of it. [docs/upgrading.md](docs/upgrading.md) explains how to tell which build you have.
 
 If you have a question or find a bug, [open an issue](https://github.com/spiculedata/hairspring/issues/new/choose). Please
 include the output of `hairspring --version` and `uname -a`, and of `hairspring doctor --process-backend` if you're using

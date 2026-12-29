@@ -57,7 +57,7 @@ bash scripts/install.sh
 
 # Or, instead of 3, download a release binary. The sha256 is checked against the release's SHA256SUMS before anything
 # is installed.
-bash scripts/install.sh --version v0.1-RC2
+bash scripts/install.sh --version v0.1-RC3
 
 # 4. Tell Hairspring which Hermit to use, and check the whole picture in one place.
 export HAIRSPRING_HERMIT="$HOME/.local/share/hairspring/hermit/bin/hermit"
@@ -96,7 +96,7 @@ either `result: ok: ...` or `result: CANNOT RUN the process backend on this mach
 code is 0 or 4 respectively. Exit code 4 is distinct from 1, which means a property was violated. `ok` means the
 prerequisites are met. It doesn't mean anyone has run a program under Hermit on this machine.
 
-`hairspring doctor --backend NAME` (not in v0.1-RC2) runs the machine check for the backend with that id, with no target
+`hairspring doctor --backend NAME` runs the machine check for the backend with that id, with no target
 involved. It prints what it finds in the same shape: one line per prerequisite, then the result. For each prerequisite
 that isn't met, it says which one and how to fix it. The exit code is 0 when nothing is missing and 4 when something is.
 The ids are `sim`, `hermit` and `wasm`. A build made with the experimental `dhyve` cargo feature, which is off by default, adds `dhyve`, so the Linux and macOS release binaries don't have it; the FreeBSD one, from v0.1-RC3 on, does (on a machine that isn't FreeBSD 15 on x86-64 it says it cannot run and exits 4). Any other name is an error that lists the ids your build has. `--backend hermit` prints exactly
@@ -148,8 +148,7 @@ To use your own program instead, run `hairspring init` for a starter `hairspring
 
 - The command exits 0 when every target passed, 1 when a property was violated, and 2 on an error. It exits 3 when there
   was no failure but the run isn't a pass, either because a seed or trial gave no answer or because a sweep over a range
-  you named ended before its last seed. An error beats a violation, which beats 3. Exit 3 isn't in v0.1-RC2, which says
-  `PASSED` in those cases. When there's a violation, the command prints the target, the scheduler seed, and where it wrote
+  you named ended before its last seed. An error beats a violation, which beats 3. When there's a violation, the command prints the target, the scheduler seed, and where it wrote
   the bundle (`.hairspring/bundles/`). A sweep writes one bundle for the lowest failing seed. It writes one more for each
   later seed at which a different property failed for the first time.
 - Ctrl-C stops the command and kills the Hermit processes it started. It leaves the run `cancelled`, with the trials
@@ -192,7 +191,7 @@ many of the seeds you asked for ran, why it stopped, and which seed to continue 
 outcome carries the same information in a `coverage` object, and [the architecture notes](architecture.md) describe its
 fields. If a seed's trial was cut short by the time or steps left in the run, that seed didn't run, and the line says so.
 
-When is a sweep or search `INCONCLUSIVE` (exit 3, JSON `status` `inconclusive`; not in v0.1-RC2)?
+When is a sweep or search `INCONCLUSIVE` (exit 3, JSON `status` `inconclusive`)?
 
 - You named the range (`--seeds`, or `--trials`), the sweep ended before its last seed, and no seed failed. You can't
   treat this as a pass of that range. If a failure turns up, the exit code is still 1.
@@ -242,7 +241,7 @@ Replay runs the recorded seed again under Hermit and compares the host with the 
 
 A bundle records the backend that produced it. If you replay one against a target that runs on a different backend, for
 example a bundle from a `wasm` target against a `process` target, nothing runs. Hairspring prints which backends are
-involved and exits 3 (v0.1-RC2 exits 2 here). `hairspring confirm` does the same: it stores one inconclusive bundle replay
+involved and exits 3. `hairspring confirm` does the same: it stores one inconclusive bundle replay
 check and exits 3.
 
 See [Recorded environment](determinism.md#recorded-environment) for the fields and what they mean.
