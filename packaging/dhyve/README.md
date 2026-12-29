@@ -17,8 +17,10 @@ machine set up this way backs no claim about any language or program.
 - **What has not been tried.** A real restart (the stale-record paths are tested against fake commands only); an account that
   is not in `wheel`; any other Intel CPU model; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x, 15.0 and 15.1 are
   refused); building `hairspring` on FreeBSD itself.
-- **What you must bring.** A Linux guest kernel and initial RAM disk, and a `hairspring` binary built for FreeBSD. Neither is
-  published or fetched by these scripts; see "What you need" below for what exists and what does not.
+- **What you must bring.** A `hairspring` binary built for FreeBSD, which is not published yet. The guest kernel and initial
+  RAM disk are made on your machine by `guest/dhyve/get_guest_image.sh`, which downloads two files from Ubuntu's package archive
+  and needs a small kit of ours; the kit and the FreeBSD binary will come with the first release that has them, which does not
+  exist yet. See "What you need" below.
 - The patch is Copyright (c) 2026 dhyve contributors for their files and Spicule Inc. for our changes, over FreeBSD's own files;
   it is **our port, not the dhyve authors' release**, they have not reviewed it, and it must not be called dhyve.
 - Exit codes, the same in every script: 0 done; 1 a check failed or a step was refused; 2 bad command line; 3
@@ -41,14 +43,16 @@ machine set up this way backs no claim about any language or program.
   `mkdir src && tar -xf src.txz -C src`. The tree is `src/usr/src`. The archive is the whole release source, so the download is
   large, but there is no repository to clone and no release tag to look up.
 
-- **A Linux guest kernel and initial RAM disk (you supply both).** The scripts do not fetch, build or check them. What exists
-  today: `guest/dhyve/build_image.sh` builds the guest image from a base initial RAM disk, a static musl cross compiler and our
-  launcher; it does not provide the base RAM disk (busybox with an init) or the kernel, and neither is published. We ran with a
-  stock distribution kernel (an x86-64 Linux 6.x `vmlinuz`) and an image built that way, which we have not published. So **a tester cannot get these from this repository today**: they must find a kernel, make a base RAM
-  disk and build the image themselves with `guest/dhyve/README.md`, and nothing here has been tried with a kernel or RAM disk
-  other than ours. Give the two paths to step 6.
+- **A Linux guest kernel and initial RAM disk.** `guest/dhyve/get_guest_image.sh --out DIR --kit KITDIR` makes both as the
+  ordinary account, with base tools only: it shows the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages it
+  will download (name, source, size, licence GPL-2.0), asks, checks size and SHA-256 before opening anything, and builds the
+  image in `DIR/image` (see `docs/experimental-dhyve-backend.md`). The kit (our `hsctl3`, `hs-launch` and init scripts) is built
+  by a release job and will be attached to the first release that has it, which does not exist yet; until then
+  `guest/dhyve/build_kit.sh` builds it where Docker is available. The script has been run on one FreeBSD 15.2 machine, as an
+  ordinary account, with its real downloads from Ubuntu's archive (our kit was given with `--kit`; downloading the kit from a release has not been tried, as no release has it yet), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on the same machine. Nothing here has been tried with any other kernel or RAM disk. Give the two paths to step 6.
 - **A `hairspring` built for FreeBSD with the `dhyve` feature** (`cargo build -p hairspring-cli --features dhyve`, see
-  `docs/experimental-dhyve-backend.md`). No FreeBSD binary is published. Ours were cross-built from another operating system,
+  `docs/experimental-dhyve-backend.md`). No FreeBSD binary is published yet: the release workflow has a job that builds one, and it
+  will be attached to the first release that has it, which does not exist yet. Ours were cross-built from another operating system,
   against a FreeBSD sysroot; we have not built it on a FreeBSD machine itself, so whether `cargo` there works unchanged is
   not known. The machine needs no Rust toolchain for steps 1 to 7.
 
@@ -104,7 +108,7 @@ Scripts that run as root set their own `PATH` and ignore the caller's `ENV`, `CD
    - creates the state directory `/var/db/hs-dhyve` (`--state`), owned by `NAME`, mode 0700, and records it in `install.manifest` as `state DIR`. A state directory that was already there is not recorded;
    - if an earlier version of these scripts wrote `/usr/local/etc/sudoers.d/hairspring-dhyve`, reports it and, if you say yes,
      moves it to a numbered backup name beside it. This version needs no sudo rule.
-5. *(no script: you supply the guest kernel and initial RAM disk, see "What you need")*
+5. *(not a root step: `guest/dhyve/get_guest_image.sh` makes the guest kernel and initial RAM disk, see "What you need")*
 6. **`dhyve-write-env.sh --prefix DIR --state DIR --kernel FILE --initrd FILE --out FILE [--core N] [--stamp S]`**. Writes the
    settings file the backend reads. The three pins are computed from the files on this machine, never copied from ours: the
    SHA-256 of `bhyve`, of `bhyvectl`, and of the library directory's manifest (one `<sha256>  <name>` line per file, sorted by

@@ -1,0 +1,408 @@
+#!/bin/sh
+# Experimental. Builds the guest image for the dhyve backend on the tester's own FreeBSD machine, from two files that are
+# downloaded from Ubuntu's package archive and a small kit of programs of ours. FreeBSD 15.2 base tools only: sh, fetch,
+# ar, tar, awk, sort, head, wc, mktemp, find. No root, no package, no python, no compiler. Nothing is ever installed.
+#
+#   get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]
+#
+# --out DIR    a private folder (mode 0700, yours, not a link). Made here if it is not there. A folder this script made may be
+#              given again: a finished, verified image is kept as it is, and files already downloaded and verified are used again.
+# --kit DIR    the guest kit: hsctl3, hs-launch, base-init, init and NOTICE (programs of ours, prebuilt for Linux x86-64; made
+#              by build_kit.sh). Without it the kit archive is downloaded from the GitHub release by its exact name and is
+#              checked against the size and SHA-256 pinned below.
+# --yes        do not ask before downloading. Without it the script shows what it will download and asks.
+# --from DIR   use the .deb files already in DIR (they are not downloaded). DIR must not be inside --out. The kit
+#              is still needed: give --kit DIR as well, or the kit archive is downloaded.
+#
+# What it does, in order: shows the downloads (name, source, size, licence) and asks; downloads them over HTTPS with fetch(1)
+# into OUT/dl (fetch follows redirects: the files come from launchpad.net and launchpadlibrarian.net, and fetch(1) has no option
+# to refuse a redirect to plain HTTP, so the SHA-256 check below is what protects the content); checks size and SHA-256 of each
+# .deb BEFORE opening it; reads the .deb with ar(1) and tar(1) only (maintainer scripts are never run, and one named file is read
+# from each archive to standard output, never written by its own name); checks the two inner files against the pinned ones;
+# writes the base and the extra cpio archives itself (the same bytes as tools/cpio_newc.py writes); builds the image beside the
+# final place, checks it again and then renames it. It never deletes a file it did not make.
+# Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed
+# (disk full, no permission) or another unexpected error.
+set -eu
+umask 077
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+LC_ALL=C
+export LC_ALL
+unset CDPATH
+
+SOURCE_URL=https://launchpad.net/ubuntu/+archive/primary/+files
+KERNEL_DEB=linux-image-6.17.0-42-generic_6.17.0-42.42+1_amd64.deb
+KERNEL_DEB_BYTES=16039826
+KERNEL_DEB_SHA256=f8d0827ec4b65c5ced46a02d13912346779744d29ff2b4d3ff7636bd7cdec717
+BUSYBOX_DEB=busybox-static_1.36.1-6ubuntu3.1_amd64.deb
+BUSYBOX_DEB_BYTES=1008874
+BUSYBOX_DEB_SHA256=944b2728f53ceb3916cec2c962873c9951e612408099601751db2a0a5d81e0ed
+# The inner files the tested image was built from.
+KERNEL_FILE=vmlinuz-6.17.0-42-generic
+KERNEL_BYTES=16746568
+KERNEL_SHA256=ef9494908532987be2e4089ea53cc3ab754e2f42fd2f079a7f265a7df551e128
+BUSYBOX_BYTES=2124608
+BUSYBOX_SHA256=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
+# The two images built from the public sources with the release job's kit (build_kit.sh, in the pinned Alpine container named in
+# release.yml): the base (busybox, our hsctl3, base-init) and the base followed by the extra archive (init and hs-launch), which is
+# the image called `both`. This script has built exactly these bytes on one FreeBSD 15.2 machine, and short test runs used them. The
+# kit pins below and these two are stated once, from the same build; the release job fails if its archive does not match
+# KIT_ARCHIVE_SHA256.
+BASE_BYTES=2171392
+BASE_SHA256=c4f36d05e3d0f1281215ab28a653d05fddb8cc940ac2273b40aeeaf497c29fcc
+BOTH_BYTES=2238464
+BOTH_SHA256=18091521972c3092877e5a63e798e3c7bb4fcb3a41a0fb3bc6c515899fd4f826
+KIT_FILES="hsctl3 hs-launch base-init init NOTICE"
+# The kit archive built by CI (build_kit.sh) and attached to the release. KIT_TAG is BLANK until the first release exists; the
+# download is refused while any of the three is empty, and --kit DIR still works.
+KIT_URL=https://github.com/spiculedata/hairspring/releases/download
+KIT_TAG=""
+KIT_ARCHIVE=hairspring-dhyve-guest-kit.tar.gz
+KIT_ARCHIVE_BYTES=55696
+KIT_ARCHIVE_SHA256=ee72ce1d0e8e53d5f9f233ad8f99e33934f29953f1e1185a435bdd39578882ce
+
+KIT="" OUT="" FROM="" YES=0
+DECLINED=0 LOCKED=0 PARTFILE="" WORK=""
+say() { printf '%s\n' "$*"; }
+die() { code=$1; shift; say "$*" >&2; exit "$code"; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+
+# Whatever ends the script, remove only the temporary names this run made and its own lock. A status of 1 that was not a
+# decline is an unexpected failure (set -e), reported as 5 so that 1 keeps meaning "declined".
+cleanup() {
+	rc=$?
+	trap - EXIT
+	[ -z "$PARTFILE" ] || rm -f "$PARTFILE"
+	[ -z "$WORK" ] || rm -rf "$WORK"
+	if [ "$LOCKED" = 1 ]; then rm -f "$OUT/.lock/pid"; rmdir "$OUT/.lock" 2> /dev/null || :; fi
+	if [ "$rc" = 1 ] && [ "$DECLINED" != 1 ]; then rc=5; fi
+	exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# A name that begins with - must not be read as an option by any tool: relative names get ./ in front.
+dotted() { case $1 in /*) printf '%s' "$1" ;; *) printf './%s' "$1" ;; esac; }
+
+while [ $# -gt 0 ]; do
+	case $1 in
+	--kit) [ $# -ge 2 ] || die 2 "REFUSED --kit needs a folder"; KIT=$(dotted "$2"); shift 2 ;;
+	--out) [ $# -ge 2 ] || die 2 "REFUSED --out needs a folder"; OUT=$(dotted "$2"); shift 2 ;;
+	--from) [ $# -ge 2 ] || die 2 "REFUSED --from needs a folder"; FROM=$(dotted "$2"); shift 2 ;;
+	--yes) YES=1; shift ;;
+	-h | --help) usage; exit 0 ;;
+	*) die 2 "REFUSED unknown argument: $1" ;;
+	esac
+done
+[ -n "$OUT" ] || { usage >&2; exit 2; }
+
+case $OUT$KIT$FROM in
+*'|'* | *'
+'*) die 2 "REFUSED a folder name holds a | or a newline" ;;
+esac
+absdir() { (cd "$1" 2> /dev/null && pwd -P) || return 1; }
+[ -z "$KIT" ] || KIT=$(absdir "$KIT") || die 2 "REFUSED no kit folder $KIT"
+[ -z "$FROM" ] || FROM=$(absdir "$FROM") || die 2 "REFUSED no folder $FROM"
+for t in ar tar awk sort head wc cat tr mkdir rm mv cp dirname basename mktemp find id kill cut; do
+	command -v "$t" > /dev/null 2>&1 || die 2 "REFUSED the base tool $t is not here"
+done
+if [ -z "$FROM" ] || [ -z "$KIT" ]; then command -v fetch > /dev/null 2>&1 || die 2 "REFUSED fetch(1) is not here; get the files another way and use --from and --kit"; fi
+
+for v in KERNEL_DEB_SHA256 BUSYBOX_DEB_SHA256; do
+	val=""
+	eval "val=\${$v}"
+	case $val in
+	'') die 2 "REFUSED the SHA-256 of a download ($v) is not filled in in this script. Nothing was downloaded or changed." ;;
+	*[!0-9a-f]*) die 2 "REFUSED $v is not 64 lower-case hex digits" ;;
+	esac
+	[ ${#val} -eq 64 ] || die 2 "REFUSED $v is not 64 lower-case hex digits"
+done
+
+hash_of() {
+	if command -v sha256 > /dev/null 2>&1; then sha256 -q "$1"
+	elif command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+	else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+size_of() { wc -c < "$1" | tr -d ' '; }
+regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+# private_dir PATH: a real folder (not a link), owned by this user, mode exactly 0700.
+UID_NUM=$(id -u)
+private_dir() {
+	[ -d "$1" ] && [ ! -L "$1" ] && [ "$(find "$1" -maxdepth 0 -user "$UID_NUM" -perm 700 -print)" = "$1" ]
+}
+ensure_dir() {
+	if [ -e "$1" ] || [ -L "$1" ]; then
+		private_dir "$1" || die 2 "REFUSED $1 must be a real folder of yours with mode 0700 (not a link)"
+	else
+		mkdir "$1" || die 5 "FAILED $1 could not be made"
+	fi
+}
+
+check_kit() {
+	for f in $KIT_FILES; do
+		regular_file "$KIT/$f" || die 2 "REFUSED the kit has no plain file $f ($KIT)"
+	done
+}
+if [ -n "$KIT" ]; then check_kit; elif [ -z "$KIT_TAG" ] || [ -z "$KIT_ARCHIVE_BYTES" ] || [ -z "$KIT_ARCHIVE_SHA256" ]; then
+	die 2 "REFUSED no release of the kit is pinned in this script yet; build it with build_kit.sh and pass --kit DIR. Nothing was downloaded or changed."
+fi
+
+# The output folder.
+case $(basename "$OUT") in . | .. | /) die 2 "REFUSED --out must name a folder, not . or .." ;; esac
+if [ -e "$OUT" ] || [ -L "$OUT" ]; then
+	private_dir "$OUT" || die 2 "REFUSED $OUT must be a real folder of yours with mode 0700 (not a link)"
+	OUT=$(absdir "$OUT")
+	regular_file "$OUT/.hs-guest-image" || die 2 "REFUSED $OUT exists and was not made by this script"
+else
+	parent=$(absdir "$(dirname "$OUT")") || die 2 "REFUSED the folder for $OUT does not exist"
+	OUT=$parent/$(basename "$OUT")
+	mkdir "$OUT" || die 5 "FAILED $OUT could not be made"
+	: > "$OUT/.hs-guest-image" || die 5 "FAILED the marker file could not be written"
+fi
+case $OUT in *'|'* | *'
+'*) die 2 "REFUSED a folder name holds a | or a newline" ;; esac
+if [ -n "$FROM" ]; then
+	case $FROM in "$OUT" | "$OUT"/*) die 2 "REFUSED --from must not be the output folder or inside it" ;; esac
+fi
+
+# One run at a time. A lock left by a run that is gone is reported, never removed for you.
+if mkdir "$OUT/.lock" 2> /dev/null; then
+	LOCKED=1
+	printf '%s\n' "$$" > "$OUT/.lock/pid" || die 5 "FAILED the lock could not be written"
+else
+	other=$(cat "$OUT/.lock/pid" 2> /dev/null || :)
+	if [ -n "$other" ] && kill -0 "$other" 2> /dev/null; then die 2 "REFUSED another run (process $other) is using $OUT"; fi
+	die 2 "REFUSED $OUT/.lock exists and process ${other:-unknown} is not running: either a run ended without cleaning up or one is starting. If no run is going, remove $OUT/.lock yourself and run again."
+fi
+
+# verify_image DIR: the kernel and the image are there as plain files with the pinned size and SHA-256. Extra files are not looked at.
+verify_image() {
+	[ -d "$1" ] && [ ! -L "$1" ] || return 1
+	regular_file "$1/$KERNEL_FILE" && [ "$(size_of "$1/$KERNEL_FILE")" = "$KERNEL_BYTES" ] && [ "$(hash_of "$1/$KERNEL_FILE")" = "$KERNEL_SHA256" ] || return 1
+	regular_file "$1/initrd-both.cpio" && [ "$(size_of "$1/initrd-both.cpio")" = "$BOTH_BYTES" ] && [ "$(hash_of "$1/initrd-both.cpio")" = "$BOTH_SHA256" ] || return 1
+}
+announce() {
+	say "$1 $OUT/image"
+	say "  HAIRSPRING_DHYVE_KERNEL=$OUT/image/$KERNEL_FILE"
+	say "  HAIRSPRING_DHYVE_INITRD=$OUT/image/initrd-both.cpio"
+}
+if verify_image "$OUT/image"; then announce "IMAGE-KEPT (already here, size and SHA-256 as pinned; nothing was changed)"; exit 0; fi
+
+if [ -z "$FROM" ] || [ -z "$KIT" ]; then
+	say "Hairspring builds its guest image from files that are downloaded now. Nothing is installed; the files are kept in"
+	say "$OUT/dl and read, never run."
+	say ""
+	if [ -z "$FROM" ]; then
+		say "  1. $KERNEL_DEB"
+		say "     from   $SOURCE_URL/"
+		say "     size   $KERNEL_DEB_BYTES bytes    licence  GPL-2.0 (the Linux kernel)"
+		say "  2. $BUSYBOX_DEB"
+		say "     from   $SOURCE_URL/"
+		say "     size   $BUSYBOX_DEB_BYTES bytes    licence  GPL-2.0 (BusyBox)"
+		say ""
+		say "The addresses redirect: the files come through launchpad.net and launchpadlibrarian.net. The redirect is followed by"
+		say "fetch(1), which cannot be told to refuse plain HTTP, so every file is checked against a pinned SHA-256 before it is opened."
+		say "The source code of both is Ubuntu's to offer, from the same archive (packages linux and busybox)."
+		say ""
+	fi
+	if [ -n "$KIT" ]; then cat "$KIT/NOTICE"; else
+		say "  3. $KIT_ARCHIVE (our own programs and init scripts, with musl's licence)"
+		say "     from   $KIT_URL/$KIT_TAG/"
+		say "     size   $KIT_ARCHIVE_BYTES bytes"
+	fi
+	say ""
+	if [ "$YES" != 1 ]; then
+		printf 'Download these files? [y/N] '
+		answer=""
+		read -r answer || answer=""
+		case $answer in y | Y | yes | YES) ;; *) DECLINED=1; say "Declined. Nothing was downloaded."; exit 1 ;; esac
+	fi
+fi
+
+ensure_dir "$OUT/dl"
+
+# get_file NAME BYTES SHA BASEURL: a verified copy of the file at OUT/dl/NAME. The bytes arrive in a mktemp name inside OUT/dl and
+# are renamed only after the size and SHA-256 are right; a file already there that does not verify is not touched.
+get_file() {
+	name=$1 want_bytes=$2 want_sha=$3 base=$4
+	dest=$OUT/dl/$name
+	if [ -e "$dest" ] || [ -L "$dest" ]; then
+		if regular_file "$dest" && [ "$(size_of "$dest")" = "$want_bytes" ] && [ "$(hash_of "$dest")" = "$want_sha" ]; then
+			say "kept   $name (already here, size and SHA-256 as pinned)"
+			return 0
+		fi
+		die 2 "REFUSED $dest is there but is not the pinned file; move it away yourself and run again (nothing was deleted)"
+	fi
+	PARTFILE=$(mktemp "$OUT/dl/.part.XXXXXX") || die 5 "FAILED a temporary file could not be made in $OUT/dl"
+	if [ -n "$FROM" ]; then
+		regular_file "$FROM/$name" || die 3 "FAILED $FROM/$name is not a plain file"
+		cp "$FROM/$name" "$PARTFILE" || die 5 "FAILED $name could not be copied (disk full?)"
+	else
+		say "fetch  $name"
+		fetch -q -S "$want_bytes" -o "$PARTFILE" "$base/$name" || die 4 "FAILED the download of $name did not finish; nothing was kept. Run again."
+	fi
+	regular_file "$PARTFILE" || die 3 "FAILED $name is not a plain file"
+	got=$(size_of "$PARTFILE")
+	[ "$got" = "$want_bytes" ] || die 3 "FAILED $name is $got bytes, not $want_bytes; it was not opened"
+	got=$(hash_of "$PARTFILE")
+	[ "$got" = "$want_sha" ] || die 3 "FAILED $name has SHA-256 $got, not $want_sha; it was not opened"
+	mv -f "$PARTFILE" "$dest" || die 5 "FAILED $name could not be put in place"
+	PARTFILE=""
+	say "ok     $name (size and SHA-256 as pinned)"
+}
+
+WORK=$(mktemp -d "$OUT/.work.XXXXXX") || die 5 "FAILED a work folder could not be made in $OUT"
+if [ -z "$KIT" ]; then
+	get_file "$KIT_ARCHIVE" "$KIT_ARCHIVE_BYTES" "$KIT_ARCHIVE_SHA256" "$KIT_URL/$KIT_TAG"
+	mkdir "$WORK/kit"
+	tar -tvf "$OUT/dl/$KIT_ARCHIVE" > "$WORK/kit.list" || die 3 "FAILED the kit archive could not be read"
+	# Only plain files with the kit's own names; anything else is refused before anything is written.
+	awk -v ok=" $KIT_FILES MUSL-COPYRIGHT SHA256SUMS " '
+		substr($0, 1, 1) != "-" { bad = 1 }
+		{ n = $NF; sub(/^\.\//, "", n); if (index(ok, " " n " ") == 0) bad = 1; c++ }
+		END { exit (bad || c != 7) ? 1 : 0 }' "$WORK/kit.list" || die 3 "FAILED the kit archive holds something other than the seven plain files expected"
+	(cd "$WORK/kit" && tar -xf "$OUT/dl/$KIT_ARCHIVE") || die 3 "FAILED the kit archive could not be unpacked"
+	KIT=$WORK/kit
+	check_kit
+fi
+get_file "$KERNEL_DEB" "$KERNEL_DEB_BYTES" "$KERNEL_DEB_SHA256" "$SOURCE_URL"
+get_file "$BUSYBOX_DEB" "$BUSYBOX_DEB_BYTES" "$BUSYBOX_DEB_SHA256" "$SOURCE_URL"
+
+# deb_member DEB WORKDIR: unpacks the data member of a .deb into WORKDIR (control.tar.* is never opened) and prints its name.
+deb_member() {
+	mkdir -p "$2"
+	members=$(ar t "$1") || die 3 "FAILED $1 is not an ar archive"
+	count=0 data=""
+	for m in $members; do
+		count=$((count + 1))
+		case $m in
+		debian-binary | control.tar.gz | control.tar.xz | control.tar.zst | control.tar) ;;
+		data.tar.gz | data.tar.xz | data.tar.zst | data.tar) data=$m ;;
+		*) die 3 "FAILED $1 has an unexpected member: $m" ;;
+		esac
+	done
+	[ "$count" -eq 3 ] && [ -n "$data" ] || die 3 "FAILED $1 does not have exactly the three members of a .deb"
+	(cd "$2" && ar x "$1" debian-binary "$data") || die 3 "FAILED $1 could not be unpacked"
+	for m in debian-binary "$data"; do regular_file "$2/$m" || die 3 "FAILED $1: $m is not a plain file"; done
+	[ "$(head -c 3 "$2/debian-binary")" = "2.0" ] || die 3 "FAILED $1 is not a version 2.0 .deb"
+	printf '%s' "$data"
+}
+
+# take_file DATA CANDIDATES MAXBYTES OUTFILE: exactly one of the candidate names must be in the archive, once, as a plain file;
+# its bytes go to OUTFILE through standard output, at most MAXBYTES + 1 of them.
+take_file() {
+	data=$1 cands=$2 max=$3 outfile=$4
+	tar -tf "$data" > "$data.names" || die 3 "FAILED the data archive could not be read"
+	found=""
+	for c in $cands; do
+		n=$(awk -v c="$c" '$0 == c { n++ } END { print n + 0 }' "$data.names")
+		[ "$n" -le 1 ] || die 3 "FAILED $c is in the archive more than once"
+		if [ "$n" -eq 1 ]; then
+			[ -z "$found" ] || die 3 "FAILED the archive has more than one of: $cands"
+			found=$c
+		fi
+	done
+	[ -n "$found" ] || die 3 "FAILED none of these is in the archive: $cands"
+	tar -tvf "$data" | awk -v n="$found" 'substr($0, 1, 1) == "-" && $NF == n { c++ } END { exit c == 1 ? 0 : 1 }' \
+		|| die 3 "FAILED $found is not a plain file (a link, a device or a folder is refused)"
+	tar -xOf "$data" "$found" | head -c $((max + 1)) > "$outfile" || die 3 "FAILED $found could not be read"
+}
+
+data=$(deb_member "$OUT/dl/$KERNEL_DEB" "$WORK/kernel")
+take_file "$WORK/kernel/$data" "./boot/$KERNEL_FILE boot/$KERNEL_FILE" "$KERNEL_BYTES" "$WORK/vmlinuz"
+data=$(deb_member "$OUT/dl/$BUSYBOX_DEB" "$WORK/busybox")
+take_file "$WORK/busybox/$data" "./usr/bin/busybox ./bin/busybox usr/bin/busybox bin/busybox" "$BUSYBOX_BYTES" "$WORK/busybox.bin"
+{ [ "$(size_of "$WORK/vmlinuz")" = "$KERNEL_BYTES" ] && [ "$(hash_of "$WORK/vmlinuz")" = "$KERNEL_SHA256" ]; } \
+	|| die 3 "FAILED the kernel file in the .deb is not the pinned one ($KERNEL_SHA256)"
+{ [ "$(size_of "$WORK/busybox.bin")" = "$BUSYBOX_BYTES" ] && [ "$(hash_of "$WORK/busybox.bin")" = "$BUSYBOX_SHA256" ]; } \
+	|| die 3 "FAILED the busybox file in the .deb is not the pinned one ($BUSYBOX_SHA256)"
+say "ok     both files inside the archives are the pinned ones"
+
+# newc_write SPEC OUT: SPEC has one line `name|type|octal mode|source` for each entry (d folder, f file, l link; for a link the
+# source is its target). The format and the policy are those of tools/cpio_newc.py `write --policy canonical`: names sorted
+# bytewise, "." first, mtime 0, uid and gid 0, inodes from 1 in output order, link count 2 for a folder and 1 for the rest,
+# device numbers 0, the whole archive padded to a multiple of 512 bytes.
+pad() { # pad N: N zero bytes
+	i=0
+	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
+}
+header() { # header INO MODE NLINK SIZE NAME
+	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' "$1" "$2" 0 0 "$3" 0 "$4" 0 0 0 0 $((${#5} + 1)) 0
+	printf '%s\000' "$5"
+	pad $(((4 - (110 + ${#5} + 1) % 4) % 4))
+}
+newc_write() {
+	sort -t '|' -k1,1 "$1" > "$1.sorted"
+	: > "$2"
+	ino=0 total=0
+	while IFS='|' read -r name type mode src; do
+		ino=$((ino + 1))
+		case $type in
+		d) size=0 nlink=2 ;;
+		f) size=$(size_of "$src") nlink=1 ;;
+		l) size=${#src} nlink=1 ;;
+		*) die 3 "FAILED bad entry type $type" ;;
+		esac
+		{
+			header "$ino" $((0$mode)) "$nlink" "$size" "$name"
+			case $type in f) cat "$src" ;; l) printf '%s' "$src" ;; esac
+			pad $(((4 - size % 4) % 4))
+		} >> "$2"
+		total=$((total + 110 + ${#name} + 1 + (4 - (110 + ${#name} + 1) % 4) % 4 + size + (4 - size % 4) % 4))
+	done < "$1.sorted"
+	{
+		header 0 0 1 0 'TRAILER!!!'
+		total=$((total + 110 + 10 + 1 + (4 - (110 + 10 + 1) % 4) % 4))
+		pad $(((512 - total % 512) % 512))
+	} >> "$2"
+}
+
+cat > "$WORK/base.spec" << EOF
+.|d|40755|
+bin|d|40755|
+bin/busybox|f|100755|$WORK/busybox.bin
+bin/mount|l|120755|busybox
+bin/poweroff|l|120755|busybox
+bin/printf|l|120755|busybox
+bin/sh|l|120755|busybox
+bin/sha256sum|l|120755|busybox
+dev|d|40755|
+hsctl3|f|100755|$KIT/hsctl3
+init|f|100755|$KIT/base-init
+proc|d|40755|
+sys|d|40755|
+tmp|d|40755|
+EOF
+cat > "$WORK/extra.spec" << EOF
+.|d|40755|
+hs-launch|f|100755|$KIT/hs-launch
+init|f|100755|$KIT/init
+EOF
+newc_write "$WORK/base.spec" "$WORK/base.cpio"
+newc_write "$WORK/extra.spec" "$WORK/extra.cpio"
+cat "$WORK/base.cpio" "$WORK/extra.cpio" > "$WORK/initrd-both.cpio"
+
+{ [ "$(size_of "$WORK/base.cpio")" = "$BASE_BYTES" ] && [ "$(hash_of "$WORK/base.cpio")" = "$BASE_SHA256" ]; } \
+	|| die 3 "FAILED the base image does not match the pinned one (want $BASE_SHA256, $BASE_BYTES bytes; got $(hash_of "$WORK/base.cpio"), $(size_of "$WORK/base.cpio") bytes). Nothing was installed."
+{ [ "$(size_of "$WORK/initrd-both.cpio")" = "$BOTH_BYTES" ] && [ "$(hash_of "$WORK/initrd-both.cpio")" = "$BOTH_SHA256" ]; } \
+	|| die 3 "FAILED the image does not match the pinned one (want $BOTH_SHA256, $BOTH_BYTES bytes; got $(hash_of "$WORK/initrd-both.cpio"), $(size_of "$WORK/initrd-both.cpio") bytes). Nothing was installed."
+
+# Build beside the final place, check again, then rename. A finished image that did not verify is moved aside, never deleted.
+mkdir "$WORK/image"
+cp "$WORK/vmlinuz" "$WORK/image/$KERNEL_FILE" || die 5 "FAILED the kernel could not be copied (disk full?)"
+cp "$WORK/initrd-both.cpio" "$WORK/image/initrd-both.cpio" || die 5 "FAILED the image could not be copied (disk full?)"
+{
+	printf '%s  %s\n' "$KERNEL_SHA256" "$KERNEL_FILE"
+	printf '%s  %s\n' "$BOTH_SHA256" initrd-both.cpio
+} > "$WORK/image/SHA256SUMS" || die 5 "FAILED SHA256SUMS could not be written"
+verify_image "$WORK/image" || die 3 "FAILED the image beside the final place does not verify; nothing was put in place"
+if [ -e "$OUT/image" ] || [ -L "$OUT/image" ]; then
+	aside=$(mktemp -d "$OUT/image.old.XXXXXX") || die 5 "FAILED a folder for the old image could not be made"
+	mv "$OUT/image" "$aside/" || die 5 "FAILED the old image could not be moved aside"
+	say "moved  the earlier $OUT/image to $aside (not deleted)"
+fi
+mv "$WORK/image" "$OUT/image" || die 5 "FAILED the image could not be put in place"
+announce IMAGE-BUILT
