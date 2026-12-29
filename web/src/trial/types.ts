@@ -5,7 +5,7 @@
  */
 import type { AssertKind, GuestLoc } from '../types';
 
-export type TrialVerdict = 'pass' | 'violation' | 'inconclusive' | 'unusable' | 'infra';
+export type TrialVerdict = 'pass' | 'violation' | 'inconclusive' | 'cut' | 'unusable' | 'infra';
 
 /**
  * How the server classes a trial for display. `pass` is only a rated, clean pass: a pass the engine judged but that was

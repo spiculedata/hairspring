@@ -57,7 +57,7 @@ pub(crate) fn trials_schema() -> Value {
     obj(
         json!({
             "run_id": { "type": "string" },
-            "verdict": { "type": "string", "enum": ["pass", "violation", "inconclusive", "unusable", "infra"] },
+            "verdict": { "type": "string", "enum": ["pass", "violation", "inconclusive", "cut", "unusable", "infra"] },
             "fails": { "type": "integer", "minimum": 0, "description": "Only trials in which this property index failed" },
             "hits": { "type": "integer", "minimum": 0, "description": "Only trials that reached this property index" },
             "misses": { "type": "integer", "minimum": 0, "description": "Only usable trials that did not reach this property index" },

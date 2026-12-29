@@ -457,6 +457,16 @@ fn sweep_with(
         trial_cap: Duration::from_millis(900),
         ..quick()
     };
+    sweep_timed(rig, timings, first, trials, progress)
+}
+
+fn sweep_timed(
+    rig: &Rig,
+    timings: Timings,
+    first: u64,
+    trials: u64,
+    progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
+) -> RunOutcome {
     DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
         .run(
             &user_spec(rig, 1),
@@ -517,6 +527,35 @@ fn a_hang_in_one_seed_is_counted_as_a_hang_and_never_as_a_pass() {
         .map(|t| t.seed)
         .collect();
     assert_eq!(hung, vec![12]);
+}
+
+#[test]
+fn a_seed_that_hangs_to_its_own_limit_ran_and_no_seed_of_the_fake_vm_is_recorded_as_cut() {
+    // The VM backend does not shorten a trial to what is left of the run's clock, so a trial the VM program does not
+    // end is cut by the trial's own limit: its seed ran, and it is inconclusive. Nothing here is a cut seed.
+    let rig = Rig::new("ub-sweep-own-limit");
+    rig.modes(&["user", "user hang_seed=12"]);
+    let out = sweep_with(&rig, 10, 4, &mut |_| true);
+    assert!(out
+        .trial_log
+        .iter()
+        .all(|t| t.verdict != ReportedVerdict::Cut));
+    let hung: Vec<_> = out
+        .trial_log
+        .iter()
+        .filter(|t| t.verdict == ReportedVerdict::Inconclusive)
+        .map(|t| t.seed)
+        .collect();
+    assert_eq!(hung, vec![12]);
+    let coverage = hairspring_engine::coverage::SeedCoverage::with_cuts(
+        10,
+        4,
+        out.trial_log.len() as u64,
+        0,
+        None,
+        hairspring_engine::coverage::EndedBecause::Complete,
+    );
+    assert!(coverage.is_complete(), "{coverage:?}");
 }
 
 #[test]
@@ -676,7 +715,7 @@ fn a_sweep_that_ends_on_host_errors_keeps_every_finding_and_the_counts() {
         "user no_exit",
         "user no_exit",
     ]);
-    let out = sweep_with(&rig, 10, 10, &mut |_| true);
+    let out = sweep_timed(&rig, quick(), 10, 10, &mut |_| true);
     assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
     let text = out.error.clone().unwrap();
     assert!(

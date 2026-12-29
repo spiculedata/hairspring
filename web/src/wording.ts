@@ -227,6 +227,7 @@ const VERDICT_LABELS: Record<string, string> = {
   pass: 'had no failing property',
   violation: 'failed',
   inconclusive: 'was inconclusive',
+  cut: 'was cut short by the run\'s limit and did not run',
   unusable: 'was unusable',
   infra: 'hit an infrastructure error',
 };
@@ -299,6 +300,7 @@ export const classLabel = (c: TrialClass): string => CLASS_LABELS[c];
 export function verdictFilterLabel(verdict: string): string {
   if (verdict === 'violation') return CLASS_LABELS.violation;
   if (verdict === 'pass') return CLASS_LABELS.pass;
+  if (verdict === 'cut') return 'cut short';
   return verdict === 'infra' ? CLASS_LABELS.infra : verdict;
 }
 export const classMark = (c: TrialClass): string => CLASS_MARKS[c];

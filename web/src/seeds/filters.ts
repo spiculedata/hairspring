@@ -8,7 +8,7 @@
 import { runPath } from '../router';
 import type { TrialVerdict } from '../trial/types';
 
-export const VERDICT_FILTERS: readonly TrialVerdict[] = ['violation', 'inconclusive', 'unusable', 'infra', 'pass'];
+export const VERDICT_FILTERS: readonly TrialVerdict[] = ['violation', 'inconclusive', 'cut', 'unusable', 'infra', 'pass'];
 
 const MAX_U32 = 4_294_967_295;
 const MAX_IDX_DIGITS = 10;

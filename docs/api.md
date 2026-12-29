@@ -64,7 +64,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
-| `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict`, `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
+| `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/trials/{seq}` | `read` | one trial |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
@@ -406,7 +406,7 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 | `target` | required: a target name |
 | `seed` | optional whole number; without it the server picks one |
 | `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial) |
-| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds); an unknown key is a 400 |
+| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400 |
 
 ```text
 $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \

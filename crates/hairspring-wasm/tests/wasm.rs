@@ -733,3 +733,58 @@ fn search_mode_is_unchanged_and_stores_no_trial_rows() {
     assert!(out.stopped_at_first_failure);
     assert!(out.sweep.is_none() && out.trial_log.is_empty());
 }
+
+// ---- a trial the run's wall clock cut short did not run its seed ----
+#[test]
+fn a_trial_cut_by_the_run_wall_clock_is_recorded_as_cut_and_one_that_ran_out_of_its_own_fuel_is_not(
+) {
+    use hairspring_engine::backend::Backend;
+    let wat = r#"(module (memory (export "memory") 1) (func (export "run") (result i32) (loop $l (br $l)) (i32.const 0)))"#;
+    let dir = scratch("sweep-cut");
+    let path = dir.join("m.wat");
+    std::fs::write(&path, wat).unwrap();
+    let spec = TargetSpec {
+        name: "w".into(),
+        description: String::new(),
+        kind: TargetKind::Wasm {
+            module: path.display().to_string(),
+        },
+        budget: budget(3),
+    };
+    let backend = WasmBackend::new(WasmSettings::default());
+    let req = RunRequest::new("w", 1).with_mode(RunMode::Sweep);
+    // Plenty of fuel and one second of wall clock: only the run's clock can end the first trial.
+    let cut = backend
+        .run(
+            &spec,
+            &req,
+            Budget {
+                max_steps: 1 << 50,
+                max_trials: 3,
+                wall_secs: 1,
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(cut.trial_log.len(), 1);
+    assert_eq!(cut.trial_log[0].verdict, ReportedVerdict::Cut, "{cut:?}");
+    // A small fuel allowance is the trial's own limit: it ran, whatever it was judged to be.
+    let own = backend
+        .run(
+            &spec,
+            &req,
+            Budget {
+                max_steps: 20_000,
+                max_trials: 2,
+                wall_secs: 30,
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    assert!(
+        own.trial_log
+            .iter()
+            .all(|t| t.verdict != ReportedVerdict::Cut),
+        "{own:?}"
+    );
+}

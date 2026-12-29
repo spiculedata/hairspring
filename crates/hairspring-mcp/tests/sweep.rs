@@ -105,3 +105,18 @@ fn the_start_run_schema_offers_both_modes_and_a_trial_count() {
     assert_eq!(props["mode"]["enum"], json!(["search", "sweep"]));
     assert_eq!(props["max_trials"]["maximum"], 10000);
 }
+
+#[test]
+fn a_run_asked_for_more_than_600_seconds_through_mcp_is_held_to_600() {
+    let s = server();
+    let run = tool(
+        &s,
+        "start_run",
+        json!({"target": "lock-lease", "seed": 7, "wall_secs": 86400}),
+    );
+    let config = structured(&run)["run"]["config_json"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(config.contains(r#""wall_secs":600"#), "{config}");
+}

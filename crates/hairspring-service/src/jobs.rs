@@ -208,7 +208,7 @@ impl Service {
         let state = match clean.status {
             RunStatus::Passed => RunState::Passed,
             RunStatus::Failed => RunState::Failed,
-            RunStatus::Error => RunState::Error,
+            RunStatus::Error | RunStatus::Inconclusive => RunState::Error,
         };
         let failure = clean
             .failure
@@ -607,7 +607,20 @@ impl Service {
         mode: RunMode,
         stop: &AtomicBool,
     ) -> Result<RunDetail> {
-        let run = self.start_run_with_mode(engine, req, mode)?;
+        self.run_sync_range_until(engine, req, mode, false, stop)
+    }
+
+    /// [`Service::run_sync_until`] for a run whose seed range or trial count the caller named (see
+    /// [`Service::start_run_in`]).
+    pub fn run_sync_range_until(
+        &self,
+        engine: &Engine,
+        req: &StartRun,
+        mode: RunMode,
+        range_named: bool,
+        stop: &AtomicBool,
+    ) -> Result<RunDetail> {
+        let run = self.start_run_in(engine, req, mode, range_named)?;
         self.drive_until_finished(engine, &run.id, stop)
     }
 

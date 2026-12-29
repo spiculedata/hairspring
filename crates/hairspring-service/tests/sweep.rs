@@ -665,3 +665,183 @@ fn a_sweep_is_stored_and_reported_as_a_sweep_and_a_search_as_a_search() {
     assert_eq!(svc.get_run(&search.id).unwrap().unwrap().run.mode, "search");
     assert_eq!(store.get_run(&sweep.id).unwrap().unwrap().mode, "sweep");
 }
+
+// ---- what a sweep says about the seeds it was asked for ------------------------------------------------------------
+
+#[test]
+fn a_sweep_that_stopped_at_its_limit_says_how_many_seeds_ran_why_and_where_to_go_on() {
+    let (svc, _store, engine) = setup();
+    let job = lease_sweep(&svc, &engine, WORKER, 10);
+    let verdicts = [Pass, Pass, Pass];
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&verdicts))
+        .unwrap();
+    let mut outcome = sweep_outcome(&verdicts);
+    outcome.trials_reported = Some(3);
+    // The worker used the step limit of the run (1000), which the server checks for itself.
+    outcome.steps_executed = 1000;
+    finish(&svc, &job, WORKER, outcome);
+    let stored = svc.outcome(&job.run_id).unwrap().unwrap();
+    // The fault: nothing in the outcome said that seven of the ten seeds were never run.
+    assert_eq!(stored.status, hairspring_engine::report::RunStatus::Passed);
+    let c = stored.coverage.expect("a sweep states its coverage");
+    assert_eq!((c.seeds_requested, c.seeds_run, c.first_seed), (10, 3, 1));
+    assert_eq!(c.next_seed, Some(4));
+    assert_eq!(c.ended_because.as_str(), "time_or_step_limit");
+    let json = serde_json::to_value(&stored).unwrap();
+    assert_eq!(json["coverage"]["seeds_requested"], 10);
+    assert_eq!(json["coverage"]["next_seed"], "4");
+    assert_eq!(json["coverage"]["ended_because"], "time_or_step_limit");
+}
+
+#[test]
+fn a_sweep_that_ran_every_seed_says_so_and_has_nowhere_to_go_on_from() {
+    let (svc, _store, engine) = setup();
+    let job = lease_sweep(&svc, &engine, WORKER, 4);
+    let verdicts = [Pass, Violation, Pass, Pass];
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&verdicts))
+        .unwrap();
+    let mut outcome = sweep_outcome(&verdicts);
+    outcome.trials_reported = Some(4);
+    finish(&svc, &job, WORKER, outcome);
+    let c = svc.outcome(&job.run_id).unwrap().unwrap().coverage.unwrap();
+    assert_eq!((c.seeds_requested, c.seeds_run, c.next_seed), (4, 4, None));
+    assert_eq!(c.ended_because.as_str(), "complete");
+}
+
+#[test]
+fn a_sweep_whose_trial_rows_do_not_match_what_the_worker_ran_says_it_ended_early() {
+    let (svc, _store, engine) = setup();
+    let job = lease_sweep(&svc, &engine, WORKER, 10);
+    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Pass, Pass]))
+        .unwrap();
+    let outcome = RunOutcome {
+        trials_reported: Some(3),
+        ..RunOutcome::passed(3, 3, 5)
+    };
+    finish(&svc, &job, WORKER, outcome);
+    let c = svc.outcome(&job.run_id).unwrap().unwrap().coverage.unwrap();
+    assert_eq!((c.seeds_run, c.next_seed), (3, Some(4)));
+    assert_eq!(c.ended_because.as_str(), "ended_early");
+}
+
+#[test]
+fn a_search_run_has_no_seed_coverage() {
+    let (svc, _store, engine) = setup();
+    svc.start_run(&engine, &lock_lease(10)).unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    finish(&svc, &job, WORKER, RunOutcome::passed(3, 3, 5));
+    assert!(svc
+        .outcome(&job.run_id)
+        .unwrap()
+        .unwrap()
+        .coverage
+        .is_none());
+}
+
+#[test]
+fn a_run_is_held_to_the_wall_cap_of_the_engine_that_starts_it() {
+    let (svc, store, engine) = setup();
+    let ask = |engine: &hairspring_engine::engine::Engine| {
+        let req = StartRun {
+            target: "lock-lease".into(),
+            seed: Some(1),
+            budget: Some(Budget {
+                max_steps: 1000,
+                max_trials: 4,
+                wall_secs: 1_800,
+            }),
+        };
+        let run = svc
+            .start_run_with_mode(engine, &req, RunMode::Sweep)
+            .unwrap();
+        store.get_run(&run.id).unwrap().unwrap().config_json
+    };
+    // The server and the MCP server start runs with an engine as it is built: 600 s.
+    assert!(ask(&engine).contains(r#""wall_secs":600"#), "default cap");
+    // A caller that built its engine to allow more (the command line, for a run on its own machine) gets what it asked for.
+    let wider = engine.clone().with_wall_cap_secs(86_400);
+    assert!(ask(&wider).contains(r#""wall_secs":1800"#), "wider cap");
+}
+
+#[test]
+fn a_worker_cannot_report_an_inconclusive_status_or_its_own_seed_coverage() {
+    let (svc, _store, engine) = setup();
+    let job = lease_sweep(&svc, &engine, WORKER, 4);
+    let outcome = RunOutcome {
+        status: hairspring_engine::report::RunStatus::Inconclusive,
+        ..RunOutcome::passed(1, 1, 5)
+    };
+    assert!(svc.complete(&job.job_id, WORKER, &outcome).is_err());
+}
+
+// ---- seeds the run's own budget cut short did not run ----------------------------------------------------------------
+
+use hairspring_engine::report::RunStatus;
+use ReportedVerdict::Cut;
+
+/// A finished sweep of `verdicts` (seeds 1, 2, ...), started as the command line starts one with `named` set.
+fn finished_with(
+    verdicts: &[ReportedVerdict],
+    named: bool,
+) -> hairspring_engine::report::RunOutcome {
+    let (svc, _store, engine) = setup();
+    let req = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: Some(Budget {
+            max_steps: 1000,
+            max_trials: verdicts.len() as u64,
+            wall_secs: 30,
+        }),
+    };
+    svc.start_run_in(&engine, &req, RunMode::Sweep, named)
+        .unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    svc.ingest_trials(&job.job_id, WORKER, &rows(verdicts))
+        .unwrap();
+    let mut outcome = sweep_outcome(verdicts);
+    outcome.trials_reported = Some(verdicts.len() as u64);
+    finish(&svc, &job, WORKER, outcome);
+    svc.outcome(&job.run_id).unwrap().unwrap()
+}
+
+#[test]
+fn a_seed_the_run_cut_short_is_not_counted_as_run_even_when_every_row_is_there() {
+    // All four rows are stored, so the old count said the sweep was complete; seed 3 was cut.
+    let out = finished_with(&[Pass, Pass, Cut, Pass], false);
+    let c = out.coverage.unwrap();
+    assert_eq!((c.seeds_requested, c.seeds_run), (4, 3), "{c:?}");
+    assert_eq!(
+        c.next_seed,
+        Some(3),
+        "the lowest seed that did not run, not the one after it"
+    );
+    assert_eq!(c.ended_because.as_str(), "time_or_step_limit");
+    assert_eq!(out.status, RunStatus::Passed, "no range was named");
+    assert!(
+        c.line().unwrap().contains("go on with --seeds 3..5"),
+        "{:?}",
+        c.line()
+    );
+}
+
+#[test]
+fn a_named_range_with_a_cut_seed_and_no_failure_is_inconclusive_in_the_stored_run() {
+    let out = finished_with(&[Pass, Pass, Cut, Pass], true);
+    assert_eq!(out.status, RunStatus::Inconclusive);
+    assert!(out.coverage.unwrap().range_named);
+}
+
+#[test]
+fn a_cut_seed_does_not_hide_a_violation_the_sweep_found() {
+    let out = finished_with(&[Pass, Violation, Cut, Pass], true);
+    assert_eq!(out.status, RunStatus::Failed);
+}
+
+#[test]
+fn a_cut_seed_counts_with_the_inconclusive_trials_so_the_counts_still_add_up() {
+    let out = finished_with(&[Pass, Pass, Cut, Pass], false);
+    let s = out.sweep.unwrap();
+    assert_eq!((s.trials, s.passes, s.inconclusive), (4, 3, 1));
+    assert!(s.is_consistent());
+}

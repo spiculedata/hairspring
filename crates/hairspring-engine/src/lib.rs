@@ -6,6 +6,7 @@ pub mod backend_info;
 pub mod claim_standing;
 pub mod config;
 pub mod confirm;
+pub mod coverage;
 pub mod demos;
 pub mod engine;
 pub mod erased;

@@ -245,6 +245,28 @@ impl HermitBackend {
         classify(t, timeout.as_secs()).with_hang_policy(p.hang_is_violation)
     }
 
+    /// [`HermitBackend::verdict`] for a trial of a sweep. A trial that the run's own wall clock cut short did not hang
+    /// by its own limit, so the hang policy is not applied to it: it stays a hang, which the caller records as cut, and
+    /// nothing it had printed before it was killed is a finding.
+    pub(crate) fn sweep_verdict(
+        &self,
+        p: &ProcessSpec,
+        t: &Trial,
+        timeout: Duration,
+        cut_by_budget: bool,
+    ) -> Verdict {
+        if !cut_by_budget {
+            return self.verdict(p, t, timeout);
+        }
+        if let Some(line) = crate::program::hermit_refused_program(p, t) {
+            return Verdict::Infra(crate::program::refused_program_message(p, &line));
+        }
+        // Killed by the run's clock, which decides nothing about the program: whatever it had printed before it was
+        // killed, the report of a killed process decides nothing (docs/guest-protocol.md), so it is a hang, which the
+        // caller records as cut. The hang policy belongs to a trial's own limit only.
+        classify(t, timeout.as_secs())
+    }
+
     /// Runs one trial of a process target at `seed` and returns everything captured, without judging it. This is what
     /// the engine's run loop does per seed, exposed for tooling and tests that need the raw outcome (output, exit
     /// status, schedule, guest events).

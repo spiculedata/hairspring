@@ -14,6 +14,11 @@ pub(crate) fn mode_of(payload_json: &str) -> RunMode {
     serde_json::from_str::<JobPayload>(payload_json).map_or(RunMode::Search, |p| p.mode)
 }
 
+/// Whether the caller named the seed range or trial count when the run was started; false for an older payload.
+pub(crate) fn range_named_of(payload_json: &str) -> bool {
+    serde_json::from_str::<JobPayload>(payload_json).is_ok_and(|p| p.range_named)
+}
+
 /// What the rows of a job must look like, from the job itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RowRules {
@@ -60,6 +65,7 @@ fn reported(v: TrialVerdict) -> ReportedVerdict {
         TrialVerdict::Pass => ReportedVerdict::Pass,
         TrialVerdict::Violation => ReportedVerdict::Violation,
         TrialVerdict::Inconclusive => ReportedVerdict::Inconclusive,
+        TrialVerdict::Cut => ReportedVerdict::Cut,
         TrialVerdict::Unusable => ReportedVerdict::Unusable,
         TrialVerdict::Infra => ReportedVerdict::Infra,
     }

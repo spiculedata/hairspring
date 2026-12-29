@@ -2,7 +2,7 @@
 //!
 //! A trial is one run of the module at one seed. Only the lowest failing seed is shrunk and reported: shrinking replays
 //! the module thousands of times, far more than a trial costs, and the other failing seeds are named in the summary and
-//! stored as rows. A trial that hits the wall-clock limit is inconclusive and ends the sweep: the budget is spent.
+//! stored as rows. A trial that hits the wall-clock limit is recorded as cut (its seed did not run) and ends the sweep: the budget is spent.
 use crate::backend::{describe, failure_key, Failing, Loaded, WasmBackend};
 use crate::vm::RunResult;
 use hairspring_engine::backend::Progress;
@@ -58,7 +58,8 @@ pub(crate) fn run(
         };
         if result == RunResult::TimedOut {
             let reason = describe(&result, loaded.fuel);
-            rows.push(row(ReportedVerdict::Inconclusive, &reason));
+            // The module had only what was left of the run's wall clock, so the seed did not run.
+            rows.push(row(ReportedVerdict::Cut, &reason));
             break;
         }
         match failure_key(&result) {

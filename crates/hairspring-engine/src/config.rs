@@ -10,7 +10,12 @@ use std::fmt;
 const MAX_STEPS_CAP: u64 = 50_000_000;
 /// Most trials one run may be asked for. The server also bounds the trial rows it stores for a run by it.
 pub const MAX_TRIALS_CAP: u64 = 10_000;
-const MAX_WALL_SECS_CAP: u64 = 600;
+/// Longest wall clock a run is held to unless its caller built the engine to allow more (see
+/// [`crate::engine::Engine::with_wall_cap_secs`]). What the server and the MCP server use.
+pub const MAX_WALL_SECS_CAP: u64 = 600;
+/// Longest wall clock `hairspring test` allows a run on the caller's own machine when it is asked for more than
+/// [`MAX_WALL_SECS_CAP`]: one day.
+pub const LOCAL_WALL_SECS_CAP: u64 = 86_400;
 const MAX_NAME_LEN: usize = 64;
 /// Most trials a process target may run at the same time.
 pub const MAX_PARALLELISM: u32 = 64;
@@ -36,10 +41,15 @@ impl Default for Budget {
 impl Budget {
     /// Cap runaway values (for example from an API caller) at sane maxima.
     pub fn clamp(self) -> Budget {
+        self.clamp_to(MAX_WALL_SECS_CAP)
+    }
+
+    /// [`Budget::clamp`] with the wall clock held to `wall_cap_secs` instead of [`MAX_WALL_SECS_CAP`].
+    pub fn clamp_to(self, wall_cap_secs: u64) -> Budget {
         Budget {
             max_steps: self.max_steps.min(MAX_STEPS_CAP),
             max_trials: self.max_trials.min(MAX_TRIALS_CAP),
-            wall_secs: self.wall_secs.min(MAX_WALL_SECS_CAP),
+            wall_secs: self.wall_secs.min(wall_cap_secs),
         }
     }
 }

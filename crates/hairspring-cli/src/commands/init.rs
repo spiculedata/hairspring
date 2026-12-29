@@ -37,7 +37,7 @@ wall_secs = 60
 #
 # [target.my-service.budget]
 # max_trials = 100
-# wall_secs = 600            # the whole run's limit (at most 600); the default of 60 s allows few Hermit trials
+# wall_secs = 600            # the whole run's limit (at most 600 here; `hairspring test --budget-secs` goes to 86400 on your machine); the default of 60 s allows few Hermit trials
 "#;
 
 pub fn run(path: &Path, out: &mut dyn Write) -> CmdResult<i32> {

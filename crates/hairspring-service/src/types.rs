@@ -22,6 +22,11 @@ pub(crate) struct JobPayload {
     /// Absent in jobs queued before sweeps existed, which are searches.
     #[serde(default)]
     pub mode: RunMode,
+    /// The caller named the seed range or the trial count (`hairspring test --seeds` or `--trials`), so a sweep that
+    /// ends before its last seed with no failure is inconclusive. Absent in older jobs, and from every caller but
+    /// the command line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub range_named: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

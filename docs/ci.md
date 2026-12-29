@@ -19,8 +19,9 @@ Exit codes of `hairspring test`, which every CI system uses to pass or fail the 
 | 0 | every property held on the seeds that were run |
 | 1 | a property was violated |
 | 2 | an error: an unknown target, a bad flag or configuration, a missing Hermit |
+| 3 | inconclusive: a sweep over a range you named (`--seeds`, or `--trials`) ended before its last seed with no failure, so it is not a result for the whole range. The GitHub action reports it as inconclusive and still fails the step |
 
-A pass says only that the seeds you ran did not fail; it is not a proof that the bug is absent. Ctrl-C (or a CI
+A seed counts as run only if its trial ended by itself or by its own limit (`trial_timeout_secs`): one cut short by what was left of the run's time or steps did not run, and the line names the lowest seed that did not (with trials side by side, later seeds may run again). A pass says only that the seeds you ran did not fail; it is not a proof that the bug is absent. Ctrl-C (or a CI
 system cancelling the job) stops the run and exits 130.
 
 ## A GitHub Actions workflow for simulation and wasm targets
@@ -306,7 +307,7 @@ Notes for this setup:
 
 - **Bundles are kept** as the `hairspring-results` artifact, which the action uploads even when the job fails. The
   runner's workspace is not a place to keep them: it is reused and cleaned by the runner.
-- **Time limits.** A target's budget has `wall_secs`, 60 by default and at most 600, for the whole run. The default
+- **Time limits.** A target's budget has `wall_secs`, 60 by default and at most 600 on a server, for the whole run. `hairspring test --budget-secs` on a machine you run it on (a self-hosted runner, say) accepts up to 86,400. A sweep that ended before its last seed prints one line saying how many ran and the seed to go on from, and, if you named the range, exits 3 (`status` is `inconclusive` in JSON); without a named range it exits 0 and says `PASSED`, so check that line (or `coverage.ended_because` in `--format json`) in CI. The default
   allows only a few Hermit trials; set `wall_secs` under `[target.NAME.budget]` or pass `--budget-secs`. A trial that
   does not finish within `trial_timeout_secs` is inconclusive, never a pass.
 - **A sweep fits here.** Run the same fixed build over a range, for example `sweep: "true"` with `seeds: 1..101`, and

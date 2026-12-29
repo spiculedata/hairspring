@@ -5,7 +5,7 @@ use crate::ctx::{CmdResult, Ctx};
 use crate::host::{self, HostFacts};
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::FindingSink;
-use hairspring_engine::config::{Budget, TargetKind};
+use hairspring_engine::config::{Budget, TargetKind, LOCAL_WALL_SECS_CAP, MAX_WALL_SECS_CAP};
 use hairspring_engine::confirm::ConfirmRequest;
 use hairspring_engine::format::{to_junit, to_sarif, to_text};
 use hairspring_engine::mode::RunMode;
@@ -299,7 +299,14 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Ok(mut earlier) = kept.lock() {
             earlier.clear();
         }
-        let detail = svc.run_sync_until(
+        // A run on this machine, asked for by whoever is at it, may be given more than the 600 s a server allows.
+        let engine = engine.clone().with_wall_cap_secs(
+            budget
+                .wall_secs
+                .clamp(MAX_WALL_SECS_CAP, LOCAL_WALL_SECS_CAP),
+        );
+        let named = args.seeds.is_some() || args.trials.is_some();
+        let detail = svc.run_sync_range_until(
             &engine,
             &StartRun {
                 target: name.clone(),
@@ -307,6 +314,7 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 budget: Some(budget),
             },
             mode,
+            named,
             interrupt::flag(),
         )?;
         let replayable = ctx
@@ -323,6 +331,8 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
             return Ok(crate::EXIT_INTERRUPTED);
         }
         let outcome = svc.outcome(&detail.run.id)?.ok_or("run vanished")?;
+        // A range the user named (--seeds, or --trials) that did not finish is not a pass of that range: the stored run
+        // knows it was named, so `show` reads the same.
         // A bundle that cannot be written does not hide the finding: the result is still shown, with the run it is stored
         // under and the reason. The exit status is the error one, which is the stronger of the two (a violation was found,
         // and the command could not keep what it is for).
@@ -340,7 +350,7 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "error: {name}: the bundle of the failure could not be written: {e}; the result is stored as {} (see it with `hairspring show {}`)",
                 detail.run.id, detail.run.id
             )?;
-            code = code.max(crate::EXIT_ERROR);
+            code = worse_of(code, crate::EXIT_ERROR);
         }
         let failures = outcome.failure.iter().chain(&outcome.more_failures);
         for (path, failure) in bundles.iter().zip(failures) {
@@ -356,6 +366,14 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
             note_kept_bundles(replayable, &kept, &bundles, out)?;
         } else {
             note_kept_bundles(replayable, &kept, &bundles, err)?;
+        }
+        // Said whatever the format: a sweep that did not run every seed it was asked for is not a result for them all.
+        if let Some(line) = outcome.coverage.and_then(|c| c.line()) {
+            if text_mode {
+                writeln!(out, "  {line}")?;
+            } else {
+                writeln!(err, "{name}: {line}")?;
+            }
         }
         if mode.is_sweep() && text_mode {
             let completion = svc.completion_for(&detail.run)?;
@@ -382,16 +400,20 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                     Err(e) => {
                         // The sweep is stored; later targets still run, and the command ends with the error status.
                         writeln!(err, "error: {name}: {e}")?;
-                        code = code.max(crate::EXIT_ERROR);
+                        code = worse_of(code, crate::EXIT_ERROR);
                     }
                 }
             }
         }
-        code = code.max(match outcome.status {
-            RunStatus::Passed => crate::EXIT_OK,
-            RunStatus::Failed => crate::EXIT_VIOLATION,
-            RunStatus::Error => crate::EXIT_ERROR,
-        });
+        code = worse_of(
+            code,
+            match outcome.status {
+                RunStatus::Passed => crate::EXIT_OK,
+                RunStatus::Failed => crate::EXIT_VIOLATION,
+                RunStatus::Error => crate::EXIT_ERROR,
+                RunStatus::Inconclusive => crate::EXIT_INCONCLUSIVE,
+            },
+        );
         results.push((name.clone(), outcome));
     }
 
@@ -500,5 +522,36 @@ mod tests {
         let paths = write_failure_bundles(&d, "svc", &RunOutcome::passed(1, 1, 1)).unwrap();
         assert!(paths.is_empty());
         assert!(!d.exists());
+    }
+}
+
+/// The more serious of two exit statuses: an error, then a violation, then an inconclusive sweep, then success. (The
+/// numbers do not sort that way: inconclusive is 3.)
+fn worse_of(a: i32, b: i32) -> i32 {
+    let rank = |c: i32| match c {
+        crate::EXIT_OK => 0,
+        crate::EXIT_INCONCLUSIVE => 1,
+        crate::EXIT_VIOLATION => 2,
+        _ => 3,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
+}
+
+#[cfg(test)]
+mod exit_order_tests {
+    use super::worse_of;
+
+    #[test]
+    fn an_error_beats_a_violation_beats_an_inconclusive_sweep_beats_success() {
+        assert_eq!(worse_of(3, 2), 2);
+        assert_eq!(worse_of(3, 1), 1);
+        assert_eq!(worse_of(1, 3), 1);
+        assert_eq!(worse_of(0, 3), 3);
+        assert_eq!(worse_of(3, 0), 3);
+        assert_eq!(worse_of(2, 1), 2);
     }
 }

@@ -43,6 +43,7 @@ fn verdict(v: ReportedVerdict) -> TrialVerdict {
         ReportedVerdict::Pass => TrialVerdict::Pass,
         ReportedVerdict::Violation => TrialVerdict::Violation,
         ReportedVerdict::Inconclusive => TrialVerdict::Inconclusive,
+        ReportedVerdict::Cut => TrialVerdict::Cut,
         ReportedVerdict::Unusable => TrialVerdict::Unusable,
         ReportedVerdict::Infra => TrialVerdict::Infra,
     }

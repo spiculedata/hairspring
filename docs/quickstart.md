@@ -141,7 +141,7 @@ To use your own program instead, run `hairspring init` for a starter `hairspring
 
 ## Read the output
 
-- The command exits 0 when every target passed, 1 when a property was violated, 2 on an error. With a violation it
+- The command exits 0 when every target passed, 1 when a property was violated, 2 on an error, and 3 when a sweep over a range you named ended before its last seed with no failure (an error beats a violation, which beats 3). With a violation it
   prints the target, the scheduler seed, and where the bundle was written (`.hairspring/bundles/`). A sweep writes one
   bundle for the lowest failing seed and one for each later seed at which a different property failed for the first
   time.
@@ -176,8 +176,15 @@ needs `--sweep`:
 hairspring --config examples/language-fixtures/c/hairspring.toml test at-c-buggy --sweep --trials 100 --seed 1 --budget-secs 600 --confirm
 ```
 
-The default wall-clock budget is 60 seconds, so a sweep of 100 trials may be cut short. `--budget-secs` raises it, to at
-most 600, and the sweep ends when that time is used, whatever trials are left. The sweep's own exit status is kept (1 when
+The default wall-clock budget is 60 seconds, so a sweep of 100 trials may be cut short. `--budget-secs` raises it, up to
+86,400 (one day) for a run on your own machine with `hairspring test`, and the sweep ends when that time is used,
+whatever trials are left. A sweep that ends that way says so on its last lines, in the text and, for `--format json`, on
+standard error: how many seeds ran of those asked for, why it stopped, and the seed to go on from (`--seeds NEXT..END`).
+The JSON outcome carries the same in a `coverage` object (its fields are in [the architecture notes](architecture.md)). When you named the range
+(`--seeds`, or `--trials`) and the sweep ended before its last seed with no failure, the command exits 3, the text says
+`INCONCLUSIVE` and the JSON `status` is `inconclusive`, so it cannot be taken for a pass of that range (a failure found
+still exits 1). A seed whose trial was cut short by what was left of the run's time or steps did not run, and the line says so; `hairspring show RUN` prints the same status and line for a stored run. When you named no range and the time or steps decided how many seeds fit, it is still `PASSED` and exits
+0, with the same line. The server, the web page and the MCP server keep their 600-second maximum. The sweep's own exit status is kept (1 when
 any trial was a violation), except that it is 2 if the confirmation could not be carried out (the sweep itself stays
 stored). Read the confirmation lines it prints, not the exit status, to see whether the failures held. `hairspring confirm` exits:
 

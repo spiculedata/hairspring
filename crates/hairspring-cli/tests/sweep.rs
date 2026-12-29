@@ -108,13 +108,16 @@ fn a_sweep_reports_where_it_ended_when_its_step_budget_cut_it_short() {
             "--trials",
             "10",
             "--budget-steps",
-            "50000",
+            "150000",
         ],
     );
-    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    // The user named 10 trials and 1 ran, with no failure: not a pass, and the exit status is the inconclusive one.
+    assert_eq!(o.status.code(), Some(3), "{}{}", out(&o), err(&o));
     let s = out(&o);
+    assert!(s.contains("INCONCLUSIVE"), "{s}");
+    assert!(!s.contains("PASSED"), "{s}");
     assert!(
-        s.contains("note: ended after 1 of 10 trials, before its trial budget"),
+        s.contains("note: ended after 2 of 10 trials, before its trial budget"),
         "{s}"
     );
 }
@@ -216,4 +219,252 @@ fn a_bad_seed_range_or_trial_count_is_refused_before_anything_runs() {
         );
         assert!(out(&o).is_empty(), "nothing ran: {extra:?}");
     }
+}
+
+// ---- a sweep that stopped before its seeds were run says so, in every format ----------------------------------------
+
+/// The demo sweep that its step budget cuts to 1 of 10 trials (seeds 5..15 asked for, 5 run).
+fn short_sweep<'a>(more: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "test",
+        "pubsub-atomic",
+        "--sweep",
+        "--seeds",
+        "5..15",
+        "--budget-steps",
+        "150000",
+    ];
+    args.extend_from_slice(more);
+    args
+}
+
+#[test]
+fn the_json_of_a_sweep_cut_short_says_how_many_seeds_ran_why_and_where_to_go_on() {
+    let d = scratch("cov-json");
+    let o = hairspring(&d, &short_sweep(&["--format", "json"]));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).expect("json output parses");
+    let c = &v[0]["outcome"]["coverage"];
+    assert_eq!(c["seeds_requested"], 10, "{v}");
+    assert_eq!(c["seeds_run"], 1, "{v}");
+    assert_eq!(c["first_seed"], "5", "{v}");
+    assert_eq!(c["next_seed"], "6", "{v}");
+    assert_eq!(c["ended_because"], "time_or_step_limit", "{v}");
+    // Nothing that was there is renamed. The range was named, so the status is not "passed".
+    // `trials` counts every judged row, the cut one too; `seeds_run` counts only the seeds that ran.
+    assert_eq!(v[0]["outcome"]["trials"], 2);
+    assert_eq!(v[0]["outcome"]["status"], "inconclusive");
+}
+
+#[test]
+fn a_sweep_cut_short_says_so_in_one_line_on_standard_error_when_the_output_is_json() {
+    let d = scratch("cov-err");
+    let o = hairspring(&d, &short_sweep(&["--format", "json"]));
+    let e = err(&o);
+    assert!(
+        e.contains("1 of 10 seeds ran (5..6)") && e.contains("seeds 6..15 were not run"),
+        "{e}"
+    );
+    assert!(e.contains("--seeds 6..15"), "{e}");
+    assert_eq!(
+        e.lines().filter(|l| l.contains("seeds ran")).count(),
+        1,
+        "{e}"
+    );
+}
+
+#[test]
+fn a_sweep_cut_short_says_so_in_the_text_output_too() {
+    let d = scratch("cov-text");
+    let o = hairspring(&d, &short_sweep(&[]));
+    let s = out(&o);
+    assert!(
+        s.contains("1 of 10 seeds ran (5..6)") && s.contains("seeds 6..15 were not run"),
+        "{s}"
+    );
+    assert!(s.contains("not a result for the seeds 5..15"), "{s}");
+}
+
+#[test]
+fn a_sweep_that_ran_every_seed_has_no_coverage_line_and_a_complete_record() {
+    let d = scratch("cov-full");
+    let o = hairspring(
+        &d,
+        &with(
+            FAILING,
+            &["--trials", "3", "--seed", "7", "--format", "json"],
+        ),
+    );
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    let c = &v[0]["outcome"]["coverage"];
+    assert_eq!(
+        (&c["seeds_requested"], &c["seeds_run"]),
+        (&3.into(), &3.into()),
+        "{v}"
+    );
+    assert_eq!(c["ended_because"], "complete");
+    assert!(c["next_seed"].is_null(), "{v}");
+    assert!(!err(&o).contains("seeds ran"), "{}", err(&o));
+}
+
+#[test]
+fn a_run_that_is_not_a_sweep_has_no_coverage() {
+    let d = scratch("cov-search");
+    let o = hairspring(
+        &d,
+        &["test", "lock-lease", "--seed", "7", "--format", "json"],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert!(v[0]["outcome"].get("coverage").is_none(), "{v}");
+}
+
+#[test]
+fn a_named_seed_range_cut_short_with_no_failure_exits_3_and_is_never_called_passed() {
+    let d = scratch("cov-exit");
+    let o = hairspring(&d, &short_sweep(&["--format", "json"]));
+    assert_eq!(o.status.code(), Some(3), "{}{}", out(&o), err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v[0]["outcome"]["status"], "inconclusive", "{v}");
+    assert_eq!(v[0]["outcome"]["coverage"]["range_named"], true, "{v}");
+}
+
+#[test]
+fn a_named_trial_count_cut_short_with_no_failure_exits_3_too() {
+    let d = scratch("cov-exit-trials");
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "pubsub-atomic",
+            "--sweep",
+            "--trials",
+            "10",
+            "--budget-steps",
+            "150000",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{}{}", out(&o), err(&o));
+}
+
+#[test]
+fn a_sweep_with_no_named_range_that_the_budget_cut_short_still_exits_0_and_says_passed() {
+    let d = scratch("cov-unnamed");
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "pubsub-atomic",
+            "--sweep",
+            "--budget-steps",
+            "150000",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let s = out(&o);
+    assert!(s.contains("PASSED"), "{s}");
+    assert!(
+        s.contains("seeds ran"),
+        "the coverage line is still printed: {s}"
+    );
+}
+
+#[test]
+fn a_failure_found_in_a_cut_short_named_range_still_exits_1() {
+    let d = scratch("cov-fail");
+    let o = hairspring(
+        &d,
+        &with(FAILING, &["--seeds", "7..40", "--budget-secs", "1"]),
+    );
+    // Whether or not the wall clock cut it, a failure keeps exit 1.
+    assert_eq!(o.status.code(), Some(1), "{}{}", out(&o), err(&o));
+}
+
+#[test]
+fn a_seed_that_got_only_what_was_left_of_the_step_budget_did_not_run() {
+    // Seed 5 has a whole round of 100,000 steps; seed 6 is left one step, so it did not run.
+    let d = scratch("cov-steps-left");
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "pubsub-atomic",
+            "--sweep",
+            "--seeds",
+            "5..7",
+            "--budget-steps",
+            "100001",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{}{}", out(&o), err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    let c = &v[0]["outcome"]["coverage"];
+    assert_eq!(
+        (&c["seeds_requested"], &c["seeds_run"]),
+        (&2.into(), &1.into()),
+        "{v}"
+    );
+    assert_eq!(c["next_seed"], "6", "{v}");
+    assert_eq!(v[0]["outcome"]["status"], "inconclusive", "{v}");
+}
+
+#[test]
+fn show_reads_a_stored_cut_short_range_as_the_command_that_ran_it_did() {
+    use hairspring_store::{SqliteStore, Store};
+    let d = scratch("cov-show");
+    let args = short_sweep(&[]);
+    let ran = hairspring(&d, &args);
+    assert_eq!(ran.status.code(), Some(3), "{}{}", out(&ran), err(&ran));
+    let store = SqliteStore::open(&d.join(".hairspring/hairspring.db")).unwrap();
+    let id = store.list_runs(1).unwrap().remove(0).id;
+    let shown = hairspring(&d, &["show", &id]);
+    let s = out(&shown);
+    assert!(s.contains("INCONCLUSIVE"), "{s}");
+    assert!(!s.contains("PASSED"), "{s}");
+    assert!(s.contains("1 of 10 seeds ran (5..6)"), "{s}");
+}
+
+#[test]
+fn a_named_range_in_which_every_seed_was_cut_is_inconclusive_not_an_error() {
+    // Under a whole round of steps every round is cut, so no seed ran.
+    let d = scratch("cov-none-ran");
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "pubsub-atomic",
+            "--sweep",
+            "--seeds",
+            "5..7",
+            "--budget-steps",
+            "50000",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{}{}", out(&o), err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v[0]["outcome"]["status"], "inconclusive", "{v}");
+    assert_eq!(v[0]["outcome"]["coverage"]["seeds_run"], 0, "{v}");
+    assert_eq!(v[0]["outcome"]["coverage"]["next_seed"], "5", "{v}");
+}
+
+#[test]
+fn the_same_sweep_with_no_named_range_stays_an_error_because_nothing_was_tested() {
+    // The existing rule: a sweep with no rated trial tested nothing. Only a named range reads as inconclusive.
+    let d = scratch("cov-none-ran-unnamed");
+    let o = hairspring(
+        &d,
+        &[
+            "test",
+            "pubsub-atomic",
+            "--sweep",
+            "--seed",
+            "5",
+            "--budget-steps",
+            "50000",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}{}", out(&o), err(&o));
+    assert!(out(&o).contains("nothing was tested"), "{}", out(&o));
 }

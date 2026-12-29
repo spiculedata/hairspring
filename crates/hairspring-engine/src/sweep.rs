@@ -67,7 +67,8 @@ impl SweepSummary {
                 .saturating_add(is(ReportedVerdict::Violation)),
             inconclusive: self
                 .inconclusive
-                .saturating_add(is(ReportedVerdict::Inconclusive)),
+                .saturating_add(is(ReportedVerdict::Inconclusive))
+                .saturating_add(is(ReportedVerdict::Cut)),
             unusable: self.unusable.saturating_add(is(ReportedVerdict::Unusable)),
             infra: self.infra.saturating_add(is(ReportedVerdict::Infra)),
             first_failing_seeds,
@@ -158,10 +159,13 @@ pub fn assemble_error(message: impl Into<String>, end: SweepEnd) -> RunOutcome {
         .with_sweep(summary)
 }
 
+/// How the error of a sweep that tested nothing begins.
+pub const NOTHING_RATED: &str = "no trial of the sweep was rated";
+
 /// Why a sweep that judged trials, none of them a pass or a violation, tested nothing.
 fn nothing_tested(summary: &SweepSummary) -> String {
     format!(
-        "no trial of the sweep was rated ({} judged: {} timed out or were cut short, {} had unusable output, {} failed in the host); nothing was tested",
+        "{NOTHING_RATED} ({} judged: {} timed out or were cut short, {} had unusable output, {} failed in the host); nothing was tested",
         summary.trials, summary.inconclusive, summary.unusable, summary.infra
     )
 }

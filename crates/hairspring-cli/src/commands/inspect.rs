@@ -46,6 +46,10 @@ pub fn show(ctx: &Ctx, args: &ShowArgs, out: &mut dyn Write) -> CmdResult<i32> {
         .outcome(&args.id)?
         .ok_or_else(|| format!("no stored run `{}`", args.id))?;
     write!(out, "{}", to_text(&detail.run.target, &outcome))?;
+    // The same line `test` prints, from what the server stored, so a stored run reads as the run did.
+    if let Some(line) = outcome.coverage.and_then(|c| c.line()) {
+        writeln!(out, "  {line}")?;
+    }
     write_property_labels(&detail, out)?;
     write_findings(&svc, &detail, out)?;
     writeln!(
