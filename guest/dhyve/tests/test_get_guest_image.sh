@@ -261,9 +261,11 @@ usepins "$T/pins"
 rm -rf "$T/sc"; printf 'n\n' > "$T/no"
 expect "the prompt says where files come from" 1 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/sc" < "$T/no"
 
-# ---- The kit from a release: pinned by name, size and hash; only the seven plain files ----
+# ---- The kit from a release: pinned by name, size and hash; only the ten plain files ----
 expect "no --kit and no release pinned" 2 -- sh "$ORIG" --out "$T/k0" --from "$T/dl"
 rm -rf "$T/kitsrc"; mkdir "$T/kitsrc"; cp "$T/kit"/* "$T/kitsrc/"; printf 'm\n' > "$T/kitsrc/MUSL-COPYRIGHT"; printf 'sums\n' > "$T/kitsrc/SHA256SUMS"
+printf 'prog\n' > "$T/kitsrc/lost-update"; printf 'src\n' > "$T/kitsrc/lost-update.c"; printf 'cfg\n' > "$T/kitsrc/hairspring.toml"
+KITFILES="MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hairspring.toml hs-launch hsctl3 init lost-update lost-update.c"
 KA=hairspring-dhyve-guest-kit.tar.gz
 mkkit() { (cd "$T/kitsrc" && tar -czf "$T/dl/$KA" "$@"); }
 kitpins() {
@@ -271,20 +273,20 @@ kitpins() {
 	printf 'KIT_TAG=v0\nKIT_ARCHIVE_BYTES=%s\nKIT_ARCHIVE_SHA256=%s\n' "$(size "$T/dl/$KA")" "$(sha "$T/dl/$KA")" >> "$T/pinsk"
 	usepins "$T/pinsk"
 }
-mkkit MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init; kitpins
+mkkit $KITFILES; kitpins
 FAKE_MODE="good"
 expect "kit downloaded from the release by name and hash" 0 -- sh "$SCRIPT" --out "$T/k1" --yes
 printf 'x\n' > "$T/kitsrc/extra"
-(cd "$T/kitsrc" && tar -czf "$T/dl/$KA" MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init extra); kitpins
+(cd "$T/kitsrc" && tar -czf "$T/dl/$KA" $KITFILES extra); kitpins
 expect "kit with an extra file is refused" 3 -- sh "$SCRIPT" --out "$T/k2" --yes
 rm -f "$T/kitsrc/extra"; ln -s /etc/passwd "$T/kitsrc/MUSL-COPYRIGHT.l"; rm "$T/kitsrc/MUSL-COPYRIGHT"; ln -s /etc/passwd "$T/kitsrc/MUSL-COPYRIGHT"
-(cd "$T/kitsrc" && tar -czf "$T/dl/$KA" MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init); kitpins
+(cd "$T/kitsrc" && tar -czf "$T/dl/$KA" $KITFILES); kitpins
 expect "kit holding a link is refused" 3 -- sh "$SCRIPT" --out "$T/k3" --yes
 printf 'garbage' > "$T/dl/$KA"; kitpins
 expect "kit that is not an archive" 3 -- sh "$SCRIPT" --out "$T/k4" --yes
 
 # --from still needs the kit: without --kit it is downloaded, and that is asked about.
-mkkit MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init; kitpins
+mkkit $KITFILES; kitpins
 rm -rf "$T/k5"
 expect "--from without --kit asks before downloading the kit" 1 -- sh "$SCRIPT" --out "$T/k5" --from "$T/dl" < "$T/no"
 has "the prompt names the kit" "hairspring-dhyve-guest-kit"

@@ -15,7 +15,7 @@ use std::path::Path;
 macro_rules! setup_advice {
     () => {
         "As root, run `dhyve-module.sh load --user NAME` from packaging/dhyve, where NAME is the account that runs \
-         Hairspring (step 7 of its README.md says what to install first; the script checks the machine before it loads \
+         Hairspring (step 8 of its README.md says what to install first; the script checks the machine before it loads \
          anything, and puts everything back if a step fails). Or by hand, only if `sysctl hw.apic.x2apic_mode` is 1: run \
          `kldload PATH/vmm.ko`, where PATH/vmm.ko is the full path of the patched vmm.ko that belongs to this bhyve \
          (FreeBSD's own vmm module does not work here; if it is loaded, stop every VM and run `kldunload vmm` first). \

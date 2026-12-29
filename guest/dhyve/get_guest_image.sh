@@ -59,8 +59,8 @@ KIT_FILES="hsctl3 hs-launch base-init init NOTICE"
 KIT_URL=https://github.com/spiculedata/hairspring/releases/download
 KIT_TAG=""
 KIT_ARCHIVE=hairspring-dhyve-guest-kit.tar.gz
-KIT_ARCHIVE_BYTES=55696
-KIT_ARCHIVE_SHA256=ee72ce1d0e8e53d5f9f233ad8f99e33934f29953f1e1185a435bdd39578882ce
+KIT_ARCHIVE_BYTES=73881
+KIT_ARCHIVE_SHA256=9185a6c8dbdc258004354c3fc10af7a0317130abacd386c46f7a43314de65e73
 
 KIT="" OUT="" FROM="" YES=0
 DECLINED=0 LOCKED=0 PARTFILE="" WORK=""
@@ -260,10 +260,10 @@ if [ -z "$KIT" ]; then
 	mkdir "$WORK/kit"
 	tar -tvf "$OUT/dl/$KIT_ARCHIVE" > "$WORK/kit.list" || die 3 "FAILED the kit archive could not be read"
 	# Only plain files with the kit's own names; anything else is refused before anything is written.
-	awk -v ok=" $KIT_FILES MUSL-COPYRIGHT SHA256SUMS " '
+	awk -v ok=" $KIT_FILES MUSL-COPYRIGHT SHA256SUMS lost-update lost-update.c hairspring.toml " '
 		substr($0, 1, 1) != "-" { bad = 1 }
 		{ n = $NF; sub(/^\.\//, "", n); if (index(ok, " " n " ") == 0) bad = 1; c++ }
-		END { exit (bad || c != 7) ? 1 : 0 }' "$WORK/kit.list" || die 3 "FAILED the kit archive holds something other than the seven plain files expected"
+		END { exit (bad || c != 10) ? 1 : 0 }' "$WORK/kit.list" || die 3 "FAILED the kit archive holds something other than the ten plain files expected"
 	(cd "$WORK/kit" && tar -xf "$OUT/dl/$KIT_ARCHIVE") || die 3 "FAILED the kit archive could not be unpacked"
 	KIT=$WORK/kit
 	check_kit

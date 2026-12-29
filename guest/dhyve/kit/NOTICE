@@ -6,8 +6,13 @@ This kit holds four programs and scripts that Hairspring puts into the small Lin
   init        the generic guest init script (guest/dhyve/init/init.sh)
   base-init   the base archive's init script, replaced at boot by init (guest/dhyve/init/base-init.sh)
 
-All four are part of Hairspring and are licensed under the Apache License 2.0 (the LICENSE file of the repository). The source
-is in the public repository at the commit the release names. hsctl3 and hs-launch are linked statically with the musl C
+The kit also holds an example for trying the backend; it does not go into the image:
+  lost-update      a small program with a planted race, built from lost-update.c (guest/dhyve/programs/lost_update.c)
+  lost-update.c    its source
+  hairspring.toml  a ready configuration that runs it
+
+All of these are part of Hairspring and are licensed under the Apache License 2.0 (the LICENSE file of the repository). The source
+is in the public repository at the commit the release names. hsctl3, hs-launch and lost-update are linked statically with the musl C
 library, which is licensed under the MIT licence; its copyright notice is in MUSL-COPYRIGHT in this kit.
 
 The image is completed on your machine with two files from Ubuntu's package archive (the Linux kernel and BusyBox, both

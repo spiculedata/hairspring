@@ -1,0 +1,10 @@
+# The example target in the guest kit, for the experimental dhyve backend (not covered by the support matrix).
+# Run `hairspring test lost-update ...` from the folder that holds this file, with the settings file loaded.
+# `rootfs` is a folder of yours that holds the program: make it with `mkdir rootfs` and `cp lost-update rootfs/`.
+# `command[0]` is the program's absolute path inside that folder, so `/lost-update` is `rootfs/lost-update`.
+[target.lost-update]
+kind = "process"
+backend = "dhyve"
+command = ["/lost-update", "400", "64", "6000"]
+rootfs = "rootfs"
+trial_timeout_secs = 60

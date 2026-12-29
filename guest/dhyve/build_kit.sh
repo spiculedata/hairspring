@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the guest kit: hsctl3 and hs-launch with a static musl compiler (from public source), the two init scripts, a NOTICE,
-# musl's copyright notice and SHA256SUMS, and packs them into one archive. The programs are built twice, in two folders, and
-# the two builds must be byte for byte equal or the script stops.
+# musl's copyright notice and SHA256SUMS, and the example program (lost-update, its source and a ready hairspring.toml), and
+# packs them into one archive. The programs are built twice, in two folders, and the two builds must be byte for byte equal
+# or the script stops.
 #
 #   build_kit.sh --cc gcc --out DIR [--musl-copyright FILE]
 #
@@ -41,30 +42,34 @@ build() { # build DIR
 		-DHS_RNG_PHASE=1 -DHS_PREEMPT=1 -o "$1/hs-launch" \
 		"$HERE/src/hs_launch.c" "$HERE/src/hs_rng.c" "$HERE/src/hs_frame.c" "$HERE/src/hs_args.c" "$HERE/src/hs_root.c" \
 		"$HERE/src/hs_tree.c" "$HERE/src/hs_preempt.c" -Wl,--build-id=none -s
+	"$CC" -std=c11 -O2 -Wall -Wextra -Werror -static -pthread -fno-ident "-ffile-prefix-map=$HERE=/src" -D_GNU_SOURCE \
+		-o "$1/lost-update" "$HERE/programs/lost_update.c" -Wl,--build-id=none -s
 }
 build "$OUT/build1"
 build "$OUT/build2"
-for f in hsctl3 hs-launch; do
+for f in hsctl3 hs-launch lost-update; do
 	cmp "$OUT/build1/$f" "$OUT/build2/$f" || { echo "the two builds of $f differ; no kit was made" >&2; exit 3; }
 done
-echo "two builds equal: hsctl3 $(sha "$OUT/build1/hsctl3")  hs-launch $(sha "$OUT/build1/hs-launch")"
+echo "two builds equal: hsctl3 $(sha "$OUT/build1/hsctl3")  hs-launch $(sha "$OUT/build1/hs-launch")  lost-update $(sha "$OUT/build1/lost-update")"
 
 K=$OUT/kit
 mkdir "$K"
-cp "$OUT/build1/hsctl3" "$OUT/build1/hs-launch" "$K/"
+cp "$OUT/build1/hsctl3" "$OUT/build1/hs-launch" "$OUT/build1/lost-update" "$K/"
+cp "$HERE/programs/lost_update.c" "$K/lost-update.c"
+cp "$HERE/kit/hairspring.toml" "$K/hairspring.toml"
 cp "$HERE/init/base-init.sh" "$K/base-init"
 cp "$HERE/init/init.sh" "$K/init"
 cp "$HERE/kit/NOTICE" "$K/NOTICE"
 cp "$MUSL" "$K/MUSL-COPYRIGHT"
-chmod 0755 "$K/hsctl3" "$K/hs-launch" "$K/base-init" "$K/init"
-chmod 0644 "$K/NOTICE" "$K/MUSL-COPYRIGHT"
-( cd "$K" && for f in MUSL-COPYRIGHT NOTICE base-init hs-launch hsctl3 init; do printf '%s  %s\n' "$(sha "$f")" "$f"; done > SHA256SUMS )
+chmod 0755 "$K/hsctl3" "$K/hs-launch" "$K/lost-update" "$K/base-init" "$K/init"
+chmod 0644 "$K/NOTICE" "$K/MUSL-COPYRIGHT" "$K/lost-update.c" "$K/hairspring.toml"
+( cd "$K" && for f in MUSL-COPYRIGHT NOTICE base-init hairspring.toml hs-launch hsctl3 init lost-update lost-update.c; do printf '%s  %s\n' "$(sha "$f")" "$f"; done > SHA256SUMS )
 chmod 0644 "$K/SHA256SUMS"
 touch -t 202601010000 "$K"/*
 if tar --version 2> /dev/null | grep -q GNU; then
-	( cd "$K" && tar --owner=0 --group=0 --numeric-owner --format=ustar -cf - MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init ) | gzip -n -9 > "$OUT/hairspring-dhyve-guest-kit.tar.gz"
+	( cd "$K" && tar --owner=0 --group=0 --numeric-owner --format=ustar -cf - MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hairspring.toml hs-launch hsctl3 init lost-update lost-update.c ) | gzip -n -9 > "$OUT/hairspring-dhyve-guest-kit.tar.gz"
 else
-	( cd "$K" && tar --uid 0 --gid 0 --numeric-owner --format ustar -cf - MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hs-launch hsctl3 init ) | gzip -n -9 > "$OUT/hairspring-dhyve-guest-kit.tar.gz"
+	( cd "$K" && tar --uid 0 --gid 0 --numeric-owner --format ustar -cf - MUSL-COPYRIGHT NOTICE SHA256SUMS base-init hairspring.toml hs-launch hsctl3 init lost-update lost-update.c ) | gzip -n -9 > "$OUT/hairspring-dhyve-guest-kit.tar.gz"
 fi
 rm -rf "$OUT/build1" "$OUT/build2"
 echo "kit: $OUT/hairspring-dhyve-guest-kit.tar.gz  $(wc -c < "$OUT/hairspring-dhyve-guest-kit.tar.gz" | tr -d ' ') bytes  sha256 $(sha "$OUT/hairspring-dhyve-guest-kit.tar.gz")"
