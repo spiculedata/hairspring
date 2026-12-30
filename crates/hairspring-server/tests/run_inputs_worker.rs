@@ -1,7 +1,11 @@
 //! A real remote worker against a real server: the worker reports the inputs of the job it runs, and the server keeps
-//! them. Removing the worker's report fails this test.
-use hairspring_engine::config::Config;
+//! them, and what the backend says before its first trial reaches the run's events. Removing either report fails a test.
+use hairspring_core::bundle::Bundle;
+use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
+use hairspring_engine::report::{ReplayOutcome, RunOutcome};
+use hairspring_engine::EngineError;
 use hairspring_server::{start, Auth, ServerConfig};
 use hairspring_service::Service;
 use hairspring_store::{SqliteStore, Store};
@@ -21,13 +25,9 @@ fn get_json(agent: &ureq::Agent, url: &str) -> Value {
     serde_json::from_str(&resp.body_mut().read_to_string().unwrap()).unwrap()
 }
 
-#[test]
-fn a_remote_worker_reports_the_inputs_of_the_run_it_executes() {
-    let registry = Arc::new(hairspring_engine::demos::default_registry());
-    let engine = Arc::new(Engine::new(
-        registry.clone(),
-        Config::from_registry(&registry),
-    ));
+/// Runs `target` on a real remote worker and returns the store, the run's id and the text of its event stream.
+fn run_remotely(engine: Engine, target: &str) -> (Arc<dyn Store>, String, String) {
+    let engine = Arc::new(engine);
     let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let auth = Auth::from_spec(&format!("{RUN}:run")).unwrap();
     let mut cfg = ServerConfig::new("127.0.0.1:0".parse().unwrap(), auth);
@@ -45,7 +45,7 @@ fn a_remote_worker_reports_the_inputs_of_the_run_it_executes() {
         .header("Authorization", format!("Bearer {RUN}"))
         .header("Content-Type", "application/json")
         .send(
-            json!({"target": "pubsub-atomic", "seed": 1,
+            json!({"target": target, "seed": 1,
                      "budget": {"max_steps": 1000, "max_trials": 3, "wall_secs": 30}})
             .to_string(),
         )
@@ -73,7 +73,24 @@ fn a_remote_worker_reports_the_inputs_of_the_run_it_executes() {
     }
     stop.store(true, Ordering::SeqCst);
     worker.join().unwrap().unwrap();
+    let mut events = agent
+        .get(format!("http://{addr}/api/runs/{run_id}/events"))
+        .header("Authorization", format!("Bearer {RUN}"))
+        .call()
+        .expect("transport ok");
+    let events = events.body_mut().read_to_string().unwrap();
+    (store, run_id, events)
+}
 
+#[test]
+fn a_remote_worker_reports_the_inputs_of_the_run_it_executes() {
+    let registry = Arc::new(hairspring_engine::demos::default_registry());
+    let engine = Engine::new(registry.clone(), Config::from_registry(&registry));
+    let (store, run_id, events) = run_remotely(engine, "pubsub-atomic");
+    assert!(
+        !events.contains("input_id"),
+        "this backend has none: {events}"
+    );
     let stored = store
         .get_run_inputs(&run_id)
         .unwrap()
@@ -92,4 +109,46 @@ fn a_remote_worker_reports_the_inputs_of_the_run_it_executes() {
     assert!(stored.missing.is_empty());
     let names: Vec<&str> = stored.fields.keys().map(String::as_str).collect();
     assert_eq!(names, ["backend", "hairspring_sha", "target"]);
+}
+
+/// Says what it runs, and what it is doing, before its only trial.
+struct SaysItsInput;
+
+impl Backend for SaysItsInput {
+    fn id(&self) -> &'static str {
+        "wasm"
+    }
+    fn supports(&self, kind: &TargetKind) -> bool {
+        matches!(kind, TargetKind::Wasm { .. })
+    }
+    fn run(
+        &self,
+        _: &TargetSpec,
+        _: &RunRequest,
+        _: Budget,
+        progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        progress(Progress {
+            steps: 0,
+            trials: 0,
+            message: "getting ready".into(),
+            input_id: Some("ab8ad84e25a2".into()),
+        });
+        Ok(RunOutcome::passed(1, 1, 1))
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        Err(EngineError::Replay("unsupported".into()))
+    }
+}
+
+#[test]
+fn a_remote_worker_passes_on_the_input_id_its_backend_gives() {
+    let registry = Arc::new(hairspring_engine::demos::default_registry());
+    let config = Config::parse("[target.t]\nkind = \"wasm\"\nmodule = \"x.wasm\"\n")
+        .unwrap()
+        .with_registry_defaults(&registry);
+    let engine = Engine::new(registry, config).with_backend(Arc::new(SaysItsInput));
+    let (_, _, events) = run_remotely(engine, "t");
+    assert!(events.contains("getting ready"), "{events}");
+    assert!(events.contains(r#""input_id":"ab8ad84e25a2""#), "{events}");
 }

@@ -196,6 +196,7 @@ impl Backend for SimBackend {
                     steps: steps_total,
                     trials: round,
                     message: "violation found".to_string(),
+                    input_id: None,
                 });
                 return Ok(RunOutcome::failed(
                     steps_total,
@@ -209,6 +210,7 @@ impl Backend for SimBackend {
                 steps: steps_total,
                 trials: round,
                 message: format!("explored {steps_total} steps"),
+                input_id: None,
             }) {
                 return Ok(RunOutcome::error(CANCELLED));
             }

@@ -443,7 +443,14 @@ event: finished
 data: {"distinct_schedules":0,"inconclusive":0,"state":"failed","work":0}
 ```
 
-A stream ends when its run ends, when the server stops, or after 10 minutes, and the server holds at most 64 open
+A `progress` event is what the backend last said: `message` is one line of at most 500 characters, and `steps` and `trials` are
+the counts so far. A backend that takes long to set up also reports before its first trial, with `trials` at 0. The server stores at
+most one of a run's reports every half second and drops the others. `input_id` is there only when the backend gave an id for the input the
+run executes, normally in one event of the run: 1 to 64 ASCII letters, digits, `-`, `_`, `.` or `:`. The first is stored even within
+the half second; one of another form is left out and the rest of the event kept. Only the experimental dhyve backend gives one today.
+Nothing in a `progress` event has a part in the run's result.
+
+A stream ends when its run ends, when the server stops, or after 10 minutes (ask again with `after` to carry on), and the server holds at most 64 open
 streams (16 per caller). For a `read` caller the `worker` key is removed from event payloads, as worker ids are left
 out of `GET /api/workers`. A bad query string is a 400 (`{"error":"invalid query string"}`).
 

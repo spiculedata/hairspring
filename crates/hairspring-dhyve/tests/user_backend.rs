@@ -459,6 +459,11 @@ fn sweep_request(first: u64) -> RunRequest {
     RunRequest::new("demo", first).with_mode(hairspring_engine::mode::RunMode::Sweep)
 }
 
+/// 1 for the report before a trial, 0 for one of the run's set-up.
+fn trial_reports(p: &hairspring_engine::backend::Progress) -> u32 {
+    u32::from(p.message.starts_with("trial "))
+}
+
 fn sweep_with(
     rig: &Rig,
     first: u64,
@@ -637,8 +642,8 @@ fn a_sweep_that_is_cancelled_keeps_what_it_judged_and_says_it_was_cancelled() {
     let rig = Rig::new("ub-sweep-cancel");
     rig.modes(&SWEEP_MODES);
     let mut calls = 0;
-    let out = sweep_with(&rig, 10, 10, &mut |_| {
-        calls += 1;
+    let out = sweep_with(&rig, 10, 10, &mut |p| {
+        calls += trial_reports(&p);
         calls <= 3
     });
     // The finding of seed 11 is kept with the cancel.
@@ -747,8 +752,8 @@ fn one_finding_and_then_a_cancel_keeps_the_finding_and_its_bundle() {
     let rig = Rig::new("ub-sweep-cancel-finding");
     rig.modes(&["user", "user exit=1", "user"]);
     let mut calls = 0;
-    let out = sweep_with(&rig, 10, 10, &mut |_| {
-        calls += 1;
+    let out = sweep_with(&rig, 10, 10, &mut |p| {
+        calls += trial_reports(&p);
         calls <= 2
     });
     assert!(out.failure.is_some());
@@ -782,8 +787,8 @@ fn a_restore_that_fails_counts_its_seed() {
     let ckpt = rig.host.state_dir.join("ckpt");
     let mut calls = 0;
     // The checkpoint is taken away after the first trial: the second restore cannot start.
-    let out = sweep_with(&rig, 10, 5, &mut |_| {
-        calls += 1;
+    let out = sweep_with(&rig, 10, 5, &mut |p| {
+        calls += trial_reports(&p);
         if calls == 2 {
             let _ = std::fs::remove_dir_all(&ckpt);
         }
@@ -865,8 +870,8 @@ fn a_panic_in_a_later_trial_leaves_the_findings_before_it_with_their_sink() {
     let (sink, kept) = noting_sink(&rig, None);
     let mut calls = 0;
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sweep_with_sink(&rig, 10, 10, sink, &mut |_| {
-            calls += 1;
+        sweep_with_sink(&rig, 10, 10, sink, &mut |p| {
+            calls += trial_reports(&p);
             assert!(calls < 6, "a bug in a later trial");
             true
         })

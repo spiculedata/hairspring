@@ -404,6 +404,7 @@ impl Backend for WasmBackend {
                 steps: i + 1,
                 trials: i + 1,
                 message: format!("{} of {trials} seeds explored", i + 1),
+                input_id: None,
             }) {
                 return Ok(RunOutcome::error(CANCELLED));
             }

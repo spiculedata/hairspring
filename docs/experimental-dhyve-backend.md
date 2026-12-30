@@ -217,6 +217,9 @@ id: `cpu_model`, `os_release` and `checkpoint_branch_count`. Everything that sha
 compressed archive is in `image_sha256` (and its encoding in `archive_encoding`), and the size the RAM disk has while the archive
 is unpacked is in the kernel command line, so in `vm_args_sha256`.
 
+The first twelve digits are also on the run's page in the web UI, under **Input id**, and in the run's events (see
+[api.md](api.md#get-apirunsidevents)). They say the same as the line on standard error and no more.
+
 **Seeds from an earlier build do not carry over.** Builds of Hairspring before the one that compresses the archive made it
 uncompressed and left the size of the RAM disk to the kernel. The archive and the kernel command line are different now, so every
 input id differs from one made by such a build, and a seed found with it may not repeat. Take the seeds again from a new sweep.
@@ -520,7 +523,9 @@ happened, what to do, and the end of the program's own output (unless there is t
 - it had printed 16 MiB to the console before it said `ready`. This limit does not grow with the time.
 
 While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a
-start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the
+start of minutes is not silent. The run's page in the web UI shows the same under **Now**, about every five seconds. Before that, and
+in a run without this mode, **Now** says that the image is being built and then that the virtual machine is being got ready; that last
+step has no count of its own, so the line stays the same until it is over. A guest image built before this mode existed would ignore it and start the program from the
 beginning in every trial, so the run refuses such an image before any VM starts, and tells you to fetch the current guest kit
 (`get_guest_image.sh`) or to use `checkpoint_at = "start"`. A seed from a run in this mode repeats only in this mode: the id of
 the input has a part for it (`checkpoint_at`), the finding's bundle records `checkpoint_at = "ready"`, and a bundle with no such

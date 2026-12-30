@@ -787,6 +787,7 @@ impl Backend for HermitBackend {
                 steps: next,
                 trials: next,
                 message: tally.progress_message(trials),
+                input_id: None,
             }) {
                 return Ok(RunOutcome::error(CANCELLED));
             }

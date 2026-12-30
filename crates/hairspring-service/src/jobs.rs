@@ -26,6 +26,13 @@ const SYNC_MAX_WAIT: Duration = Duration::from_secs(3600);
 const PROGRESS_FORGET_AFTER: Duration = Duration::from_secs(60);
 const MAX_TRACKED_RUNS: usize = 10_000;
 
+/// What was last stored of a run's progress.
+pub(crate) struct ProgressSeen {
+    at: Instant,
+    /// Whether an input id was stored: the first is stored at once, any later one waits its turn like other reports.
+    input_id: bool,
+}
+
 /// What running the engine on a job came back with: a panic, an engine error, or an outcome.
 type EngineResult =
     std::thread::Result<std::result::Result<RunOutcome, hairspring_engine::EngineError>>;
@@ -154,27 +161,37 @@ impl Service {
             .heartbeat_job(job_id, worker_id, self.cfg.lease_secs, now_ms())?)
     }
 
-    fn should_store_progress_event(&self, run_id: &str) -> bool {
+    fn should_store_progress_event(&self, run_id: &str, has_input_id: bool) -> bool {
         let mut seen = self.progress_seen.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if seen.len() > MAX_TRACKED_RUNS {
-            seen.retain(|_, t| now.duration_since(*t) < PROGRESS_FORGET_AFTER);
+            seen.retain(|_, s| now.duration_since(s.at) < PROGRESS_FORGET_AFTER);
         }
-        match seen.get(run_id) {
-            Some(t) if now.duration_since(*t) < self.cfg.progress_event_interval => false,
-            _ => {
-                seen.insert(run_id.to_string(), now);
-                true
-            }
+        let had_input_id = seen.get(run_id).is_some_and(|s| s.input_id);
+        let too_soon = seen
+            .get(run_id)
+            .is_some_and(|s| now.duration_since(s.at) < self.cfg.progress_event_interval);
+        if too_soon && (had_input_id || !has_input_id) {
+            return false;
         }
+        let entry = ProgressSeen {
+            at: now,
+            input_id: had_input_id || has_input_id,
+        };
+        seen.insert(run_id.to_string(), entry);
+        true
     }
 
     pub fn report_progress(&self, run_id: &str, p: &Progress) -> Result<()> {
         self.store.update_progress(run_id, p.steps, p.trials)?;
-        if self.should_store_progress_event(run_id) {
+        let input_id = p.input_id.as_deref().and_then(sanitize::input_id);
+        if self.should_store_progress_event(run_id, input_id.is_some()) {
             let message = sanitize::public_text(&p.message);
-            let payload =
+            let mut payload =
                 serde_json::json!({ "steps": p.steps, "trials": p.trials, "message": message });
+            if let Some(id) = input_id {
+                payload["input_id"] = id.into();
+            }
             self.store
                 .add_event(run_id, "progress", &payload.to_string(), now_ms())?;
         }

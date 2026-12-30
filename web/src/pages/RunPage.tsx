@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { ActivityLog } from '../components/ActivityLog';
+import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { StatusBadge } from '../components/StatusBadge';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -22,6 +23,7 @@ import { Tabs } from '../components/Tabs';
 import { RUN_TABS, runTabFromSearch, runTabSearch, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
 
+const SET_UP_CHARS = 400;
 const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
 
 export function RunPage({ id }: { id: string }) {
@@ -55,8 +57,20 @@ export function RunPage({ id }: { id: string }) {
         <dd><code>{run.seed}</code></dd>
         <dt>Backend</dt>
         <dd>{run.backend}</dd>
+        {activity.inputId !== undefined && (
+          <>
+            <dt>Input id</dt>
+            <dd><code>{activity.inputId}</code></dd>
+          </>
+        )}
         <dt>Progress</dt>
         <dd>{run.steps.toLocaleString()} steps, {run.trials} trials{duration ? `, ${duration}` : ''}</dd>
+        {live && activity.setUp !== undefined && (
+          <>
+            <dt>Now</dt>
+            <dd><GuestText text={activity.setUp} max={SET_UP_CHARS} expandable={false} /></dd>
+          </>
+        )}
         <dt>Created</dt>
         <dd>
           <TimeStamp ms={run.created_at} />
@@ -125,7 +139,7 @@ export function RunPage({ id }: { id: string }) {
         {tab === 'activity' && (
           <section>
             <h2>Activity</h2>
-            <ActivityLog lines={activity} />
+            <ActivityLog lines={activity.lines} />
           </section>
         )}
       </Tabs>

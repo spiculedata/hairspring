@@ -334,6 +334,7 @@ fn job_progress_requires_lease_ownership() {
         steps: 500,
         trials: 2,
         message: "halfway".into(),
+        input_id: None,
     };
     assert!(matches!(
         svc.report_job_progress(&leased.job_id, "intruder", &p),
@@ -393,6 +394,7 @@ impl Backend for SlowBackend {
                     steps: 1,
                     trials: 1,
                     message: "tick".into(),
+                    input_id: None,
                 })
             {
                 return Ok(RunOutcome::error("cancelled"));
@@ -636,6 +638,7 @@ fn progress_events_are_throttled_but_counters_stay_current() {
                 steps: i,
                 trials: 1,
                 message: "p".into(),
+                input_id: None,
             },
         )
         .unwrap();

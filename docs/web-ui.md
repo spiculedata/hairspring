@@ -246,11 +246,16 @@ Home and End move between the tabs and select the one reached; Tab then moves in
 keeps its own address, `/runs/<run id>/seeds`, with its filters. The selected tab is marked by a bold label and a thicker
 underline as well as by colour, and on a phone the tab row scrolls sideways instead of wrapping.
 
+Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
+is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run
+executes, and stays after the run. Both come from the run's events.
+
 The run page also shows the coverage chart (below), so opening a run page makes a request to
 `GET /api/runs/{id}/coverage`; it is repeated while the run is live and only while the Properties tab is showing. The
 page's event stream (`/api/runs/{id}/events`) stays open for as long as the page is, whichever tab is selected, so the
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
-tab is hidden.
+tab is hidden. When the server ends the stream while the run is still going (it does after ten minutes) the page opens it again
+after the last event it read.
 
 ## Comparing two runs
 

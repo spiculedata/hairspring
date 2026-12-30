@@ -168,6 +168,7 @@ impl HermitBackend {
                 steps: next,
                 trials: next,
                 message: tally.progress_message(trials),
+                input_id: None,
             });
             if !keep_going {
                 return Ok(tally.sweep_error(started, CANCELLED));
@@ -290,6 +291,7 @@ impl HermitBackend {
             steps: j.index + 1,
             trials: j.index + 1,
             message: format!("confirming the violation at seed {}", j.seed),
+            input_id: None,
         }) {
             tally.note_confirmation(j.index, CANCELLED_NOTE);
             return (skipped(total, "cancelled"), Some(CANCELLED.to_string()));

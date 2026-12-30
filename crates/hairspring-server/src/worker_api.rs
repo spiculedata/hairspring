@@ -105,6 +105,8 @@ pub struct ProgressBody {
     steps: u64,
     trials: u64,
     message: Option<String>,
+    /// Checked by the service, which leaves out one that is not as expected. A worker that predates it sends none.
+    input_id: Option<String>,
 }
 
 pub async fn progress(
@@ -127,6 +129,7 @@ pub async fn progress(
                 steps: b.steps,
                 trials: b.trials,
                 message,
+                input_id: b.input_id,
             },
         )
     })
