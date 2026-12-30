@@ -781,3 +781,15 @@ EOF
         "the first trials keep their detail"
     );
 }
+
+#[test]
+fn a_limit_outside_budget_is_refused_and_not_ignored() {
+    let (srv, _) = boot(0);
+    let owner = client(srv.addr(), RUN);
+    let r = owner.post(
+        "/api/runs",
+        &json!({"target": "pubsub-atomic", "max_trials": 50}),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains("max_trials"), "{}", r.body);
+}

@@ -8,6 +8,7 @@
 
 ### Added
 
+- The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
   `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
   `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on
@@ -22,6 +23,8 @@
 
 ### Fixed
 
+- `POST /api/runs` refuses an unknown field with a 400. Before, a `max_trials` put beside `budget` was ignored and the run used the
+  target's own number.
 - Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
   was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
   `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at

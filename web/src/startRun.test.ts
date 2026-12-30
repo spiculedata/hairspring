@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { MAX_STEPS, MAX_TRIALS, MAX_WALL_SECS, buildStartRun, enforcedBudget, startErrorText } from './startRun';
+import { MAX_STEPS, MAX_TRIALS, MAX_WALL_SECS, buildStartRun, enforcedBudget, seedRangeText, startErrorText } from './startRun';
 import type { Target } from './types';
 
 const target = (over: Partial<Target> = {}): Target => ({
@@ -10,7 +10,7 @@ const target = (over: Partial<Target> = {}): Target => ({
   budget: { max_steps: 200_000, max_trials: 200, wall_secs: 60 },
   ...over,
 });
-const input = (over: Partial<Parameters<typeof buildStartRun>[0]> = {}) => ({ target: target(), mode: 'search' as const, seedText: '', trialsText: '', ...over });
+const input = (over: Partial<Parameters<typeof buildStartRun>[0]> = {}) => ({ target: target(), mode: 'search' as const, seedText: '', trialsText: '', secondsText: '', ...over });
 
 describe('the server limits the form follows', () => {
   it('are the ones the server clamps to', () => {
@@ -107,5 +107,39 @@ describe('startErrorText', () => {
   });
   it('says the server could not be reached for a network failure', () => {
     expect(startErrorText(new TypeError('Failed to fetch'))).toBe('Could not reach the server: Failed to fetch.');
+  });
+});
+
+describe('the time limit', () => {
+  it.each(['search', 'sweep'] as const)('is sent inside the whole budget for a %s', (mode) => {
+    expect(buildStartRun(input({ mode, secondsText: '300' }))).toEqual({
+      ok: true,
+      body: { target: 'pubsub-buggy', mode, budget: { max_steps: 200_000, max_trials: 200, wall_secs: 300 } },
+    });
+  });
+  it('goes with the chosen trials', () => {
+    expect(buildStartRun(input({ mode: 'sweep', trialsText: '40', secondsText: '5' }))).toMatchObject({ body: { budget: { max_trials: 40, wall_secs: 5 } } });
+  });
+  it.each([['0'], ['601']])('refuses %s seconds with the range', (secondsText) => {
+    expect(buildStartRun(input({ secondsText }))).toEqual({ ok: false, errors: { seconds: 'The time limit must be between 1 and 600 seconds' } });
+  });
+  it('refuses text', () => {
+    expect(buildStartRun(input({ secondsText: '5m' }))).toEqual({ ok: false, errors: { seconds: 'The time limit must be a whole number of seconds' } });
+  });
+  it('shows in the budget the server will enforce', () => {
+    expect(enforcedBudget(target().budget, 'search', undefined, 300)?.wall_secs).toBe(300);
+  });
+});
+
+describe('seedRangeText', () => {
+  it('names the first and last seed of a sweep', () => {
+    expect(seedRangeText('1000', 50)).toBe('Seeds 1000 to 1049');
+    expect(seedRangeText('7', 1)).toBe('Seed 7 only');
+  });
+  it('says nothing without a usable seed or a trial count', () => {
+    for (const [seed, n] of [['', 50], ['x', 50], ['5', undefined], ['5', 0]] as const) expect(seedRangeText(seed, n)).toBeUndefined();
+  });
+  it('says nothing past the largest number a browser can hold exactly', () => {
+    expect(seedRangeText(String(Number.MAX_SAFE_INTEGER), 2)).toBeUndefined();
   });
 });

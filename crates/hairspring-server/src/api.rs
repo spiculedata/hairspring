@@ -188,6 +188,7 @@ pub async fn search(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateRun {
     target: String,
     seed: Option<u64>,
