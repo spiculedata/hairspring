@@ -110,7 +110,7 @@ only by the backend's user. A plain restore approves no checkpoint command at al
 
 ## Ready mode (experimental)
 
-Experimental, not covered by the support matrix, no results published. A target asks for it with `checkpoint_at = "ready"`; the user's side is in [Save the program once it is ready](experimental-dhyve-backend.md#save-the-program-once-it-is-ready), not yet run on a machine.
+Experimental, not covered by the support matrix, no results published. A target asks for it with `checkpoint_at = "ready"`; the user's side is in [Save the program once it is ready](experimental-dhyve-backend.md#save-the-program-once-it-is-ready), with what has been tried on a machine.
 
 Today the guest prints `HS_READY` before the program starts, the machine is saved there, and each trial restores it and then starts the program. Ready mode moves the line to where the program says it is ready, for a program whose start-up is slow, or must happen once (a server that must be up). The program runs through its start-up before the save; after a restore it carries on from there.
 
@@ -144,7 +144,7 @@ Left open for services that start several programs in one guest, without being b
 
 Tested by `tests/test_ready.c`, `tests/test_fields.c`, `tests/test_autogroup.c` and `tests/test_args.c` (the pure parts, and the pipes in a temporary folder), `tests/test_init.py` (the init script against fakes) and the `ready_*` and `autogroup_*` cases of `tests/qemu_boot.py`, which run the real launcher and init in QEMU. QEMU shows that the pieces work in a real Linux kernel. It cannot show that the machine is saved at the right moment, what a restore does to a program that is waiting, that a restored trial repeats exactly, or the effect on the number of different outcomes of a sweep. Only the machine can.
 
-**On the machine.** We ran this image once on one Intel Xeon machine (FreeBSD 15.2, 256 MiB) with small test programs of our own, through a test driver, since no `hairspring` command asks for ready mode yet:
+**On the machine.** We ran this image once on one Intel Xeon machine (FreeBSD 15.2, 256 MiB) with small test programs of our own, through a test driver, before `hairspring test` could ask for ready mode:
 
 - A program with four threads and a planted lost update was saved at its `ready`. What it had made before `ready` (random bytes and its process id) was the same in all 54 trials, and each trial read its own seed. 21 of 50 seeds showed the lost update; the correct version showed none in 4 seeds. One seed run ten times and another run five times gave the same report, registers and memory each time, and a second prepare gave the same checkpoint memory.
 - Three server processes, each in a session of its own, were saved while they waited for connections on loopback. After the restore they served four connections, with a new process for each, and a background process on a timer went on counting. 6 of 12 seeds showed the planted lost update; the correct version showed none in 4 seeds. One seed run four times gave the same result.

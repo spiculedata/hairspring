@@ -14,7 +14,7 @@
   from that point, and `branch_limit` is counted from the save. A run says on standard error while it waits (at the start, then every 30 seconds), refuses a guest image from before the
   mode, ends with an error, never a finding, when the program ends, never says `ready` or fills the VM's log first (with the end of its output), and warns
   beside its result when the program never picked up its seed (`warnings` in the JSON, in `GET /api/runs/ID` and on the run's page). An example is
-  `guest/dhyve/programs/ready_server.c`. The guest side has been run on a machine through a test driver; the `checkpoint_at` setting itself has not. Not covered by the
+  `guest/dhyve/programs/ready_server.c`. It has been tried with one small Java web server on one machine. Not covered by the
   support matrix; see `docs/experimental-dhyve-backend.md`. Targets without the key run as before.
 
 ### Fixed

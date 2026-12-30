@@ -403,9 +403,16 @@ still pass.
 
 ## Save the program once it is ready
 
-**The `checkpoint_at` setting has not been run on a machine.** The guest side was run on one Intel Xeon machine, through a test driver
-(not through `hairspring`): a threaded program and a small server of three processes were saved at `ready` and repeated. The host side
-has been tried only against a stand-in VM program. Nothing here says what a sweep of a real server finds.
+**What has been tried.** One small Java web server, written for this test, on one Intel Xeon machine. The server has a planted bug: two
+requests at the same moment can be given different prices for the same item.
+
+- A sweep of 30 seeds found the bug with 11 of them. Two more sweeps, each starting the server and saving it again, found it with the same 11.
+- A corrected copy of the server passed all 10 seeds it was given.
+- One trial in another run was wrongly counted as a host error. The cause is fixed, but the timing that led to it comes by chance and
+  has not been seen again on the machine since the fix.
+
+The bug was put there to be found, so this does not show that a sweep would find a rare one. It says nothing about larger servers or
+other programs.
 
 **When to use it.** Normally the machine is saved before your program starts, so every seed starts the program from its first
 line. That is wasteful for a program that takes a long time to get ready (it starts a server, loads data, warms a cache), and
@@ -505,7 +512,7 @@ happened, what to do, and the end of the program's own output (unless there is t
 - it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
 - it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow);
 - it had not said `ready` when the virtual machine's own log was full. That log grows while a program only waits, and faster while it
-  prints, so this can come within minutes and before `ready_timeout_secs`, and a higher `ready_timeout_secs` does not help: make the
+  prints, so this can come within minutes and before `ready_timeout_secs` (after about five minutes for the small Java server above, when it only waited), and a higher `ready_timeout_secs` does not help: make the
   program say `ready` sooner, or print less.
 
 While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a

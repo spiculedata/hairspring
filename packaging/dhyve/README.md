@@ -569,7 +569,7 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
   inconclusive. Raise it only if your trials end that way.
 - **A program that takes long to start** (a server, say) can be saved once it is ready with `checkpoint_at = "ready"`, so that
-  every seed carries on from there. Experimental; the setting itself has not been run on a machine. See
+  every seed carries on from there. Experimental; tried with one small Java web server on one machine. See
   [Save the program once it is ready](../../docs/experimental-dhyve-backend.md#save-the-program-once-it-is-ready).
 
 **F. Write a check.** The program is the test (see "What counts as a failure"). Make it do the work and the comparison. Run
