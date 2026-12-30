@@ -6,7 +6,7 @@ use hairspring_engine::config::Budget;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::{assemble, SweepEnd};
-use hairspring_engine::trial_log::ReportedVerdict::{self, Cut, Pass, Violation};
+use hairspring_engine::trial_log::ReportedVerdict::{self, Cut, Infra, Pass, Violation};
 use hairspring_engine::trial_log::TrialReport;
 use hairspring_service::StartRun;
 use hairspring_store::{NewRun, RunState};
@@ -204,4 +204,33 @@ fn a_named_sweep_already_stored_as_passed_keeps_that_state_and_still_reads_as_in
         store.get_run(&run.id).unwrap().unwrap().state,
         RunState::Passed
     );
+}
+
+/// A named sweep in which one seed was cut and the host failed on two, of which only the first `held` rows arrive.
+fn host_failed_on_two(held: usize) -> (RunState, RunStatus) {
+    let (svc, store, engine) = setup();
+    let run = svc
+        .start_run_in(&engine, &request(), RunMode::Sweep, true)
+        .unwrap();
+    let job = svc.lease(WORKER).unwrap().expect("a job");
+    let judged = report(&[Cut, Infra, Infra]);
+    svc.ingest_trials(&job.job_id, WORKER, &judged.trial_log[..held])
+        .unwrap();
+    let claim = RunOutcome {
+        trial_log: Vec::new(),
+        trials_reported: Some(3),
+        ..judged
+    };
+    svc.complete(&job.job_id, WORKER, &claim).unwrap();
+    (
+        store.get_run(&run.id).unwrap().unwrap().state,
+        svc.outcome(&run.id).unwrap().unwrap().status,
+    )
+}
+
+#[test]
+fn a_named_sweep_the_host_failed_on_stays_an_error_when_only_the_row_of_a_cut_seed_arrives() {
+    const ERROR: (RunState, RunStatus) = (RunState::Error, RunStatus::Error);
+    assert_eq!(host_failed_on_two(3), ERROR, "every row held");
+    assert_eq!(host_failed_on_two(1), ERROR, "two rows lost on the way");
 }

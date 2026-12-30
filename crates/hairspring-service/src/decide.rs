@@ -43,8 +43,9 @@ impl NamedRange {
     fn overrules(&self, by_verdicts: Decision, e: &Evidence<'_>) -> bool {
         let short = self.seeds_run(e) < self.seeds;
         let rows_lost = e.rows.is_some_and(|s| s.trials < e.claimed_trials);
-        // Every seed was cut: none ran, which for a named range is a range not finished and not an error.
-        let all_cut = e.rows.is_some_and(|s| s.cut > 0 && s.cut == s.trials);
+        // Every seed was cut: none ran, which for a named range is a range not finished and not an error. Only rows that
+        // are all held can say so: a lost one may be a seed the host failed on, which is an error.
+        let all_cut = !rows_lost && e.rows.is_some_and(|s| s.cut > 0 && s.cut == s.trials);
         match by_verdicts {
             Decision::NothingRated => short && all_cut,
             Decision::Claimed(RunState::Error) => short && all_cut && self.claims_nothing_rated,
@@ -208,6 +209,14 @@ mod tests {
                 true,
                 true,
                 NamedRangeShort,
+            ),
+            (
+                "all held cut, some lost",
+                rows_of(Error, &all_cut, 3),
+                4,
+                true,
+                true,
+                Claimed(RunState::Error),
             ),
             (
                 "all cut, then broke",
