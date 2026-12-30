@@ -416,8 +416,13 @@ fn show_reads_a_stored_cut_short_range_as_the_command_that_ran_it_did() {
     let ran = hairspring(&d, &args);
     assert_eq!(ran.status.code(), Some(3), "{}{}", out(&ran), err(&ran));
     let store = SqliteStore::open(&d.join(".hairspring/hairspring.db")).unwrap();
-    let id = store.list_runs(1).unwrap().remove(0).id;
-    let shown = hairspring(&d, &["show", &id]);
+    let run = store.list_runs(1).unwrap().remove(0);
+    assert_eq!(
+        run.state.as_str(),
+        "inconclusive",
+        "the stored state agrees with the exit code"
+    );
+    let shown = hairspring(&d, &["show", &run.id]);
     let s = out(&shown);
     assert!(s.contains("INCONCLUSIVE"), "{s}");
     assert!(!s.contains("PASSED"), "{s}");

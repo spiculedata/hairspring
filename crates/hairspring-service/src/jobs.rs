@@ -1,6 +1,6 @@
 //! Job lifecycle: leasing, progress, heartbeats, completion and local execution.
 use crate::completion::hit_time_or_step_limit;
-use crate::decide::{decide, Decision, Evidence};
+use crate::decide::{decide, Decision, Evidence, NamedRange};
 use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
@@ -9,6 +9,7 @@ use hairspring_engine::config::Budget;
 use hairspring_engine::engine::{Engine, RunRequest};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
+use hairspring_engine::sweep::NOTHING_RATED;
 use hairspring_store::{
     now_ms, FinishOutcome, JobResult, JobStatus, NewEvent, NewFailure, RunState, RunStats,
 };
@@ -58,6 +59,24 @@ fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
         "warnings": outcome.map_or_else(Vec::new, |o| o.warnings.clone()),
     })
     .to_string()
+}
+
+/// What a finished job's verdict needs to know of the seeds its caller named, or `None` when the rule does not apply.
+/// `reported` is how many trial rows the worker says it sent.
+fn named_range(
+    payload: Option<&JobPayload>,
+    clean: &RunOutcome,
+    reported: Option<u64>,
+) -> Option<NamedRange> {
+    let budget = payload.filter(|p| p.is_named_sweep())?.budget?;
+    Some(NamedRange {
+        seeds: budget.max_trials,
+        sends_rows: reported.is_some(),
+        claims_nothing_rated: clean
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(NOTHING_RATED)),
+    })
 }
 
 impl Service {
@@ -203,7 +222,7 @@ impl Service {
         let clean = sanitize::outcome(outcome, &run.target)?;
         let payload = serde_json::from_str::<JobPayload>(&job.payload_json).ok();
         let budget = payload.as_ref().and_then(|p| p.budget);
-        let mode = payload.map_or(RunMode::Search, |p| p.mode);
+        let mode = payload.as_ref().map_or(RunMode::Search, |p| p.mode);
         sanitize::check_more_failures(&clean, mode.is_sweep())?;
         let reported = self
             .ingest_local_log(job_id, worker_id, outcome)?
@@ -225,13 +244,13 @@ impl Service {
             rows: held.as_ref(),
             claimed_trials: clean.trials,
             claimed_inconclusive: clean.inconclusive,
+            named: named_range(payload.as_ref(), &clean, reported),
         });
         let state = decision.state();
         let clean = match (decision, clean.error.is_none()) {
             (Decision::NothingRated, true) => RunOutcome {
                 error: Some(format!(
-                    "{} (the server holds no rated trial of it); nothing was tested",
-                    hairspring_engine::sweep::NOTHING_RATED
+                    "{NOTHING_RATED} (the server holds no rated trial of it); nothing was tested"
                 )),
                 ..clean
             },

@@ -406,7 +406,7 @@ removing", and exits 2. These are the other options:
 |---|---|
 | `--older-than 30d` | Required. A whole number and `h`, `d` or `w`. Measured from when the run finished (from its creation, if it never did), by this computer's clock |
 | `--cutoff T` | Use the cutoff a report printed instead of taking the time again. It may not be later than `--older-than` allows |
-| `--state passed,error,cancelled` | The states to remove (`inconclusive` is also accepted). By default it leaves failed runs alone, because they hold the evidence, and it leaves inconclusive runs alone, because one may hold the only record of an UNPROVEN trial. Add `failed` or `inconclusive` to include them. A named range that ended early is stored as `passed`, so the default still removes it although `show` calls it INCONCLUSIVE |
+| `--state passed,error,cancelled` | The states to remove (`inconclusive` is also accepted). By default it leaves failed runs alone, because they hold the evidence, and it leaves inconclusive runs alone, because one may hold the only record of an UNPROVEN trial. Add `failed` or `inconclusive` to include them. A sweep over a named range that ended early is stored as `inconclusive`, so the default keeps it. One stored by an older version is `passed`, and the default removes it although `show` calls it INCONCLUSIVE |
 | `--bundle-dir DIR` | Where bundle files are looked for (default `.hairspring/bundles`, as for `hairspring test`) |
 | `--json` | One JSON document instead of text |
 

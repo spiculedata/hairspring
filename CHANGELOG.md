@@ -28,6 +28,12 @@
 
 - `POST /api/runs` refuses an unknown field with a 400. Before, a `max_trials` put beside `budget` was ignored and the run used the
   target's own number.
+- A sweep whose caller said how many seeds to run, and which ends before its last seed with no failure, is now stored as
+  `inconclusive`. Before, it was stored as `passed`: `hairspring test` and `show` said `INCONCLUSIVE`, but `hairspring results`, the
+  API and the web UI said `passed`. The same now holds for a sweep started with `max_trials` over HTTP or MCP, or from the web
+  UI's form, which always read as `passed`. A script that starts such a sweep and waits for `passed` must expect `inconclusive`
+  too. `hairspring gc` keeps inconclusive runs unless told otherwise, so it now keeps these. The exit codes of `hairspring test` are
+  the same, and runs already stored keep their state.
 - Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
   was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
   `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at

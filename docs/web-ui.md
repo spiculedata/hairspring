@@ -383,6 +383,9 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
 - A sweep takes an optional number of trials, from 1 to 10,000 (the server clamps larger values to 10,000). The form
   sends it inside the target's whole budget, so the target's steps and seconds are unchanged. It cannot change the
   step or wall-clock budget.
+- A sweep for which you give a number of trials or a time limit, and which ends before its last trial with no failure, is
+  `inconclusive`, not passed. A time limit alone counts too, because the form then sends the target's number of trials with it.
+  With both boxes empty, such a sweep is passed for the trials it ran.
 - The seed is optional, as on the command line.
 - Starting a run needs a token with the `run` role. The page asks the server for your role ([`GET /api/me`](api.md#get-apime)) when it
   loads, and again after you save or clear a token. With the `read` role, Start run is disabled and a line beside it

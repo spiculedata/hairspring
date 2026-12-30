@@ -321,14 +321,17 @@ Stored run mode).
   a trial without a verdict, which keeps it `inconclusive`. When rows are missing the output says so ("the server holds
   2 of 3 trial rows"; the run's `ingest_incomplete` is stored) and names no seed coverage, so the shortfall is not read
   as the budget running out. A sweep's trial count is that of the rows held, when it holds any; otherwise, and
-  for a search, it is the worker's own. A named range stored as `passed` with rows missing reads back as `inconclusive` ("no failure was
+  for a search, it is the worker's own. A pass of a named range with rows missing is stored as `inconclusive` ("no failure was
   found, but the server does not hold every trial row"), also when every row was lost. A worker that sends no rows is read by its own count of trials without a
   verdict, which includes a trial cut by the run's limit: an older worker's search so cut reads as `inconclusive`, the safe way round.
   An `inconclusive` report that carries a failure is refused.
-- **Named range.** `range_named` is recorded in the run's payload by `hairspring test` alone (`--seeds` or `--trials`;
-  false for every other caller and for older runs). For a named range, a pass that did not run every seed is read back
-  with the status `inconclusive` and `hairspring test` exits 3 (this one is worked out when the run is read and is not
-  stored as a state); `show` reads the stored run the same way. A failure keeps status `failed` and exit 1;
+- **Named range.** `range_named` is recorded in the run's payload, and in its job's, when the caller says how many seeds to
+  run: `--seeds` or `--trials` of `hairspring test`, `budget.max_trials` of `POST /api/runs`, `max_trials` of the MCP
+  `start_run`. A run that an older server queued over HTTP or MCP does not have it and counts as not named. It has no effect on a search. When a sweep over a named range
+  finishes, a pass that did not run every seed is stored in the state `inconclusive` (`decide` in `hairspring-service`), so
+  lists, filters, the API, the web UI and `show` agree, and `hairspring test` exits 3. The server decides this from its own
+  copy of the job, so a remote worker of any version is held to it. A sweep over a named range that an older server stored as
+  `passed` keeps that state, and only its rebuilt outcome (`show`) says `inconclusive`. A cancelled run stays `cancelled`. A failure keeps status `failed` and exit 1;
   with several targets an error beats a violation, which beats 3. A sweep whose seed count the budget decided stays
   `passed`, exit 0, with the line.
 - **Wall-clock cap.** `Budget::clamp` holds `wall_secs` to 600 for every caller that starts a run through the service
@@ -954,8 +957,8 @@ transaction that deletes the run:
 
 - it is `passed`, `inconclusive`, `failed`, `error` or `cancelled` (never `queued` or `running`), and is among the states chosen with
   `--state` (default `passed`, `error` and `cancelled`: failed runs hold the evidence, and an inconclusive run may hold the
-  only record of an UNPROVEN trial, so both are kept unless `--state failed` or `--state inconclusive` is given). A named range that ended before its last seed is stored as `passed` (it reads as `inconclusive` only
-  when shown), so the default still removes it;
+  only record of an UNPROVEN trial, so both are kept unless `--state failed` or `--state inconclusive` is given). A sweep over a named range that ended
+  before its last seed is `inconclusive`, so the default keeps it; one that an older server stored as `passed` is removed;
 - it has no job that is queued or running (including a job whose lease has expired, which another worker may still
   take);
 - it finished before the cutoff, `--older-than` ago (`30d`, `12h`, `2w`). A run that never finished is aged from its
