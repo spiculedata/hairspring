@@ -38,7 +38,15 @@ pub(crate) const PREPARE_SEED: u64 = 0;
 
 /// Held by a run for as long as it uses a kept save: a save that is held is never removed.
 struct Lease {
-    _file: File,
+    file: File,
+}
+
+impl Drop for Lease {
+    /// Unlocked by name, not only by closing the file: a process that another thread is starting can hold a copy of the open file
+    /// for a moment, and the lock would last as long as the copy.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 /// The kept save a run uses, and whether it has proved good. Dropped at the end of the run, on every path: a save from which
@@ -49,6 +57,7 @@ pub(crate) struct InUse<'a> {
     lease: Option<Lease>,
     judged: bool,
     failed: bool,
+    undecided: bool,
 }
 
 impl InUse<'_> {
@@ -57,15 +66,30 @@ impl InUse<'_> {
         self.judged = true;
     }
 
-    /// A trial from the save ended in an error of the host.
+    /// A trial that was started from the save ended in an error of the host.
     pub(crate) fn failed(&mut self) {
         self.failed = true;
+    }
+
+    /// A trial from the save gave no answer, such as a hang. That can be the program's own doing.
+    pub(crate) fn undecided(&mut self) {
+        self.undecided = true;
     }
 }
 
 impl Drop for InUse<'_> {
     fn drop(&mut self) {
-        if !self.failed || self.judged {
+        if self.judged {
+            return;
+        }
+        if self.undecided {
+            self.session.say(format!(
+                "no seed gave an answer from the kept save {}; if this program does not usually hang, delete that directory and run again",
+                self.dir.display()
+            ));
+            return;
+        }
+        if !self.failed {
             return;
         }
         self.lease = None;
@@ -205,6 +229,7 @@ impl Store {
             lease: Some(lease),
             judged: false,
             failed: false,
+            undecided: false,
         }
     }
 
@@ -372,7 +397,7 @@ fn lease(dir: &Path) -> Result<Lease, String> {
     file.try_lock_shared()
         .map_err(|_| "it could not be held".to_string())?;
     let _ = file.set_modified(SystemTime::now());
-    Ok(Lease { _file: file })
+    Ok(Lease { file })
 }
 
 fn last_use(dir: &Path) -> SystemTime {

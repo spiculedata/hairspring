@@ -559,11 +559,8 @@ fn run_loop(
         fake_panic_before(ordinal);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let trial_started = Instant::now();
-        let restored = session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed));
-        if let (Some(held), Err(_)) = (&mut held, &restored) {
-            held.failed();
-        }
-        let trial = match restored {
+        // An error here came before or around the VM (the host is busy, say) and is not held against a kept save.
+        let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
             Ok(t) => t,
             Err(e) if sweep => {
                 // The seed was started: it is counted as an error of that seed, so the counts add up to the seeds started.
@@ -583,8 +580,12 @@ fn run_loop(
         let judged = judge_for(user.is_some(), ready, &trial, timeout_secs);
         if let Some(held) = &mut held {
             match &judged {
-                Ok(j) if !matches!(j.verdict, Verdict::Infra(_)) => held.judged(),
-                _ => held.failed(),
+                Ok(j) => match j.verdict {
+                    Verdict::Pass | Verdict::Violation(_) | Verdict::Deadlock(_) => held.judged(),
+                    Verdict::Hang(_) | Verdict::Inconclusive(_) => held.undecided(),
+                    Verdict::Infra(_) => held.failed(),
+                },
+                Err(_) => held.failed(),
             }
         }
         let passed = matches!(

@@ -843,14 +843,15 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
 
 - **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
   host's release and the time the host was started must be known, and be those the save was made with: a restart of the host makes
-  every save unusable. All three files are read and checked first, and again before every seed,
+  every save unusable, and so can setting its clock. All three files are read and checked first, and again before every seed,
   as always. If any of this fails, the backend says why and prepares again.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
 - **Space.** A save is about as big as the guest's memory. When there are more than N, the ones used longest ago are removed. A
   save that another command is using is never removed, so there can be more than N for a while.
 - **A save that does not work.** When host errors kept a run from judging even one seed from a kept save, the save is removed and
-  the next run prepares again.
+  the next run prepares again. When no seed gave an answer (every one hung, say), the save is left and the run names its
+  directory, because the program itself may be the cause.
 - **`ready_timeout_secs` is for a prepare.** A run from a kept save does not wait for `ready`, so a shorter time set since then
   is not tried.
 - **Removing them.** They are in `<state>/kept/`, one directory for each input id. When no command is running, any of them can

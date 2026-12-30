@@ -6,6 +6,7 @@ use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
 use hairspring_engine::report::{RunOutcome, RunStatus};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -245,6 +246,7 @@ fn a_kept_save_outlives_a_run_that_was_cancelled() {
 #[test]
 fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
     let rig = keeping("ks-swap", 2);
+    rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
     let spec = user_spec(&rig, 2);
     let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
     let kernel = rig.host.kernel.clone();
@@ -275,8 +277,14 @@ fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had(
         watcher.join().unwrap();
         out
     });
-    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
     assert!(kept(&rig).is_empty(), "{:?}", backend.notices());
+    let bundle = hairspring_core::bundle::Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(
+        bundle.params.get("checkpoint_kept"),
+        None,
+        "nothing was kept, and the bundle does not say so"
+    );
 }
 
 #[test]
@@ -370,4 +378,45 @@ fn a_ready_program_is_kept_too_and_a_long_sweep_from_its_save_uses_no_name_twice
     names.sort();
     names.dedup();
     assert_eq!(names.len(), all);
+}
+
+#[test]
+fn a_host_error_before_a_restore_starts_does_not_cost_a_good_save() {
+    let rig = keeping("ks-refused", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    let open_to_all = |yes: bool| {
+        let mode = if yes { 0o777 } else { 0o700 };
+        std::fs::set_permissions(&rig.host.run_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let out = backend
+        .run(
+            &spec,
+            &RunRequest::new("demo", 100),
+            Budget::default(),
+            &mut |_| {
+                // Called right before the first seed: the backend then refuses to start a VM.
+                open_to_all(true);
+                true
+            },
+        )
+        .unwrap();
+    open_to_all(false);
+    assert_eq!((out.status, rig.starts().len()), (RunStatus::Error, 3));
+    assert_eq!(kept(&rig).len(), 1, "{:?}", backend.notices());
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 1);
+}
+
+#[test]
+fn a_run_that_got_no_result_from_a_kept_save_names_it_and_leaves_it() {
+    let rig = keeping("ks-hang", 2);
+    rig.modes(&["user", "user", "user", "user hang", "user hang"]);
+    let spec = user_spec(&rig, 1);
+    passed(&rig, &spec, 100);
+    let (out, notices) = run(&rig, &spec, 100);
+    assert_eq!(out.status, RunStatus::Error);
+    let dir = kept(&rig)[0].display().to_string();
+    assert!(notices.iter().any(|l| l.contains(&dir)), "{notices:?}");
 }
