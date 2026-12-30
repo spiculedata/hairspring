@@ -225,10 +225,15 @@ a large share of it leaves a trial little to use. `dhyve-session-driver --limit-
   depend on the prepare: the id is made with a checkpoint count of zero.
 
 `prepare.json` then says `limit_from`, `trial_branch_limit` and `prepare_cap_secs`. Counted from power-on (the default)
-every argument list, input id and record is the one every earlier build gave. A trial's budget is still at most 2^32
+this mode changes no argument list, input id or record. A trial's budget is still at most 2^32
 branches, because the VM's countdown to the limit is 32 bits wide; a longer budget would need a change to the patch.
-What we have not measured: no VM of ours has yet run past 4,000,000,000 branches with the limit left out, and whether
-a long start gives the same checkpoint each time. The first is a question for a run on the real machine.
+
+We ran this mode on one Intel Xeon machine, at 256 MiB, with a small test server that does a fixed amount of work before it is
+ready. Starts of 6,000,000,000 and 18,000,000,000 branches passed 2^32 with no limit, and the prepare took about 210 and 360
+seconds. Twelve seeds, each run twice from every checkpoint, gave the same report, registers and memory. Three prepares of the
+shorter start gave the same checkpoint memory. A seed took about 1.8 seconds after either start. A program that loops for ever
+ended as inconclusive at exactly the checkpoint's count plus the limit. That is one machine and one program: it does not say
+that the long start of another program gives the same checkpoint each time.
 
 ## The chained run (experimental)
 
