@@ -21,7 +21,9 @@ import hsframe  # noqa: E402
 import hstree  # noqa: E402
 
 D20 = lambda n: "%020d" % n
-CMDLINE = "console=ttyS0 nokaslr norandmaps rdinit=/init quiet"
+# `initramfs_options=size=100%` is the size the RAM root has while the archive is unpacked; the host's own command line
+# (crates/hairspring-dhyve/src/vmargs.rs) has the same option, and a test there checks that the two agree.
+CMDLINE = "console=ttyS0 nokaslr norandmaps rdinit=/init quiet initramfs_options=size=100%"
 OVERRIDE = "k=0000000000v=00000000000000000000"
 
 

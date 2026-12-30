@@ -170,13 +170,6 @@ pub fn read_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
     }
 }
 
-/// The offset of the first four-byte aligned place in `bytes` that holds a header.
-pub fn first_archive(bytes: &[u8]) -> Option<usize> {
-    (0..bytes.len().saturating_sub(MAGIC.len()))
-        .step_by(ALIGN as usize)
-        .find(|at| bytes[*at..].starts_with(MAGIC))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,14 +266,5 @@ mod tests {
             w.entry(b"hs/root/after", S_IFREG | 0o644, b"y").unwrap();
         });
         assert_eq!(read_entries(&bytes).unwrap().len(), 2);
-    }
-
-    #[test]
-    fn the_first_archive_is_found_after_a_base_that_is_not_one() {
-        let mut bytes = b"initrd\0\0".to_vec();
-        let at = bytes.len();
-        bytes.extend(archive(|w| w.entry(b"a", S_IFREG, b"").unwrap()));
-        assert_eq!(first_archive(&bytes), Some(at));
-        assert_eq!(first_archive(b"nothing here"), None);
     }
 }

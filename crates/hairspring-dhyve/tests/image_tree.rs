@@ -1,6 +1,6 @@
 //! The image built from a user's tree: what a container-shaped root becomes, and what is refused.
-use hairspring_dhyve::cpio::{first_archive, read_entries, Entry, S_IFLNK};
-use hairspring_dhyve::image::build_image;
+use hairspring_dhyve::cpio::{Entry, S_IFLNK};
+use hairspring_dhyve::image::{archive_entries, build_image};
 use hairspring_dhyve::rootwalk::{walk, TreeError};
 use hairspring_dhyve::userdata::user_files;
 use std::collections::BTreeMap;
@@ -19,12 +19,12 @@ fn build(dir: &Path, target: &str) -> Vec<u8> {
     let tree = walk(&dir.join("root")).unwrap();
     let files = user_files(&["/bin/app".to_string()], &BTreeMap::new(), None).unwrap();
     let out = dir.join(target);
-    build_image(&dir.join("base"), &out, &files, &tree).unwrap();
+    build_image(&dir.join("base"), &out, &files, &tree, 256).unwrap();
     std::fs::read(out).unwrap()
 }
 
 fn entries(image: &[u8]) -> Vec<Entry> {
-    read_entries(&image[first_archive(image).unwrap()..]).unwrap()
+    archive_entries(image).unwrap()
 }
 
 fn find<'a>(all: &'a [Entry], name: &str) -> &'a Entry {

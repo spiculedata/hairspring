@@ -82,7 +82,7 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | 6 Build | ordinary user | about 1 to 3 minutes |
 | 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; a few seconds to a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
-| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.5 GiB at 1024 and 4.8 GiB at 2048 (`--state DIR --memory MIB` checks it) |
+| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it) |
 
 These times are upper ranges for slower machines and links. On the one Intel Xeon machine we timed, with a fast link and the guest at
 its default memory of 256 MiB, the release downloads took 3 seconds, the FreeBSD source about 30 seconds, the build 70 seconds and the
@@ -510,7 +510,8 @@ stay. To take them out, see "Removing it again".
 
 ## Next: your own program
 
-We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048. We haven't published
+We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048, at tree limits that were half
+of today's. We haven't published
 results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
 **A. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
@@ -548,15 +549,21 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 
 **E. Know the limits.**
 
-- **Size.** The tree goes into the guest's memory. At the default `memory_mib` of 256 it may hold 48 MiB and 15,000
-  entries. `memory_mib` goes from 256 to 2048 in steps of 64. The table in the reference gives the tree each size
-  allows (112 MiB and 30,000 entries at 512; 240 MiB and 60,000 at 1024; 496 MiB and 120,000 at 2048). If the tree is too big, Hairspring refuses
-  it before anything starts and names the `memory_mib` that would hold it. More memory makes the state
+- **Size.** Everything shares the guest's memory: the tree, the program's own memory, `/dev/shm` and whatever the program
+  writes. With v0.1-RC3 the tree at the default `memory_mib` of 256 may hold 48 MiB and 15,000 entries; builds after it allow 96
+  MiB and 15,000 entries, and about 25 MiB are left to write once it is unpacked. `memory_mib` goes from 256 to 2048 in steps of
+  64, and the reference page has a table for each size (with v0.1-RC3: 112, 240 and 496 MiB at 512, 1024 and 2048; after it: 224,
+  480 and 992 MiB, with 30,000, 60,000 and 120,000 entries), with how much room is left. Hairspring compresses the tree, and files
+  that do not compress take more memory than files that do. If the tree is too big, Hairspring refuses it before anything starts
+  and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits only under QEMU so far. More memory makes the state
   folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
   we've timed, a small program run with v0.1-RC3 took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048. Builds
   of `main` after v0.1-RC3 check the memory faster: about 2 seconds at 256 and about 6 at 2048. A big tree or more work takes
   longer. Raise `--budget-secs` to match: with v0.1-RC3, the default 60 seconds holds only about three seeds at 2048.
-- **One CPU core**, loopback networking only, everything owned by root, a trial of 100 seconds at most, hard links counted in full.
+- **A full disk can look like a bug.** The root is a RAM disk, so a program that writes too much sees "no space left on device"
+  and may fail for that reason alone. `fsync` does nothing on a RAM disk, so bugs that need a sudden power cut cannot be found.
+- **One CPU core**, so bugs that need two cores running at the same moment cannot be found. Loopback networking only,
+  everything owned by root, a trial of 100 seconds at most, hard links counted in full.
 - **A program that makes the guest run out of memory** ends the trial as inconclusive, not as a failure.
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
   inconclusive. Raise it only if your trials end that way.

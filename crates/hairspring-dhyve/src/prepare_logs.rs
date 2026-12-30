@@ -18,6 +18,14 @@ pub(crate) const USER_GUEST_LINE: &str = "HS_USER_GUEST 1";
 pub(crate) const UNPACK_FAILED: &str = "Initramfs unpacking failed";
 const NO_FEATURES: &str = "it does not say which features it has";
 const UNPACK_TEXT: &str = "the kernel could not unpack the image";
+/// What the kernel prints when it stops for want of memory while it unpacks, or for any other reason: a guest that says so
+/// has not shown that its image cannot run programs, so it is not reported as that.
+pub(crate) const PANIC_MARKS: [&str; 3] = [
+    "Kernel panic",
+    "System is deadlocked on memory",
+    "Out of memory",
+];
+const PANIC_TEXT: &str = "the guest stopped with a kernel panic, most likely because it ran out of memory while it unpacked the files; a larger `memory_mib` may do";
 
 /// What a prepare's logs said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +69,12 @@ pub fn prepare_log_verdict(
     {
         return Err(InfraError::new(InfraKind::RootFs, UNPACK_TEXT));
     }
+    if serial.lines.iter().any(|l| {
+        let line = String::from_utf8_lossy(l);
+        PANIC_MARKS.iter().any(|m| line.contains(m))
+    }) {
+        return Err(InfraError::new(InfraKind::RootFs, PANIC_TEXT));
+    }
     if let Some(detail) = marks_of(&serial.lines).launch_failure {
         return Err(InfraError::new(InfraKind::LaunchFailed, detail));
     }
@@ -95,5 +109,37 @@ impl Session {
             .unwrap_or_default();
         let image = prepare_log_verdict(&serial, finished)?;
         Ok(PrepareLogs { rdrand, image })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn serial(lines: &[&str]) -> Serial {
+        Serial {
+            lines: lines.iter().map(|l| l.as_bytes().to_vec()).collect(),
+            ..Serial::default()
+        }
+    }
+
+    #[test]
+    fn a_guest_that_panicked_for_want_of_memory_is_not_called_a_guest_that_cannot_run_programs() {
+        for line in [
+            "Kernel panic - not syncing: System is deadlocked on memory",
+            "Out of memory: Killed process 1 (init)",
+        ] {
+            for finished in [true, false] {
+                let err = prepare_log_verdict(&serial(&[line]), finished).unwrap_err();
+                assert_eq!(err.kind, InfraKind::RootFs, "{line}");
+                assert!(err.detail.contains("ran out of memory"), "{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_guest_that_says_nothing_of_the_kind_is_still_reported_as_the_wrong_image() {
+        let err = prepare_log_verdict(&serial(&["hello"]), true).unwrap_err();
+        assert_eq!(err.kind, InfraKind::WrongImage);
     }
 }

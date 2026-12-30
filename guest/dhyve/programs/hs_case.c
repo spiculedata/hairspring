@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/random.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -137,6 +138,66 @@ static void print_getrandom(void)
 	fflush(stdout);
 }
 
+/* What is left to a program once its tree is unpacked: the free bytes the root reports, the memory the kernel says is
+ * available, and how much the program can actually write to /tmp (in the root) before the disk is full. Measured, not
+ * calculated: this is where the figures in the docs come from. The files it writes stay in the guest's memory. */
+static void print_room(void)
+{
+	static char block[1 << 20];
+	struct statvfs sv;
+	char line[128];
+	unsigned long long mem_total = 0, mem_avail = 0, written = 0;
+	FILE *meminfo = fopen("/proc/meminfo", "r");
+	int fd;
+	ssize_t n;
+
+	while (meminfo != NULL && fgets(line, sizeof(line), meminfo) != NULL) {
+		sscanf(line, "MemTotal: %llu kB", &mem_total);
+		sscanf(line, "MemAvailable: %llu kB", &mem_avail);
+	}
+	if (meminfo != NULL)
+		fclose(meminfo);
+	if (statvfs("/", &sv) == 0)
+		printf("root_free_kib=%llu\n", (unsigned long long)sv.f_bavail * sv.f_frsize / 1024);
+	printf("mem_total_kib=%llu mem_available_kib=%llu\n", mem_total, mem_avail);
+	fflush(stdout);
+	fd = open("/tmp/room", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	while (fd >= 0 && (n = write(fd, block, sizeof(block))) > 0)
+		written += n == (ssize_t)sizeof(block);
+	printf("written_before_full_mib=%llu errno=%d\n", written, errno);
+}
+
+/* "fill": writes 1 MiB blocks into /tmp until the disk is full, says so, and exits 1 as a program that did not expect it would. */
+static int fill_disk(void)
+{
+	static char block[1 << 20];
+	unsigned long long written = 0;
+	int fd = open("/tmp/fill", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	ssize_t n;
+
+	/* The last block may be written in part; the write after it is the one that fails, and says why. */
+	while (fd >= 0 && (n = write(fd, block, sizeof(block))) > 0)
+		written += n == (ssize_t)sizeof(block);
+	printf("FILL written_mib=%llu errno=%d (%s)\n", written, errno, strerror(errno));
+	return 1;
+}
+
+/* "heap N": takes N MiB of memory and touches every page, then exits 0. When the guest has less it runs out of memory. */
+static int take_heap(const char *mib)
+{
+	size_t bytes = (size_t)strtoul(mib, NULL, 10) << 20, at;
+	char *p = malloc(bytes);
+
+	if (p == NULL) {
+		puts("HEAP malloc failed");
+		return 1;
+	}
+	for (at = 0; at < bytes; at += 4096)
+		p[at] = 1;
+	printf("HEAP took %s MiB\n", mib);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *c = argc > 1 ? argv[1] : "";
@@ -248,6 +309,14 @@ int main(int argc, char **argv)
 		ssize_t n = read(0, b, sizeof(b));
 
 		printf("stdin read=%zd\n", n);
+		return 0;
+	}
+	if (strcmp(c, "fill") == 0)
+		return fill_disk();
+	if (strcmp(c, "heap") == 0 && argc > 2)
+		return take_heap(argv[2]);
+	if (strcmp(c, "room") == 0) {
+		print_room();
 		return 0;
 	}
 	if (strcmp(c, "dev") == 0) {

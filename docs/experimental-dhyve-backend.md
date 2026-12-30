@@ -41,8 +41,9 @@ it is still off until a target sets `backend = "dhyve"`.
 - **A program is started by an absolute path.** There is no `PATH` search for `command[0]`.
 - **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
-  of 256 MiB the folder may hold 48 MiB and 15,000 entries. More memory allows more (see "The guest's memory"), and we have
-  run 256, 512, 1024 and 2048 on one real machine.
+  of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 992 MiB and 120,000 entries at 2048
+  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run 256, 512, 1024 and 2048 on
+  one real machine at the smaller limits that came before; the limits here have been run only under QEMU so far.
 - **A program that exits is the test.** See "Running your own program" for what counts as a failure.
 
 ## Setting up a machine
@@ -122,8 +123,9 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
   a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory.
 - **The branch limit.** The default limit is 4,000,000,000 branches for every trial; `branch_limit` changes it (see "The guest's
-  memory"). A trial that uses it all up ends by itself and is judged **inconclusive**, not an error and not a finding. Roughly
-  3.57 billion branches remain after the prepare, about 14 seconds of guest time.
+  memory"). A trial that uses it all up ends by itself and is judged **inconclusive**, not an error and not a finding. For a small
+  tree roughly 3.57 billion branches remain after the prepare, about 14 seconds of guest time. The unpack counts as well, so a
+  big tree leaves less: see "How much of the branch limit the unpack uses" in "The guest's memory".
 - **Cleaning up.** If Hairspring returns, errors or panics, it ends the VM, its starting process and its control socket first.
   If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine loses power) nothing can clean up, and a VM may be
   left running: see "Running without root" for how to find and remove it.
@@ -176,11 +178,15 @@ is refused on any other backend and on any other kind. A default build (without 
 that has such a target and runs its other targets; running the dhyve target says the backend is not available in that
 build.
 
-**What the run builds.** Before the prepare, the run reads the tree under `rootfs` and writes one archive (newc cpio) of it
-into `<state>/images/<stamp>.cpio`, appended to the base initial RAM disk, which is left as it is. The archive holds
+**What the run builds.** Before the prepare, the run reads the tree under `rootfs` and writes one archive (newc cpio, compressed
+with gzip at a fixed level, with no time stamp) of it into `<state>/images/<stamp>.cpio`, appended to the base initial RAM disk,
+which is left as it is. The guest's kernel unpacks both. The archive holds
 `hs/argv`, `hs/env`, `hs/cwd`, `hs/tree` (the entry and byte totals the host counted) and the tree as `hs/root/...`; the tree is never merged into the guest's own `/`. The same
-tree gives the same bytes. The image is removed when the run ends, on every path, and an image left by an earlier run is
-refused and left alone. A run's bundle records the SHA-256 of the base image, the kernel and the built image.
+tree gives the same bytes, on any host: the compressor is part of Hairspring (a fixed version, no threads, and nothing in the
+output that depends on the machine). Once the archive exists, its size and the files' size are checked together against
+`memory_mib` (see "The guest's memory"), and an image that does not fit is removed before any VM starts. The image is removed
+when the run ends, on every path, and an image left by an earlier run is refused and left alone. A run's bundle records the
+SHA-256 of the base image, the kernel and the built image, and how the archive was compressed (`archive_encoding`).
 
 **A seed repeats only with the same input.** The same seed gives the same execution only with the same files, the same
 permissions (copying a folder can change them), the same command and environment, and the same guest image. Plainly: **a seed
@@ -195,7 +201,14 @@ the program's files, their permissions, the command, the environment and the dir
 `vmm_module_sha256`, `vm_args_sha256` (the VM program's arguments and the guest's kernel command line, with the VM's name,
 the socket and run paths, the stamp and the files of the run replaced by fixed values), `vm_cpus`, `vm_memory`,
 `branch_limit` and `hairspring_build` (what `hairspring --version` prints). Beside them, as information that is not in the
-id: `cpu_model`, `os_release` and `checkpoint_branch_count`.
+id: `cpu_model`, `os_release` and `checkpoint_branch_count`. Everything that shapes a run is in those parts or in the bundle: the
+compressed archive is in `image_sha256` (and its encoding in `archive_encoding`), and the size the RAM disk has while the archive
+is unpacked is in the kernel command line, so in `vm_args_sha256`.
+
+**Seeds from an earlier build do not carry over.** Builds of Hairspring before the one that compresses the archive made it
+uncompressed and left the size of the RAM disk to the kernel. The archive and the kernel command line are different now, so every
+input id differs from one made by such a build, and a seed found with it may not repeat. Take the seeds again from a new sweep.
+The guest image and the guest kit have not changed.
 
 **An equal id says that those parts are equal. It does not guarantee an equal run.** It does not cover the checkpoint files
 (they can differ from one prepare to the next, and are left out on purpose), the host's CPU and release (recorded, not in the
@@ -216,7 +229,7 @@ refuses to run as root will not work). `proc`, `sys` and `dev` (mode 0755) and `
 lacks them, and so are `etc/hosts` (`localhost` for 127.0.0.1 and ::1), `etc/passwd` (root and nobody) and `etc/group` (root and
 nogroup) with `etc` itself; an empty `etc/hosts`, which `docker export` leaves, is filled in the same way. Any other file the tree
 has, an empty `etc/passwd` or `etc/group` included, is never changed, and nothing is added when `etc` is not a directory or a file is a link. What the host adds is counted like the rest
-(four entries and 12 KiB when the tree has no `etc`). `hs/argv` and `hs/env` hold NUL-terminated strings and `hs/cwd` one absolute path with a closing NUL, 128 KiB at most between them. A target that sets `HAIRSPRING_SEED` or `HAIRSPRING_PROC` in its `env` is refused, because the launcher sets both itself. A relative `command[0]`, a tree over what `memory_mib` allows (48 MiB and 15,000 entries at the default), a name over 4,095 bytes, or a NUL in the command, an
+(four entries and 12 KiB when the tree has no `etc`). `hs/argv` and `hs/env` hold NUL-terminated strings and `hs/cwd` one absolute path with a closing NUL, 128 KiB at most between them. A target that sets `HAIRSPRING_SEED` or `HAIRSPRING_PROC` in its `env` is refused, because the launcher sets both itself. A relative `command[0]`, a tree over what `memory_mib` allows (96 MiB and 15,000 entries at the default), a name over 4,095 bytes, or a NUL in the command, an
 environment name or value, or the directory is refused before any virtual machine starts (and a relative `command[0]` is
 refused when the configuration is loaded).
 
@@ -241,7 +254,7 @@ the libraries a program loads later. A program the host accepts can still fail i
 holds that complete line, instead of waiting out its time limit.
 
 **What is counted.** The guest's memory has to hold the archive and the unpacked tree at once, so the caps are what the
-guest can unpack, counted the way the guest counts them (they follow `memory_mib`: see "The guest's memory"). Entries: every directory, regular file, symbolic link and every
+guest can unpack, counted the way the guest counts them (they follow `memory_mib`, and the archive's own size counts too: see "The guest's memory"). Entries: every directory, regular file, symbolic link and every
 name of a hard link below the root, including the `proc`, `sys`, `dev` and `tmp` directories the host adds; not the root
 itself. Bytes: each regular file's size rounded up to whole 4,096-byte pages (an empty file counts nothing), each symbolic
 link one page, a directory nothing, and each name of a hard link in full. A tree of many small files is therefore counted
@@ -272,8 +285,8 @@ its end however long that takes; only quiet time counts against the wait.
 is a hang whatever the console holds, so a program that writes `HS_EXIT 0 0` to the console itself (a root program can
 open it through `/proc/1/fd/1`) and then hangs is not a pass. Two unframed exit lines, or any unframed line after the job
 line that the guest does not write, make a clean exit inconclusive (a finding is still a finding). Denying the program
-access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A trial that uses its branch limit ends when the limit is reached, not at the trial's time limit (see "The branch limit" above). Roughly 3.57
-billion branches remain after the prepare, about 14 seconds of guest time.
+access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A trial that uses its branch limit ends when the limit is reached, not at the trial's time limit (see "The branch limit" above). For a small tree roughly 3.57
+billion branches remain after the prepare, about 14 seconds of guest time; a big tree leaves less (see "The guest's memory").
 
 **What a run prints and what it does not do.** The default guest image has the random-number stream, the start timing and
 seeded preemption (`both`). The image says which it has on a console line and the run prints the notice that matches. For
@@ -399,23 +412,157 @@ repeats only with the same input".
 
 ## The guest's memory
 
-`memory_mib` sets the guest's memory: 256 (the default, and what every earlier target had) to 2048, in steps of 64. The tree
-you may pack follows from it by one rule: **the tree may take a quarter of the memory above 64 MiB, and at most 15,000 entries
-for every 256 MiB.** The guest unpacks the archive into a RAM disk while the archive is still in memory, so the peak is about
-twice the tree, plus 64 MiB for the kernel and the launcher.
+`memory_mib` sets the guest's memory: 256 (the default) to 2048, in steps of 64. The guest has no disk. Everything the program
+has sits in that one memory, and it is shared. The program's files, the program's own memory (its heap and its stacks),
+`/dev/shm` and everything the program writes all come out of the same memory. A program that writes a lot has less left for its
+heap, and the other way round.
 
-| `memory_mib` | most bytes in the tree | most entries | free space in the root, tree at its limit |
+### How big the files may be
+
+Three things limit the folder you give as `rootfs`. Hairspring checks all three before it starts a VM. When the files are too
+many or too big, the message gives a `memory_mib` that they need at least, or says that no value up to 2048 would do. The
+archive can be made only when the files are accepted; if archive and files together are then too big, the message names the
+smallest `memory_mib` that would do.
+
+1. **The files may take half of the memory above 64 MiB.** That is `(memory_mib - 64) / 2`, counted in whole pages. We keep the
+   other half so that the program has room to run and to write after the files are unpacked.
+2. **There may be 15,000 entries for every 256 MiB.** An entry is a file, a folder or a link.
+3. **The files and their archive have to fit in memory together while the guest unpacks them.** The archive is compressed (gzip, a
+   fixed level, the same bytes for the same folder on every host), and the guest's kernel unpacks it into a RAM disk while the
+   archive is still in memory. So at that moment the guest holds the files, the archive, and some memory of its own for the
+   kernel and the launcher. We call that last part the reserve: `88 MiB + memory_mib / 20`, and 3 KiB for every entry (each file, folder
+   or link costs the kernel an inode and a name while it unpacks, and a name can be 255 characters long). We fitted it to what the real guest
+   kernel did under QEMU (see "How we measured" below). The folders of ordinary software that we tried packed to a quarter of their
+   size or less, and then the first rule is the one you meet. Files that are already compressed (video, archives, packed data) do not pack, and then
+   the third rule is the one you meet.
+
+| `memory_mib` | most bytes in the files | most entries | most bytes if the files do not pack at all | most bytes if they do not pack, with the most entries and the longest names |
+|---|---|---|---|---|
+| 256 (default) | 96 MiB | 15,000 | 77 MiB | about 55 MiB |
+| 512 | 224 MiB | 30,000 | 199 MiB | about 155 MiB |
+| 1024 | 480 MiB | 60,000 | 442 MiB | about 354 MiB |
+| 2048 | 992 MiB | 120,000 | 928 MiB | about 752 MiB |
+
+The fourth column is the most the rule lets through when the archive is as big as the files, which is the worst case for the
+files themselves; the fifth adds the most entries, each with a 255-character name, which is the worst case for the kernel's own
+records. Real folders come in between. The limits for the bytes follow your folder's real archive, which Hairspring makes before it starts
+anything, so you do not need to guess its ratio.
+
+**The reason we gave before was not quite right.** We said that the peak is twice the files plus 64 MiB. It is true that the
+files and the archive are in memory together, but the limit you meet first is the size of the RAM disk that the kernel unpacks
+into. The kernel makes it half of the memory that the archive is not holding, and our own 60% came only after the unpack. A study before
+this change booted a tree without the option at 512 MiB, and the unpack stopped with a write error when the files reached 141 MiB, far
+short of the memory. Now the kernel is told to let the RAM disk take all the memory that is free while it
+unpacks, so that the memory is the only limit, and the guest sets its own size afterwards, as before.
+
+### How much is left for the program
+
+Once the files are unpacked, the guest sets the root RAM disk to 60% of the memory it sees, and the rest of the memory is for
+everything else. With the files at the limit the guest has this much left. We measured it under QEMU, with the real guest
+kernel, by writing 1 MiB files into `/tmp` until the disk was full, and by reading the memory the kernel reported as available
+(the two overlap: a file you write takes memory that the heap could have had).
+
+| `memory_mib` | files at the limit | space left to write in the root | memory the kernel reports as available |
 |---|---|---|---|
-| 256 (default) | 48 MiB | 15,000 | about 75 MiB |
-| 512 | 112 MiB | 30,000 | about 162 MiB |
-| 1024 | 240 MiB | 60,000 | about 335 MiB |
-| 2048 | 496 MiB | 120,000 | about 683 MiB |
+| 256 | 96 MiB | 25 MiB | about 73 MiB |
+| 512 | 224 MiB | 48 MiB | about 192 MiB |
+| 1024 | 480 MiB | 94 MiB | about 370 MiB |
+| 2048 | 992 MiB | 185 MiB | about 857 MiB |
 
-The last column is what a program could still write to the root before it filled (`/tmp` is part of it). It was measured
-under QEMU with a tree of that size and one 1 MiB file at a time written until the disk was full; the guest's own memory use
-differs a little between QEMU and the real machine, so read it as about right and not exact. A tree over the limit is
-refused before any VM starts and the message names the size, the limit and the smallest `memory_mib` that would hold it
-(`memory_mib` = 960 would fit it), or says that no value up to 2048 would.
+A run says this at its start (a line beginning `dhyve room:`), worked out from the size of your files with the same estimate
+(`write_room_bytes` in the source, which agrees with the four measurements above to within 2 MiB). When less than 64 MiB is left,
+it names the next `memory_mib` that leaves more. The refusal of a folder that does not fit says how much room the memory it
+suggests would leave. A program that fills the room and then exits with a failure counts as a finding, so this line is worth reading
+before you look for a bug.
+
+That is less room than a smaller folder would leave, and at 256 MiB it is not much: a program that writes more than 25 MiB, or
+needs more than about 73 MiB of heap, will run out. If your program needs room, give it more memory than the folder alone asks
+for. The total memory that the kernel reported under QEMU was the same as on the real machine at all four sizes (205, 457, 960 and
+1,966 MiB), but the kernel's own use may differ a little, so read these as about right and not exact. A folder that is smaller than its limit leaves more room: every MiB
+fewer in the files is a MiB more to write, and about a MiB more for the heap.
+
+### What can go wrong when memory runs out
+
+- **A full disk can look like a bug in your program.** When the root RAM disk or `/dev/shm` is full, a write fails and the
+  program sees "no space left on device". A program that does not expect this may crash or report a corrupt result, and
+  Hairspring judges that like any other failure: a finding. The program is not necessarily wrong. It is worth reading the output
+  of the first failing trial before you look for a bug. `/dev/shm` is limited to a quarter of the memory.
+- **A program that uses more memory than the guest has is ended by the guest's kernel.** The run reports `HS_OOM`, which is
+  inconclusive. It is never a pass and never a finding.
+- **`fsync` does nothing.** The root is a RAM disk: there is no disk for `fsync` to flush to, and everything the program writes
+  is gone at the end of a seed. This backend cannot find bugs that need a sudden power cut, such as data that was written but not
+  yet flushed when the power went. We do not have a way to test that today.
+- **The guest has one core.** Threads take turns on it and never run at the same moment. A bug that needs two cores running at
+  the same moment cannot be found here. A bug where a thread is stopped at a bad point and another gets in can be, and the seeds
+  change where that happens.
+
+### What fits
+
+The rule for the memory is `2 x files + 64 MiB`, rounded up to a multiple of 64, as long as the files pack to less than about two
+thirds of their size. The two folders of ordinary software that we measured packed to a quarter (79 MiB of a language runtime
+to 19 MiB) and to a sixth (696 MiB of tools and firmware to 108 MiB), so it holds for folders like these. Here are some examples.
+
+| What | Files (estimate) | Smallest `memory_mib` |
+|---|---|---|
+| A static Go, Rust or C program with test data, or a small embedded database | tens of MiB | 256 |
+| A Java runtime cut down to the modules the program uses | about 50 MiB | 256 |
+| A slim image of a scripting language | about 120 MiB | 320 |
+| A web-server runtime image on a small Linux distribution | about 170 MiB | 448 |
+| A database server image on a small Linux distribution | about 300 MiB | 704 |
+| The same kind of image on a large distribution | 400 to 450 MiB | 896 to 1024 |
+| The most the host takes | 992 MiB | 2048 |
+
+The sizes in the middle column are our estimates from what such images usually weigh. We did not build or boot these images.
+Measure your own folder: Hairspring counts it before it starts anything and names the `memory_mib` it needs.
+
+What does not fit at all, at any `memory_mib`:
+
+- A folder over 992 MiB, or over 120,000 entries. Full language-development images, full Java development kits and large
+  database servers are usually over that.
+- Test data of more than about half a gigabyte, or a sort or a compaction that needs more room than the memory has.
+- Anything that must survive from one seed to the next. Each seed starts again from the same memory.
+- Anything that needs the network or a second machine. There is only loopback, and all processes share one kernel.
+- Bugs that need a sudden power cut or two cores running at once (see above).
+
+A larger memory does not raise the work limit, which is the branch limit (4,000,000,000 by default, 4,294,967,296 at most).
+
+#### How much of the branch limit the unpack uses
+
+The guest unpacks the files on the way up, and the branches that takes count against the limit. We counted them under QEMU
+(not on the real machine, where the number may differ), from the start of the boot to the program's exit:
+
+| Files | Branches counted, from boot to exit (QEMU) |
+|---|---|
+| a tiny tree | 0.29 billion |
+| 92 MiB of real software files, at 256 MiB | 0.49 billion |
+| 956 MiB, at 2048 MiB | 2.44 billion |
+
+That is about 2.2 million branches for each MiB of files, on top of 0.29 billion. Against the default limit of 4 billion, the
+largest trees use more than half of it before the program has run. A program that does a lot of work after a big unpack can
+reach the branch limit, or the 100 seconds of a trial, before it reaches the memory. `branch_limit` can be raised to 4,294,967,296.
+Hairspring does not check the limit against the size of the files before it starts: the figure comes from QEMU only, and we have
+not measured it on the real machine.
+
+### How we measured
+
+All of this was run with the real guest kernel under QEMU (`guest/dhyve/tests/qemu_e2e.py`, with `HS_E2E_AT_LIMIT=1`). QEMU shows
+that the guest unpacks the files and runs the program. It shows nothing about whether a seed repeats, and **we have not run the
+new limits on the real machine**. With v0.1-RC3 the limits are 48, 112, 240 and 496 MiB at 256, 512, 1024 and 2048, and we had run
+those sizes on one real machine. Builds after it allow 96, 224, 480 and 992 MiB.
+
+- **The share (rule 1).** A folder of exactly the limit, of text that packs very well, unpacked whole and ran at 256, 512, 1024
+  and 2048 MiB.
+- **The reserve (rule 3).** To find where the unpack stops working, we made folders with one file of random bytes and grew it until the
+  guest's kernel ran out of memory. The largest that unpacked, and the smallest that did not (MiB of files, with an archive of
+  the same size): 86 and 86.5 at 256; 208 and 212 at 512; 457 and 460 at 1024; 940 and 945 at 2048. The rule's single-file limit
+  is 8 to 15 MiB inside the largest that unpacked, at those four sizes. Between them it is an estimate.
+- **The entries.** A folder of exactly the entry limit (one-byte files) unpacked and ran at all four sizes. A first version of the
+  reserve had no cost for entries, and a folder with the most entries, 255-character names and random bytes at the rule's limit
+  panicked the guest at 256, 320, 512 and 1,024 MiB ("System is deadlocked on memory"). With 2 KiB for an
+  entry (and a smaller fixed part) it still failed at 1,024 and 2,048 MiB; with 2.5 KiB and with 3 KiB it passed at both. We took 3 KiB, and a 255-character name was
+  the worst case we tried. A folder with the most entries, 255-character names and as many random bytes as the rule lets through
+  with them unpacked whole and passed at 256, 320, 512, 1,024, 1,280, 1,536, 1,664 and 2,048 MiB. That run sizes the random bytes
+  a little under the rule's limit (it allows for 120 bytes of archive for each entry, and the archive used less).
 
 What else changes with the memory, and what does not:
 
@@ -429,8 +576,8 @@ What else changes with the memory, and what does not:
   MiB, and a restore under two seconds. Each seed also has checks that grow with the memory, so a seed of a small
   program took about 2 seconds at 256 MiB and about 6 at 2048 (v0.1-RC3 takes about 3 and about 19). Expect a larger state folder.
 - **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
-  twice the memory, plus 272 MiB for logs, plus the image built for the run (about the tree limit and 4 MiB, a little more with very many files), and never
-  less than 2 GiB: about 2.5 GiB at 1024 MiB and 4.8 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.
+  twice the memory, plus 272 MiB for logs, plus the image built for the run (at most about the tree limit and 4 MiB, a little more with very many files; usually a quarter of that, because the archive is compressed), and never
+  less than 2 GiB: about 2.7 GiB at 1024 MiB and 5.2 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.
   After it the checkpoint stays, and each trial asks again for room for one more copy of the memory and the logs.
   `dhyve-host-check.sh --state DIR --memory MIB` checks it ahead of time.
   A trial that does not pass keeps its logs for you to read but not `state_mem.bin`, a whole copy of the guest's memory: it is
@@ -441,7 +588,7 @@ What else changes with the memory, and what does not:
   and branch limit. A `hairspring test` target sets the shape.
 
 `branch_limit` is the number of branches a trial may use before it is ended (see "The branch limit"). It runs from
-1,000,000,000 to 4,294,967,296 (2^32); the default is 4,000,000,000. The prepare itself uses about 430 million, and the run
+1,000,000,000 to 4,294,967,296 (2^32); the default is 4,000,000,000. The prepare of a small tree uses about 430 million (the unpack of a big tree adds to that: see "The guest's memory"), and the run
 refuses a limit the prepare has already used up. The ceiling is there because the counter is 32 bits wide: the kernel module
 (`packaging/dhyve/patches/dhyve-port.patch`) keeps the performance counter that counts branches at 32 bits (`vmx_pmc_mask()` is
 `UINT32_MAX`) and `vmx_det_fence_rearm_internal` programs the countdown modulo 2^32, so a limit above 2^32 would
@@ -463,9 +610,9 @@ docker rm myapp-tree
 
 Unpacking as an ordinary user is enough: owners are not kept anyway. Then:
 
-1. **Set `memory_mib`** so the tree fits (see the table above, or let the refusal name the value). One tree measured
-   under QEMU, of about 123 MiB and 5,580 entries, fits at 576 MiB. Trees this big are better trimmed if you can: a smaller tree needs less memory, a smaller
-   checkpoint and a shorter prepare.
+1. **Set `memory_mib`** so the tree fits (see "The guest's memory", or let the refusal name the value). A tree of about 123
+   MiB needs 320 MiB by the rule (an estimate: we have not booted that tree); with v0.1-RC3 it needed 576. Trees
+   this big are better trimmed if you can: a smaller tree needs less memory, a smaller checkpoint and a shorter prepare.
 2. **Everything is owned by root.** The archive keeps no owners, so a program that refuses to run as root, or a data folder
    that must belong to a user, needs a script as `command[0]` that makes the folders, hands them over (`chown`) and starts the
    program as the user with whatever the image has for it (`su-exec`, `gosu` or `setpriv`). The image's own `/etc/passwd`
@@ -484,9 +631,10 @@ Unpacking as an ordinary user is enough: owners are not kept anyway. Then:
 6. **Hard links count in full.** Each name of a hard link counts its file's whole size and an entry, as the guest unpacks it.
    A tree that keeps one binary under many names, as BusyBox does for its applets, is counted many times over and is refused
    when it does not fit. Replace the links with symbolic links, which count one page each, or leave the extra names out.
-7. **A full disk is a finding.** The root is a RAM disk of a share of the memory, so a program that writes more than it holds
-   fails with "no space left on device". If it then exits with a non-zero status, that is judged like any other exit: a
-   finding, not an error of the run. Raise `memory_mib` (or write less) if the program is meant to have room.
+7. **A full disk is a finding, and it can look like a bug.** The root is a RAM disk of a share of the memory, so a program that
+   writes more than it holds fails with "no space left on device". If it then exits with a non-zero status, that is judged like
+   any other exit: a finding, not an error of the run. Raise `memory_mib` (or write less) if the program is meant to have room.
+   "The guest's memory" says how much room is left at each size.
 8. **Java and other runtimes** that size themselves from the memory see `memory_mib`, less the tree: give them a limit
    (`-Xmx`) that leaves room for the program, the RAM disk and `/dev/shm`.
 

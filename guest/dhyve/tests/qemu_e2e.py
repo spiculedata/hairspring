@@ -8,6 +8,8 @@ What it needs (the test is skipped, with the list of what is missing, when any i
   HS_E2E_CC       a static x86-64 musl C compiler            qemu-system-x86_64 on PATH (or HS_E2E_QEMU)
   HS_E2E_TOOL     the built `dhyve-user-tool`; when unset it is built with cargo (`--features driver`)
   HS_E2E_GUEST    the guest/dhyve folder to build the image from; defaults to the one this file is in
+  HS_E2E_AT_LIMIT set to 1 to run the tests that boot a tree of exactly the host's limit at 256, 512, 1024 and 2048 MiB (slow:
+                  the 2048 MiB boot unpacks 992 MiB). HS_E2E_LIMIT_MEMORIES="256,512" picks some of them.
 Run: python3 -B tests/qemu_e2e.py [-v] [TestName ...]   (a run for tests named on the command line fails when all of them were skipped)
          Scratch files go to a new folder under $TMPDIR and are removed
 unless HS_E2E_KEEP=1. Each boot is capped and stopped by its own handle."""
@@ -32,11 +34,42 @@ MIB = 1024 * 1024
 QEMU_POWER_LINE = re.compile(r"^\[\s*\d+\.\d+\] reboot: ")
 CONTROL_RUNS = 3
 HANG_BOOT_SECONDS = 40
-OVERSIZE_FILES = 70  # of 1 MiB: more than the host will take
+OVERSIZE_FILES = 100  # of 1 MiB: more than the host takes at 256 MiB (96)
 MANY_FILES = 40000   # more entries than the host will take
 # What a prepare says when the tree did not unpack whole: the kernel's own line (when its log level shows it), the guest's
 # recount, or no start line at all because init itself was cut short. Any of them ends the run before a trial.
 REFUSALS = ("unpack", "root filesystem", "does not run user programs")
+
+
+PAGE = 4096
+# What the host adds to a tree that has none: proc, sys, dev, tmp, etc and its three files.
+HOST_ADDED_ENTRIES = 8
+ENTRIES_PER_256_MIB = 15000
+# What the host adds to a tree that has no `etc`: three files of one page each. They count against the limit.
+HOST_ADDED_PAGES = 3
+SHARE_RESERVE_MIB = 64
+HEADER_SLACK_PAGES = 32  # the archive's headers and the compressor's own bytes, which the archive rule counts
+LIMIT_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_LIMIT_MEMORIES", "256,512,1024,2048").split(",")]
+# The memories the tree of most entries and long names is booted at: the ones the memory rule was found to be tightest at.
+ENTRY_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_ENTRY_MEMORIES", "256,320,512,1024,1280,1536,1664,2048").split(",")]
+NAME_BYTES = 255  # the longest a file name may be
+ARCHIVE_BYTES_PER_ENTRY = 120  # what an entry adds to the compressed archive, with room to spare
+
+
+def tree_limit_mib(memory_mib):
+    """The host's limit on the files at one memory: half of what is left after 64 MiB (crates/hairspring-dhyve/src/shape.rs)."""
+    return (memory_mib - SHARE_RESERVE_MIB) // 2
+
+
+def unpack_reserve_bytes(memory_mib, entries):
+    """What the guest needs for itself while it unpacks (shape.rs, `unpack_reserve_bytes`): 88 MiB, a twentieth of the memory
+    and 3 KiB for each entry."""
+    return (88 + -(-memory_mib // 20)) * MIB + entries * 3 * 1024
+
+
+def noise_limit_mib(memory_mib):
+    """The most that a tree of random bytes in one file may count: its archive is as big, and both are in memory while it is unpacked."""
+    return (memory_mib * MIB - unpack_reserve_bytes(memory_mib, 10)) // 2 // MIB
 
 
 def missing_inputs():
@@ -126,8 +159,8 @@ class E2E(unittest.TestCase):
                            capture_output=True, text=True)
         return out if r.returncode == 0 else r.stderr.strip()
 
-    def boot(self, name, initrd, timeout=90, memory="256M"):
-        r = qemu_boot.run_qemu(qemu(), self.kernel, self.scratch, name, initrd, timeout=timeout, memory=memory)
+    def boot(self, name, initrd, timeout=90, memory="256M", extra_cmdline=""):
+        r = qemu_boot.run_qemu(qemu(), self.kernel, self.scratch, name, initrd, timeout=timeout, memory=memory, extra_cmdline=extra_cmdline)
         r["log"] = trimmed(r["serial"], os.path.join(r["dir"], "console.txt"))
         r["prepare"] = trimmed(r["serial"], os.path.join(r["dir"], "prepare.txt"), upto_ready=True)
         return r
@@ -250,6 +283,168 @@ class E2E(unittest.TestCase):
     def test_a_tree_of_too_many_entries_is_refused_at_the_prepare_and_never_run_as_if_whole(self):
         check = self.assert_prepare_refuses("guest-entries", self.big_tree("guest-entries", MANY_FILES, 0), "64M")
         self.assertTrue(any(w in check for w in REFUSALS), check)
+
+    # ---- a tree of exactly the host's limit ----------------------------------------------------------------------
+
+    def tree_at_the_limit(self, name, memory_mib, packs, at_share=None):
+        """A tree whose files count the most the host takes for MEMORY_MIB, in one file (less what the host adds and the test
+        program). PACKS says whether the bytes compress. A repeating text does, and the limit is the share of the memory; random bytes
+        do not, which is the worst case for the unpack, and the limit is the unpack's (the archive is as big as the tree)."""
+        root = self.rootfs(name)
+        have = sum(-(-os.path.getsize(os.path.join(root, f)) // PAGE) for f in os.listdir(root))
+        at_share = packs if at_share is None else at_share
+        limit = tree_limit_mib(memory_mib) if at_share else noise_limit_mib(memory_mib)
+        pages = limit * MIB // PAGE - HOST_ADDED_PAGES - have - (0 if at_share else HEADER_SLACK_PAGES)
+        line = b"the same line again and again, so that this compresses well\n"
+        block = (line * (MIB // len(line) + 1))[:MIB] if packs else None
+        with open(os.path.join(root, "big"), "wb") as f:
+            left = pages * PAGE
+            while left > 0:
+                n = min(left, MIB)
+                f.write(block[:n] if packs else os.urandom(n))
+                left -= n
+        return root
+
+    def limit_memories(self):
+        if os.environ.get("HS_E2E_AT_LIMIT") != "1":
+            self.skipTest("set HS_E2E_AT_LIMIT=1 to boot trees of exactly the host's limit (slow)")
+        return LIMIT_MEMORIES
+
+    def at_the_limit(self, packs):
+        for memory_mib in self.limit_memories():
+            name = "limit-%d-%s" % (memory_mib, "packs" if packs else "noise")
+            root = self.tree_at_the_limit(name, memory_mib, packs)
+            out_dir = os.path.join(self.scratch, "img-" + name)
+            os.makedirs(out_dir, exist_ok=True)
+            out = os.path.join(out_dir, "initrd.cpio")
+            r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), out, root,
+                                "--memory-mib", str(memory_mib), "--", "/hs-case", "room"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%d MiB: the host refused the tree: %s" % (memory_mib, r.stderr.strip()))
+            counted = int(re.search(r"bytes=(\d+)", r.stdout).group(1))
+            limit = tree_limit_mib(memory_mib) if packs else noise_limit_mib(memory_mib)
+            self.assertLessEqual(counted, limit * MIB)
+            self.assertGreater(counted, (limit - 1) * MIB)
+            archive_mib = (os.path.getsize(out) - os.path.getsize(os.path.join(self.image, "initrd.cpio"))) / MIB
+            boot = self.boot(name, out, timeout=1200, memory="%dM" % memory_mib, extra_cmdline="panic=1")
+            self.assertEqual(self.prepare_check(boot), "ok both -", "%d MiB:\n%s" % (memory_mib, tail(boot["prepare"])))
+            self.assertEqual(self.judge(boot), "pass", "%d MiB:\n%s" % (memory_mib, tail(boot["log"])))
+            with open(boot["log"], encoding="latin-1") as f:
+                room = " ".join(l[2:].strip() for l in f if l.startswith("O "))
+            print("\nat the limit, %d MiB, tree %.1f MiB, archive %.1f MiB (%s): %s" % (
+                memory_mib, counted / MIB, archive_mib, "packs" if packs else "random bytes", room), flush=True)
+
+    def test_a_tree_at_the_limit_that_packs_unpacks_whole_and_runs_at_every_memory(self):
+        self.at_the_limit(packs=True)
+
+    def test_a_tree_at_the_limit_that_does_not_pack_unpacks_whole_and_runs_at_every_memory(self):
+        self.at_the_limit(packs=False)
+
+    def run_at_the_share(self, name, argv, memory_mib=256, timeout=600):
+        """Boots a tree of exactly the share at MEMORY_MIB with ARGV as the program; returns the boot and the judge's words."""
+        root = self.tree_at_the_limit(name, memory_mib, packs=True)
+        out = os.path.join(self.scratch, "img-" + name)
+        os.makedirs(out, exist_ok=True)
+        r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out, "i"), root,
+                            "--memory-mib", str(memory_mib), "--"] + argv, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr.strip())
+        boot = self.boot(name, os.path.join(out, "i"), timeout=timeout, memory="%dM" % memory_mib, extra_cmdline="panic=1")
+        self.assertEqual(self.prepare_check(boot), "ok both -", tail(boot["prepare"]))
+        return boot, self.judge(boot)
+
+    def test_a_program_that_fills_the_disk_beside_a_tree_at_the_share_is_a_finding_that_says_no_space(self):
+        if os.environ.get("HS_E2E_AT_LIMIT") != "1":
+            self.skipTest("set HS_E2E_AT_LIMIT=1 to boot trees of exactly the host's limit (slow)")
+        boot, verdict = self.run_at_the_share("fill-256", ["/hs-case", "fill"])
+        self.assertTrue(verdict.startswith("violation"), verdict)
+        with open(boot["log"], encoding="latin-1") as f:
+            self.assertIn("No space left on device", f.read())
+
+    def test_a_program_that_asks_for_more_heap_than_is_left_beside_a_tree_at_the_share_is_inconclusive(self):
+        if os.environ.get("HS_E2E_AT_LIMIT") != "1":
+            self.skipTest("set HS_E2E_AT_LIMIT=1 to boot trees of exactly the host's limit (slow)")
+        _, verdict = self.run_at_the_share("heap-256", ["/hs-case", "heap", "120"])
+        self.assertTrue(verdict.startswith("inconclusive"), verdict)
+
+    def test_a_tree_of_exactly_the_entry_limit_unpacks_whole_and_runs_at_every_memory(self):
+        for memory_mib in self.limit_memories():
+            name = "entries-%d" % memory_mib
+            root = self.rootfs(name)
+            limit = ENTRIES_PER_256_MIB * memory_mib // 256
+            os.makedirs(os.path.join(root, "data"))
+            for i in range(limit - HOST_ADDED_ENTRIES - len(os.listdir(root))):
+                with open(os.path.join(root, "data", "f%d" % i), "wb") as f:
+                    f.write(b"x")
+            out = os.path.join(self.scratch, "img-" + name)
+            os.makedirs(out, exist_ok=True)
+            r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out, "i"), root,
+                                "--memory-mib", str(memory_mib), "--", "/hs-case", "room"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%d MiB: %s" % (memory_mib, r.stderr.strip()))
+            self.assertIn("entries=%d " % limit, r.stdout)
+            boot = self.boot(name, os.path.join(out, "i"), timeout=600, memory="%dM" % memory_mib, extra_cmdline="panic=1")
+            self.assertEqual(self.prepare_check(boot), "ok both -", "%d MiB:\n%s" % (memory_mib, tail(boot["prepare"])))
+            self.assertEqual(self.judge(boot), "pass", "%d MiB:\n%s" % (memory_mib, tail(boot["log"])))
+
+    def test_a_tree_of_most_entries_with_255_character_names_and_random_bytes_unpacks_whole_and_runs(self):
+        """The worst case for the unpack at each memory: the most entries the host takes, each with the longest name, and as many
+        random bytes in one file as the memory rule lets through with them."""
+        if os.environ.get("HS_E2E_AT_LIMIT") != "1":
+            self.skipTest("set HS_E2E_AT_LIMIT=1 to boot trees of exactly the host's limit (slow)")
+        for memory_mib in ENTRY_MEMORIES:
+            name = "worst-%d" % memory_mib
+            root = self.rootfs(name)
+            have = sum(-(-os.path.getsize(os.path.join(root, f)) // PAGE) for f in os.listdir(root))
+            limit = ENTRIES_PER_256_MIB * memory_mib // 256
+            data = os.path.join(root, "data")
+            os.makedirs(data)
+            for i in range(limit - HOST_ADDED_ENTRIES - len(os.listdir(root)) - 1):
+                open(os.path.join(data, ("n%08d" % i).ljust(NAME_BYTES, "x")), "wb").close()
+            room = memory_mib * MIB - unpack_reserve_bytes(memory_mib, limit) - (have + HOST_ADDED_PAGES) * PAGE
+            noise = (room - limit * ARCHIVE_BYTES_PER_ENTRY - HEADER_SLACK_PAGES * PAGE) // 2 // PAGE * PAGE
+            self.assertGreater(noise, 0, "%d MiB: no room for random bytes beside %d entries" % (memory_mib, limit))
+            with open(os.path.join(root, "big"), "wb") as f:
+                left = noise
+                while left > 0:
+                    n = min(left, MIB)
+                    f.write(os.urandom(n))
+                    left -= n
+            out = os.path.join(self.scratch, "img-" + name)
+            os.makedirs(out, exist_ok=True)
+            r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out, "i"), root,
+                                "--memory-mib", str(memory_mib), "--", "/hs-case", "room"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%d MiB: the host refused the tree: %s" % (memory_mib, r.stderr.strip()))
+            self.assertIn("entries=%d " % limit, r.stdout)
+            archive_mib = (os.path.getsize(os.path.join(out, "i")) - os.path.getsize(os.path.join(self.image, "initrd.cpio"))) / MIB
+            boot = self.boot(name, os.path.join(out, "i"), timeout=1200, memory="%dM" % memory_mib, extra_cmdline="panic=1")
+            self.assertEqual(self.prepare_check(boot), "ok both -", "%d MiB:\n%s" % (memory_mib, tail(boot["prepare"])))
+            self.assertEqual(self.judge(boot), "pass", "%d MiB:\n%s" % (memory_mib, tail(boot["log"])))
+            print("\nworst case, %d MiB: %d entries, %.1f MiB random bytes, archive %.1f MiB: unpacked whole and passed" % (
+                memory_mib, limit, noise / MIB, archive_mib), flush=True)
+
+    def test_a_tree_that_does_not_pack_is_refused_by_the_host_at_the_share_with_the_memory_that_would_do(self):
+        # 96 MiB of random bytes is the share at 256 MiB, and its archive is as big again: the unpack would not fit.
+        root = self.tree_at_the_limit("noise-over", 256, packs=False, at_share=True)
+        out = os.path.join(self.scratch, "img-noise-over")
+        os.makedirs(out, exist_ok=True)
+        r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out, "i"), root,
+                            "--memory-mib", "256", "--", "/hs-case", "pass"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stderr, r"MiB packed.*`memory_mib` = \d+ would do")
+        self.assertFalse(os.path.exists(os.path.join(out, "i")), "a refused image is removed")
+
+    def test_one_page_over_the_limit_is_refused_by_the_host_with_the_memory_that_would_do(self):
+        for memory_mib in (256, 512, 1024, 2048):
+            root = self.rootfs("over-%d" % memory_mib)
+            with open(os.path.join(root, "big"), "wb") as f:
+                f.truncate((tree_limit_mib(memory_mib) * MIB // PAGE - HOST_ADDED_PAGES + 1) * PAGE)
+            out_dir = os.path.join(self.scratch, "img-over-%d" % memory_mib)
+            os.makedirs(out_dir, exist_ok=True)
+            r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out_dir, "i"), root,
+                                "--memory-mib", str(memory_mib), "--", "/hs-case", "pass"], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, memory_mib)
+            if memory_mib < 2048:
+                self.assertIn("a `memory_mib` of at least %d" % (memory_mib + 64), r.stderr)
+            else:
+                self.assertIn("no `memory_mib` up to 2048", r.stderr)
 
     def test_a_file_with_holes_in_the_users_tree_is_whole_in_the_guest_and_the_run_goes_on(self):
         # The archive stores the zeros of a hole, so the guest's file has its pages and the guest's own count accepts it.

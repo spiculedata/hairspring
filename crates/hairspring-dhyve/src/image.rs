@@ -1,13 +1,18 @@
-//! The guest's initial RAM disk for a user's program: the base image, then a second cpio archive that holds `hs/argv`,
-//! `hs/env`, `hs/cwd`, `hs/tree` (the totals the guest recounts) and the user's tree under `hs/root/`. The kernel unpacks the two in order. The user's files live in
+//! The guest's initial RAM disk for a user's program: the base image, then a second cpio archive, gzip-compressed (see
+//! [`crate::gzip`]; the same bytes for the same tree on every host), that holds `hs/argv`, `hs/env`, `hs/cwd`, `hs/tree` (the
+//! totals the guest recounts) and the user's tree under `hs/root/`. The kernel unpacks the two in order. The user's files live in
 //! a directory of their own and are never merged into `/`, so nothing in the tree can collide with the base image.
 //!
+//! The archive is made, and its size known, before any VM starts; [`build_image`] then checks the tree and the archive together
+//! against the memory (`crate::shape`, which holds the rule) and removes the image when they do not fit.
 //! The image is streamed to a new file, 0600, whose name is built from a stamp and nothing else. A file that cannot be
 //! created because it exists is an error, and a file this module did create is removed when anything goes wrong.
-use crate::cpio::{Writer, MODE_BITS, S_IFDIR, S_IFLNK, S_IFREG};
+use crate::cpio::{read_entries, Entry, Writer, MODE_BITS, S_IFDIR, S_IFLNK, S_IFREG};
 use crate::error::{InfraError, InfraKind};
+use crate::gzip::{find_stream, gunzip, GzipWriter};
 use crate::rootwalk::{escape, Node, NodeKind, Tree};
 use crate::safe_open::open_regular;
+use crate::shape::{Load, TreeLimits};
 use crate::userdata::UserFiles;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -71,7 +76,8 @@ fn write_all<W: Write>(
     tree.nodes.iter().try_for_each(|node| write_node(w, node))
 }
 
-fn copy_base(base: &Path, out: &mut BufWriter<File>) -> Result<(), InfraError> {
+/// Copies the base and pads it to the next four-byte place; returns the bytes written.
+fn copy_base(base: &Path, out: &mut BufWriter<File>) -> Result<u64, InfraError> {
     let mut source = File::open(base).map_err(|e| failed("open the base image", &e))?;
     if !source.metadata().is_ok_and(|m| m.is_file()) {
         return Err(InfraError::new(
@@ -83,16 +89,20 @@ fn copy_base(base: &Path, out: &mut BufWriter<File>) -> Result<(), InfraError> {
     // The kernel reads a second archive only at a four-byte aligned place, and skips zero bytes to reach it.
     let pad = ((ALIGN - copied % ALIGN) % ALIGN) as usize;
     out.write_all(&[0u8; ALIGN as usize][..pad])
-        .map_err(|e| failed("write the image", &e))
+        .map_err(|e| failed("write the image", &e))?;
+    Ok(copied + pad as u64)
 }
 
-/// Writes the image to `target`, which must not exist: `base`, padding, then the archive.
+/// Writes the image to `target`, which must not exist: `base`, padding, then the compressed archive. Returns the size of the
+/// archive. The image is removed again, with an error that says what memory would do, when the tree and the archive together
+/// do not fit `memory_mib`.
 pub fn build_image(
     base: &Path,
     target: &Path,
     files: &UserFiles,
     tree: &Tree,
-) -> Result<(), InfraError> {
+    memory_mib: u32,
+) -> Result<u64, InfraError> {
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed("create the image directory", &e))?;
     }
@@ -108,28 +118,46 @@ pub fn build_image(
             ),
             _ => failed("create the image", &e),
         })?;
-    let built = write_image(base, file, files, tree);
+    let built = write_image(base, file, files, tree).and_then(|archive_bytes| {
+        let load = Load {
+            tree_bytes: tree.totals().bytes,
+            entries: tree.totals().entries,
+            archive_bytes,
+        };
+        match TreeLimits::refusal(memory_mib, load) {
+            Some(words) => Err(InfraError::new(InfraKind::RootFs, words)),
+            None => Ok(archive_bytes),
+        }
+    });
     if built.is_err() {
         let _ = std::fs::remove_file(target);
     }
     built
 }
 
-fn write_image(base: &Path, file: File, files: &UserFiles, tree: &Tree) -> Result<(), InfraError> {
+/// Writes the base and the archive to `file`; the size of the archive.
+fn write_image(base: &Path, file: File, files: &UserFiles, tree: &Tree) -> Result<u64, InfraError> {
+    let io = |e: std::io::Error| failed("write the image", &e);
     let mut out = BufWriter::new(file);
-    copy_base(base, &mut out)?;
-    let mut writer = Writer::new(out);
+    let before = copy_base(base, &mut out)?;
+    let mut writer = Writer::new(GzipWriter::new(out));
     write_all(&mut writer, files, tree)?;
-    writer
-        .finish()
-        .and_then(|mut out| out.flush())
-        .map_err(|e| failed("write the image", &e))
+    let mut out = writer.finish().and_then(GzipWriter::finish).map_err(io)?;
+    out.flush().map_err(io)?;
+    let total = out.get_ref().metadata().map_err(io)?.len();
+    Ok(total - before)
+}
+
+/// The entries of the archive in a built image: the compressed archive that follows the base, unpacked and read.
+pub fn archive_entries(image: &[u8]) -> Result<Vec<Entry>, String> {
+    let at = find_stream(image).ok_or("no archive")?;
+    let raw = gunzip(&image[at..]).map_err(|e| e.to_string())?;
+    read_entries(&raw)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpio::{first_archive, read_entries};
     use crate::rootwalk::walk;
     use crate::userdata::user_files;
     use std::collections::BTreeMap;
@@ -160,16 +188,16 @@ mod tests {
         std::fs::write(dir.join("base"), b"seven!!").unwrap();
         let tree = walk(&dir.join("root")).unwrap();
         let target = dir.join("out/image.cpio");
-        build_image(&dir.join("base"), &target, &files(), &tree).unwrap();
+        build_image(&dir.join("base"), &target, &files(), &tree, 256).unwrap();
         let bytes = std::fs::read(&target).unwrap();
         assert!(
             bytes.starts_with(b"seven!!\0"),
             "the base, then one zero byte of padding"
         );
-        let at = first_archive(&bytes).unwrap();
+        let at = crate::gzip::find_stream(&bytes).unwrap();
         assert_eq!(at, 8);
-        let names: Vec<String> = read_entries(&bytes[at..])
-            .unwrap()
+        let entries = archive_entries(&bytes).unwrap();
+        let names: Vec<String> = entries
             .iter()
             .map(|e| String::from_utf8_lossy(&e.name).into_owned())
             .collect();
@@ -179,7 +207,6 @@ mod tests {
         );
         assert!(names.contains(&"hs/root/bin/app".to_string()));
         assert!(names.contains(&"hs/root/proc".to_string()));
-        let entries = read_entries(&bytes[at..]).unwrap();
         assert_eq!(entries[1].data, b"/bin/app\0x\0");
         assert_eq!(entries[3].data, b"/work\0");
         let totals = tree.totals();
@@ -198,11 +225,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("root")).unwrap();
         let tree = walk(&dir.join("root")).unwrap();
         let target = dir.join("image.cpio");
-        build_image(&dir.join("base"), &target, &files(), &tree).unwrap();
+        build_image(&dir.join("base"), &target, &files(), &tree, 256).unwrap();
         let mode = std::fs::metadata(&target).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let before = std::fs::read(&target).unwrap();
-        let err = build_image(&dir.join("base"), &target, &files(), &tree).unwrap_err();
+        let err = build_image(&dir.join("base"), &target, &files(), &tree, 256).unwrap_err();
         assert_eq!(err.kind, InfraKind::FileOperation);
         assert_eq!(std::fs::read(&target).unwrap(), before);
     }
@@ -216,13 +243,13 @@ mod tests {
         let tree = walk(&dir.join("root")).unwrap();
         std::fs::write(dir.join("root/f"), b"123456789").unwrap();
         let target = dir.join("image.cpio");
-        let err = build_image(&dir.join("base"), &target, &files(), &tree).unwrap_err();
+        let err = build_image(&dir.join("base"), &target, &files(), &tree, 256).unwrap_err();
         assert_eq!(err.kind, InfraKind::RootFs);
         assert!(err.detail.contains("`f`"), "{err}");
         assert!(!target.exists());
         std::fs::remove_file(dir.join("root/f")).unwrap();
         assert_eq!(
-            build_image(&dir.join("base"), &target, &files(), &tree)
+            build_image(&dir.join("base"), &target, &files(), &tree, 256)
                 .unwrap_err()
                 .kind,
             InfraKind::RootFs
@@ -236,9 +263,129 @@ mod tests {
         std::fs::create_dir_all(dir.join("root")).unwrap();
         let tree = walk(&dir.join("root")).unwrap();
         let target = dir.join("image.cpio");
-        assert!(build_image(&dir.join("none"), &target, &files(), &tree).is_err());
+        assert!(build_image(&dir.join("none"), &target, &files(), &tree, 256).is_err());
         assert!(!target.exists());
-        assert!(build_image(&dir, &target, &files(), &tree).is_err());
+        assert!(build_image(&dir, &target, &files(), &tree, 256).is_err());
         assert!(!target.exists());
+    }
+
+    /// Bytes that do not compress (splitmix64, so the test needs no source of randomness).
+    fn noise(len: usize) -> Vec<u8> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        (0..len.div_ceil(8))
+            .flat_map(|_| next().to_le_bytes())
+            .take(len)
+            .collect()
+    }
+
+    fn tree_of(dir: &std::path::Path, files: &[(&str, Vec<u8>)]) -> Tree {
+        std::fs::create_dir_all(dir.join("root")).unwrap();
+        for (name, data) in files {
+            std::fs::write(dir.join("root").join(name), data).unwrap();
+        }
+        walk(&dir.join("root")).unwrap()
+    }
+
+    #[test]
+    fn the_same_tree_gives_the_same_image_bytes_from_two_places() {
+        let (a, b) = (scratch("same-a"), scratch("same-b"));
+        std::fs::write(a.join("base"), b"base").unwrap();
+        std::fs::write(b.join("base"), b"base").unwrap();
+        let data = [("f", noise(300_000)), ("g", vec![7u8; 200_000])];
+        let (tree_a, tree_b) = (tree_of(&a, &data), tree_of(&b, &data));
+        build_image(&a.join("base"), &a.join("img"), &files(), &tree_a, 256).unwrap();
+        build_image(&b.join("base"), &b.join("img"), &files(), &tree_b, 256).unwrap();
+        assert_eq!(
+            std::fs::read(a.join("img")).unwrap(),
+            std::fs::read(b.join("img")).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_archive_is_compressed_and_its_size_is_what_the_image_holds_after_the_base() {
+        let dir = scratch("packed");
+        std::fs::write(dir.join("base"), b"seven!!").unwrap();
+        let tree = tree_of(&dir, &[("zeros", vec![0u8; 4_000_000])]);
+        let archive =
+            build_image(&dir.join("base"), &dir.join("img"), &files(), &tree, 256).unwrap();
+        let image = std::fs::read(dir.join("img")).unwrap();
+        assert_eq!(
+            archive as usize,
+            image.len() - 8,
+            "the base and its one byte of padding"
+        );
+        assert!(archive < 100_000, "four million zeros pack to {archive}");
+    }
+
+    #[test]
+    fn an_empty_tree_and_a_tree_of_many_tiny_files_come_back_whole() {
+        let dir = scratch("shapes");
+        std::fs::write(dir.join("base"), b"base").unwrap();
+        let empty = tree_of(&dir, &[]);
+        build_image(&dir.join("base"), &dir.join("empty"), &files(), &empty, 256).unwrap();
+        let all = archive_entries(&std::fs::read(dir.join("empty")).unwrap()).unwrap();
+        assert_eq!(
+            all.len(),
+            6 + empty.nodes.len(),
+            "the data files, the root and the host's own"
+        );
+        let tiny: Vec<(String, Vec<u8>)> =
+            (0..2_000).map(|i| (format!("f{i}"), vec![b'x'])).collect();
+        let borrowed: Vec<(&str, Vec<u8>)> =
+            tiny.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+        let dir2 = scratch("tiny");
+        std::fs::write(dir2.join("base"), b"base").unwrap();
+        let tree = tree_of(&dir2, &borrowed);
+        build_image(&dir2.join("base"), &dir2.join("img"), &files(), &tree, 256).unwrap();
+        let all = archive_entries(&std::fs::read(dir2.join("img")).unwrap()).unwrap();
+        assert_eq!(all.len(), 6 + tree.nodes.len());
+    }
+
+    #[test]
+    fn a_tree_that_does_not_pack_is_refused_after_the_archive_is_made_and_the_image_is_removed() {
+        // 256 MiB of memory takes a 96 MiB tree by the share, but a tree of 90 MiB that does not pack needs 90 + 90 + 101 MiB
+        // while it unpacks. The three pages of `etc` the host would add are given as files of whole pages.
+        const TREE_PAGES: usize = 90 * 256;
+        let at_the_share = |zeros: bool| {
+            let all = if zeros {
+                vec![0u8; TREE_PAGES * 4096]
+            } else {
+                noise(TREE_PAGES * 4096)
+            };
+            let (page, big) = all.split_at(3 * 4096);
+            let dir = scratch(if zeros { "pack" } else { "nopack" });
+            std::fs::create_dir_all(dir.join("root/etc")).unwrap();
+            for (i, name) in ["hosts", "passwd", "group"].iter().enumerate() {
+                std::fs::write(
+                    dir.join("root/etc").join(name),
+                    &page[i * 4096..(i + 1) * 4096],
+                )
+                .unwrap();
+            }
+            std::fs::write(dir.join("base"), b"base").unwrap();
+            let tree = tree_of(&dir, &[("big", big.to_vec())]);
+            assert_eq!(tree.totals().bytes, 90 * 1024 * 1024);
+            let built = build_image(&dir.join("base"), &dir.join("img"), &files(), &tree, 256);
+            (dir, built)
+        };
+        let (dir, built) = at_the_share(false);
+        let err = built.unwrap_err();
+        assert_eq!(err.kind, InfraKind::RootFs);
+        assert!(err.detail.contains("`memory_mib` = 320 would do"), "{err}");
+        assert!(
+            !dir.join("img").exists(),
+            "an image that was refused is removed"
+        );
+        assert!(
+            at_the_share(true).1.is_ok(),
+            "the same size of zeros packs and fits"
+        );
     }
 }

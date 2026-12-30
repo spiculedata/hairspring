@@ -125,6 +125,44 @@ image says so on the console, so a run prints the `TEST IMAGE:` line and a norma
 `driver` feature), boots it in QEMU and judges the real console log with the backend's own judge. It tests function only,
 not dhyve, and skips with a message naming what is missing when QEMU, a kernel, a base image or a compiler is absent.
 
+## The program's archive and the memory rule
+
+For a user's program the host appends one archive to the base image (`crates/hairspring-dhyve/src/image.rs`). It is a newc
+cpio stream written through `gzip.rs`: a gzip header with no time, name or host byte, deflate level 6 from `miniz_oxide` (pure
+Rust, no threads), input fed to the compressor in 64 KiB blocks whatever the size of the writes, and the CRC-32 and length
+trailer (the kernel's decoder does not check them: images with a flipped bit booted, so `gunzip` in `gzip.rs` is where they are checked, in tests and the fake VM). `flate2` is not used, because it chooses its engine by the build's features and another crate
+in the same build could change it; `gzip.rs` pins the output of a fixed input by hash in its tests, so a new `miniz_oxide`
+that changed the bytes would fail there and have to be said in the change log. The kernel unpacks the base, then finds the gzip
+stream after it (both need to start at a four-byte aligned place, which `image.rs` pads for).
+
+The kernel command line has `initramfs_options=size=100%` (`vmargs.rs`): without it the RAM disk that the archive is unpacked
+into is half of the memory that the archive does not hold, and a large tree fails with "Initramfs unpacking failed: write error"
+before the memory is full. The guest's own `size=60%` remount (`hs_root.c`) comes after the unpack and is unchanged. The option
+is in `vm_args_sha256` and so in the input id; `qemu_boot.py` has the same option and a test in `vmargs.rs` checks that.
+
+The rule for what fits is in one place, `crates/hairspring-dhyve/src/shape.rs` (`TreeLimits`):
+
+- the tree (bytes in whole pages, as the guest recounts) at most `(memory_mib - 64) / 2` MiB;
+- entries at most 15,000 for every 256 MiB;
+- tree + compressed archive + `unpack_reserve_bytes(memory_mib, entries)` at most the memory, where the reserve is
+  `88 MiB + ceil(memory_mib / 20) MiB + 3 KiB for each entry`. The doc comment on `unpack_reserve_bytes` has the four single-file
+  measurements it was fitted to (a tree of random bytes, which does not compress, under QEMU with the real guest kernel) and what
+  the per-entry term was fitted to: a folder of the most entries with 255-character names and random bytes. `qemu_e2e.py` has
+  that case (`test_a_tree_of_most_entries_with_255_character_names...`, at 256, 320, 512, 1024, 1280, 1536, 1664 and 2048 MiB).
+
+`write_room_bytes` (same file) estimates what is left to write: 60% of what the guest sees, less the tree and about 3 MiB of the
+guest's own files; a run prints it at its start (`dhyve room:`) and the refusal gives it for the memory it suggests.
+
+A guest that stops with a kernel panic, or runs out of memory, while it unpacks is reported by `prepare_logs.rs` as a root
+filesystem problem with a larger `memory_mib` suggested, not as a guest image that cannot run programs.
+
+`walk_for` (`rootwalk.rs`) checks the first two before anything is read, with no archive, and a refusal there says the files need
+at least some `memory_mib`. `build_image` makes the archive and then checks all three with its real size, and removes the image
+when they fail, with a refusal that names the smallest `memory_mib` that would do or says that none does. This is before any VM
+starts. The guest's own recount of `hs/root` against `hs/tree` stays, so a tree that was not unpacked whole is never run. The
+reserve was fitted under QEMU; a real machine may need a different one, which only a run on the real machine can show (none has
+been made at these limits).
+
 ## The session driver
 
 ```bash
