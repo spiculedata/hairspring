@@ -512,7 +512,8 @@ stay. To take them out, see "Removing it again".
 ## Next: your own program
 
 We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048, at tree limits that were half
-of today's. Nothing above 2048 has run on a real machine yet. We haven't published
+of today's. What has been tried above 2048 is in "The guest's memory" in
+`docs/experimental-dhyve-backend.md`. We haven't published
 results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
 **A. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
