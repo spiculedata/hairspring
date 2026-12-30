@@ -1,5 +1,5 @@
 /* A stand-in server and client for the shell script in docs/experimental-dhyve-backend.md ("A server you cannot change"). The
- * QEMU test tests/qemu_boot.py takes that script out of the document, puts these two in the place of `myserver` and `myclient`,
+ * QEMU test tests/qemu_ready_docs.py takes that script out of the document, puts these two in the place of `myserver` and `myclient`,
  * and runs it. They are for that test only and are not part of the guest kit.
  *
  *   doc-demo server --port N   listens on loopback, answers each connection with a number that counts the connections

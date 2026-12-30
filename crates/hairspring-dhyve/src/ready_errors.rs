@@ -94,11 +94,21 @@ fn cut_to(text: &str, max: usize) -> String {
     format!("{}{CUT_MARK}", text.chars().take(keep).collect::<String>())
 }
 
-/// A line of a Java-style stack trace: `at pkg.Class.method(File.java:12)`, or `... 23 more`.
+/// A line of a Java-style stack trace: `at pkg.Class.method(File.java:12)` (the name has no space in it, and the line ends in the
+/// closing bracket), or `... 23 more`. A line of the program's own that merely starts with "at" or "..." is not one.
 fn is_stack_frame(raw: &str) -> bool {
-    let line = raw.trim_start();
-    (line.starts_with("at ") && line.contains('(') && line.ends_with(')'))
-        || (line.starts_with("... ") && line.ends_with(" more"))
+    let line = raw.trim();
+    if let Some(rest) = line.strip_prefix("at ") {
+        return match rest.split_once('(') {
+            Some((name, _)) => {
+                !name.is_empty() && !name.contains(char::is_whitespace) && line.ends_with(')')
+            }
+            None => false,
+        };
+    }
+    line.strip_prefix("... ")
+        .and_then(|r| r.strip_suffix(" more"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What happened and what to do for a stage of the launcher's failure line before the program said `ready`. `n` is the number
@@ -257,6 +267,46 @@ mod tests {
             "{}",
             text.chars().count()
         );
+    }
+
+    #[test]
+    fn lines_that_only_look_like_frames_are_kept_and_real_frames_fold() {
+        for real in [
+            "at startup cannot bind (port 80 is in use)",
+            "at least one shard is missing (shard 3)",
+            "... 4 checks failed, no more",
+        ] {
+            let text = launch_failure(&lines(&[
+                &format!("E {real}"),
+                "HS_LAUNCH_FAIL ended-before-ready 1",
+            ]))
+            .unwrap()
+            .to_string();
+            assert!(text.contains(real), "{real}: {text}");
+        }
+        for frame in [
+            "\tat java.base/java.net.Socket.bind(Socket.java:1)",
+            "\tat com.example.Main.lambda$run$0(Main.java:3)",
+            "\tat com.example.Main.<init>(Main.java:9)",
+            "\tat java.base/java.io.FileInputStream.open0(Native Method)",
+            "\tat com.example.Gen.call(Unknown Source)",
+            "\t... 23 more",
+        ] {
+            let text = launch_failure(&lines(&[
+                &format!("E {frame}"),
+                "HS_LAUNCH_FAIL ended-before-ready 1",
+            ]))
+            .unwrap()
+            .to_string();
+            assert!(
+                text.ends_with("output:  … ") || text.ends_with(" … ") || text.ends_with('…'),
+                "{frame}: {text}"
+            );
+            assert!(
+                !text.contains("Socket.java") && !text.contains("more"),
+                "{frame}: {text}"
+            );
+        }
     }
 
     #[test]

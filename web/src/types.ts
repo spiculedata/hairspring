@@ -130,6 +130,8 @@ export interface RunDetail {
   sweep?: SweepSummary;
   /** The sweep ended in an error or was cancelled, so its counts are not offered as a rate. */
   sweep_partial?: boolean;
+  /** Notes the run finished with that stand beside its result; a result is read with them. Absent when there are none. */
+  warnings?: string[];
 }
 
 export interface FailureDetail {

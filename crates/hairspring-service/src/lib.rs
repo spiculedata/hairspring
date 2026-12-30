@@ -296,12 +296,14 @@ impl Service {
                 run.state,
                 RunState::Passed | RunState::Inconclusive | RunState::Failed
             );
+        let warnings = self.stored_warnings(id)?;
         Ok(Some(RunDetail {
             run,
             failures,
             properties,
             sweep,
             sweep_partial,
+            warnings,
         }))
     }
 

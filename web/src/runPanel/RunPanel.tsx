@@ -57,6 +57,12 @@ export function RunPanel({ detail, page }: { detail: RunDetail; page: PropertyPa
         <span className="muted">{OUTCOME_LABEL}: </span>
         <StatusBadge kind="run" state={detail.run.state} trials={detail.run.trials} completion={page?.header.completion} />
       </p>
+      {(detail.warnings ?? []).map((w) => (
+        <p key={w} className="run-panel-warning" role="note">
+          <strong>Warning: </strong>
+          {w}
+        </p>
+      ))}
       <div className="run-panel-columns">
         <Sentences heading={SHOWS_HEADING} lines={shows} />
         <Sentences heading={DOES_NOT_SHOW_HEADING} lines={doesNotShow} />

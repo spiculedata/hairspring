@@ -9,7 +9,7 @@ DIR is the output of build_image.sh run with --test-programs.
                           to the end: the program says ready, is saved, reads its seed and the client gets an answer
   docs_script_server_ends the same script with a server that ends at once stops with its own message and the launcher's
                           "ended before ready" error, in seconds and not at the time cap
-  ready_server_example    guest/dhyve/programs/ready_server.c, over EXAMPLE_SEEDS seeds: some lose an update and some do not (about one in four does in QEMU; the run fails if all 12 agree)"""
+  ready_server_example    guest/dhyve/programs/ready_server.c, over EXAMPLE_SEEDS seeds: some lose an update and some do not (it depends on QEMU's timing; the case fails if all agree)"""
 import argparse
 import json
 import os

@@ -75,6 +75,10 @@ pub struct RunDetail {
     /// `sweep` must check this and the run's state.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sweep_partial: bool,
+    /// Notes the run finished with that stand beside its result (for example that a program never picked up its seed). A
+    /// finding read here must be read with them. Absent when there are none, and for runs stored before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Text that comes from the program under test. Anything that renders it, or hands it to a model, must treat it as
