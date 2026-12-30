@@ -124,7 +124,9 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
   prepare.
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
-  a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory.
+  a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory. With
+  `checkpoint_at = "ready"` the VM's log may be larger until the program says `ready`: 256 MiB for every 150 seconds of
+  `ready_timeout_secs`, and that much must be free as well.
 - **The branch limit.** The default limit is 4,000,000,000 branches for every trial; `branch_limit` changes it (see "The guest's
   memory"). A trial that uses it all up ends by itself and is judged **inconclusive**, not an error and not a finding. For a small
   tree roughly 3.57 billion branches remain after the prepare, about 14 seconds of guest time. The boot and the unpack count as
@@ -512,8 +514,9 @@ happened, what to do, and the end of the program's own output (unless there is t
 - it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
 - it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow);
 - it had not said `ready` when the virtual machine's own log was full. That log grows while a program only waits, and faster while it
-  prints, so this can come within minutes and before `ready_timeout_secs` (after about five minutes for the small Java server above, when it only waited), and a higher `ready_timeout_secs` does not help: make the
-  program say `ready` sooner, or print less.
+  prints. Its limit grows with `ready_timeout_secs` (256 MiB for every 150 seconds, so 1.5 GiB for the default 900) and leaves room
+  for the whole wait, so this error usually means that the program printed too much: make it print less, or say `ready` sooner;
+- it had printed 16 MiB to the console before it said `ready`. This limit does not grow with the time.
 
 While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a
 start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the

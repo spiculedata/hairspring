@@ -83,7 +83,7 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | 6 Build | ordinary user | about 1 to 3 minutes |
 | 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; a few seconds to a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
-| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it) |
+| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it); a target with `checkpoint_at = "ready"` needs up to 256 MiB more for every 150 seconds of `ready_timeout_secs` (1.5 GiB at the default 900), which the script does not count but the run checks before it starts a VM |
 
 These times are upper ranges for slower machines and links. On the one Intel Xeon machine we timed, with a fast link and the guest at
 its default memory of 256 MiB, the release downloads took 3 seconds, the FreeBSD source about 30 seconds, the build 70 seconds and the

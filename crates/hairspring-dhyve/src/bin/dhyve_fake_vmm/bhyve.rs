@@ -177,6 +177,12 @@ impl Vm<'_> {
         eprintln!("[det_counter={}] {text}", self.counter);
     }
 
+    fn fill_log(&mut self) {
+        for _ in 0..8 * 1024 {
+            self.det("VMEXIT reason=INOUT(0) rip=0xffffffff812f0666");
+        }
+    }
+
     fn option(&self, key: &str) -> &str {
         self.p.options.get(key).map_or("", String::as_str)
     }
@@ -438,9 +444,7 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         if vm.has("never_ready") {
             // A program that only waits still makes the VM log its timer: `log_fills` is that log passing its bound.
             if vm.has("log_fills") {
-                for _ in 0..8 * 1024 {
-                    vm.det("VMEXIT reason=INOUT(0) rip=0xffffffff812f0666");
-                }
+                vm.fill_log();
             }
             if vm.has("console_fills") {
                 for _ in 0..4 * 1024 {
@@ -448,6 +452,11 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
                 }
             }
             return vm.idle_until_destroyed();
+        }
+        // A start that writes as much as `log_fills` and then says `ready`, long enough after for the host to look at the log.
+        if vm.has("slow_start_log") {
+            vm.fill_log();
+            sleep(Duration::from_millis(500));
         }
     }
     if vm.has("launch_fail_unpack") {

@@ -349,14 +349,21 @@ impl Session {
             .map_err(|e| InfraError::io("create the run directory", &e))
     }
 
-    /// Checks there is room for the logs and a restore.
+    /// The bounds of the prepare: a trial's, with more room in the VM's log when a program is given time to say `ready`.
+    pub(crate) fn prepare_bounds(&self) -> Bounds {
+        self.ready_timeout_secs
+            .map_or(self.bounds, |secs| self.bounds.for_ready(secs))
+    }
+
+    /// Checks there is room for the logs that `bounds` allow and a restore.
     pub(crate) fn check_space(
         &self,
         spawner: &Spawner,
+        bounds: &Bounds,
         checkpoint_bytes: u64,
     ) -> Result<(), InfraError> {
         let free = spawner.free_kib(&self.host.state_dir)?;
-        let need = self.bounds.required_free_kib(checkpoint_bytes);
+        let need = bounds.required_free_kib(checkpoint_bytes);
         if free < need {
             return Err(InfraError::new(
                 InfraKind::LowSpace,

@@ -6,6 +6,10 @@ use std::path::Path;
 const MIB: u64 = 1024 * 1024;
 const GIB_KIB: u64 = 1024 * 1024;
 
+/// How many seconds of waiting one `run_log_bytes` is given for. The VM logs its timer while a program only waits: on the one machine
+/// measured, 256 MiB lasted 291 and 298 seconds, so this leaves about as much again for what the program prints.
+const SECS_PER_RUN_LOG: u64 = 150;
+
 /// The largest each log may grow, and the least free space a trial starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
@@ -30,6 +34,17 @@ impl Bounds {
             run_log_bytes: 256 * MIB,
             uart_log_bytes: 16 * MIB,
             min_free_kib: 2 * GIB_KIB,
+        }
+    }
+
+    /// The bounds of a prepare that waits up to `secs` for a program to say `ready`: room in `run.log` for the whole wait, one
+    /// trial's bound for each [`SECS_PER_RUN_LOG`] started. The console's bound stays as it is, so a program cannot print more.
+    pub fn for_ready(self, secs: u64) -> Bounds {
+        Bounds {
+            run_log_bytes: self
+                .run_log_bytes
+                .saturating_mul(secs.div_ceil(SECS_PER_RUN_LOG).max(1)),
+            ..self
         }
     }
 
@@ -117,6 +132,20 @@ mod tests {
         assert_eq!(b.run_log_bytes, 268_435_456);
         assert_eq!(b.uart_log_bytes, 16 * 1024 * 1024);
         assert_eq!(b.min_free_kib, 2_097_152);
+    }
+
+    #[test]
+    fn a_wait_for_ready_has_room_in_the_run_log_for_all_of_its_time() {
+        let b = Bounds::interim();
+        for (secs, times) in [(1, 1), (150, 1), (151, 2), (900, 6), (3600, 24)] {
+            let ready = b.for_ready(secs);
+            assert_eq!(ready.run_log_bytes, times * 256 * MIB, "{secs} s");
+            assert_eq!(ready.uart_log_bytes, b.uart_log_bytes);
+            assert_eq!(ready.min_free_kib, b.min_free_kib);
+            // What the machine wrote while a server only waited: 256 MiB in 291 seconds.
+            assert!(ready.run_log_bytes > secs * 256 * MIB / 291, "{secs} s");
+        }
+        assert_eq!(b.for_ready(u64::MAX).run_log_bytes, u64::MAX);
     }
 
     #[test]

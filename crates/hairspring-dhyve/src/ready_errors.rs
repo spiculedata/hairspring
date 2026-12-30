@@ -152,14 +152,22 @@ pub(crate) fn not_ready_in_time(secs: u64, lines: &[Vec<u8>]) -> InfraError {
     InfraError::new(InfraKind::ReadyMode, format!("{text}{tail}"))
 }
 
-/// The error for a program that had not said `ready` when a log of the VM was full. The VM logs its timer while a program only waits,
-/// and every byte the program prints, so this can come well before `ready_timeout_secs`, and raising that does not help. `lines`
-/// is `None` when the console itself is the log that is full: it is then too long to read back.
+/// The error for a program that had not said `ready` when a log of the VM was full. The VM's own log has room for a program that only
+/// waits for all of `limit` seconds (`Bounds::for_ready`), so it is what the program prints that fills it. `lines` is `None` when
+/// the console itself is the log that is full: it is then too long to read back, and its bound does not grow with `limit`.
 pub(crate) fn not_ready_log_full(waited: u64, limit: u64, lines: Option<&[Vec<u8>]>) -> InfraError {
+    let start = format!("The program did not say `ready` within {waited} seconds, when");
+    let advice = "Make it print less, or write `ready` to /dev/hs/ready sooner";
+    let Some(lines) = lines else {
+        return InfraError::new(
+            InfraKind::ReadyMode,
+            format!("{start} the console log was full, so nothing was saved. {advice}."),
+        );
+    };
     let text = format!(
-        "The program did not say `ready` within {waited} seconds, when the VM's log was full, so nothing was saved. The log fills while a program waits, and faster when it prints, so raising `ready_timeout_secs` ({limit}) does not help. Make it write `ready` to /dev/hs/ready sooner, or print less."
+        "{start} the VM's log was full, so nothing was saved. The log fills while a program waits, and faster when it prints. {advice}. A higher `ready_timeout_secs` (now {limit}, at most 3600) also gives the log more room."
     );
-    let tail = lines.map_or_else(String::new, |l| output_tail(l, text.chars().count()));
+    let tail = output_tail(lines, text.chars().count());
     InfraError::new(InfraKind::ReadyMode, format!("{text}{tail}"))
 }
 

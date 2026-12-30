@@ -187,6 +187,7 @@ impl Session {
         // The run writes the guest's memory to a file and keeps a checkpoint as big again, beside the image built for it.
         self.check_space(
             &spawner,
+            &self.prepare_bounds(),
             crate::logs::Bounds::prepare_bytes(
                 self.host.shape.memory_bytes(),
                 crate::logs::len_now(&self.host.initrd),
@@ -260,9 +261,10 @@ impl Session {
         let args = prepare_args(&self.host, run, fwcfg, name);
         let argv_masked_sha256 = crate::trial::masked_hash(&args, name, run);
         let mut guard = self.start_guarded(spawner.clone(), name.clone(), &args, run, director)?;
+        let bounds = self.prepare_bounds();
         let watch = Watch {
             cap: self.timings.prepare_cap,
-            bounds: &self.bounds,
+            bounds: &bounds,
             run_log: &run.run_log,
             uart_log: &run.uart_log,
             every: self.timings.watch_every,

@@ -124,7 +124,7 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
     let rig = ready_rig("rb-log-full");
     rig.modes(&["user never_ready log_fills"]);
     rig.put_pre_ready(&["O waiting for the price list on port 8080"]);
-    let out = run(&rig, &ready_spec(&rig, None), 2);
+    let out = run(&rig, &ready_spec(&rig, Some(100)), 2);
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!((out.trials, rig.starts().len()), (0, 1));
     assert!(out.failure.is_none());
@@ -134,8 +134,7 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
         "{text}"
     );
     assert!(text.contains("`ready_timeout_secs`"), "{text}");
-    assert!(text.contains("900"), "{text}");
-    // A program that prints much fills the same log, so the advice has to fit it too.
+    assert!(text.contains("100") && text.contains("more room"), "{text}");
     assert!(text.contains("print less"), "{text}");
     assert!(
         text.contains("waiting for the price list on port 8080"),
@@ -155,6 +154,28 @@ fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
     assert!(text.contains("did not say `ready` within "), "{text}");
     assert!(text.contains("print less"), "{text}");
     assert!(!text.contains("printed nothing"), "{text}");
+    // The console's bound does not grow with the time, so more time is no advice here.
+    assert!(!text.contains("more room"), "{text}");
+}
+
+#[test]
+fn the_vms_log_has_room_for_the_time_the_program_may_take_to_say_ready() {
+    // The same start writes the same log in both: too much for a wait of 100 seconds, and not for the default of 900.
+    let long = ready_rig("rb-log-room");
+    long.modes(&["user slow_start_log", "user", "user"]);
+    let out = run(&long, &ready_spec(&long, None), 2);
+    assert_eq!(
+        (out.status, out.trials),
+        (RunStatus::Passed, 2),
+        "{:?}",
+        out.error
+    );
+    let short = ready_rig("rb-log-no-room");
+    short.modes(&["user slow_start_log"]);
+    let out = run(&short, &ready_spec(&short, Some(100)), 2);
+    assert_eq!((out.status, out.trials), (RunStatus::Error, 0));
+    let text = out.error.unwrap();
+    assert!(text.contains("the VM's log was full"), "{text}");
 }
 
 #[test]
