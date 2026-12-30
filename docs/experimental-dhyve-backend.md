@@ -841,20 +841,25 @@ Set `HAIRSPRING_DHYVE_KEEP_SAVES=N` (1 to 16) and the backend keeps the save of 
 same input starts its seeds from that save and does not prepare again. It says so on standard error, and a finding's bundle
 records `checkpoint_kept` as `reused` (or `made`, for the command that made the save).
 
-- **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model and the
-  host's release must be those the save was made with. All three files are read and checked first, and again before every seed,
+- **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
+  host's release and the time the host was started must be known, and be those the save was made with: a restart of the host makes
+  every save unusable. All three files are read and checked first, and again before every seed,
   as always. If any of this fails, the backend says why and prepares again.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
 - **Space.** A save is about as big as the guest's memory. When there are more than N, the ones used longest ago are removed. A
   save that another command is using is never removed, so there can be more than N for a while.
+- **A save that does not work.** When host errors kept a run from judging even one seed from a kept save, the save is removed and
+  the next run prepares again.
+- **`ready_timeout_secs` is for a prepare.** A run from a kept save does not wait for `ready`, so a shorter time set since then
+  is not tried.
 - **Removing them.** They are in `<state>/kept/`, one directory for each input id. When no command is running, any of them can
   be deleted. Unsetting the variable, or setting it to 0, stops their use and leaves the files.
 - **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp makes its own save.
 - **To check a finding, unset the variable.** A run from a kept save repeats the seed from the same start. A run from a fresh
   prepare also shows that the start itself can be made again.
 
-A save has not been tried after a restart of the host. `hairspring_build` does not mark uncommitted changes, so delete the kept
+`hairspring_build` does not mark uncommitted changes, so delete the kept
 saves when you work on Hairspring itself.
 
 ## Running without root

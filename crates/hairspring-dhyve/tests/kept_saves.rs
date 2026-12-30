@@ -4,9 +4,10 @@ mod common;
 use common::{quick, tiny_bounds, user_spec, Rig};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
-use hairspring_engine::config::{Budget, TargetSpec};
+use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 fn keeping(name: &str, saves: u32) -> Rig {
     let mut rig = Rig::new(name);
@@ -14,7 +15,18 @@ fn keeping(name: &str, saves: u32) -> Rig {
     rig.modes(&["user"; 12]);
     std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
     host_says(&rig, &[]);
+    for (name, value) in [
+        ("hw.model", "A CPU"),
+        ("kern.osrelease", "15.2"),
+        ("kern.boottime", "{ sec = 1 }"),
+    ] {
+        sysctl_says(&rig, name, value);
+    }
     rig
+}
+
+fn sysctl_says(rig: &Rig, name: &str, value: &str) {
+    std::fs::write(rig.fake.join(format!("sysctl-{name}")), value).unwrap();
 }
 
 /// What the stand-in host answers: the module's file, so that the whole input is known, and `more`.
@@ -228,4 +240,134 @@ fn a_kept_save_outlives_a_run_that_was_cancelled() {
     assert_eq!(out.status, RunStatus::Error);
     passed(&rig, &spec, 100);
     assert_eq!(prepares(&rig), 1);
+}
+
+#[test]
+fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
+    let rig = keeping("ks-swap", 2);
+    let spec = user_spec(&rig, 2);
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let kernel = rig.host.kernel.clone();
+    let out = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !backend
+                .notices()
+                .iter()
+                .any(|l| l.starts_with("dhyve input"))
+            {
+                assert!(Instant::now() < until, "the run never named its input");
+                std::thread::yield_now();
+            }
+            std::fs::write(&kernel, b"another kernel").unwrap();
+        });
+        let out = backend
+            .run(
+                &spec,
+                &RunRequest::new("demo", 100),
+                Budget {
+                    max_trials: 2,
+                    ..Budget::default()
+                },
+                &mut |_| true,
+            )
+            .unwrap();
+        watcher.join().unwrap();
+        out
+    });
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(kept(&rig).is_empty(), "{:?}", backend.notices());
+}
+
+#[test]
+fn a_save_that_no_seed_could_be_restored_from_is_not_kept() {
+    let rig = keeping("ks-unrestorable", 2);
+    rig.modes(&["user", "user rip_mismatch", "user", "user", "user"]);
+    let spec = user_spec(&rig, 2);
+    let (out, notices) = run(&rig, &spec, 100);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(kept(&rig).is_empty());
+    assert!(notices.iter().any(|l| l.contains("removed")), "{notices:?}");
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2, "the next run prepares again");
+}
+
+#[test]
+fn a_kept_save_that_stops_being_restorable_is_removed_but_one_that_gave_a_verdict_stays() {
+    let rig = keeping("ks-later", 2);
+    rig.modes(&[
+        "user",
+        "user",
+        "user", // a good run
+        "user",
+        "user rip_mismatch", // one verdict, then a host error
+        "user rip_mismatch", // no verdict at all
+    ]);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    assert_eq!(run(&rig, &spec, 100).0.status, RunStatus::Error);
+    assert_eq!(kept(&rig).len(), 1, "a seed was judged from it");
+    assert_eq!(run(&rig, &spec, 100).0.status, RunStatus::Error);
+    assert!(kept(&rig).is_empty());
+    assert_eq!(prepares(&rig), 1);
+}
+
+#[test]
+fn a_host_that_differs_or_cannot_be_named_does_not_use_the_save() {
+    for name in ["hw.model", "kern.osrelease", "kern.boottime"] {
+        let rig = keeping("ks-host", 2);
+        let spec = user_spec(&rig, 2);
+        passed(&rig, &spec, 100);
+        sysctl_says(&rig, name, "another");
+        passed(&rig, &spec, 100);
+        assert_eq!(prepares(&rig), 2, "{name} changed");
+        std::fs::remove_file(rig.fake.join(format!("sysctl-{name}"))).unwrap();
+        let notices = passed(&rig, &spec, 100);
+        assert_eq!(prepares(&rig), 3, "{name} is not known");
+        assert!(
+            notices.iter().any(|l| l.contains("is not known")),
+            "{name}: {notices:?}"
+        );
+    }
+}
+
+#[test]
+fn a_ready_program_is_kept_too_and_a_long_sweep_from_its_save_uses_no_name_twice() {
+    let rig = keeping("ks-ready", 2);
+    std::fs::write(
+        rig.root.join("img/initrd"),
+        b"busybox HS_SEED_READ init HS_READY_FILE end",
+    )
+    .unwrap();
+    rig.modes(&["user"; 120]);
+    let mut spec = user_spec(&rig, 2);
+    if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
+        *checkpoint_at = Some(CheckpointAt::Ready);
+    }
+    passed(&rig, &spec, 100);
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let budget = Budget {
+        max_trials: 101,
+        wall_secs: 600,
+        ..Budget::default()
+    };
+    let out = backend
+        .run(&spec, &RunRequest::new("demo", 500), budget, &mut |_| true)
+        .unwrap();
+    assert_eq!((out.status, out.trials), (RunStatus::Passed, 101));
+    // Only a prepare is given seed 0. (Past r99 each trial is the r01 of a stamp of its own.)
+    let zero = rig
+        .starts()
+        .iter()
+        .filter(|l| l.contains(" seed=0 "))
+        .count();
+    assert_eq!(zero, 1, "one prepare for both runs");
+    let mut names: Vec<_> = rig.starts();
+    let all = names.len();
+    names
+        .iter_mut()
+        .for_each(|l| *l = l.split(' ').next().unwrap().to_string());
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), all);
 }

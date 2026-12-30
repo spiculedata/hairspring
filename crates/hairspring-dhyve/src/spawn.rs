@@ -311,8 +311,22 @@ impl Spawner {
         (said.code == Some(0)).then_some(said.stdout)
     }
 
+    #[cfg(feature = "fake-vmm")]
+    fn fake_sysctl(&self, name: &str) -> Option<String> {
+        let kldstat = self.commands.kldstat();
+        let file = Path::new(kldstat.first()?)
+            .parent()?
+            .join(format!("sysctl-{name}"));
+        std::fs::read_to_string(file).ok()
+    }
+
     /// One line of a read-only setting, or `None` when it cannot be read.
     pub(crate) fn sysctl_line(&self, name: &str) -> Option<String> {
+        // With the stand-in programs only: what a test says the host answers.
+        #[cfg(feature = "fake-vmm")]
+        if let Some(said) = self.fake_sysctl(name) {
+            return Some(said);
+        }
         let said = self
             .run_helper(&Commands::sysctl(name), Approved::Sysctl)
             .ok()?;

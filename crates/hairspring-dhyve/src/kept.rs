@@ -7,9 +7,11 @@
 //! <state>/kept/<input id>/in-use                       locked by every run that uses the save; its time is the last use
 //! ```
 //!
-//! A save is used only when its input id is the same and has no unknown part, the loaded module, the CPU and the host's release
-//! are those it was made with, and all three files are what they were (each restore checks the files again, as always). Anything
-//! else is said, and the run prepares as if nothing had been kept. Finding, adding and removing are done under the host lock.
+//! A save is used only when its input id is the same and has no unknown part, the loaded module, the CPU, the host's release and
+//! the time the host was started are those it was made with, and all three files are what they were (each restore checks the files
+//! again, as always). Anything else is said, and the run prepares as if nothing had been kept. The id is worked out again after
+//! the prepare, so that a file replaced meanwhile cannot put a save under the id of another input. A save from which a run could
+//! not judge a single seed because of host errors is removed. Finding, adding and removing are done under the host lock.
 use crate::checkpoint::{CheckpointRecord, RestoreKeys};
 use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::Inputs;
@@ -35,8 +37,51 @@ const MAX_RECORD_BYTES: u64 = 64 * 1024;
 pub(crate) const PREPARE_SEED: u64 = 0;
 
 /// Held by a run for as long as it uses a kept save: a save that is held is never removed.
-pub(crate) struct Lease {
+struct Lease {
     _file: File,
+}
+
+/// The kept save a run uses, and whether it has proved good. Dropped at the end of the run, on every path: a save from which
+/// nothing could be judged because of a host error is then removed, so that the next run prepares again.
+pub(crate) struct InUse<'a> {
+    session: &'a Session,
+    dir: PathBuf,
+    lease: Option<Lease>,
+    judged: bool,
+    failed: bool,
+}
+
+impl InUse<'_> {
+    /// A seed was judged from the save, so it can be restored.
+    pub(crate) fn judged(&mut self) {
+        self.judged = true;
+    }
+
+    /// A trial from the save ended in an error of the host.
+    pub(crate) fn failed(&mut self) {
+        self.failed = true;
+    }
+}
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        if !self.failed || self.judged {
+            return;
+        }
+        self.lease = None;
+        let removed = match self.session.lock() {
+            Ok(_lock) => remove_unused(&self.dir),
+            Err(e) => Err(e.to_string()),
+        };
+        self.session.say(match removed {
+            Ok(true) => "no seed could be judged from the kept save because of a host error, so it was removed; the next run prepares again".to_string(),
+            Ok(false) => "no seed could be judged from the kept save because of a host error; another run is using it, so it was left".to_string(),
+            Err(why) => format!(
+                "no seed could be judged from the kept save because of a host error, and it could not be removed ({why}); delete {} before the next run",
+                self.dir.display()
+            ),
+        });
+    }
 }
 
 /// Where the save of one input is kept.
@@ -66,7 +111,19 @@ impl Store {
             ));
             return None;
         }
-        let host: Vec<String> = input.info.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let started = session
+            .spawner(&Stamp::from_counter(1))
+            .sysctl_line("kern.boottime")
+            .unwrap_or_else(|| UNKNOWN.to_string());
+        let mut facts = input.info.clone();
+        facts.push(("host_started", started));
+        if let Some((name, _)) = facts.iter().find(|(_, v)| v.contains(UNKNOWN)) {
+            session.say(format!(
+                "no save is kept or used again: `{name}` of this host is not known"
+            ));
+            return None;
+        }
+        let host: Vec<String> = facts.iter().map(|(k, v)| format!("{k}={v}")).collect();
         Some(Store {
             root: session.host.state_dir.join("kept"),
             id: input.id.clone(),
@@ -80,11 +137,11 @@ impl Store {
     }
 
     /// The kept save of this input, ready for trials under a stamp of its own. `None` when there is none that can be used.
-    pub(crate) fn find(
+    pub(crate) fn find<'a>(
         &self,
-        session: &Session,
+        session: &'a Session,
         inputs: Inputs,
-    ) -> Result<Option<(Prepared, Lease)>, InfraError> {
+    ) -> Result<Option<(Prepared, InUse<'a>)>, InfraError> {
         let started = Instant::now();
         session.check_access()?;
         let lock = session.lock()?;
@@ -137,17 +194,32 @@ impl Store {
                 rdrand_warning: Some(false),
                 image: kept.image,
             },
-            lease,
+            self.in_use(session, lease),
         )))
     }
 
-    /// Moves the save of `prepared` into the store and removes the saves used longest ago above the limit. `Ok(None)` when
-    /// another run holds the save of this input: this run's stays where it is. After an error `prepared` is as it was.
-    pub(crate) fn keep(
+    fn in_use<'a>(&self, session: &'a Session, lease: Lease) -> InUse<'a> {
+        InUse {
+            session,
+            dir: self.dir(),
+            lease: Some(lease),
+            judged: false,
+            failed: false,
+        }
+    }
+
+    /// Moves the save of `prepared` into the store and removes the saves used longest ago above the limit. `now` is the input as it
+    /// is after the prepare. `Ok(None)` when another run holds the save of this input: this run's stays where it is. After an error
+    /// `prepared` is as it was.
+    pub(crate) fn keep<'a>(
         &self,
-        session: &Session,
+        session: &'a Session,
         prepared: &Prepared,
-    ) -> Result<Option<(Prepared, Lease)>, String> {
+        now: &InputId,
+    ) -> Result<Option<(Prepared, InUse<'a>)>, String> {
+        if now.id != self.id {
+            return Err("a file of this run's input changed while it prepared".to_string());
+        }
         let _lock = session.lock().map_err(|e| e.to_string())?;
         let dir = self.dir();
         if !remove_unused(&dir)? {
@@ -166,7 +238,7 @@ impl Store {
         if let Err(why) = self.remove_oldest() {
             session.warn(format!("an older kept save could not be removed: {why}"));
         }
-        Ok(Some((kept, lease)))
+        Ok(Some((kept, self.in_use(session, lease))))
     }
 
     fn remove_oldest(&self) -> Result<(), String> {
@@ -178,15 +250,26 @@ impl Store {
             .collect();
         all.sort();
         let mut over = all.len().saturating_sub(self.limit);
+        let mut stuck = Vec::new();
         for (_, dir) in all {
             if over == 0 {
                 break;
             }
-            if dir != self.dir() && remove_unused(&dir)? {
-                over -= 1;
+            if dir == self.dir() {
+                continue;
+            }
+            match remove_unused(&dir) {
+                Ok(true) => over -= 1,
+                Ok(false) => {}
+                // The others still go, so one directory that cannot be removed does not let the rest pile up.
+                Err(why) => stuck.push(format!("{} ({why})", dir.display())),
             }
         }
-        Ok(())
+        if stuck.is_empty() {
+            Ok(())
+        } else {
+            Err(stuck.join(", "))
+        }
     }
 
     fn record_text(&self, prepared: &Prepared) -> String {
@@ -298,8 +381,10 @@ fn last_use(dir: &Path) -> SystemTime {
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-/// Removes the save in `dir` unless a run holds it; true when there is none there now. Only the files a save is made of are
-/// removed, so a directory that holds anything else is an error and keeps that.
+const FILES: [&str; 5] = ["boot", "boot.kern", "boot.meta", RECORD, IN_USE];
+
+/// Removes the save in `dir` unless a run holds it; true when there is none there now. A directory that holds anything a save is
+/// not made of is an error and is left whole.
 fn remove_unused(dir: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
@@ -307,12 +392,18 @@ fn remove_unused(dir: &Path) -> Result<bool, String> {
         Ok(m) if !m.is_dir() => return Err("it is not a directory".to_string()),
         Ok(_) => {}
     }
+    for entry in std::fs::read_dir(dir).map_err(|e| e.kind().to_string())? {
+        let name = entry.map_err(|e| e.kind().to_string())?.file_name();
+        if !FILES.iter().any(|f| name == *f) {
+            return Err("it holds a file that is not part of a save".to_string());
+        }
+    }
     let held = match OpenOptions::new().write(true).open(dir.join(IN_USE)) {
         Ok(file) if file.try_lock().is_err() => return Ok(false),
         Ok(file) => Some(file),
         Err(_) => None,
     };
-    for name in ["boot", "boot.kern", "boot.meta", RECORD, IN_USE] {
+    for name in FILES {
         match std::fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.kind().to_string()),
             _ => {}
@@ -390,5 +481,35 @@ mod tests {
         std::fs::write(dir.join("mine"), b"x").unwrap();
         assert!(remove_unused(&dir).is_err());
         assert!(dir.join("mine").exists());
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_removed_does_not_stop_the_others_from_going() {
+        let root = scratch("stuck");
+        let (stuck, old, new, own) = (
+            put(&root, 'a'),
+            put(&root, 'b'),
+            put(&root, 'd'),
+            put(&root, 'c'),
+        );
+        std::fs::write(stuck.join("mine"), b"x").unwrap();
+        for (dir, secs) in [(&stuck, 1), (&old, 10), (&new, 20)] {
+            let f = OpenOptions::new()
+                .write(true)
+                .open(dir.join(IN_USE))
+                .unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        }
+        let store = Store {
+            root,
+            id: "c".repeat(64),
+            host: String::new(),
+            limit: 2,
+        };
+        let said = store.remove_oldest().unwrap_err();
+        assert!(said.contains(&"a".repeat(64)), "{said}");
+        assert!(!old.exists() && !new.exists() && own.exists());
+        assert!(stuck.join("mine").exists() && stuck.join("boot").exists());
     }
 }
