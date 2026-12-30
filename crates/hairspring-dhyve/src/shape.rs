@@ -290,9 +290,17 @@ impl VmShape {
         }
     }
 
+    /// What a run of the files in `load` says at its start: the room left to write, and the branches when they may run short.
+    pub fn start_notes(&self, load: Load) -> Vec<String> {
+        let room = TreeLimits::room_note(self.memory_mib, load);
+        std::iter::once(room)
+            .chain(self.unpack_note(load.tree_bytes))
+            .collect()
+    }
+
     /// What a run is told at its start when unpacking `tree_bytes` of files is likely to use up nearly all of a branch limit that
     /// counts from power-on (less than an eighth left, by the estimate above). A limit counted from the checkpoint is not touched.
-    pub fn unpack_note(&self, tree_bytes: u64) -> Option<String> {
+    fn unpack_note(&self, tree_bytes: u64) -> Option<String> {
         let used = start_branches(tree_bytes);
         let left = self.branch_limit.saturating_sub(used);
         if self.limit_from == LimitFrom::Checkpoint || left >= self.branch_limit / 8 {
@@ -601,6 +609,10 @@ mod tests {
             None
         );
         assert_eq!(VmShape::default().unpack_note(96 * MIB), None);
+        let said = shape.start_notes(load(1504, 10, 100));
+        assert!(said[0].starts_with("dhyve room: "), "{said:?}");
+        assert_eq!(said[1..], [note]);
+        assert_eq!(shape.start_notes(load(992, 10, 100)).len(), 1);
     }
 
     const LIMIT: u64 = 4_000_000_000;

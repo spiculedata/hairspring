@@ -41,9 +41,9 @@ it is still off until a target sets `backend = "dhyve"`.
 - **A program is started by an absolute path.** There is no `PATH` search for `command[0]`.
 - **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
-  of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 992 MiB and 120,000 entries at 2048
-  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run all four sizes with files at
-  these limits on one Intel Xeon machine (one run, three seeds each; see "How we measured").
+  of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 1504 MiB and 180,000 entries at 3072
+  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run 256, 512, 1024 and 2048 MiB with files at
+  their limits on one Intel Xeon machine (one run, three seeds each; see "How we measured").
 - **A program that exits is the test.** See "Running your own program" for what counts as a failure.
 
 ## Setting up a machine
@@ -693,7 +693,7 @@ refuse a folder for this, but it says so at the start of a run (a line beginning
 limit is likely to be left.
 
 **Above about 1200 MiB of files, use `checkpoint_at = "ready"`.** By the same line (0.44 billion branches and 2.6 million for each MiB of
-files, an estimate beyond 992 MiB), a folder of 1504 MiB uses about 4.35 billion branches before the program starts. That is more
+files, an estimate beyond 992 MiB, and from files of ordinary software; files that do not pack may cost a different number), a folder of 1504 MiB uses about 4.35 billion branches before the program starts. That is more
 than the default, and more than the most that `branch_limit` can be. With `checkpoint_at = "ready"` the limit counts from
 the save, so the unpack uses none of it.
 

@@ -65,6 +65,22 @@ def machine_for(memory):
     return "pc-i440fx-8.2" if int(memory.rstrip("M")) > 2048 else "pc-q35-8.2"
 
 
+def kernel_for(kernel, memory, folder):
+    """bhyve's loader puts the archive below the kernel's `initrd_addr_max` (2 GiB). QEMU puts it above that when the kernel's
+    XLF_CAN_BE_LOADED_ABOVE_4G flag (bit 1 of the 16 bits at 0x236) is set, so above 2 GiB a copy without the flag is booted."""
+    if int(memory.rstrip("M")) <= 2048:
+        return kernel
+    with open(kernel, "rb") as f:
+        data = bytearray(f.read())
+    if data[0x202:0x206] != b"HdrS":
+        raise ValueError("not a Linux kernel image: " + kernel)
+    data[0x236] &= ~2 & 0xFF
+    copy = os.path.join(folder, "vmlinuz")
+    with open(copy, "wb") as f:
+        f.write(data)
+    return copy
+
+
 def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120, extra_cmdline="", memory="256M"):
     """Boots INITRD once and returns what the console held. A boot that is still running at TIMEOUT is killed by its own
     handle and reported as timed out."""
@@ -78,7 +94,7 @@ def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120
     for k, v in fw.items():
         argv += ["-fw_cfg", f"name=opt/hs/{k},string={v}"]
     append = CMDLINE + (" HS_LAUNCH_OFF=" + off if off else "") + (" " + extra_cmdline if extra_cmdline else "")
-    argv += ["-kernel", kernel, "-initrd", initrd, "-append", append]
+    argv += ["-kernel", kernel_for(kernel, memory, d), "-initrd", initrd, "-append", append]
     open(serial, "wb").close()
     t0 = time.monotonic()
     with open(os.path.join(d, "qemu.err"), "wb") as err:
