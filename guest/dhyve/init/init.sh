@@ -7,10 +7,15 @@
 #   hs-launch check. A failed check prints HS_LAUNCH_FAIL <stage> <errno> (from hs-launch) and powers off with no HS_READY.
 # After HS_READY (each restore): read_fields (prints one HS_JOB line), then hs-launch run <seed>. hs-launch prints the
 #   framed output and the one HS_EXIT, last. This script prints no HS_EXIT: a failure of its own is HS_LAUNCH_FAIL.
+# Ready mode (experimental; off unless the image's hs/ folder holds a `ready` file): after hs-launch check, init hands the whole
+#   run to `hs-launch ready-run`. The program is started before the stop, says it is ready by writing `ready` to /dev/hs/ready,
+#   and hs-launch prints HS_READY itself (the machine is saved at that line); after a restore hs-launch reads the fw_cfg fields
+#   (the program's root has no hsctl3), prints HS_JOB, switches the seeded parts on and gives the seed to /dev/hs/seed. Init prints no
+#   HS_READY and reads no field in that mode.
 # Exit codes (hsctl3 exit under dhyve): hs-launch's own (the program's status, 125, 126 or 2), 2 unknown runner,
 #   3 an fw_cfg read failed or the seed field is not 20 digits, 4 the /dev/random wait failed.
 # Test seams, taken from the kernel command line (which the harness fixes; it sets none): HS_HSCTL3 and HS_LAUNCH name
-#   the binaries (HS_BUSYBOX the busybox for the random wait); HS_LAUNCH_OFF is passed to hs-launch as --off (test only: turns the seeded mechanisms off).
+#   the binaries (HS_BUSYBOX the busybox for the random wait); HS_READY_FILE names the ready-mode file (default /hs/ready); HS_LAUNCH_OFF is passed to hs-launch as --off (test only: turns the seeded mechanisms off).
 HSCTL=${HS_HSCTL3:-/hsctl3}
 LAUNCH=${HS_LAUNCH:-/hs-launch}
 BUSYBOX=${HS_BUSYBOX:-/bin/busybox}
@@ -82,6 +87,14 @@ echo "HS_USER_GUEST 1"
 crc=$?
 if [ "$crc" -ne 0 ]; then
 	finish "$crc"
+fi
+if [ -e "${HS_READY_FILE:-/hs/ready}" ]; then
+	if [ -n "${HS_LAUNCH_OFF:-}" ]; then
+		"$LAUNCH" ready-run --off "$HS_LAUNCH_OFF"
+	else
+		"$LAUNCH" ready-run
+	fi
+	finish $?
 fi
 echo HS_READY
 # ---- everything below runs after the first stop: a restore's whole program ----

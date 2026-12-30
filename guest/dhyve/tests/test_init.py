@@ -44,6 +44,13 @@ run)
 	echo "O hi"
 	echo "HS_EXIT ${HS_FAKE_RUN_RC:-0} 0"
 	exit "${HS_FAKE_RUN_RC:-0}" ;;
+ready-run)
+	# ready mode: the launcher itself says HS_READY and reads the fields; init does neither
+	echo "O before"
+	echo HS_READY
+	echo "HS_JOB 0 rc=0"
+	echo "HS_EXIT ${HS_FAKE_RUN_RC:-0} 0"
+	exit "${HS_FAKE_RUN_RC:-0}" ;;
 esac
 """
 FAKE_BUSYBOX = "#!/bin/sh\necho \"busybox $*\" >> \"$HS_FAKE_TRACE\"\nexit ${HS_FAKE_DD_RC:-0}\n"
@@ -66,7 +73,7 @@ class Rig:
                 f.write(body)
             os.chmod(p, 0o755)
 
-    def run(self, runner=2, seed=42, files=None, env=None):
+    def run(self, runner=2, seed=42, files=None, env=None, ready_mode=False):
         self.n += 1
         d = os.path.join(self.root, "run%d" % self.n)
         fw = os.path.join(d, "fw")
@@ -85,6 +92,11 @@ class Rig:
         e.update({"PATH": self.bin + ":" + e["PATH"], "HS_HSCTL3": self.bin + "/hsctl3", "HS_LAUNCH": self.bin + "/hs-launch",
                   "HS_BUSYBOX": self.bin + "/busybox", "HS_FAKE_DIR": fw, "HS_FAKE_OUT": out, "HS_FAKE_TRACE": trace})
         e.update(env or {})
+        ready_file = os.path.join(d, "ready-file")
+        e["HS_READY_FILE"] = ready_file
+        if ready_mode:
+            with open(ready_file, "w") as f:
+                f.write("pipe\n")
         with open(out, "wb") as fo:
             p = subprocess.run(["/bin/sh", SCRIPT], stdout=fo, stderr=subprocess.DEVNULL, env=e, timeout=60)
         with open(out) as fo2, open(trace) as ft:
@@ -174,6 +186,36 @@ class InitTests(unittest.TestCase):
     def test_init_prints_no_exit_line_of_its_own(self):
         r = self.rig.run()
         self.assertEqual(len([l for l in r.lines if l.startswith("HS_EXIT")]), 1)  # the fake hs-launch's one
+
+    # ---- ready mode (experimental): the program says when it is ready; the launcher prints HS_READY and reads the fields ----
+
+    def test_ready_mode_hands_the_whole_run_to_the_launcher(self):
+        r = self.rig.run(ready_mode=True)
+        self.assertEqual(r.lines, [f"HS_RUNNER {D20(2)} rc=0", "HS_USER_GUEST 1", "O before", "HS_READY", "HS_JOB 0 rc=0", "HS_EXIT 0 0"])
+        self.assertEqual(r.lines.count("HS_READY"), 1)  # one line, and not init's
+        self.assertIn("launch check after_ready=0", r.trace)
+        self.assertIn("launch ready-run after_ready=0", r.trace)
+        self.assertEqual(r.trace[-2:], ["exit 0", "poweroff -f"])
+
+    def test_ready_mode_init_reads_no_fields_and_no_seed(self):
+        r = self.rig.run(ready_mode=True)
+        self.assertEqual([t.split()[1] for t in r.trace if t.startswith("get ")], ["runner"])
+        self.assertFalse([t for t in r.trace if t.startswith("launch run ")])
+
+    def test_ready_mode_passes_the_exit_status_and_the_off_switch(self):
+        r = self.rig.run(ready_mode=True, env={"HS_FAKE_RUN_RC": "7", "HS_LAUNCH_OFF": "preempt"})
+        self.assertIn("launch ready-run --off preempt after_ready=0", r.trace)
+        self.assertEqual(r.trace[-2:], ["exit 7", "poweroff -f"])
+
+    def test_ready_mode_check_failure_still_means_no_ready(self):
+        r = self.rig.run(ready_mode=True, env={"HS_FAKE_CHECK_FAIL": "1"})
+        self.assertNotIn("HS_READY", r.lines)
+        self.assertFalse([t for t in r.trace if t.startswith("launch ready-run")])
+
+    def test_without_the_ready_file_init_runs_as_before(self):
+        r = self.rig.run(ready_mode=False)
+        self.assertEqual(r.lines, [f"HS_RUNNER {D20(2)} rc=0", "HS_USER_GUEST 1", "HS_READY", f"HS_JOB {D20(1)} rc=0", "O hi", "HS_EXIT 0 0"])
+        self.assertFalse([t for t in r.trace if t.startswith("launch ready-run")])
 
     def test_no_shell_text_from_target_data(self):
         with open(SCRIPT) as f:

@@ -60,20 +60,22 @@ int hs_env_build(char *const *user, size_t count, const char *seed_text, char *s
 	static const char SEED_NAME[] = "HAIRSPRING_SEED";
 	static const char PROC_ENTRY[] = "HAIRSPRING_PROC=p1";
 	static const char HOME_ENTRY[] = "HOME=/";
-	size_t seed_len = strlen(seed_text);
+	size_t seed_len = seed_text == NULL ? 0 : strlen(seed_text);
 	size_t i;
 	size_t o = 0;
 	int has_home = 0;
 
-	if (seed_len == 0 || seed_len > 20)
-		return -1;
-	for (i = 0; i < seed_len; i++)
-		if (seed_text[i] < '0' || seed_text[i] > '9')
+	if (seed_text != NULL) {
+		if (seed_len == 0 || seed_len > 20)
 			return -1;
-	/* scratch holds "HAIRSPRING_SEED=<digits>" (16 + 20 + NUL = 37 bytes) */
-	memcpy(scratch, SEED_NAME, sizeof(SEED_NAME) - 1);
-	scratch[sizeof(SEED_NAME) - 1] = '=';
-	memcpy(scratch + sizeof(SEED_NAME), seed_text, seed_len + 1);
+		for (i = 0; i < seed_len; i++)
+			if (seed_text[i] < '0' || seed_text[i] > '9')
+				return -1;
+		/* scratch holds "HAIRSPRING_SEED=<digits>" (16 + 20 + NUL = 37 bytes) */
+		memcpy(scratch, SEED_NAME, sizeof(SEED_NAME) - 1);
+		scratch[sizeof(SEED_NAME) - 1] = '=';
+		memcpy(scratch + sizeof(SEED_NAME), seed_text, seed_len + 1);
+	}
 
 	for (i = 0; i < count; i++) {
 		if (has_name(user[i], "HAIRSPRING_SEED") || has_name(user[i], "HAIRSPRING_PROC"))
@@ -86,7 +88,8 @@ int hs_env_build(char *const *user, size_t count, const char *seed_text, char *s
 	}
 	if (o + 4 > max)
 		return -1;
-	out[o++] = scratch;
+	if (seed_text != NULL)
+		out[o++] = scratch;
 	out[o++] = (char *)PROC_ENTRY;
 	if (!has_home)
 		out[o++] = (char *)HOME_ENTRY;

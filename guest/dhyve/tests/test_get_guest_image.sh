@@ -67,6 +67,8 @@ BASE_BYTES=${1:-1}
 BASE_SHA256=${2:-x}
 BOTH_BYTES=${3:-1}
 BOTH_SHA256=${4:-x}
+KIT_HS_LAUNCH_SHA256=$(sha "$T/kit/hs-launch")
+KIT_INIT_SHA256=$(sha "$T/kit/init")
 P
 	usepins "$T/pins"
 }
@@ -96,6 +98,23 @@ expect "run with the image gone" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/o1" 
 has "downloaded files are used again" "^kept "
 [ -d "$T/o1/image.moved" ] && ok "a folder the script did not make is left alone" || bad "foreign folder touched"
 [ "$(sha "$T/o1/image/initrd-both.cpio")" = "$a" ] && ok "second run gives the same bytes" || bad "second run bytes"
+
+# A kit from an older release (another hs-launch or init) is refused at once, with words a reader can act on, before anything
+# is downloaded or written.
+mkdir "$T/oldkit"; cp "$T/kit"/* "$T/oldkit/"
+printf 'stand-in hs-launch of an older release\n' > "$T/oldkit/hs-launch"
+expect "kit with another hs-launch is refused" 3 -- sh "$SCRIPT" --kit "$T/oldkit" --out "$T/oldout" --from "$T/dl"
+has "old kit: says it is not the kit this version is made for" "is not the kit this version of Hairspring is made for"
+has "old kit: names the file that differs" "its hs-launch is"
+has "old kit: says older releases do not work" "older release"
+has "old kit: says seeds do not carry over" "seeds found with the older image do not carry over"
+has "old kit: says what to do" "build_kit.sh from this source"
+has "old kit: says nothing was installed" "Nothing was installed"
+[ ! -e "$T/oldout/image" ] && [ ! -e "$T/oldout/dl" ] && ok "old kit: nothing was downloaded or built" || bad "old kit: something was written"
+mkdir "$T/oldkit2"; cp "$T/kit"/* "$T/oldkit2/"
+printf 'stand-in init of an older release\n' > "$T/oldkit2/init"
+expect "kit with another init is refused" 3 -- sh "$SCRIPT" --kit "$T/oldkit2" --out "$T/oldout2" --from "$T/dl"
+has "old kit: init is named too" "its init is"
 
 # Bad hash: one byte changed, same size.
 mkdir "$T/dlbad"; cp "$T/dl"/* "$T/dlbad/"
@@ -285,6 +304,16 @@ rm -f "$T/kitsrc/extra"; ln -s /etc/passwd "$T/kitsrc/MUSL-COPYRIGHT.l"; rm "$T/
 expect "kit holding a link is refused" 3 -- sh "$SCRIPT" --out "$T/k3" --yes
 printf 'garbage' > "$T/dl/$KA"; kitpins
 expect "kit that is not an archive" 3 -- sh "$SCRIPT" --out "$T/k4" --yes
+
+# The release is not there (the download fails): the message says the release may not be out yet, and what to do instead.
+mkkit $KITFILES; kitpins
+FAKE_MODE="cut"
+expect "kit download that fails" 4 -- sh "$SCRIPT" --out "$T/k6" --yes
+has "failed kit download: says the release may not be out" "may not be out yet"
+has "failed kit download: names the release" "release v0 "
+has "failed kit download: names --kit and build_kit.sh" "build_kit.sh"
+has "failed kit download: names --kit" "give it with --kit DIR"
+FAKE_MODE="good"
 
 # --from still needs the kit: without --kit it is downloaded, and that is asked about.
 mkkit $KITFILES; kitpins

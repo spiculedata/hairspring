@@ -34,6 +34,15 @@ int main(void)
 		CHECK(hs_check_env(e2, 1) == -1);
 		CHECK(hs_check_env(e3, 1) == -1);
 	}
+	{
+		/* ready mode: no seed in the environment at all, the rest as before */
+		char *user[] = {(char *)"X=1", (char *)"HAIRSPRING_SEED=9", (char *)"HAIRSPRING_PROC=p9"};
+		n = hs_env_build(user, 3, NULL, scratch, out, 16);
+		CHECK(n == 3 && strcmp(out[0], "X=1") == 0 && strcmp(out[1], "HAIRSPRING_PROC=p1") == 0);
+		CHECK(strcmp(out[2], "HOME=/") == 0 && out[3] == NULL);
+		n = hs_env_build(user, 0, NULL, scratch, out, 16);
+		CHECK(n == 2 && strcmp(out[0], "HAIRSPRING_PROC=p1") == 0);
+	}
 	CHECK(hs_check_cwd("/") == 0 && hs_check_cwd("/a/b") == 0);
 	CHECK(hs_check_cwd("") == -1 && hs_check_cwd("a") == -1);
 	{

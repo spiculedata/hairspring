@@ -37,11 +37,11 @@ sha() { if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | cut -d' 
 build() { # build DIR
 	mkdir -p "$1"
 	"$CC" -std=c11 -O2 -Wall -Wextra -Werror -static -fno-ident "-ffile-prefix-map=$HERE=/src" -D_GNU_SOURCE \
-		-o "$1/hsctl3" "$HERE/src/hsctl3_main.c" "$HERE/src/hsctl3_core.c" -Wl,--build-id=none -s
+		-o "$1/hsctl3" "$HERE/src/hsctl3_main.c" "$HERE/src/hsctl3_core.c" "$HERE/src/hsctl3_real.c" -Wl,--build-id=none -s
 	"$CC" -std=c11 -O2 -Wall -Wextra -Werror -static -fno-ident "-ffile-prefix-map=$HERE=/src" -D_GNU_SOURCE \
 		-DHS_RNG_PHASE=1 -DHS_PREEMPT=1 -o "$1/hs-launch" \
 		"$HERE/src/hs_launch.c" "$HERE/src/hs_rng.c" "$HERE/src/hs_frame.c" "$HERE/src/hs_args.c" "$HERE/src/hs_root.c" \
-		"$HERE/src/hs_tree.c" "$HERE/src/hs_preempt.c" -Wl,--build-id=none -s
+		"$HERE/src/hs_tree.c" "$HERE/src/hs_ready.c" "$HERE/src/hs_fields.c" "$HERE/src/hs_console.c" "$HERE/src/hs_pump.c" "$HERE/src/hs_oom.c" "$HERE/src/hs_ready_run.c" "$HERE/src/hs_autogroup.c" "$HERE/src/hsctl3_core.c" "$HERE/src/hsctl3_real.c" "$HERE/src/hs_preempt.c" -Wl,--build-id=none -s
 	"$CC" -std=c11 -O2 -Wall -Wextra -Werror -static -pthread -fno-ident "-ffile-prefix-map=$HERE=/src" -D_GNU_SOURCE \
 		-o "$1/lost-update" "$HERE/programs/lost_update.c" -Wl,--build-id=none -s
 }

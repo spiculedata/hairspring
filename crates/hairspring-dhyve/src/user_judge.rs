@@ -16,13 +16,16 @@ use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
 const CUT: &str = "HS_CUT";
 const OOM: &str = "HS_OOM";
 const LAUNCH_FAIL: &str = "HS_LAUNCH_FAIL ";
-const MAX_STAGE_BYTES: usize = 16;
+const MAX_STAGE_BYTES: usize = 24;
 const MAX_ERRNO_DIGITS: usize = 5;
 
 pub const BUDGET_USED: &str = "the program used its instruction budget";
 pub const OUT_OF_MEMORY: &str = "the guest ran out of memory";
 const EXIT_PREFIX: &[u8] = b"HS_EXIT ";
 const JOB_PREFIX: &[u8] = b"HS_JOB ";
+/// Ready mode only: the one line, just before the exit report, that says whether the program ever read its seed.
+const SEED_NOT_READ: &[u8] = b"HS_SEED_READ 0";
+const SEED_READ: &[u8] = b"HS_SEED_READ 1";
 const MANY_EXITS: &str = "the console held more than one exit report";
 const STRAY_TEXT: &str = "the console held a line the guest does not write";
 const CUT_TEXT: &str = "the program wrote more output than was kept";
@@ -84,6 +87,17 @@ fn judged(verdict: Verdict, serial: Option<&Serial>) -> Judged {
 
 /// Judges `run`, a trial of a user's program. `timeout_secs` is the time the trial was allowed.
 pub fn judge_user_trial(run: &TrialRun, timeout_secs: u64) -> Result<Judged, InfraError> {
+    judge_user_trial_as(run, timeout_secs, false)
+}
+
+/// As [`judge_user_trial`], for a trial of a target in ready mode when `ready` is set: the launcher then ends the trial with
+/// one `HS_SEED_READ 0|1` line before the exit report, which is accepted (see [`seed_read`]). Anywhere else that line is a
+/// line the guest does not write.
+pub fn judge_user_trial_as(
+    run: &TrialRun,
+    timeout_secs: u64,
+    ready: bool,
+) -> Result<Judged, InfraError> {
     let limit = run.log_end == LogEnd::BranchLimit;
     if let Some(e) = infra_of(run, limit) {
         return Err(e);
@@ -92,7 +106,13 @@ pub fn judge_user_trial(run: &TrialRun, timeout_secs: u64) -> Result<Judged, Inf
         .serial
         .as_ref()
         .ok_or_else(|| InfraError::bare(InfraKind::SerialMissing))?;
-    judge_user_log(serial, run.ended == Ended::Cap, run.log_end, timeout_secs)
+    judge_user_log_as(
+        serial,
+        run.ended == Ended::Cap,
+        run.log_end,
+        timeout_secs,
+        ready,
+    )
 }
 
 /// What the console log of one trial means. `ended_at_cap` is that the trial ended because its time ran out, and
@@ -107,6 +127,17 @@ pub fn judge_user_log(
     ended_at_cap: bool,
     end: LogEnd,
     timeout_secs: u64,
+) -> Result<Judged, InfraError> {
+    judge_user_log_as(serial, ended_at_cap, end, timeout_secs, false)
+}
+
+/// As [`judge_user_log`], for a log of ready mode when `ready` is set (see [`judge_user_trial_as`]).
+pub fn judge_user_log_as(
+    serial: &Serial,
+    ended_at_cap: bool,
+    end: LogEnd,
+    timeout_secs: u64,
+    ready: bool,
 ) -> Result<Judged, InfraError> {
     let marks = marks_of(&serial.lines);
     if let Some(detail) = &marks.launch_failure {
@@ -170,7 +201,7 @@ pub fn judge_user_log(
         Some(CUT_TEXT.to_string())
     } else if decoded.malformed > 0 {
         Some(UNREADABLE_TEXT.to_string())
-    } else if has_stray_line(&serial.lines) {
+    } else if has_stray_line(&serial.lines, ready) {
         Some(STRAY_TEXT.to_string())
     } else {
         unusable(serial, &props)
@@ -283,19 +314,49 @@ fn exit_reports(lines: &[Vec<u8>]) -> usize {
         .count()
 }
 
+/// Where the launcher's seed line is, and what it says, when it is one a ready-mode trial may have: exactly one unframed line
+/// `HS_SEED_READ 0` or `HS_SEED_READ 1` after the job line, and an unframed exit report after it. The program's own output is
+/// framed, so it cannot be mistaken for the line; a program that writes the console itself and forges one makes two (or leaves
+/// one with no exit report after it), and neither is accepted.
+fn seed_line(lines: &[Vec<u8>], ready: bool) -> Option<(usize, bool)> {
+    if !ready {
+        return None;
+    }
+    let start = lines.iter().position(|l| l.starts_with(JOB_PREFIX))?;
+    let mut found = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .filter(|(_, l)| l.as_slice() == SEED_NOT_READ || l.as_slice() == SEED_READ);
+    let (at, line) = found.next()?;
+    let exit_after = lines[at + 1..]
+        .iter()
+        .any(|l| !is_frame(l) && l.starts_with(EXIT_PREFIX));
+    (found.next().is_none() && exit_after).then(|| (at, line.as_slice() == SEED_READ))
+}
+
+/// Whether the program read its seed, as the launcher says at the end of a ready-mode trial: `Some(true)` for `HS_SEED_READ 1`,
+/// `Some(false)` for `HS_SEED_READ 0`, `None` when there is no such line (or `ready` is not set, or the line is not where the
+/// launcher puts it). A trial in which no seed was read says nothing about what a seed does.
+pub fn seed_read(serial: &Serial, ready: bool) -> Option<bool> {
+    seed_line(&serial.lines, ready).map(|(_, read)| read)
+}
+
 /// Whether, after the first job line, there is an unframed line that is not one the launcher writes: the program's own
 /// output is always framed, so such a line came from the kernel or from the program writing to the console itself.
-fn has_stray_line(lines: &[Vec<u8>]) -> bool {
+fn has_stray_line(lines: &[Vec<u8>], ready: bool) -> bool {
     let Some(start) = lines.iter().position(|l| l.starts_with(JOB_PREFIX)) else {
         return false;
     };
-    lines[start + 1..].iter().any(|l| {
+    let seed_at = seed_line(lines, ready).map(|(at, _)| at);
+    lines.iter().enumerate().skip(start + 1).any(|(at, l)| {
         !(l.is_empty()
             || is_frame(l)
             || l == CUT.as_bytes()
             || l == OOM.as_bytes()
             || l.starts_with(LAUNCH_FAIL.as_bytes())
-            || l.starts_with(EXIT_PREFIX))
+            || l.starts_with(EXIT_PREFIX)
+            || seed_at == Some(at))
     })
 }
 
@@ -557,5 +618,159 @@ mod tests {
                 .verdict,
             Verdict::Pass
         );
+    }
+
+    fn judged_ready(body: &str) -> Verdict {
+        let serial = log(&format!("{BOOT}{body}"));
+        judge_user_log_as(&serial, false, LogEnd::Unchecked, 5, true)
+            .unwrap()
+            .verdict
+    }
+
+    fn seed_of(body: &str, ready: bool) -> Option<bool> {
+        seed_read(&log(&format!("{BOOT}{body}")), ready)
+    }
+
+    #[test]
+    fn a_ready_mode_trial_may_end_with_the_seed_line_before_the_exit_report() {
+        for line in ["HS_SEED_READ 0", "HS_SEED_READ 1"] {
+            assert_eq!(
+                judged_ready(&format!("O a\n{line}\nHS_EXIT 0 0\n")),
+                Verdict::Pass,
+                "{line}"
+            );
+        }
+        assert_eq!(
+            seed_of("O a\nHS_SEED_READ 1\nHS_EXIT 0 0\n", true),
+            Some(true)
+        );
+        assert_eq!(
+            seed_of("O a\nHS_SEED_READ 0\nHS_EXIT 0 0\n", true),
+            Some(false)
+        );
+        // After the cut and out-of-memory marks, where the launcher puts it.
+        assert_eq!(
+            seed_of("O a\nHS_CUT\nHS_SEED_READ 1\nHS_EXIT 0 0\n", true),
+            Some(true)
+        );
+        // No line (an older image): nothing is said, and the trial is judged as it was.
+        assert_eq!(seed_of("O a\nHS_EXIT 0 0\n", true), None);
+        assert_eq!(judged_ready("O a\nHS_EXIT 0 0\n"), Verdict::Pass);
+    }
+
+    #[test]
+    fn outside_ready_mode_the_seed_line_is_a_line_the_guest_does_not_write() {
+        for line in ["HS_SEED_READ 0", "HS_SEED_READ 1"] {
+            let body = format!("{line}\nHS_EXIT 0 0\n");
+            assert!(
+                matches!(judged_log(&body, false), Verdict::Inconclusive(_)),
+                "{line}"
+            );
+            assert_eq!(seed_of(&body, false), None);
+        }
+    }
+
+    #[test]
+    fn the_seed_line_is_refused_twice_with_another_value_or_after_the_exit_report() {
+        for body in [
+            "HS_SEED_READ 1\nHS_SEED_READ 1\nHS_EXIT 0 0\n",
+            "HS_SEED_READ 0\nHS_SEED_READ 1\nHS_EXIT 0 0\n",
+            "HS_SEED_READ 2\nHS_EXIT 0 0\n",
+            "HS_SEED_READ\nHS_EXIT 0 0\n",
+            "HS_SEED_READ 1 \nHS_EXIT 0 0\n",
+            "HS_SEED_READ  1\nHS_EXIT 0 0\n",
+            "HS_SEED_READ true\nHS_EXIT 0 0\n",
+            "HS_EXIT 0 0\nHS_SEED_READ 1\n",
+            "HS_SEED_READ 1\n",
+        ] {
+            let serial = log(&format!("{BOOT}{body}"));
+            assert!(has_stray_line(&serial.lines, true), "{body}");
+            assert_eq!(seed_read(&serial, true), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_program_cannot_make_the_seed_line_by_printing_it() {
+        // Its output is framed: the line inside a frame is only text, in either mode.
+        for ready in [false, true] {
+            let serial = log(&format!(
+                "{BOOT}O HS_SEED_READ 1\nE HS_SEED_READ 0\nHS_EXIT 0 0\n"
+            ));
+            assert!(!has_stray_line(&serial.lines, ready));
+            assert_eq!(seed_read(&serial, ready), None);
+        }
+        // One it writes to the console itself, beside the launcher's, makes two, and the trial is not trusted.
+        let body = "HS_SEED_READ 1\nHS_SEED_READ 0\nHS_EXIT 0 0\n";
+        assert!(matches!(judged_ready(body), Verdict::Inconclusive(_)));
+        // And one written when the launcher wrote none (a program killed at the cap) has no exit report after it.
+        assert_eq!(seed_of("HS_SEED_READ 1\n", true), None);
+    }
+
+    #[test]
+    fn every_stage_the_launcher_can_print_is_read_whole() {
+        // The names are those in the launcher's sources: a stage that does not fit loses its name and its number.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guest/dhyve/src");
+        let mut stages = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("c") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text.lines() {
+                stages.extend(stage_names_of(line));
+            }
+        }
+        for known in [
+            "oom-before-ready",
+            "ended-before-ready",
+            "ended-at-ready",
+            "seed-before-ready",
+            "ready-twice",
+            "ready-word",
+            "autogroup",
+            "exec",
+        ] {
+            assert!(stages.contains(known), "{known} not found in {stages:?}");
+        }
+        for stage in &stages {
+            let line = format!("HS_LAUNCH_FAIL {stage} 125");
+            assert_eq!(
+                launch_failure_detail(&line),
+                format!("stage {stage}, error 125"),
+                "{stage} ({} bytes)",
+                stage.len()
+            );
+        }
+    }
+
+    /// The stage names on one line of a launcher source: the first string of a call that prints a failure, a `stage = "..."`
+    /// assignment, and the strings of the child-failure table.
+    fn stage_names_of(line: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        for call in [
+            "report_fail(\"",
+            "ready_fail(\"",
+            "end_run(\"",
+            "stage = \"",
+        ] {
+            let mut rest = line;
+            while let Some(at) = rest.find(call) {
+                rest = &rest[at + call.len()..];
+                if let Some(end) = rest.find('"') {
+                    names.push(rest[..end].to_string());
+                }
+            }
+        }
+        if line.contains("CHILD_STAGE[] =") {
+            names.extend(
+                line.split('"')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|n| *n != "?")
+                    .map(str::to_string),
+            );
+        }
+        names
     }
 }

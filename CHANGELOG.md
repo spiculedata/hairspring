@@ -8,6 +8,16 @@
 
 ### Changed
 
+- Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
+  (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
+  each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the
+  processor against a thread of another session; with autogroups off it gets almost none. This is the fix for issue 331.
+  Checked in QEMU only; its effect on a sweep on the machine has not been measured. The guest kit is rebuilt (new size and
+  SHA-256 in `guest/dhyve/get_guest_image.sh`, and `KIT_TAG` is now `v0.1-RC4`, which is the name the next release must
+  have). `get_guest_image.sh` refuses a kit from an older release, such as the v0.1-RC3 kit, with a message that says so.
+  The published v0.1-RC3 kit still works with the published v0.1-RC3 program. Old bundles still read.
+- Experimental: a ready mode for the guest launcher (`hs-launch ready-run`), off unless the archive says so, so that a program
+  can say when it is ready and read its seed afterwards, with a line at the end of a trial (`HS_SEED_READ 0` or `1`) that says whether the seed was ever read. Nothing in `hairspring` uses it yet; see `docs/dhyve-internals.md`.
 - The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets
   the new release, in which an undecided run exits 3 and not 0.
 - Experimental, off by default: the dhyve backend checks the checkpoint before each trial much faster. The check still
@@ -24,7 +34,7 @@
   MiB at the limits, measured under QEMU, and 25 MiB confirmed on a real machine at 256 MiB), and what a full disk does to the program. A guest that panics while it unpacks is no
   longer reported as an image that cannot run programs. The new limits were run once on one Intel Xeon machine (real software files at the limit at 256, 512, 1024 and 2048 MiB, and the worst case at 256, 1536 and 2048): the guest unpacked and ran them and every seed repeated over three fresh prepares. The checkpoint used 0.68, 1.03, 1.68 and 3.02 billion branches, so at 2048 MiB with full files about 0.98 billion of the default 4 billion are left for a seed.
   **Seeds recorded with an earlier build do not carry over**: the archive and the kernel command line are part of the input id
-  and have changed. The guest image and the guest kit have not changed. The bundle gains `archive_encoding`, which names the
+  and have changed. The bundle gains `archive_encoding`, which names the
   compressor's version. `docs/experimental-dhyve-backend.md` now says what shares the memory, that a full disk can look like a
   bug, that `fsync` has no effect on a RAM disk (so power-cut bugs cannot be found), that the guest has one core, how much of the
   branch limit a big unpack uses (measured on one machine), and what fits at each size, and corrects the reason given for the limit.

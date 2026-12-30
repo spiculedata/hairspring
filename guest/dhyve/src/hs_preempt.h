@@ -9,6 +9,10 @@
 /* Make the calling thread SCHED_FIFO at priority 1. Returns 0, or -1 with errno set. */
 int hs_preempt_enter(void);
 
+/* Put the calling thread back to the ordinary policy (SCHED_OTHER). For the program's own process after a fork, in ready
+ * mode, where the launcher is real-time from the start and a child would otherwise inherit that. 0, or -1 with errno set. */
+int hs_preempt_leave(void);
+
 /* Apply one change point. User threads are every task except PID 1, kernel threads and the caller. Returns 0, or -1
  * with errno set (a thread that has already gone is not an error). */
 int hs_preempt_point(const hs_point *point);

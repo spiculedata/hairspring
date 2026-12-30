@@ -70,7 +70,9 @@ not theirs**, and they have not reviewed it. See [the patch notes](../packaging/
   you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest
   kit, which a release job builds and which also holds the example program. The kit is attached to releases
   from v0.1-RC3 on, and you can also build it with `guest/dhyve/build_kit.sh` (see
-  [dhyve-internals.md](dhyve-internals.md)). The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its
+  [dhyve-internals.md](dhyve-internals.md)). The image changed after v0.1-RC3 (scheduler autogroups are now switched off in the
+  guest), so seeds found with the v0.1-RC3 image do not carry over to a later one, and a kit from v0.1-RC3 is refused by a later
+  script. The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its
   real downloads from Ubuntu's archive (the kit was given with `--kit`, and later downloaded from the v0.1-RC3 release), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on
   the same machine. Nothing more has been tried. `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name the two files it makes.
 - **A `hairspring` for FreeBSD** is attached to releases from v0.1-RC3 on. You can also build it yourself with the `dhyve`
@@ -131,6 +133,9 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
   "How much of the branch limit the unpack uses" in "The guest's memory"). At 2048 MiB with full files a program has about a quarter of the
   default limit to work in. A user can put fewer files in the folder, which leaves more; `branch_limit` can go up to 4,294,967,296, which adds only
   about 0.29 billion.
+  The limit counts conditional branches (the processor's retired-conditional-branch event), so a program that loops without one never
+  uses its budget. An empty endless loop can compile to that, a single unconditional jump. Such a trial is stopped by the trial's time
+  limit and reported as inconclusive, not as a finding.
 - **Cleaning up.** If Hairspring returns, errors or panics, it ends the VM, its starting process and its control socket first.
   If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine loses power) nothing can clean up, and a VM may be
   left running: see "Running without root" for how to find and remove it.
@@ -213,7 +218,6 @@ is unpacked is in the kernel command line, so in `vm_args_sha256`.
 **Seeds from an earlier build do not carry over.** Builds of Hairspring before the one that compresses the archive made it
 uncompressed and left the size of the RAM disk to the kernel. The archive and the kernel command line are different now, so every
 input id differs from one made by such a build, and a seed found with it may not repeat. Take the seeds again from a new sweep.
-The guest image and the guest kit have not changed.
 
 **An equal id says that those parts are equal. It does not guarantee an equal run.** It does not cover the checkpoint files
 (they can differ from one prepare to the next, and are left out on purpose), the host's CPU and release (recorded, not in the
