@@ -3,8 +3,8 @@
 //! Nothing here runs as root, and nothing goes through `sudo`: the account that runs Hairspring has been given the VM
 //! device (see `access`). The three commands that drive a VM (start, destroy, checkpoint) run as
 //! `env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned programs and library directory; a start also runs under
-//! `cpuset -l <core>`. `env` and `cpuset` replace themselves with the next program, so the process that is started is the
-//! VM program, with this user's uid. The only other commands are read-only questions: the machine check's, `kldstat`
+//! `cpuset -l <core>` (which does not hold the guest's processor: see `ALLOWED_CORES`). `env` and `cpuset` replace
+//! themselves with the next program, so the process that is started is the VM program, with this user's uid. The only other commands are read-only questions: the machine check's, `kldstat`
 //! and a free-space question. Nothing else is ever run. A program that loads or unloads a kernel module is refused by
 //! name, and a command that names a VM of another stamp than this session's, or a checkpoint anywhere but this session's
 //! checkpoint directory, is refused. A chained session (`with_chain_saves`) has a second checkpoint directory, written
@@ -295,7 +295,7 @@ impl Commands {
         }
     }
 
-    /// Start a VM on the pinned core: the pinned `bhyve` with `args`, whose last element is the VM's name.
+    /// Start a VM with the process on the set core: the pinned `bhyve` with `args`, whose last element is the VM's name.
     pub fn bhyve(&self, args: &[String]) -> Vec<String> {
         let mut argv = self.clean_env_prefix();
         argv.extend([

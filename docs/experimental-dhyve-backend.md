@@ -825,7 +825,7 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 |---|---|
 | `HAIRSPRING_DHYVE_BHYVE`, `HAIRSPRING_DHYVE_BHYVECTL` | The two VM programs, by absolute path. |
 | `HAIRSPRING_DHYVE_STAMP` | The session's stamp, for example `20261201T0540Z`. With none, a stamp is taken from the counter. |
-| `HAIRSPRING_DHYVE_CORE` | The host core a VM is pinned to: 1, 2 or 3. Defaults to 1. |
+| `HAIRSPRING_DHYVE_CORE` | The host core the VM program is started on: 1, 2 or 3. Defaults to 1. It does not move the guest: the guest's own processor runs on host core 0 whatever this says (see "Which host core a VM uses" below). |
 | `HAIRSPRING_DHYVE_PIN_BHYVE`, `HAIRSPRING_DHYVE_PIN_BHYVECTL`, `HAIRSPRING_DHYVE_PIN_LIB` | SHA-256 of each program, and of the library directory's manifest (one `<sha256>  <name>` line for each file, sorted by name). |
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
@@ -834,6 +834,17 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 `HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
 (`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
 others.
+
+### Which host core a VM uses
+
+`HAIRSPRING_DHYVE_CORE` limits the VM program as a process: it is started under `cpuset -l <core>`, and the threads that do
+its other work stay on that core. The thread that runs the guest's processor does not. It is on host core 0, whatever the
+setting says.
+
+This is read from the source: the patched `bhyve` binds that thread to core 0 when it is not given a core for it with `-p`
+(`fbsdrun_start_thread` in `bhyverun.c`, in `packaging/dhyve/patches/dhyve-port.patch`), and Hairspring does not pass `-p`.
+
+So a program that keeps host core 0 busy competes with the guest, and changing the setting does not avoid it.
 
 ## Running without root
 
