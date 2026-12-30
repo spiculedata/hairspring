@@ -488,6 +488,7 @@ fn without_the_new_options_the_driver_counts_from_power_on_and_its_record_has_no
 fn a_prepare_cap_ends_a_prepare_that_never_gets_ready_and_leaves_no_vm() {
     let rig = Rig::new("d-prep-cap");
     rig.modes(&["no_ready"]);
+    let began = Instant::now();
     let out = drive(
         &rig,
         &[
@@ -503,6 +504,45 @@ fn a_prepare_cap_ends_a_prepare_that_never_gets_ready_and_leaves_no_vm() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(summary(&out)["end"], "END:PREPARE");
     assert!(rig.vms().is_empty(), "{:?}", rig.vms());
+    assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "the cap of 2 seconds was not used: {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_prepare_cap_longer_than_the_session_has_left_starts_nothing_and_a_shorter_one_starts() {
+    let rig = Rig::new("d-cap-deadline");
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--prepare-cap",
+            "600",
+            "--deadline-secs",
+            "500",
+        ],
+    );
+    assert_eq!(summary(&out)["end"], "END:WCAP");
+    assert!(rig.start_words().is_empty(), "nothing was started");
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--prepare-cap",
+            "100",
+            "--deadline-secs",
+            "1000",
+        ],
+    );
+    assert_eq!(summary(&out)["end"], "DONE");
 }
 
 #[test]

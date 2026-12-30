@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn from_power_on_the_id_is_the_one_every_earlier_build_gave_and_has_no_new_part() {
+    fn from_power_on_the_id_is_the_pinned_one_and_has_no_new_part() {
         let (h, _dir) = host("pinned");
         let id = compute(&h, &context());
         assert_eq!(

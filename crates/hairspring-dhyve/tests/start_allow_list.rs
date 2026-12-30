@@ -765,7 +765,7 @@ fn from_the_checkpoint_a_restore_without_the_limit_or_with_the_old_one_or_one_of
 
 #[test]
 fn from_the_checkpoint_a_prepare_with_a_limit_is_refused_and_so_is_a_restore_that_expects_none() {
-    let (rig, _, restore, limit) = from_checkpoint("fc-prepare", AT_20_BILLION);
+    let (rig, _, restore, _) = from_checkpoint("fc-prepare", AT_20_BILLION);
     let prepare_commands = Commands::new(&rig.host, &stamp()).with_start_limit(None);
     let power_on = self::rig("fc-power-on");
     assert_eq!(
@@ -783,7 +783,6 @@ fn from_the_checkpoint_a_prepare_with_a_limit_is_refused_and_so_is_a_restore_tha
         Err(Refusal::NotAllowed),
         "a restore given to the prepare's commands"
     );
-    let _ = limit;
 }
 
 #[test]

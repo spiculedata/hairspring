@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn from_power_on_both_lists_are_the_ones_every_earlier_build_made() {
+    fn from_power_on_both_lists_are_the_pinned_ones() {
         let (prepare, restore) = fixed_args(&fixed_host(), 1000);
         assert_eq!(sha(&prepare), POWER_ON_PREPARE_SHA256);
         assert_eq!(sha(&restore.unwrap()), POWER_ON_RESTORE_SHA256);
