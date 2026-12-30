@@ -16,6 +16,11 @@
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
   run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
+- Experimental, off by default (build with `--features compose`): `hairspring compose check compose.yaml` says which keys of a Docker
+  Compose file could be taken, which would have no effect and which are refused, with a reason for each. It asks
+  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password. It cannot
+  pack or run the services yet. Not covered by the support matrix; see
+  `docs/experimental-compose.md`.
 - The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
   memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
   `hairspring confirm` where the backend has neither, and says why.

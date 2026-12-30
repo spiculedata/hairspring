@@ -24,6 +24,7 @@ crates/hairspring-wasm      WebAssembly backend
 crates/hairspring-dhyve     dhyve backend (experimental, off by default, not in the support matrix)
 crates/hairspring-props     Guest event protocol parser, verdicts, statistics (pure, no I/O)
 crates/hairspring-check     Pure history checkers
+crates/hairspring-compose   Answers each key of a Docker Compose project (experimental, off by default, runs nothing)
 crates/hairspring-pubsub    A pub/sub consumer model used as a demo target
 crates/hairspring-dapr      Simulated Dapr sidecar (standalone supervisor binary)
 crates/hairspring-mcp       MCP server for agents
