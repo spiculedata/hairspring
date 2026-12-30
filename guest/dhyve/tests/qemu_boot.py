@@ -380,14 +380,37 @@ def ready_seed_read_too_early(a):
             and "got a seed before ready" not in r["text"]), r
 
 
+READY_END_TRIES = 12  # whether the program is already gone when the launcher looks is a race, even with the launcher not real-time
+
+
+def is_ended_at_ready(r):
+    lines = r["text"].split("\n")
+    fails = fail_lines(r["text"])
+    return (len(fails) == 1 and fails[0].startswith("HS_LAUNCH_FAIL ended-at-ready ") and "HS_READY" not in lines
+            and not [l for l in lines if l.startswith("HS_EXIT")])
+
+
+def is_saved_with_the_program_still_there(r):
+    # the other thing that can happen: the launcher looked first, saved, and the program then ended; a plain pass that never opened the seed
+    un = r["parts"][1]
+    return "HS_READY" in r["text"].split("\n") and un[-2:] == ["HS_SEED_READ 0", "HS_EXIT 0 0"] and not fail_lines(r["text"])
+
+
 @case
 def ready_then_ended(a):
-    # the program ended before the machine was saved: a saved machine without a program gives every seed the same answer. Without
-    # seeded preemption the launcher is not real-time, so the program is gone by the time the launcher runs (on one processor).
-    r = ready_run(a, "rd-readyend", "ready-and-end", off="preempt")
-    lines = r["text"].split("\n")
-    return (len(fail_lines(r["text"])) == 1 and fail_lines(r["text"])[0].startswith("HS_LAUNCH_FAIL ended-at-ready ") and "HS_READY" not in lines
-            and not [l for l in lines if l.startswith("HS_EXIT")]), r
+    # The program ended before the machine was saved: a saved machine without a program gives every seed the same answer. Without
+    # seeded preemption the launcher is not real-time, so the program is usually gone by the time the launcher runs (on one
+    # processor), but not always. Each run must be one of the two outcomes; at least one of up to READY_END_TRIES must be the
+    # failure, which a launcher without the check never gives.
+    seen = []
+    for i in range(READY_END_TRIES):
+        r = ready_run(a, "rd-readyend%d" % i, "ready-and-end", off="preempt")
+        if is_ended_at_ready(r):
+            return True, dict(r, values=seen + ["ended-at-ready"])
+        seen.append("saved" if is_saved_with_the_program_still_there(r) else "other")
+        if seen[-1] == "other":
+            return False, dict(r, values=seen)
+    return False, dict(r, values=seen)
 
 
 @case

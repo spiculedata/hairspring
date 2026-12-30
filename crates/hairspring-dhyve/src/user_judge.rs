@@ -23,7 +23,8 @@ pub const BUDGET_USED: &str = "the program used its instruction budget";
 pub const OUT_OF_MEMORY: &str = "the guest ran out of memory";
 const EXIT_PREFIX: &[u8] = b"HS_EXIT ";
 const JOB_PREFIX: &[u8] = b"HS_JOB ";
-/// Ready mode only: the one line, just before the exit report, that says whether the program ever read its seed.
+/// Ready mode only: the one line, just before the exit report, that says whether the launcher handed the seed to a process that
+/// had the seed pipe open (`1`) or no process ever did (`0`). `1` is not proof that the seed was read.
 const SEED_NOT_READ: &[u8] = b"HS_SEED_READ 0";
 const SEED_READ: &[u8] = b"HS_SEED_READ 1";
 const MANY_EXITS: &str = "the console held more than one exit report";
@@ -316,8 +317,8 @@ fn exit_reports(lines: &[Vec<u8>]) -> usize {
 
 /// Where the launcher's seed line is, and what it says, when it is one a ready-mode trial may have: exactly one unframed line
 /// `HS_SEED_READ 0` or `HS_SEED_READ 1` after the job line, and an unframed exit report after it. The program's own output is
-/// framed, so it cannot be mistaken for the line; a program that writes the console itself and forges one makes two (or leaves
-/// one with no exit report after it), and neither is accepted.
+/// framed, so it cannot be mistaken for the line. A program running as root can still write to the console itself: a second line,
+/// or one with no exit report after it, is not accepted, but one written in place of the launcher's is, so the line is a hint.
 fn seed_line(lines: &[Vec<u8>], ready: bool) -> Option<(usize, bool)> {
     if !ready {
         return None;
@@ -335,9 +336,9 @@ fn seed_line(lines: &[Vec<u8>], ready: bool) -> Option<(usize, bool)> {
     (found.next().is_none() && exit_after).then(|| (at, line.as_slice() == SEED_READ))
 }
 
-/// Whether the program read its seed, as the launcher says at the end of a ready-mode trial: `Some(true)` for `HS_SEED_READ 1`,
-/// `Some(false)` for `HS_SEED_READ 0`, `None` when there is no such line (or `ready` is not set, or the line is not where the
-/// launcher puts it). A trial in which no seed was read says nothing about what a seed does.
+/// Whether the seed was handed to a process that had the seed pipe open, as the launcher says at the end of a ready-mode trial:
+/// `Some(true)` for `HS_SEED_READ 1` (opened, not necessarily read), `Some(false)` for `HS_SEED_READ 0` (no process opened it), `None` when there is no such line (or `ready` is not set, or the line is not where the
+/// launcher puts it). A trial with no `1` says nothing about what a seed does; a missing line is to be treated as `0`. The line is a hint, not proof.
 pub fn seed_read(serial: &Serial, ready: bool) -> Option<bool> {
     seed_line(&serial.lines, ready).map(|(_, read)| read)
 }
@@ -699,7 +700,8 @@ mod tests {
             assert!(!has_stray_line(&serial.lines, ready));
             assert_eq!(seed_read(&serial, ready), None);
         }
-        // One it writes to the console itself, beside the launcher's, makes two, and the trial is not trusted.
+        // One it writes to the console itself, beside the launcher's, makes two, and the trial is not trusted (one that replaces the
+        // launcher's is not caught: the line is a hint).
         let body = "HS_SEED_READ 1\nHS_SEED_READ 0\nHS_EXIT 0 0\n";
         assert!(matches!(judged_ready(body), Verdict::Inconclusive(_)));
         // And one written when the launcher wrote none (a program killed at the cap) has no exit report after it.

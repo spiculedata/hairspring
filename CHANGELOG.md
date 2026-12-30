@@ -17,7 +17,7 @@
   have). `get_guest_image.sh` refuses a kit from an older release, such as the v0.1-RC3 kit, with a message that says so.
   The published v0.1-RC3 kit still works with the published v0.1-RC3 program. Old bundles still read.
 - Experimental: a ready mode for the guest launcher (`hs-launch ready-run`), off unless the archive says so, so that a program
-  can say when it is ready and read its seed afterwards, with a line at the end of a trial (`HS_SEED_READ 0` or `1`) that says whether the seed was ever read. Nothing in `hairspring` uses it yet; see `docs/dhyve-internals.md`.
+  can say when it is ready and read its seed afterwards, with a line at the end of a trial (`HS_SEED_READ 0` or `1`) that says whether the seed was handed to a process that had the pipe open (a hint, not proof that it was read). Nothing in `hairspring` uses it yet; see `docs/dhyve-internals.md`.
 - The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets
   the new release, in which an undecided run exits 3 and not 0.
 - Experimental, off by default: the dhyve backend checks the checkpoint before each trial much faster. The check still
