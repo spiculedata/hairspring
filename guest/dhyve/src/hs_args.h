@@ -25,7 +25,8 @@ int hs_check_cwd(const char *cwd);
 
 /* The environment the program gets: the user's entries, with any HAIRSPRING_SEED and HAIRSPRING_PROC replaced,
  * then HAIRSPRING_SEED=<seed_text>, HAIRSPRING_PROC=p1, and HOME=/ when the user has none.
- * seed_text is decimal digits. strings is scratch for the two built strings (size HS_ENV_SCRATCH).
+ * seed_text is decimal digits, or NULL for ready mode, where the program gets no seed in its environment (it reads
+ * its seed from the pipe after the restore); then the user's HAIRSPRING_SEED entries are still dropped. strings is scratch for the two built strings (size HS_ENV_SCRATCH).
  * Writes pointers into out (size max, a NULL terminator included in the count of room needed).
  * Returns the number of entries, or -1 if it does not fit or seed_text is not digits. */
 #define HS_ENV_SCRATCH 64

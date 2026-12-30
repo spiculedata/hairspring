@@ -50,17 +50,21 @@ BUSYBOX_SHA256=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
 # kit pins below and these two are stated once, from the same build; the release job fails if its archive does not match
 # KIT_ARCHIVE_SHA256.
 BASE_BYTES=2171392
-BASE_SHA256=c4f36d05e3d0f1281215ab28a653d05fddb8cc940ac2273b40aeeaf497c29fcc
-BOTH_BYTES=2238464
-BOTH_SHA256=8e40a6a8c33e6e1aa02242b60a985023b2d0bcb1596c2914684b9bce6011c2ff
+BASE_SHA256=ac5d860c114e9ea952202cd0f7a4ff302be6cf9f128c9bf5e972e4234e6cea27
+BOTH_BYTES=2255872
+BOTH_SHA256=f76b54a09762a45e85f02e17116e9b1971b72aa203ae208618f440548ae3fd0f
 KIT_FILES="hsctl3 hs-launch base-init init NOTICE"
+# The two programs of the kit this script was written for (SHA-256 of hs-launch and of init). A kit given with --kit that differs
+# is refused first with a message a reader can act on; without it an older kit would only fail the image pins below.
+KIT_HS_LAUNCH_SHA256=5ed7e39e980f0f76f0d243e9dc5effb3d1157257ca17397955913548ec3db2c5
+KIT_INIT_SHA256=3823c426235648370acf4cdf30a1c1bb567228abd760e2a9313a477b33bbc111
 # The kit archive built by CI (build_kit.sh) and attached to the release. KIT_TAG names that release (scripts/check-kit-tag.sh
 # checks it when a release is made). The download is refused while any of the three is empty, and --kit DIR still works.
 KIT_URL=https://github.com/spiculedata/hairspring/releases/download
-KIT_TAG="v0.1-RC3"
+KIT_TAG="v0.1-RC4"
 KIT_ARCHIVE=hairspring-dhyve-guest-kit.tar.gz
-KIT_ARCHIVE_BYTES=74297
-KIT_ARCHIVE_SHA256=04439168f28884b59055a879227b770ac7f60c67b432ded1e6af1104f21d2a02
+KIT_ARCHIVE_BYTES=82810
+KIT_ARCHIVE_SHA256=047eaa16c1b1c56ca9aea09bb5232dc72aa4ee32f08d5f01532c7ff5daca2157
 
 KIT="" OUT="" FROM="" YES=0
 DECLINED=0 LOCKED=0 PARTFILE="" WORK=""
@@ -146,7 +150,15 @@ check_kit() {
 		regular_file "$KIT/$f" || die 2 "REFUSED the kit has no plain file $f ($KIT)"
 	done
 }
-if [ -n "$KIT" ]; then check_kit; elif [ -z "$KIT_TAG" ] || [ -z "$KIT_ARCHIVE_BYTES" ] || [ -z "$KIT_ARCHIVE_SHA256" ]; then
+# kit_is_ours: the kit's hs-launch and init are the ones this script was written for.
+kit_is_ours() {
+	for f in hs-launch init; do
+		case $f in hs-launch) want=$KIT_HS_LAUNCH_SHA256 ;; *) want=$KIT_INIT_SHA256 ;; esac
+		got=$(hash_of "$KIT/$f")
+		[ "$got" = "$want" ] || die 3 "FAILED the kit in $KIT is not the kit this version of Hairspring is made for: its $f is $got, not $want. A kit from an older release (v0.1-RC3 or earlier) does not work with this script, because the guest programs and the image changed, and seeds found with the older image do not carry over to this one. Use the kit of $KIT_TAG, or build it with build_kit.sh from this source. Nothing was installed."
+	done
+}
+if [ -n "$KIT" ]; then check_kit; kit_is_ours; elif [ -z "$KIT_TAG" ] || [ -z "$KIT_ARCHIVE_BYTES" ] || [ -z "$KIT_ARCHIVE_SHA256" ]; then
 	die 2 "REFUSED no release of the kit is pinned in this script yet; build it with build_kit.sh and pass --kit DIR. Nothing was downloaded or changed."
 fi
 
@@ -226,6 +238,14 @@ ensure_dir "$OUT/dl"
 
 # get_file NAME BYTES SHA BASEURL: a verified copy of the file at OUT/dl/NAME. The bytes arrive in a mktemp name inside OUT/dl and
 # are renamed only after the size and SHA-256 are right; a file already there that does not verify is not touched.
+# The download did not finish. For the kit that may be because the release named by KIT_TAG does not exist yet (a source tree can be
+# ahead of its release): running again will not help then.
+download_failed() {
+	if [ "$1" = "$KIT_ARCHIVE" ]; then
+		die 4 "FAILED the download of $1 did not finish; nothing was kept. The release $KIT_TAG may not be out yet, and then running again will not help: build the kit with build_kit.sh (in this folder) and give it with --kit DIR."
+	fi
+	die 4 "FAILED the download of $1 did not finish; nothing was kept. Run again."
+}
 get_file() {
 	name=$1 want_bytes=$2 want_sha=$3 base=$4
 	dest=$OUT/dl/$name
@@ -242,7 +262,7 @@ get_file() {
 		cp "$FROM/$name" "$PARTFILE" || die 5 "FAILED $name could not be copied (disk full?)"
 	else
 		say "fetch  $name"
-		fetch -q -S "$want_bytes" -o "$PARTFILE" "$base/$name" || die 4 "FAILED the download of $name did not finish; nothing was kept. Run again."
+		fetch -q -S "$want_bytes" -o "$PARTFILE" "$base/$name" || download_failed "$name"
 	fi
 	regular_file "$PARTFILE" || die 3 "FAILED $name is not a plain file"
 	got=$(size_of "$PARTFILE")
@@ -267,6 +287,7 @@ if [ -z "$KIT" ]; then
 	(cd "$WORK/kit" && tar -xf "$OUT/dl/$KIT_ARCHIVE") || die 3 "FAILED the kit archive could not be unpacked"
 	KIT=$WORK/kit
 	check_kit
+	kit_is_ours
 fi
 get_file "$KERNEL_DEB" "$KERNEL_DEB_BYTES" "$KERNEL_DEB_SHA256" "$SOURCE_URL"
 get_file "$BUSYBOX_DEB" "$BUSYBOX_DEB_BYTES" "$BUSYBOX_DEB_SHA256" "$SOURCE_URL"

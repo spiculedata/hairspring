@@ -16,7 +16,7 @@ done
 "$GUEST/build_image.sh" --base "$BASE" --cpio-tool "$TOOL" --cc "$CC" --out "$SCRATCH/bt/deeper/still/b" --test-programs >/dev/null
 mkdir -p "$SCRATCH/bt/copy/elsewhere"; cp -R "$GUEST" "$SCRATCH/bt/copy/elsewhere/dhyve"
 "$SCRATCH/bt/copy/elsewhere/dhyve/build_image.sh" --base "$BASE" --cpio-tool "$TOOL" --cc "$CC" --out "$SCRATCH/bt/c" --test-programs >/dev/null
-for f in bin/hs-launch root/init extra.cpio initrd.cpio bin/test/hs-case bin/test/lost-update; do
+for f in bin/hs-launch root/init extra.cpio initrd.cpio bin/test/hs-case bin/test/lost-update bin/test/hs-ready-case; do
 	cmp "$SCRATCH/bt/a/$f" "$SCRATCH/bt/deeper/still/b/$f" && echo "equal $f (other output folder)" || fail=1
 	cmp "$SCRATCH/bt/a/$f" "$SCRATCH/bt/c/$f" && echo "equal $f (sources at another path)" || fail=1
 done

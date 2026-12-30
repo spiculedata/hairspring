@@ -3,28 +3,28 @@
 //!
 //! ```text
 //! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... [--memory-mib N] -- COMMAND [ARG]...
-//! dhyve-user-tool judge LOG [--cap] [--timeout SECS]
+//! dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]
 //! dhyve-user-tool check-prepare LOG
 //! ```
 //!
 //! `build-image` writes BASE followed by the archive of ROOTFS (and prints the totals the guest will recount); it refuses
 //! what a run refuses. `judge` reads the console log of one trial and prints one line: `<kind> <reason>`, where the kind is
 //! one of pass, violation, deadlock, hang, inconclusive, infra and error (the run could not judge it at all). `--cap` says
-//! the trial ended because its time ran out. `check-prepare` reads the console log of a prepare and prints `ok <features>
+//! the trial ended because its time ran out; `--ready` says it is a ready-mode trial, whose log may hold the seed line. `check-prepare` reads the console log of a prepare and prints `ok <features>
 //! <off>` or `error <reason>`, the way a run reads it before any trial. Exit 0 when it printed a line, 2 for bad use.
 //! Built only with the `driver` feature.
 use hairspring_dhyve::image::build_image;
 use hairspring_dhyve::prepare_log_verdict;
 use hairspring_dhyve::rootwalk::walk_for;
 use hairspring_dhyve::serial;
-use hairspring_dhyve::user_judge::judge_user_log;
+use hairspring_dhyve::user_judge::judge_user_log_as;
 use hairspring_dhyve::userdata::user_files;
 use hairspring_engine::verdict::Verdict;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 5;
-const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
+const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
 
 fn kind_and_reason(v: &Verdict) -> (&'static str, String) {
     match v {
@@ -86,11 +86,13 @@ fn judge(args: &[String]) -> Result<(), String> {
         .unwrap_or(DEFAULT_TIMEOUT_SECS);
     let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
     let serial = serial::parse(&bytes, false);
-    match judge_user_log(
+    let ready = rest.iter().any(|a| a == "--ready");
+    match judge_user_log_as(
         &serial,
         cap,
         hairspring_dhyve::runlog::LogEnd::Unchecked,
         timeout,
+        ready,
     ) {
         Ok(j) => {
             let (kind, reason) = kind_and_reason(&j.verdict);

@@ -8,12 +8,15 @@ OUT=${TMPDIR:-/tmp}/hs-unit.$$
 mkdir -p "$OUT"
 trap 'rm -rf "$OUT"' EXIT
 fail=0
-for t in frame rng args tree; do
+for t in frame rng args tree ready autogroup fields; do
 	case "$t" in
 	frame) srcs="$HERE/../src/hs_frame.c" ;;
 	rng) srcs="$HERE/../src/hs_rng.c" ;;
 	args) srcs="$HERE/../src/hs_args.c" ;;
 	tree) srcs="$HERE/../src/hs_tree.c" ;;
+	ready) srcs="$HERE/../src/hs_ready.c" ;;
+	autogroup) srcs="$HERE/../src/hs_autogroup.c" ;;
+	fields) srcs="$HERE/../src/hs_fields.c $HERE/../src/hs_ready.c" ;;
 	esac
 	libs=""
 	[ "$t" = rng ] && libs="-lm"

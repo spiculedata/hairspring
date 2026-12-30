@@ -10,15 +10,20 @@ program inside the VM, the init that calls it, and the build and tests for them.
 
 | Path | What it is |
 |---|---|
-| `src/hs_launch.c` | `hs-launch`, one static musl program. `check` and `run [--off LIST] <seed>`. |
+| `src/hs_launch.c` | `hs-launch`, one static musl program. `check`, `run [--off LIST] <seed>` and `ready-run [--off LIST]` (ready mode, experimental). |
+| `src/hs_console.c`, `src/hs_pump.c` | The launcher's console lines and output cap, and the reading of the program's pipes. |
+| `src/hs_ready.c`, `src/hs_fields.c` | Ready mode: the mode file, the `ready` word, the two named pipes and the seed text; the fw_cfg fields a restore reads. See [ready mode](../../docs/dhyve-internals.md). |
+| `src/hs_ready_run.c`, `src/hs_oom.c`, `src/hs_entropy.h` | Ready mode's waiting and what follows a restore (split out of `hs_launch.c`), the guest's memory-kill count, and the entropy step the ordinary run and ready mode share. |
+| `src/hs_autogroup.c` | Turns scheduler autogroups off before the program starts, and reads the setting back. |
 | `src/hs_rng.c` | One SplitMix64 stream per seed: 32 entropy bytes, a start phase, then change points. Pure C. |
 | `src/hs_frame.c` | Output framing and escaping, and a reference decoder. Pure C. |
 | `src/hs_args.c` | Parsing of the data files and the program's environment. Pure C. |
 | `src/hs_root.c` | `chroot` first, then the mounts (`/dev` with `shm` and `pts` of their own), and the loopback interface up. `hs-launch check` also resizes the root RAM disk to 60% of the memory (`hs_root_resize`). |
 | `src/hs_preempt.c` | Seeded preemption and demotion of threads. Can be left out of the build. |
+| `src/hsctl3_core.c`, `src/hsctl3_real.c` | `hsctl3` (fw_cfg reads and the hypercalls) and its real hardware operations, which `hs-launch` also uses in ready mode. |
 | `init/init.sh` | The generic init. |
 | `build_image.sh` | Builds the base image: a base initrd plus one appended archive (init and `hs-launch`). |
-| `programs/` | Test programs: `hs_case.c` (one case per name) and `lost_update.c` (two threads, never reads the seed). |
+| `programs/` | Test programs: `hs_case.c` (one case per name), `hs_ready_case.c` (ready mode and the scheduler setting) and `lost_update.c` (two threads, never reads the seed). |
 | `tools/` | `cpio_newc.py`, the small deterministic newc archive writer the image build uses. |
 | `tests/` | Host unit tests, init model tests, build tests, the QEMU boot script and the end-to-end test. |
 
@@ -60,7 +65,7 @@ Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarde
 
 ## Tests
 
-- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files. Plain C11; macOS and Linux.
+- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, and the autogroup setting. Plain C11; macOS and Linux.
 - `python3 -B tests/test_init.py` and `tests/test_hsframe.py`: init logic against fakes; the reference decoder.
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.

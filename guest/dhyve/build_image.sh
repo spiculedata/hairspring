@@ -19,7 +19,7 @@
 #              comma separated), for a control run. The kernel command line is fixed on the target machine, so a
 #              control image has to carry this itself. It is written in MANIFEST.txt as `launch-off:`, and the image says
 #              so on the console (HS_IMAGE ... off=LIST), so a run prints a TEST IMAGE line and records it in its bundle.
-# --test-programs   also build hs-case and lost-update into DIR/bin/test (for test targets; never in the image).
+# --test-programs   also build hs-case, lost-update and hs-ready-case into DIR/bin/test (for test targets; never in the image).
 # Writes DIR/bin/hs-launch, DIR/root/, DIR/extra.cpio, DIR/initrd.cpio, DIR/MANIFEST.txt (sha-256 of every input and
 # output). Two builds with the same inputs, compiler and options give byte-equal files, whatever the output path.
 set -euo pipefail
@@ -65,7 +65,7 @@ case "$LAUNCH_OFF" in
 *[!a-z,]*) echo "bad --launch-off (rng, phase, preempt, all; comma separated)" >&2; exit 2 ;;
 esac
 if [ -n "$LAUNCH_OFF" ]; then DEFS+=("-DHS_BUILD_OFF=\"$LAUNCH_OFF\""); fi
-SRC=(hs_launch.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c)
+SRC=(hs_launch.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hsctl3_core.c hsctl3_real.c)
 [ "$FEATURES" = 1a ] || SRC+=(hs_preempt.c)
 SRCPATHS=(); for s in "${SRC[@]}"; do SRCPATHS+=("$HERE/src/$s"); done
 "$CC" "${CFLAGS[@]}" "${DEFS[@]}" -o "$OUT/bin/hs-launch" "${SRCPATHS[@]}" "${LDFLAGS[@]}"
@@ -73,6 +73,7 @@ if [ "$TESTPROGS" = 1 ]; then
 	mkdir -p "$OUT/bin/test"
 	"$CC" "${CFLAGS[@]}" -pthread -o "$OUT/bin/test/hs-case" "$HERE/programs/hs_case.c" "${LDFLAGS[@]}"
 	"$CC" "${CFLAGS[@]}" -pthread -o "$OUT/bin/test/lost-update" "$HERE/programs/lost_update.c" "${LDFLAGS[@]}"
+	"$CC" "${CFLAGS[@]}" -pthread -o "$OUT/bin/test/hs-ready-case" "$HERE/programs/hs_ready_case.c" "${LDFLAGS[@]}"
 fi
 
 install -m 0755 "$HERE/init/init.sh" "$OUT/root/init"
@@ -99,7 +100,7 @@ cmp <(tail -c +"$((BASE_BYTES + 1))" "$OUT/initrd.cpio") "$OUT/extra.cpio"
 		echo "output $(sha "$OUT/$f") $(wc -c < "$OUT/$f" | tr -d ' ') $f"
 	done
 	if [ "$TESTPROGS" = 1 ]; then
-		for f in bin/test/hs-case bin/test/lost-update; do
+		for f in bin/test/hs-case bin/test/lost-update bin/test/hs-ready-case; do
 			echo "output $(sha "$OUT/$f") $(wc -c < "$OUT/$f" | tr -d ' ') $f"
 		done
 	fi

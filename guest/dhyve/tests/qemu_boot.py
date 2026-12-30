@@ -27,12 +27,12 @@ CMDLINE = "console=ttyS0 nokaslr norandmaps rdinit=/init quiet initramfs_options
 OVERRIDE = "k=0000000000v=00000000000000000000"
 
 
-def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, break_exec=False):
+def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, break_exec=False, ready=None):
     """A per-target archive: hs/argv, hs/env, hs/cwd, hs/root/** (the test programs and any extra files)."""
     root = os.path.join(scratch, "target-" + name)
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(os.path.join(root, "hs", "root"))
-    for prog in ("hs-case", "lost-update"):
+    for prog in ("hs-case", "lost-update", "hs-ready-case"):
         dst = os.path.join(root, "hs", "root", prog)
         shutil.copy(os.path.join(image_dir, "bin", "test", prog), dst)
         os.chmod(dst, 0o755)
@@ -48,6 +48,9 @@ def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, bre
         f.write(b"".join(e.encode() + b"\0" for e in env))
     with open(os.path.join(root, "hs", "cwd"), "wb") as f:
         f.write(cwd.encode() + b"\0")
+    if ready is not None:  # ready mode: the archive's hs/ folder holds a `ready` file naming the mode
+        with open(os.path.join(root, "hs", "ready"), "w") as f:
+            f.write(ready)
     hstree.write_tree_file(root)
     return root
 
@@ -127,7 +130,8 @@ def case(fn):
 def run_simple(a, name, argv, **kw):
     off = kw.pop("off", None)
     kw["off"] = off
-    root = make_target(a.scratch, name, a.image_dir, argv, env=kw.pop("env", ()), files=kw.pop("files", None), cwd=kw.pop("cwd", "/"))
+    root = make_target(a.scratch, name, a.image_dir, argv, env=kw.pop("env", ()), files=kw.pop("files", None), cwd=kw.pop("cwd", "/"),
+                       ready=kw.pop("ready", None))
     r = boot(a, name, root, **kw)
     r["parts"] = parts(r["text"])
     return r
@@ -287,6 +291,213 @@ def lost_update_switch(a):
     return ok, dict(r, outcomes=res)
 
 
+# ---- ready mode (experimental) and the scheduler setting. QEMU shows that the pieces work in a real Linux kernel; whether the
+# machine is saved at the right moment, and what a restore does to a program, only dhyve can show.
+
+READY_JOB = "HS_JOB " + D20(1) + " rc=0"
+
+
+def ready_run(a, name, mode, **kw):
+    kw.setdefault("ready", "pipe\n")
+    return run_simple(a, name, ["/hs-ready-case", mode], **kw)
+
+
+def fail_lines(text):
+    return [l for l in text.split("\n") if l.startswith("HS_LAUNCH_FAIL")]
+
+
+@case
+def ready_then_seed(a):
+    r = ready_run(a, "rd-ok", "ok", seed=42)
+    lines = r["text"].split("\n")
+    pre, un, out, err, _ = r["parts"]
+    need = ["O starting", "HS_READY", READY_JOB, "O seed=42 env=none", "HS_SEED_READ 1", "HS_EXIT 0 0"]
+    at = [lines.index(n) if n in lines else -1 for n in need]
+    ok = (all(i >= 0 for i in at) and at == sorted(at) and lines.count("HS_READY") == 1 and "HS_USER_GUEST 1" in lines
+          and lines.index("HS_USER_GUEST 1") < at[0] and out == [b"seed=42 env=none"] and not fail_lines(r["text"]) and r["rc"] == 0)
+    return ok, dict(r, at=at)
+
+
+@case
+def ready_output_is_split_at_ready(a):
+    r = ready_run(a, "rd-split", "split", seed=7)
+    pre, un, out, err, _ = r["parts"]
+    before = [l for l in pre if l.startswith("O ")]
+    return (before == ["O A"] and out == [b"B", b"C"] and un[-1] == "HS_EXIT 0 0"), r
+
+
+@case
+def ready_counts_restart_at_ready(a):
+    r = ready_run(a, "rd-flood", "flood-then-ready", seed=4, timeout=300)
+    lines = r["text"].split("\n")
+    i = lines.index("HS_READY") if "HS_READY" in lines else -1
+    pre, post = lines[:i], lines[i + 1:]
+    ok = (i > 0 and "HS_CUT" in pre and "HS_CUT" not in post and "O after ready" in post and post[-3:-1] != [] and
+          [l for l in post if l.startswith("HS_EXIT")] == ["HS_EXIT 0 0"] and not fail_lines(r["text"]))
+    return ok, r
+
+
+@case
+def ready_never(a):
+    r = ready_run(a, "rd-never", "never", timeout=40)
+    return (r["timed_out"] and "HS_READY" not in r["text"].split("\n") and not fail_lines(r["text"])), r
+
+
+@case
+def ready_program_ends_first(a):
+    r = ready_run(a, "rd-end", "end")
+    lines = r["text"].split("\n")
+    ok = ("HS_LAUNCH_FAIL ended-before-ready 3" in lines and "O bye" in lines and "HS_READY" not in lines
+          and not [l for l in lines if l.startswith("HS_EXIT")] and lines.index("O bye") < lines.index("HS_LAUNCH_FAIL ended-before-ready 3"))
+    return ok, r
+
+
+@case
+def ready_nonsense_word(a):
+    r = ready_run(a, "rd-bad", "bad")
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL ready-word 22"] and "HS_READY" not in r["text"].split("\n")), r
+
+
+@case
+def ready_twice_before_the_save(a):
+    r = ready_run(a, "rd-twice", "twice")
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL ready-twice 0"] and "HS_READY" not in r["text"].split("\n")), r
+
+
+@case
+def ready_twice_after_the_save(a):
+    r = ready_run(a, "rd-twice2", "twice-later", seed=5, timeout=60)
+    lines = r["text"].split("\n")
+    ok = (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL ready-twice 0"] and "HS_READY" in lines and "O seed=5" in lines
+          and lines.index("HS_READY") < lines.index("HS_LAUNCH_FAIL ready-twice 0"))
+    return ok, r
+
+
+@case
+def ready_seed_read_too_early(a):
+    r = ready_run(a, "rd-first", "seed-first")
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL seed-before-ready 0"] and "HS_READY" not in r["text"].split("\n")
+            and "got a seed before ready" not in r["text"]), r
+
+
+READY_END_TRIES = 12  # whether the program is already gone when the launcher looks is a race, even with the launcher not real-time
+
+
+def is_ended_at_ready(r):
+    lines = r["text"].split("\n")
+    fails = fail_lines(r["text"])
+    return (len(fails) == 1 and fails[0].startswith("HS_LAUNCH_FAIL ended-at-ready ") and "HS_READY" not in lines
+            and not [l for l in lines if l.startswith("HS_EXIT")])
+
+
+def is_saved_with_the_program_still_there(r):
+    # the other thing that can happen: the launcher looked first, saved, and the program then ended; a plain pass that never opened the seed
+    un = r["parts"][1]
+    return "HS_READY" in r["text"].split("\n") and un[-2:] == ["HS_SEED_READ 0", "HS_EXIT 0 0"] and not fail_lines(r["text"])
+
+
+@case
+def ready_then_ended(a):
+    # The program ended before the machine was saved: a saved machine without a program gives every seed the same answer. Without
+    # seeded preemption the launcher is not real-time, so the program is usually gone by the time the launcher runs (on one
+    # processor), but not always. Each run must be one of the two outcomes; at least one of up to READY_END_TRIES must be the
+    # failure, which a launcher without the check never gives.
+    seen = []
+    for i in range(READY_END_TRIES):
+        r = ready_run(a, "rd-readyend%d" % i, "ready-and-end", off="preempt")
+        if is_ended_at_ready(r):
+            return True, dict(r, values=seen + ["ended-at-ready"])
+        seen.append("saved" if is_saved_with_the_program_still_there(r) else "other")
+        if seen[-1] == "other":
+            return False, dict(r, values=seen)
+    return False, dict(r, values=seen)
+
+
+@case
+def ready_then_leaves_without_reading_the_seed(a):
+    # alive at the save, gone before it reads the seed: a plain pass, and the line says the seed was never read
+    r = ready_run(a, "rd-leave", "ready-then-leave", seed=6)
+    lines = r["text"].split("\n")
+    un = r["parts"][1]
+    ok = ("HS_READY" in lines and un[-2:] == ["HS_SEED_READ 0", "HS_EXIT 0 0"] and not fail_lines(r["text"]) and r["rc"] == 0)
+    return ok, r
+
+
+@case
+def ordinary_run_prints_no_seed_line(a):
+    r = run_simple(a, "plain-noseedline", ["/hs-case", "pass"])
+    return ("HS_SEED_READ" not in r["text"]), r
+
+
+@case
+def ready_output_before_ready_stays_before_it_whatever_its_size(a):
+    # more than one read of the launcher (4 KiB) written before `ready`: all of it is the prepare's, none lands in the trial
+    r = ready_run(a, "rd-burst", "burst-then-ready", seed=8, off="preempt", timeout=120)
+    lines = r["text"].split("\n")
+    i = lines.index("HS_READY") if "HS_READY" in lines else -1
+    pre, post = lines[:i], lines[i + 1:]
+    got = [l for l in pre if l.startswith("O burst line ")]
+    ok = (i > 0 and len(got) == 1500 and not [l for l in post if l.startswith("O burst")] and r["parts"][2] == [b"after seed=8"]
+          and not fail_lines(r["text"]))
+    return ok, dict(r, got=len(got))
+
+
+@case
+def ready_oom_kill_of_the_program_before_ready_is_not_a_start(a):
+    r = ready_run(a, "rd-oom-self", "oom-self", timeout=240)
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL oom-before-ready 0"] and "HS_READY" not in r["text"].split("\n")), r
+
+
+@case
+def ready_oom_kill_of_a_child_before_ready_is_not_a_start(a):
+    r = ready_run(a, "rd-oom-child", "oom-child", seed=2, timeout=240)
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL oom-before-ready 0"] and "HS_READY" not in r["text"].split("\n")), r
+
+
+@case
+def ready_mode_file_is_checked(a):
+    r = ready_run(a, "rd-mode", "ok", ready="nonsense\n")
+    return (fail_lines(r["text"]) == ["HS_LAUNCH_FAIL ready-mode 22"] and "HS_READY" not in r["text"].split("\n")), r
+
+
+@case
+def ready_threads_demoted_only_after(a):
+    r = ready_run(a, "rd-threads", "threads", seed=3, timeout=240)
+    out = [l.decode() for l in r["parts"][2]]
+    pre = [l for l in r["parts"][0] if l.startswith("O ")]
+    return (pre == ["O before idle=0"] and out == ["after idle=1"] and r["parts"][1][-1] == "HS_EXIT 0 0"), r
+
+
+AUTOGROUP_TRIES = 5  # QEMU on a busy computer stalls now and then, which gives the held-back process a share it does not have on a quiet one
+
+
+def sessions_run(a, name, mode):
+    r = run_simple(a, name, ["/hs-ready-case", mode], timeout=120, off="preempt")  # seeded preemption off: only the program's own hold-back
+    out = [l.decode() for l in r["parts"][2]]
+    share = int(out[1].split("=")[1]) if len(out) == 2 and out[1].startswith("held_back_share=") else -1
+    return r, out, share
+
+
+@case
+def autogroup_off_before_the_program(a):
+    # Two sessions, one held back (SCHED_IDLE): with autogroups off by the launcher the held-back one gets almost nothing. A run
+    # with the setting left on never gets below about half, so one run at or under 5 shows the setting did it.
+    shares = []
+    for i in range(AUTOGROUP_TRIES):
+        r, out, share = sessions_run(a, "ag-off%d" % i, "sessions")
+        shares.append(share)
+        if out[:1] == ["autogroup=0"] and 0 <= share <= 5 and r["parts"][1][-1] == "HS_EXIT 0 0":
+            return True, dict(r, out=out, values=shares)
+    return False, dict(r, out=out, values=shares)
+
+
+@case
+def autogroup_on_for_comparison(a):
+    # the same two sessions with the setting turned back on by the program itself: the held-back session gets about half
+    r, out, share = sessions_run(a, "ag-on", "sessions-keep")
+    return (out[:1] == ["autogroup=1"] and 30 <= share <= 70 and r["parts"][1][-1] == "HS_EXIT 0 0"), dict(r, out=out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     for k in ("image-dir", "kernel", "qemu", "cpio-tool", "scratch"):
@@ -303,7 +514,7 @@ def main():
         except Exception as e:  # a parse error of the console is a failed case, reported
             ok, r = False, {"error": repr(e)}
         bad += 0 if ok else 1
-        info = {k: v for k, v in r.items() if k in ("rc", "timed_out", "wall_s", "forwarded", "values", "outcomes", "error", "got", "dir")}
+        info = {k: v for k, v in r.items() if k in ("rc", "timed_out", "wall_s", "forwarded", "values", "outcomes", "error", "got", "dir", "at", "out")}
         results[n] = {"pass": ok, **info}
         print(("PASS " if ok else "FAIL ") + n, json.dumps(info), flush=True)
     with open(os.path.join(a.scratch, "results.json"), "w") as f:

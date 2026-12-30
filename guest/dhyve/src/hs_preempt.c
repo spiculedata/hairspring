@@ -49,6 +49,11 @@ int hs_preempt_enter(void)
 	return sys_setscheduler(0, SCHED_FIFO, 1);
 }
 
+int hs_preempt_leave(void)
+{
+	return sys_setscheduler(0, SCHED_OTHER, 0);
+}
+
 static int cmp_task(const void *a, const void *b)
 {
 	pid_t x = ((const task_info *)a)->tid;
