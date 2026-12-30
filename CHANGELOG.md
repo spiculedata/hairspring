@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Documentation
+
+- The FreeBSD set-up page (`packaging/dhyve/README.md`) is easier to follow for a new tester. Step 3 starts in its own folder and says `MISSING` for an absent file. The `/boot/loader.conf` edit and restart are the administrator's job in step 7. The network list names `release-assets.githubusercontent.com`. Step 14 uses your own failing seed and shows how to read the program's own text. The copy-and-check block of step 8 ends with a failing status when a file differs. The page also says how to run on a machine that already has an earlier set-up, and that the checksums come from the same place as the downloads.
+
 ### Changed
 
 - The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets

@@ -34,7 +34,8 @@ SHIM
 }
 
 readme_run() {
-  (cd "$W" && PATH="$SB/bin:$TMP/real" "$TEST_SH" "$SB/block.sh") >"$SB/out" 2>&1
+  RS=0
+  (cd "$W" && PATH="$SB/bin:$TMP/real" "$TEST_SH" "$SB/block.sh") >"$SB/out" 2>&1 || RS=$?
 }
 
 # The same, but a block that does not end in ten seconds is stopped and marked.
@@ -48,6 +49,7 @@ readme_run_limited() {
 }
 
 expect_line() { grep -qx "$1" "$SB/out" || fail_now "missing line: $1" "$(cat "$SB/out")"; }
+expect_status() { [ "$RS" = "$1" ] || fail_now "the block ended with status $RS, not $1" "$(cat "$SB/out")"; }
 expect_no_same_for() { ! grep -q "^SAME $1\$" "$SB/out" || fail_now "SAME for $1" "$(cat "$SB/out")"; }
 
 readme_case "readme: the block is found and says what the page says"
@@ -58,7 +60,8 @@ t_end
 readme_case "readme: five good files say SAME and nothing else"
 readme_run
 for f in $FILES; do expect_line "SAME $f"; done
-! grep -q 'DIFFERENT\|COPY FAILED' "$SB/out" || fail_now "unexpected failure line" "$(cat "$SB/out")"
+expect_line "CHECK PASSED"; expect_status 0
+! grep -q 'DIFFERENT\|COPY FAILED\|CHECK FAILED' "$SB/out" || fail_now "unexpected failure line" "$(cat "$SB/out")"
 [ "$(grep -c '^sha256 ' "$W/build/build.manifest")" = 5 ] || fail_now "build.manifest is not the five pin lines" "$(cat "$W/build/build.manifest")"
 t_end
 
@@ -66,6 +69,8 @@ readme_case "readme: a changed file says DIFFERENT"
 printf 'changed\n' >>"$SB/user-build/bin/vmm.ko"
 readme_run
 expect_line "DIFFERENT bin/vmm.ko"; expect_no_same_for bin/vmm.ko; expect_line "SAME bin/bhyve"
+expect_status 1; ! grep -qx "CHECK PASSED" "$SB/out" || fail_now "CHECK PASSED after a difference"
+grep -q "^CHECK FAILED" "$SB/out" || fail_now "no CHECK FAILED line" "$(cat "$SB/out")"
 t_end
 
 readme_case "readme: a missing BUILT line is never SAME"
@@ -85,6 +90,7 @@ readme_case "readme: a file that cannot be copied, and a link to nothing, are no
 rm "$SB/user-build/lib/libvmmapi.so.7"; ln -s /no/such/file "$SB/user-build/lib/libvmmapi.so.7"
 rm "$SB/user-build/bin/bhyve"
 readme_run
+expect_status 1
 expect_line "COPY FAILED lib/libvmmapi.so.7"; expect_line "DIFFERENT lib/libvmmapi.so.7"; expect_no_same_for lib/libvmmapi.so.7
 expect_line "COPY FAILED bin/bhyve"; expect_line "DIFFERENT bin/bhyve"
 t_end

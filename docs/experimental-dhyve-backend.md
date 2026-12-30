@@ -59,16 +59,16 @@ not theirs**, and they have not reviewed it. See [the patch notes](../packaging/
 - **Tried:** one Intel Xeon machine, FreeBSD 15.2-RELEASE. Short test runs as an account in `wheel` with `sudo` (used for the
   root steps only; the backend never calls it), and again as an account outside `wheel` with no `sudo`, with the root steps done
   from another login. One restart was done with the module loaded; after it the module was loaded again, `hairspring doctor`
-  was ok, and the same failing seed and the same passing seed gave the same results as before. **Not tried:** other
-  Intel models, **AMD (not tried)**, any FreeBSD release other than 15.2-RELEASE, and downloading the program and the kit from a
-  release.
+  was ok, and the same failing seed and the same passing seed gave the same results as before. A later run followed the
+  set-up page with the public v0.1-RC3 downloads, in its own folders on a machine that already had an earlier set-up, and every
+  step we could run worked (the restart step was not part of it). **Not tried:** the page on a clean machine with the default
+  folders, other Intel models, **AMD (not tried)**, and any FreeBSD release other than 15.2-RELEASE.
 - **The guest kernel and initial RAM disk come from `guest/dhyve/get_guest_image.sh`**, which downloads two Ubuntu packages after
   you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest
   kit, which a release job builds and which also holds the example program. The kit is attached to releases
   from v0.1-RC3 on, and you can also build it with `guest/dhyve/build_kit.sh` (see
   [dhyve-internals.md](dhyve-internals.md)). The script has been run on one FreeBSD 15.2 machine, as an ordinary account, with its
-  real downloads from Ubuntu's archive (our kit was given with `--kit`; we haven't tried downloading the
-  kit from a release), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on
+  real downloads from Ubuntu's archive (the kit was given with `--kit`, and later downloaded from the v0.1-RC3 release), twice from new, and the image it built equalled the pinned hash. Short test runs with that image ran on
   the same machine. Nothing more has been tried. `HAIRSPRING_DHYVE_KERNEL` and `HAIRSPRING_DHYVE_INITRD` name the two files it makes.
 - **A `hairspring` for FreeBSD** is attached to releases from v0.1-RC3 on. You can also build it yourself with the `dhyve`
   feature (see "Building it"). Ours were cross-built from another operating system against a FreeBSD sysroot;
