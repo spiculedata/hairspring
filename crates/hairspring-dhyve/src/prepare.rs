@@ -318,22 +318,20 @@ impl Session {
         let Some(secs) = self.ready_timeout_secs else {
             return e;
         };
-        let log_full = match ended {
-            Ended::Cap if e.kind == InfraKind::NoReady => false,
-            Ended::Breach(Breach::RunLog(_)) if ready_events == 0 => true,
-            Ended::Breach(Breach::UartLog(_)) if ready_events == 0 => {
-                return crate::ready_errors::printed_too_much(self.bounds.uart_log_bytes);
-            }
-            _ => return e,
+        let Some(why) = not_ready_why(ended, e.kind, ready_events) else {
+            return e;
         };
         let serial = crate::serial::read(&run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten()
             .unwrap_or_default();
-        if log_full {
-            crate::ready_errors::not_ready_log_full(waited.as_secs(), secs, &serial.lines)
-        } else {
-            crate::ready_errors::not_ready_in_time(secs, &serial.lines)
+        let waited = waited.as_secs();
+        match why {
+            NotReady::TimeRanOut => crate::ready_errors::not_ready_in_time(secs, &serial.lines),
+            NotReady::RunLogFull => {
+                crate::ready_errors::not_ready_log_full(waited, secs, Some(&serial.lines))
+            }
+            NotReady::ConsoleFull => crate::ready_errors::not_ready_log_full(waited, secs, None),
         }
     }
 
@@ -367,7 +365,51 @@ impl Session {
     }
 }
 
+/// Why a prepare in ready mode ended with no `ready` from the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotReady {
+    TimeRanOut,
+    RunLogFull,
+    ConsoleFull,
+}
+
+/// The reason, when the end of the prepare is the program's not saying `ready`. After a `ready` it never is.
+fn not_ready_why(ended: Ended, kind: InfraKind, ready_events: u32) -> Option<NotReady> {
+    match ended {
+        _ if ready_events > 0 => None,
+        Ended::Cap if kind == InfraKind::NoReady => Some(NotReady::TimeRanOut),
+        Ended::Breach(Breach::RunLog(_)) if kind == InfraKind::LogBound => {
+            Some(NotReady::RunLogFull)
+        }
+        Ended::Breach(Breach::UartLog(_)) if kind == InfraKind::LogBound => {
+            Some(NotReady::ConsoleFull)
+        }
+        _ => None,
+    }
+}
+
 /// Removes the files of a prepare that succeeded: the logs and inputs are no longer needed.
 fn remove_run_files(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(test)]
+mod not_ready_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_log_or_the_time_is_the_programs_not_saying_ready_only_before_it_said_it() {
+        let run_log = Ended::Breach(Breach::RunLog(1));
+        let console = Ended::Breach(Breach::UartLog(1));
+        for (ended, kind, why) in [
+            (Ended::Cap, InfraKind::NoReady, NotReady::TimeRanOut),
+            (run_log, InfraKind::LogBound, NotReady::RunLogFull),
+            (console, InfraKind::LogBound, NotReady::ConsoleFull),
+        ] {
+            assert_eq!(not_ready_why(ended, kind, 0), Some(why));
+            assert_eq!(not_ready_why(ended, kind, 1), None, "{why:?} after `ready`");
+            // Another error found first, such as a launch failure, keeps its own message.
+            assert_eq!(not_ready_why(ended, InfraKind::ReadyMode, 0), None);
+        }
+    }
 }

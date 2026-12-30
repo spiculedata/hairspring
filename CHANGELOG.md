@@ -21,7 +21,8 @@
 
 - Experimental, off by default: now and then a dhyve trial was counted as a host error ("the resume command was not taken (another
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
-  and the trial was ended when they came in the less usual one. Both orders are now accepted.
+  and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
+  `branch_limit`.
 
 ### Changed
 

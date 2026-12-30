@@ -129,9 +129,14 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
     assert_eq!((out.trials, rig.starts().len()), (0, 1));
     assert!(out.failure.is_none());
     let text = out.error.unwrap();
-    assert!(text.contains("did not say `ready`"), "{text}");
+    assert!(
+        text.contains("did not say `ready` within ") && text.contains(" seconds, "),
+        "{text}"
+    );
     assert!(text.contains("`ready_timeout_secs`"), "{text}");
     assert!(text.contains("900"), "{text}");
+    // A program that prints much fills the same log, so the advice has to fit it too.
+    assert!(text.contains("print less"), "{text}");
     assert!(
         text.contains("waiting for the price list on port 8080"),
         "{text}"
@@ -147,8 +152,8 @@ fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!(out.trials, 0);
     let text = out.error.unwrap();
-    assert!(text.contains("printed more than"), "{text}");
-    assert!(text.contains("before it said `ready`"), "{text}");
+    assert!(text.contains("did not say `ready` within "), "{text}");
+    assert!(text.contains("print less"), "{text}");
     assert!(!text.contains("printed nothing"), "{text}");
 }
 
