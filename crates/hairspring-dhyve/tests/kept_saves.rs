@@ -443,3 +443,16 @@ fn a_program_that_lacks_a_library_does_not_cost_the_save_it_ran_from() {
     assert!(text.contains("shared library"), "{text}");
     assert_eq!(kept(&rig).len(), 1, "{notices:?}");
 }
+
+#[test]
+fn a_save_that_could_not_start_the_program_is_not_kept() {
+    let rig = keeping("ks-launch", 2);
+    rig.modes(&["user", "user no_exit"]);
+    rig.events(&["HS_LAUNCH_FAIL fwcfg 0"]);
+    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("could not be started"), "{text}");
+    assert_eq!(rig.starts().len(), 2, "it failed in the first seed");
+    assert!(kept(&rig).is_empty(), "{notices:?}");
+}

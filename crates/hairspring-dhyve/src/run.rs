@@ -580,8 +580,9 @@ fn run_loop(
         let judged = judge_for(user.is_some(), ready, &trial, timeout_secs);
         if let Some(held) = &mut held {
             match &judged {
+                Ok(j) if !j.started => held.failed(),
                 Ok(j) => match j.verdict {
-                    // `Infra` here is a program that ran and lacks a library, so the save works.
+                    // `Infra` with the program started is a library that it lacks: the save works.
                     Verdict::Pass
                     | Verdict::Violation(_)
                     | Verdict::Deadlock(_)
@@ -606,6 +607,7 @@ fn run_loop(
                 verdict: Verdict::Infra(e.to_string()),
                 exit_code: None,
                 signal: None,
+                started: false,
             },
             Err(e) => return tally.errored(e.to_string(), started),
         };

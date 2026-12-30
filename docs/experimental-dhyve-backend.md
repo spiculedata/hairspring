@@ -851,7 +851,7 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
   save that another command is using is never removed, so there can be more than N for a while. 16 saves at 3072 MiB take about
   48 GiB. Old saves are removed only after a new prepare has finished, so when a command says there is not enough free space,
   look in `<state>/kept/` too.
-- **A save that does not work.** When host errors kept a run from judging even one seed from a kept save, the save is removed and
+- **A save that does not work.** When host errors, or a program that could not be started, kept a run from judging even one seed from a kept save, the save is removed and
   the next run prepares again. When no seed gave an answer (every one hung, say), the save is left and the run names its
   directory, because the program itself may be the cause.
 - **`ready_timeout_secs` is for a prepare.** A run from a kept save does not wait for `ready`, so a shorter time set since then

@@ -16,6 +16,9 @@ pub struct Judged {
     pub verdict: Verdict,
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
+    /// False when the guest said that the program could not be started. Such a trial shows nothing about the program, and does
+    /// not show that the checkpoint works.
+    pub started: bool,
 }
 
 fn marker_line(serial: &Serial) -> Option<String> {
@@ -136,6 +139,7 @@ pub fn judge_trial(
         verdict: judge(&facts).with_hang_policy(hang_is_violation),
         exit_code: facts.exit_code,
         signal: facts.signal,
+        started: true,
     })
 }
 

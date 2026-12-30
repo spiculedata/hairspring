@@ -98,10 +98,10 @@ impl Drop for InUse<'_> {
             Err(e) => Err(e.to_string()),
         };
         self.session.say(match removed {
-            Ok(true) => "no seed could be judged from the kept save because of a host error, so it was removed; the next run prepares again".to_string(),
-            Ok(false) => "no seed could be judged from the kept save because of a host error; another run is using it, so it was left".to_string(),
+            Ok(true) => "no seed could be judged from the kept save because of a host error or a failed start of the program, so it was removed; the next run prepares again".to_string(),
+            Ok(false) => "no seed could be judged from the kept save because of a host error or a failed start of the program; another run is using it, so it was left".to_string(),
             Err(why) => format!(
-                "no seed could be judged from the kept save because of a host error, and it could not be removed ({why}); delete {} before the next run",
+                "no seed could be judged from the kept save because of a host error or a failed start of the program, and it could not be removed ({why}); delete {} before the next run",
                 self.dir.display()
             ),
         });
