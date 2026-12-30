@@ -14,9 +14,13 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > You need **v0.1-RC3 or later**. Steps 2 and 8 download three files from a release: `hairspring-freebsd-x86_64` (the FreeBSD
 > `hairspring` program), `hairspring-dhyve-guest-kit.tar.gz` (the guest kit) and `hairspring-src.tar.gz` (the source, which
 > holds the scripts). Releases up to v0.1-RC2 don't have them. `TAG` in the addresses below means the release you're using, for
-> example `v0.1-RC3`. Use the page that comes inside that release's source archive if it differs from this one.
+> example `v0.1-RC3`. For v0.1-RC3, follow this page and not the copy inside its source archive: the steps are the same, but this one corrects several
+> places where a new tester could get stuck. For a later release, use the copy that comes with it.
 >
-> We haven't followed this page from the first download to the end on a clean machine yet. See
+> We've followed the copy of this page inside v0.1-RC3, with a new account and the public downloads, on one machine that already
+> had an earlier set-up, so we used our own folders. Steps 1 to 14 worked. We haven't done the unload (step 16), a second load or
+> the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form. We
+> haven't followed the page on a clean machine with the default folders. See
 > [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
@@ -35,9 +39,10 @@ language or program.
   people use.
 - A CPU with VT-x, EPT and unrestricted guest, and at least 4 logical CPUs. We haven't tried AMD.
 - The base system's `cc`, `make`, `patch`, `fetch` and `tar`. You don't need any packages or a Rust toolchain.
-- Console or rescue access (a screen and keyboard, or a remote console), because one step has you edit `/boot/loader.conf` and
-  reboot.
-- Network access from the machine to github.com, download.freebsd.org, launchpad.net and launchpadlibrarian.net.
+- Console or rescue access (a screen and keyboard, or a remote console). If the machine doesn't have x2APIC switched on yet, the
+  administrator has to edit `/boot/loader.conf` and restart it (see step 7).
+- Network access from the machine to github.com, release-assets.githubusercontent.com (where GitHub sends its release downloads),
+  download.freebsd.org, launchpad.net and launchpadlibrarian.net. If you use a firewall rule or a proxy allow-list, add all five.
 - About 8 GiB of free disk in the ordinary account's home folder, and at least 2 GiB under `/var/db/hs-dhyve`. A larger guest
   memory needs more (see "Before you start").
 - An **administrator** login (root, with `su`, or `sudo` if you've installed it) and one **ordinary account** that will run
@@ -74,13 +79,14 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | 2 Download the release files and the source archive | ordinary user | the FreeBSD program about 36 MB; the guest kit 74,297 bytes; the source archive about 5 MB |
 | 5 Download the FreeBSD source | ordinary user | `src.txz`, 229,020,428 bytes; about 8 GiB free in your home folder for source, build and image; the administrator's copy in `/root` needs a few MB more |
 | 5 Unpack and patch the source | ordinary user | under 2 minutes on the test machine |
-| 6 Build | ordinary user | about 2 to 3 minutes |
-| 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; about a minute |
+| 6 Build | ordinary user | about 1 to 3 minutes |
+| 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; a few seconds to a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
 | State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.5 GiB at 1024 and 4.8 GiB at 2048 (`--state DIR --memory MIB` checks it) |
 
-These times come from one run on one Intel Xeon machine with a fast link, with the guest at its default memory of 256 MiB.
-Yours will differ. On the same machine a prepare took about two and a half minutes at 512, 1024 and 2048 MiB too. A single seed is slow because of the **prepare**.
+These times are upper ranges for slower machines and links. On the one Intel Xeon machine we timed, with a fast link and the guest at
+its default memory of 256 MiB, the release downloads took 3 seconds, the FreeBSD source about 30 seconds, the build 70 seconds and the
+image 3 seconds. Yours will differ. On the same machine a prepare took about two and a half minutes at 512, 1024 and 2048 MiB too. A single seed is slow because of the **prepare**.
 Before the first trial, the run boots the guest, stops it and takes a checkpoint. Every `hairspring test` command does this
 again, because it keeps nothing between commands. That's most of the 2 to 3 minutes, and the run prints nothing while it
 waits. After the prepare, each seed takes about three seconds at the default memory, so a sweep of many seeds costs only one prepare.
@@ -92,6 +98,15 @@ stops at the first problem.
 
 **Open a root shell first** (`su -`, or `sudo -i` if you have `sudo`), then type `sh`, and do every administrator step in
 that one shell. `sudo` before single commands does not work for these steps: the `cd` and `umask` would be lost.
+
+**Already have an earlier set-up on this machine?** The scripts' default folders are `/opt/hs-dhyve` and `/var/db/hs-dhyve`, and
+`dhyve-host-setup.sh` stops if the state folder exists with a different owner or mode. You have two choices. Either take the old
+set-up out first (see "Removing it again"), or give every script its own folders. Only one `vmm` module can be loaded at a time, so
+unload the earlier set-up's module first, with its own scripts and `--prefix`. Then add or change `--prefix /opt/hs-dhyve-new --state
+/var/db/hs-dhyve-new` (any two new absolute paths) on `dhyve-host-setup.sh`, `dhyve-host-remove.sh` and `dhyve-write-env.sh`, add
+`--prefix` alone to `dhyve-module.sh load` and `unload`, and use the new state folder wherever the page says
+`/var/db/hs-dhyve` (including `dhyve-host-check.sh --state`) and the new prefix wherever it says `/opt/hs-dhyve`. We tried the install, load and settings
+this way, not the unload or removal. We haven't followed the page with the default folders on such a machine.
 
 **1. Make the account. (administrator)**
 
@@ -113,19 +128,25 @@ fetch $R/hairspring-src.tar.gz $R/hairspring-src.tar.gz.sha256
 ```
 
 **3. Check them. (ordinary user)** FreeBSD's `sha256` has no `-c` option. `sha256 -q FILE` prints only the hash, which must be
-the first word of the `.sha256` file:
+the first word of the `.sha256` file. The block starts with `cd`, so you can run it from any shell of the ordinary account:
 
 ```
+cd ~/hs/in
 for f in hairspring-freebsd-x86_64 hairspring-dhyve-guest-kit.tar.gz hairspring-src.tar.gz; do
+  if [ ! -f "$f" ] || [ ! -f "$f.sha256" ]; then echo "MISSING $f"; continue; fi
   want=$(cut -d' ' -f1 $f.sha256)
   if [ -n "$want" ] && [ "$(sha256 -q $f)" = "$want" ]; then echo "OK $f"; else echo "DIFFERENT $f"; fi
 done
 sha256 -q hairspring-src.tar.gz
 ```
 
-All three must say `OK`. If any says `DIFFERENT`, stop: delete that file and download it again, and if it is still different
-open an issue (see "If something goes wrong"). Write down the number the last command prints: the administrator compares it in
-step 8.
+All three must say `OK`. `MISSING` means a file or its `.sha256` file isn't in `~/hs/in`: repeat step 2. `DIFFERENT` means
+the file isn't what its `.sha256` file says. Stop: delete that file and download it again, and if it is still different open an
+issue (see "If something goes wrong"). Write down the number the last command prints: the administrator compares it in step 8.
+
+The `.sha256` files come from the same release page as the files themselves. So this check tells you that a download wasn't
+damaged on its way to you, and that the administrator in step 8 gets the same archive. It can't tell you that the release itself
+is what its authors meant.
 
 **4. Unpack the source and the kit, and put the program on your path. (ordinary user)** The source archive has one top folder,
 `hairspring`. The kit has no top folder, so unpack it into a folder of its own:
@@ -182,19 +203,42 @@ sh dhyve-host-check.sh
 ```
 
 Every line should say `PASS`, except `NOTE  state  free space not checked (give --state DIR)`, which is what you get with no
-`--state`, and, on a machine where x2APIC is not on yet, the `x2apic` line, which says `FAIL`. That `FAIL` is expected on a
-fresh machine: the module needs `hw.apic.x2apic_mode` to be 1, and step 8 prints the line to add to `/boot/loader.conf`:
+`--state`, and, on a machine where x2APIC is not on yet, the `x2apic` line, which says `FAIL`. A `FAIL` on any other line names what
+to fix. A `FAIL` on `vt-x` is a firmware setting (VT-x, and EPT where the firmware has it, must be on); nothing here changes it.
+What `dhyve-host-setup.sh` does is listed as item 4 of the reference list further down this page.
+
+**If the `x2apic` line says `FAIL`, that is a job for the administrator, and it needs a restart.** The module needs
+`hw.apic.x2apic_mode` to be 1, and that setting changes the interrupt mode of the whole machine at every boot, with or without our
+module. The best time is now, before step 8. As the administrator, in the root shell, with console or rescue access:
+
+<!-- loader-conf:begin -->
+```
+cp -n /boot/loader.conf /boot/loader.conf.orig
+printf '\nhw.apic.x2apic_mode="1"\n' >> /boot/loader.conf
+tail -n 3 /boot/loader.conf
+```
+<!-- loader-conf:end -->
+
+The first command keeps a copy, and `-n` stops it from replacing a copy you already have. If `loader.conf.orig` was already
+there, it may be older than your current file: make a copy under another name. The second command starts with a newline on
+purpose: if the file has no final newline, a plain `echo >>` would join the setting to the last line. If `/boot/loader.conf`
+doesn't exist, the second command makes it. `tail` shows the end of the file: the setting must stand alone on its own line.
+
+Restart only if the setting stands alone on its line and your console or rescue access works:
 
 ```
-hw.apic.x2apic_mode="1"
+shutdown -r now
 ```
 
-Add it yourself (keep a copy of the file first, and have console or rescue access), then reboot. It changes the interrupt mode
-of the whole machine at every boot, with or without our module. A `FAIL` on any other line names what to fix. A `FAIL` on
-`vt-x` is a firmware setting (VT-x, and EPT where the firmware has it, must be on); nothing here changes it. What
-`dhyve-host-setup.sh` does is listed as item 4 of the reference list further down this page.
+If the machine doesn't start, use that access to put `/boot/loader.conf.orig` back, or delete the added line if there was no file
+before. The restart ends every shell, so afterwards open a root shell
+(`su -`, then `sh`) and a shell of the ordinary account again, and put the `PATH` line from step 4 back if it isn't in `~/.profile`.
+Nothing you made in steps 1 to 6 is lost: the account, the downloads, the source and the build all stay. Then run step 7 again;
+the `x2apic` line should now say `PASS`.
 
-**8. Make a root-owned copy, check it, install. (administrator, in the root shell)** The commands below assume the ordinary
+**8. Make a root-owned copy, check it, install. (administrator, in the root shell)** This step needs **two terminals**: the root
+shell, where you type everything below, and a shell of the ordinary account (`su - NAME`) that you keep open for the number you wrote
+down in step 3. In the root shell `~` is `/root`, so never type an ordinary account's `~/hs` path there. The commands below assume the ordinary
 account's home folder is `/home/NAME`; if yours is elsewhere, change the path in the copy loop. The scripts that root runs, and the files
 that go into the kernel, must not be ones the ordinary account can change while root is reading them. So root works from its
 own copy, in a folder only root can enter (`/root`, not `/var/tmp`, which anyone can write to):
@@ -222,19 +266,21 @@ against the `BUILT` lines of the pin in root's own copy of the source:
 ```
 tar -xzf hairspring-src.tar.gz
 mkdir build build/bin build/lib
+bad=0
 for f in bin/bhyve bin/bhyvectl bin/vmm.ko lib/libvmmapi.so.7 lib/libuvmem.so.1; do
-  if [ -f /home/NAME/hs/build/$f ] && [ ! -L /home/NAME/hs/build/$f ]; then cp /home/NAME/hs/build/$f build/$f; else echo "COPY FAILED $f"; fi
+  if [ -f /home/NAME/hs/build/$f ] && [ ! -L /home/NAME/hs/build/$f ]; then cp /home/NAME/hs/build/$f build/$f; else echo "COPY FAILED $f"; bad=1; fi
 done
 awk '$1 == "BUILT" { print "sha256", $2, $3 }' hairspring/packaging/dhyve/dhyve.pin > build/build.manifest
 for f in bin/bhyve bin/bhyvectl bin/vmm.ko lib/libvmmapi.so.7 lib/libuvmem.so.1; do
   h=$(awk -v n="${f##*/}" '$1 == "BUILT" && $3 == n { print $2 }' hairspring/packaging/dhyve/dhyve.pin)
   s=$(sha256 -q "build/$f" 2>/dev/null)
-  if [ -n "$h" ] && [ -f "build/$f" ] && [ ! -L "build/$f" ] && [ "$s" = "$h" ]; then echo "SAME $f"; else echo "DIFFERENT $f"; fi
+  if [ -n "$h" ] && [ -f "build/$f" ] && [ ! -L "build/$f" ] && [ "$s" = "$h" ]; then echo "SAME $f"; else echo "DIFFERENT $f"; bad=1; fi
 done
+if [ "$bad" = 0 ]; then echo "CHECK PASSED"; else echo "CHECK FAILED: do not install"; (exit 1); fi
 ```
 <!-- root-check:end -->
 
-All five lines must say `SAME`. If any says `DIFFERENT`, or `COPY FAILED` appears, stop and do not install: `vmm.ko` goes
+All five lines must say `SAME`, and the block must end with `CHECK PASSED` and exit status 0 (`echo $?` shows it). If any line says `DIFFERENT`, or `COPY FAILED` appears, the block ends with `CHECK FAILED: do not install` and status 1. Stop and do not install: `vmm.ko` goes
 into the kernel. Open an issue (see "If something goes wrong").
 Otherwise install, from root's copy, never from the ordinary account's folder:
 
@@ -247,8 +293,9 @@ sh dhyve-host-setup.sh --user NAME --from /root/hs-root/build
 The dry run lists the changes and makes none. The real run lists them again and asks `Apply step 'install'? [y/N]` and
 `Apply step 'state'? [y/N]`; answer `y` to each. It ends with a `Next:` line that lists the later scripts in another order than
 this page: follow this page's order. It has made `/opt/hs-dhyve` (root-owned) and `/var/db/hs-dhyve` (owned by `NAME`). A second
-run says `nothing to change`. If it exits with status 3, x2APIC is not on yet: add the line it prints to `/boot/loader.conf`
-(keep a copy first, and have console or rescue access), reboot, and run it again.
+run says `nothing to change`. If it exits with status 3, x2APIC is not on yet: do what step 7 says (add the line to
+`/boot/loader.conf`, restart), then open a new root shell, type `umask 077` and `cd /root/hs-root/hairspring/packaging/dhyve`, and run
+it again.
 
 **9. Load the module. (administrator, in the root shell)** The script checks the machine before it loads anything; a load by
 hand does not.
@@ -279,7 +326,8 @@ programs. It reads your answer from standard input, so run it from a terminal or
 sh ~/hs/hairspring/guest/dhyve/get_guest_image.sh --out ~/hs/guest --kit ~/hs/kit
 ```
 
-It lists the two files (name, address, size, licence) and the kit, then asks `Download these files? [y/N]`. Anything but
+It lists the two files (name, address, size, licence), prints the kit's notice (what the kit holds, and its licences), then asks
+`Download these files? [y/N]`. Anything but
 `y` or `yes` prints `Declined. Nothing was downloaded.` and exits 1. `--yes` skips the question. On success it ends:
 
 ```
@@ -317,9 +365,10 @@ export HAIRSPRING_DHYVE_PIN_LIB='...'
 . ~/hs/env.sh
 ```
 
-**12. Check with Hairspring. (ordinary user)**
+**12. Check with Hairspring. (ordinary user)** Load the settings file first, as step 11 says. In a new shell the check fails without it.
 
 ```
+. ~/hs/env.sh
 hairspring doctor --backend dhyve
 ```
 
@@ -339,8 +388,12 @@ mkdir ~/hs/try && cd ~/hs/try
 cp ~/hs/kit/hairspring.toml .
 mkdir rootfs && cp ~/hs/kit/lost-update rootfs/
 . ~/hs/env.sh
-hairspring test lost-update --sweep --seeds 1001..1051 --budget-secs 400
+hairspring test lost-update --sweep --seeds 1001..1051 --budget-secs 400 2>&1 | tee ~/hs/try/step13.txt
 ```
+
+**Keep the output.** The `tee` saves everything the run prints, including the `dhyve input` line, which goes to the error output and
+scrolls away. Step 14 compares against it. (The `2>&1` joins the error output to the normal output so that `tee` sees both. Because
+of the pipe, `$?` is `tee`'s status, not Hairspring's.)
 
 The `--budget-secs 400` is there because the default budget (60 seconds) holds only about 20 seeds: give about three seconds
 for every seed you ask for at the default memory, and more with a larger one. The run prints `hairspring: sweeping lost-update (seeds 1001..1051)` and nothing else on screen
@@ -369,7 +422,7 @@ FAILED  lost-update (dhyve)
 The bundle shown is the lowest failing seed's, and a `bundle written` line follows for each failing seed. If no seed failed,
 the first line is `PASSED  lost-update  (N steps, 50 trials, T ms)`, then the `sweep:` line, a `hits:` line and no `failing seeds:`
 line. Every seed that is not in the failing list passed. `lost-update` exits 1 when a thread's update was lost, and prints
-`counter=<n> expected=<m>`; that exit status is what makes the seed a failure. The exit status is 0 when every seed passed, 1 when a seed failed, 2
+`counter=<n> expected=<m>`; that exit status is what makes the seed a failure. The exit status of `hairspring` (without the `tee` pipe) is 0 when every seed passed, 1 when a seed failed, 2
 on an error or a refusal before anything started, and 3 when the run gave no answer for some seed (a hang, a host error, or the
 budget ran out before the range was done: `INCONCLUSIVE`). A pass shows that these seeds gave no failure; it does not show that
 the program is correct, and a failure says nothing about how often the backend finds bugs.
@@ -381,18 +434,41 @@ failure, run the seed again (step 14).
 If no seed failed, widen the range, for example `--seeds 1001..1201 --budget-secs 800`. If the run is refused, read the reason
 first; see "If a run is refused" in [the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused).
 
-**14. Repeat a failing seed. (ordinary user)** Take one seed from your own failing list and run it alone. It prepares again, so
-it takes the 2 to 3 minutes of one seed:
+**14. Repeat a failing seed, and see why it failed. (ordinary user)** Use a seed from **your own** `failing seeds:` line in
+`~/hs/try/step13.txt`, because the numbers in the sample above belong to another run. Take the lowest one (in one run it
+was 1005; yours will differ), or copy the command at the end of its `bundle written` line, after `run again with:`. A single seed
+`N` is written `N..N+1`. It prepares again, so it takes the 2 to 3 minutes of one seed:
 
+<!-- repeat-seed:begin -->
 ```
 cd ~/hs/try
 . ~/hs/env.sh
-hairspring test lost-update --sweep --seeds 1003..1004
+SEED=1005   # change this to a seed from your own list
+hairspring test lost-update --sweep --seeds $SEED..$((SEED + 1)) 2>&1 | tee ~/hs/try/step14.txt
+grep -h 'dhyve input' step13.txt step14.txt
+```
+<!-- repeat-seed:end -->
+
+It should fail again (`FAILED  lost-update (dhyve)`, `exit code 1`, the bundle text, and one `bundle written` line). The two
+`dhyve input` lines from the `grep` must be identical. A seed repeats only with the same guest image, kernel, program, Hairspring
+build and settings: do not carry a seed to another image or build.
+
+**Check that the failure is the planted race, and not a mistake in your set-up.** `hairspring test` says only `exit code 1`,
+because this backend stores none of the program's output on the server. A finding keeps the guest's console log, though, in the
+state folder, and the program's own text is in it. Only if step 14 said `FAILED`, the newest one is the seed you just ran. If it
+said `PASSED`, its log is gone and this shows an older run:
+
+```
+f=$(ls -t /var/db/hs-dhyve/runs/*/*/uart.log | head -1)
+grep 'counter=' "$f"
 ```
 
-It should fail again (`FAILED  lost-update (dhyve)`, `exit code 1`, the bundle text, and one `bundle written` line), with the
-same `dhyve input` line. A seed repeats only with the same guest image, kernel, program, Hairspring build and settings: do not
-carry a seed to another image or build.
+(Use your own state folder if you gave `--state`.) You should see a line with `counter=` and `expected=`, where `counter` is smaller
+than `expected`: updates were lost, which is the planted race. The program's lines start with `O ` in the log, and the program's
+exit shows as `HS_EXIT 1 0`. In an earlier run with another build, a failing seed's log read `O counter=733 expected=800`, then
+`HS_EXIT 1 0`. We haven't printed one from the v0.1-RC3 run. If there is no `counter=` line, the seed failed for another reason, such as a program that could not
+start or an exit that has nothing to do with the race: check `rootfs` and `command` in `hairspring.toml` and the reasons in
+[the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused), and open an issue if you can't find it. The kept log holds the last 1 MiB of the console, and a seed that passes keeps none.
 
 When this works, go on to "Next: your own program", after step 16.
 
@@ -415,10 +491,11 @@ the paths back and removing it.`, then loads as in step 9. Then, in a shell of t
 sh ~/hs/hairspring/packaging/dhyve/dhyve-host-check.sh --loaded --state /var/db/hs-dhyve
 hairspring doctor --backend dhyve
 cd ~/hs/try
-hairspring test lost-update --sweep --seeds 1003..1004
+SEED=1005   # change this to a seed from your own list
+hairspring test lost-update --sweep --seeds $SEED..$((SEED + 1))
 ```
 
-The failing seed and a passing seed gave the same results as before the restart. If you removed root's copy, make it again,
+In our one restart test, a failing seed and a passing seed gave the same results as before. If you removed root's copy, make it again,
 with the checks, as in step 8.
 
 **16. Unload. (administrator, in the root shell)**
@@ -436,21 +513,21 @@ stay. To take them out, see "Removing it again".
 We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048. We haven't published
 results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
-**1. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
+**A. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
 programs, which the guest can't run. Build on a Linux machine or in a Linux container (we built the example in the kit in
 one, with a static musl compiler), then copy the result to the FreeBSD host.
 
-**2. Prefer a static binary.** A static program needs nothing but itself, so `rootfs` is a folder with one file in it. Most
+**B. Prefer a static binary.** A static program needs nothing but itself, so `rootfs` is a folder with one file in it. Most
 compilers have an option for a static build.
 
-**3. Or bring the program with its libraries, or a container image.** `rootfs` can hold a whole tree: the program, its
+**C. Or bring the program with its libraries, or a container image.** `rootfs` can hold a whole tree: the program, its
 dynamic loader and its libraries, at the same paths as on the Linux machine (`ldd` on the Linux machine lists them), or
 the files of a container image (`docker export`; see
 [Bringing a program from a container image](../../docs/experimental-dhyve-backend.md#bringing-a-program-from-a-container-image)).
 If the tree is missing the loader or an interpreter, Hairspring refuses the run before any virtual machine starts and tells
 you which one is missing.
 
-**4. Point a target at it.** Make the folder, copy the kit's `hairspring.toml`, and edit it:
+**D. Point a target at it.** Make the folder, copy the kit's `hairspring.toml`, and edit it:
 
 ```
 mkdir -p ~/hs/mine/rootfs && cd ~/hs/mine
@@ -469,7 +546,7 @@ trial_timeout_secs = 60     # at most 100
 
 Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-secs 100`.
 
-**5. Know the limits.**
+**E. Know the limits.**
 
 - **Size.** The tree goes into the guest's memory. At the default `memory_mib` of 256 it may hold 48 MiB and 15,000
   entries. `memory_mib` goes from 256 to 2048 in steps of 64. The table in the reference gives the tree each size
@@ -484,13 +561,13 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
   inconclusive. Raise it only if your trials end that way.
 
-**6. Write a check.** The program is the test (see "What counts as a failure"). Make it do the work and the comparison. Run
+**F. Write a check.** The program is the test (see "What counts as a failure"). Make it do the work and the comparison. Run
 the code you care about with several threads, compare the result with what it must be, and exit 1 (or print a line that
 starts `HAIRSPRING_VIOLATION:`) when they differ. `lost-update.c` in the kit is the smallest example: it compares a counter with
 the number of increments and exits 1 when updates were lost. A program that only crashes on the bug also works, because a
 signal is a failure too. A program that hangs is inconclusive, and that isn't a finding.
 
-**7. Read the result.**
+**G. Read the result.**
 
 - `PASSED` means the seeds you ran gave no failure. It does **not** mean the program is correct or that the bug is absent.
   Try more seeds.
@@ -516,9 +593,17 @@ administrator, `sh dhyve-module.sh unload` (step 16), then `dhyve-host-remove.sh
   had them at the time. The example ran as a different build of the same source, with its own configuration file. One restart was done with
   the module loaded; after it the module was loaded again, `hairspring doctor` was ok, and a failing seed and a passing seed gave
   the same results as before the restart. An earlier run used an account in `wheel` with `sudo`.
-- **Not tried:** the source archive's download and root's check of it (steps 2, 3 and 8); the copy-and-check commands of step 8 on the machine; the `lost-update` program and
-  `hairspring.toml` as this kit ships them; other Intel CPU models; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x,
-  15.0 and 15.1 are refused); downloading the FreeBSD program and the kit from a release; building `hairspring` on FreeBSD itself.
+- **Followed from the public release:** a second run on a machine with a new ordinary account and the public v0.1-RC3 downloads
+  (the FreeBSD program, the guest kit and the source archive, with their checksums). It used the copy of this page inside v0.1-RC3,
+  not this page, and it stopped after step 14. It used its own folders (`--prefix` and
+  `--state`), because that machine already had an earlier set-up. The steps we could run worked: the downloads and their checks,
+  the source and the patch, the build, root's own copy and its check, the install, the load, the guest image, the settings file,
+  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. We haven't done the unload
+  (step 16), a second load or the restart step in that run, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
+  been run on FreeBSD in their new form.
+- **Not tried:** the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
+  step 7 now describes; other Intel CPU models; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x, 15.0 and 15.1 are
+  refused); building `hairspring` on FreeBSD itself.
 - That shows these steps ran on that machine. It says nothing about any program.
 - Exit codes, the same in every script in `packaging/dhyve`: 0 done; 1 a check failed or a step was refused; 2 bad command line;
   3 (`dhyve-host-setup.sh` only) the steps finished but x2APIC is not active yet, so add the line, reboot and run it again;
