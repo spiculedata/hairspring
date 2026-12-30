@@ -453,11 +453,39 @@ impl Service {
                 coverage,
                 no_answer,
                 rows_held,
-                // The store keeps no warnings; a run read back from it has none.
-                warnings: Vec::new(),
+                warnings: self.stored_warnings(run_id)?,
             }
             .named_if(sweep::range_named_of(&run.config_json)),
         ))
+    }
+
+    /// The notes the run finished with, from its `finished` event. A run without any, or one stored before they were kept,
+    /// has none; text that is not as expected is left out, never trusted.
+    fn stored_warnings(&self, run_id: &str) -> Result<Vec<String>> {
+        let mut after = 0;
+        loop {
+            let events = self.store.list_events(run_id, after, MAX_EVENTS)?;
+            let Some(last) = events.last() else {
+                return Ok(Vec::new());
+            };
+            after = last.id;
+            let found = events.iter().rev().find(|e| e.kind == "finished");
+            if let Some(event) = found {
+                let value: serde_json::Value =
+                    serde_json::from_str(&event.payload_json).unwrap_or_default();
+                return Ok(value
+                    .get("warnings")
+                    .and_then(|w| w.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str())
+                            .take(sanitize::MAX_WARNINGS)
+                            .map(sanitize::public_text)
+                            .collect()
+                    })
+                    .unwrap_or_default());
+            }
+        }
     }
 
     pub fn events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>> {

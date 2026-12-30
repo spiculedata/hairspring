@@ -366,6 +366,12 @@ fn run_prepared(
     }
 }
 
+/// Said once at the start of a run saved at `ready`: what every seed has in common.
+const READY_ONCE_NOTE: &str = "checkpoint_at = \"ready\": the program's start-up runs once and is the same for every seed; each seed starts after it said `ready`.";
+
+/// How often a long wait for `ready` says that it is still waiting.
+const SAY_WAITING_EVERY_SECS: u64 = 30;
+
 /// The prepare of a run. A program that is saved once it says `ready` can take minutes to get there, so the run says now and
 /// then that it is waiting, and a stop asked for meanwhile ends the prepare. `Err(true)` is that stop.
 fn prepare_run(
@@ -378,7 +384,18 @@ fn prepare_run(
     };
     let cancelled = std::cell::Cell::new(false);
     let sink = std::cell::RefCell::new(progress);
+    let last_said: std::cell::Cell<Option<u64>> = std::cell::Cell::new(None);
     let tick = |elapsed: Duration| {
+        // Standard error only, so that a JSON result on standard output stays what it is: said at the start of the wait,
+        // and then every half minute.
+        let secs = elapsed.as_secs();
+        if last_said
+            .get()
+            .is_none_or(|t| secs >= t + SAY_WAITING_EVERY_SECS)
+        {
+            last_said.set(Some(secs));
+            eprintln!("{}", crate::ready_errors::waiting_text(secs, limit));
+        }
         let keep_going = (*sink.borrow_mut())(Progress {
             steps: 0,
             trials: 0,
@@ -416,6 +433,9 @@ fn run_loop(
     session.say(input.start_line());
     if let Some(user) = user {
         session.say(user.room_note.clone());
+    }
+    if ready {
+        session.say(READY_ONCE_NOTE.to_string());
     }
     let prepared = match prepare_run(session, inputs, progress) {
         Ok(p) => p,

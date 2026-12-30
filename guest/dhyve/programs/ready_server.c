@@ -1,9 +1,11 @@
 /* An example of a program that is saved once it is ready, for the experimental ready mode (`checkpoint_at = "ready"`).
  *
- * It is a small server that keeps a counter. Its start-up (making the socket and starting the server thread) happens once, before
- * the machine is saved. After the save, each trial reads its seed and two client threads each add one to the counter ITERATIONS
- * times through the server, in two steps (get, then set), with a short wait between them that the seed decides. When the threads
- * are switched between the two steps an update is lost. It prints "counter=<n> expected=<m>" and exits 1 when updates were lost.
+ * It is a small server that keeps a counter. Its start-up (making the socket and starting two server threads) happens once, before
+ * the machine is saved. After the save, each trial reads its seed and two client threads each send ITERATIONS requests "add",
+ * and a server thread answers each by reading the counter, waiting a little (for a time the seed decides) and writing the counter
+ * back one higher. The server does that without a lock, so when a thread is switched inside that short wait, and the other server
+ * thread adds meanwhile, an update is lost. The wait is a small part of each turn, so some seeds lose an update and some do not.
+ * It prints "counter=<n> expected=<m>" and exits 1 when updates were lost.
  *
  * The three things a program does in this mode are in main(): say_ready(), read_seed() and use of the seed.
  *
@@ -30,12 +32,23 @@
 #define SEED_PATH "/dev/hs/seed"
 #endif
 #define SOCKET_PATH "/tmp/counter.sock"
-#define ITERATIONS 300
+#ifndef ITERATIONS
+#define ITERATIONS 250
+#endif
+#ifndef SERVERS
+#define SERVERS 2
+#endif
+#ifndef CLIENTS
 #define CLIENTS 2
-#define MAX_WAIT 64u /* the longest wait between a get and a set, in loop turns: the window */
-#define OUTSIDE 6000u /* the client's own work before each get, so the window is a small part of each turn */
+#endif
+#ifndef MAX_WAIT
+#define MAX_WAIT 400u
+#endif /* the longest wait between the read and the write of the counter, in loop turns: the window */
+#ifndef OUTSIDE
+#define OUTSIDE 1000u
+#endif /* the client's own work before each request, so the window is a small part of each turn */
 
-static unsigned long g_counter; /* only the server thread touches it */
+static unsigned long g_counter; /* the server threads add to it without a lock, on purpose: that is the planted fault */
 static int g_listener = -1;
 
 static int fail(const char *what)
@@ -44,10 +57,24 @@ static int fail(const char *what)
 	return 2;
 }
 
-/* The server: one request on each connection, "get" or "set N", answered with a number or "ok". */
+static volatile int g_seeded; /* set when the seed has been read; the server threads take their own numbers from it */
+static volatile unsigned long long g_seed;
+
+static void wait_a_little(unsigned turns)
+{
+	volatile unsigned w;
+
+	for (w = 0; w < turns; w++) {
+	}
+}
+
+/* The server: one request on each connection, "add" (answered with "ok") or anything else (answered with the counter). Two threads
+ * run this loop. */
 static void *serve(void *arg)
 {
-	(void)arg;
+	unsigned state = (unsigned)(unsigned long)arg;
+	int has_state = 0;
+
 	for (;;) {
 		char line[32];
 		char reply[32];
@@ -56,11 +83,18 @@ static void *serve(void *arg)
 
 		if (c < 0)
 			continue;
+		if (!has_state && g_seeded) { /* the numbers each server thread draws, from the seed */
+			state += (unsigned)g_seed;
+			has_state = 1;
+		}
 		n = read(c, line, sizeof(line) - 1);
 		if (n > 0) {
 			line[n] = '\0';
-			if (strncmp(line, "set ", 4) == 0) {
-				g_counter = strtoul(line + 4, NULL, 10);
+			if (strncmp(line, "add", 3) == 0) {
+				unsigned long seen = g_counter; /* read ... */
+
+				wait_a_little(rand_r(&state) % MAX_WAIT); /* ... a short wait ... */
+				g_counter = seen + 1; /* ... write back: no lock, so another thread's add in between is lost */
 				snprintf(reply, sizeof(reply), "ok\n");
 			} else {
 				snprintf(reply, sizeof(reply), "%lu\n", g_counter);
@@ -91,29 +125,14 @@ static unsigned long ask(const char *request)
 	return strtoul(answer, NULL, 10);
 }
 
-static void wait_a_little(unsigned turns)
-{
-	volatile unsigned w;
-
-	for (w = 0; w < turns; w++) {
-	}
-}
-
 static void *client(void *arg)
 {
-	unsigned state = (unsigned)(unsigned long)arg; /* each client's own random numbers, from the seed */
 	unsigned i;
 
+	(void)arg;
 	for (i = 0; i < ITERATIONS; i++) {
-		char request[32];
-		unsigned long seen;
-
-		wait_a_little(OUTSIDE);
-		seen = ask("get");
-
-		wait_a_little(rand_r(&state) % MAX_WAIT);
-		snprintf(request, sizeof(request), "set %lu", seen + 1);
-		ask(request);
+		wait_a_little(OUTSIDE); /* the client's own work between requests */
+		ask("add");
 	}
 	return NULL;
 }
@@ -149,7 +168,7 @@ static int read_seed(unsigned long long *seed)
 int main(void)
 {
 	struct sockaddr_un addr = { .sun_family = AF_UNIX };
-	pthread_t server;
+	pthread_t servers[SERVERS];
 	pthread_t clients[CLIENTS];
 	unsigned long long seed;
 	unsigned long expected = (unsigned long)CLIENTS * ITERATIONS;
@@ -162,19 +181,19 @@ int main(void)
 	strncpy(addr.sun_path, SOCKET_PATH, sizeof(addr.sun_path) - 1);
 	if (g_listener < 0 || bind(g_listener, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(g_listener, 16) != 0)
 		return fail("listen");
-	if (pthread_create(&server, NULL, serve, NULL) != 0)
-		return fail("start the server");
+	for (i = 0; i < SERVERS; i++)
+		if (pthread_create(&servers[i], NULL, serve, (void *)(unsigned long)(i * 7919)) != 0)
+			return fail("start a server thread");
 
 	if (say_ready() != 0 || read_seed(&seed) != 0)
 		return 2;
 
 	/* Each trial carries on from here with its own seed. */
-	for (i = 0; i < CLIENTS; i++) {
-		unsigned long start = (unsigned long)(seed + (unsigned long long)i * 7919u);
-
-		if (pthread_create(&clients[i], NULL, client, (void *)start) != 0)
+	g_seed = seed;
+	g_seeded = 1;
+	for (i = 0; i < CLIENTS; i++)
+		if (pthread_create(&clients[i], NULL, client, NULL) != 0)
 			return fail("start a client");
-	}
 	for (i = 0; i < CLIENTS; i++)
 		pthread_join(clients[i], NULL);
 	counter = ask("get");

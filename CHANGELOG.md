@@ -11,7 +11,7 @@
 - Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
   `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
   `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on
-  from that point, and `branch_limit` is counted from the save. A run says while it waits, refuses a guest image from before the
+  from that point, and `branch_limit` is counted from the save. A run says on standard error while it waits (at the start, then every 30 seconds), refuses a guest image from before the
   mode, ends with an error, never a finding, when the program ends or never says `ready` (with the end of its output), and warns
   beside its result when the program never picked up its seed (`warnings` in the JSON). An example is
   `guest/dhyve/programs/ready_server.c`. The guest side has been run on a machine through a test driver; the `checkpoint_at` setting itself has not. Not covered by the

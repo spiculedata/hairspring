@@ -54,6 +54,8 @@ fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
         "inconclusive": outcome.map_or(0, |o| o.inconclusive),
         "distinct_schedules": outcome.map_or(0, |o| o.distinct_schedules),
         "work": outcome.map_or(0, |o| o.work),
+        // Notes that stand beside the result; read back by `Service::outcome`. Older runs have none.
+        "warnings": outcome.map_or_else(Vec::new, |o| o.warnings.clone()),
     })
     .to_string()
 }

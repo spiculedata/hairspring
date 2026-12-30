@@ -6,13 +6,15 @@
 use crate::error::{InfraError, InfraKind};
 use crate::frames::decode;
 use crate::safe_open::open_regular;
-use crate::user_judge::{first_launch_failure, shown};
+use crate::user_judge::{first_launch_failure, safe_chars};
 use std::io::Read;
 use std::path::Path;
 
 /// How many of the program's last lines a message shows, at most, and how many characters of each.
 const TAIL_LINES: usize = 8;
-const TAIL_LINE_CHARS: usize = 80;
+const TAIL_LINE_CHARS: usize = 300;
+/// Shown where text was left out: the end of a cut line, a run of stack frames, or the lines before the ones shown.
+const CUT_MARK: &str = "…";
 /// A message is at most this long, the longest an error text is kept whole (see `RunOutcome::with_texts_fitted`), so that the
 /// end of the program's output is never the part that is cut off.
 const MESSAGE_CHARS: usize = hairspring_engine::trial_log::MAX_REASON_CHARS;
@@ -29,43 +31,74 @@ const OLD_IMAGE: &str = "This guest image was built before ready mode existed, s
 /// The end of the program's own output as lines of text that fit what is left of the message after `used` characters, or a
 /// plain sentence when it printed nothing. The last lines are the ones kept.
 fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
-    const HEADING: &str = "\nThe end of its output:";
-    const INDENT: &str = "\n    ";
+    const HEADING: &str = " The end of its output: ";
+    const SEPARATOR: &str = " | ";
     let decoded = decode(lines);
-    let shown_lines: Vec<String> = decoded
-        .ordered
-        .iter()
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            shown(&String::from_utf8_lossy(l))
-                .chars()
-                .take(TAIL_LINE_CHARS)
-                .collect()
-        })
-        .collect();
-    if shown_lines.is_empty() {
-        return "\nThe program printed nothing.".to_string();
+    let mut entries: Vec<String> = Vec::new();
+    for raw in decoded.ordered.iter().filter(|l| !l.is_empty()) {
+        let text = String::from_utf8_lossy(raw);
+        if is_stack_frame(&text) {
+            // A run of frames ("at pkg.Class.method(File.java:12)") is one mark: the exception's own lines are what is read.
+            if entries.last().map(String::as_str) != Some(CUT_MARK) {
+                entries.push(CUT_MARK.to_string());
+            }
+            continue;
+        }
+        entries.push(cut_to(&safe_chars(&text), TAIL_LINE_CHARS));
+    }
+    if entries.is_empty() {
+        return " The program printed nothing.".to_string();
     }
     let mut room = MESSAGE_CHARS.saturating_sub(used + HEADING.chars().count());
-    let mut kept: Vec<&str> = Vec::new();
-    for line in shown_lines.iter().rev().take(TAIL_LINES) {
-        let cost = INDENT.chars().count() + line.chars().count();
+    let mut kept: Vec<String> = Vec::new();
+    let mut left_out = false;
+    for line in entries.iter().rev().take(TAIL_LINES) {
+        let sep = SEPARATOR.chars().count();
+        if room <= sep {
+            left_out = true;
+            break;
+        }
+        let cost = sep + line.chars().count();
         if cost > room {
+            // The newest line is shown even when only part of it fits; an older one that does not fit ends the list.
+            if kept.is_empty() {
+                kept.push(cut_to(line, room - sep));
+                room = 0;
+            }
+            left_out = true;
             break;
         }
         room -= cost;
-        kept.push(line);
+        kept.push(line.clone());
     }
+    left_out |= entries.len() > kept.len();
     if kept.is_empty() {
         return String::new();
     }
     kept.reverse();
-    let mut text = HEADING.to_string();
-    for line in kept {
-        text.push_str(INDENT);
-        text.push_str(line);
+    // The server keeps an error as one line, so the lines of the output are told apart by a visible mark.
+    let lead = if left_out && room >= CUT_MARK.chars().count() + SEPARATOR.chars().count() {
+        format!("{CUT_MARK}{SEPARATOR}")
+    } else {
+        String::new()
+    };
+    format!("{HEADING}{lead}{}", kept.join(SEPARATOR))
+}
+
+/// At most `max` characters of `text`; a longer text ends in the mark, which counts towards `max`.
+fn cut_to(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
-    text
+    let keep = max.saturating_sub(CUT_MARK.chars().count());
+    format!("{}{CUT_MARK}", text.chars().take(keep).collect::<String>())
+}
+
+/// A line of a Java-style stack trace: `at pkg.Class.method(File.java:12)`, or `... 23 more`.
+fn is_stack_frame(raw: &str) -> bool {
+    let line = raw.trim_start();
+    (line.starts_with("at ") && line.contains('(') && line.ends_with(')'))
+        || (line.starts_with("... ") && line.ends_with(" more"))
 }
 
 /// What happened and what to do for a stage of the launcher's failure line before the program said `ready`. `n` is the number
@@ -193,7 +226,58 @@ mod tests {
             !text.contains("line 12\n") && !text.ends_with("line 12"),
             "{text}"
         );
-        assert_eq!(text.matches("\n    line ").count(), TAIL_LINES, "{text}");
+        assert_eq!(text.matches("line ").count(), TAIL_LINES, "{text}");
+        assert_eq!(text.matches(" | ").count(), TAIL_LINES, "{text}"); // the first is the mark for the lines left out
+        assert!(!text.contains('\n'), "{text}");
+    }
+
+    #[test]
+    fn a_java_stack_trace_keeps_its_message_and_marks_every_cut() {
+        let mut all: Vec<String> = vec![
+            "O starting the price service".to_string(),
+            "E Exception in thread \"main\" java.lang.IllegalStateException: the price list is damaged".to_string(),
+        ];
+        all.extend(
+            (1..=16).map(|i| format!("E \tat com.example.prices.Loader.step{i}(Loader.java:{i})")),
+        );
+        all.push("E Caused by: java.io.IOException: unexpected end of file".to_string());
+        all.push("E \t... 3 more".to_string());
+        all.push("HS_LAUNCH_FAIL ended-before-ready 1".to_string());
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let text = launch_failure(&lines(&refs)).unwrap().to_string();
+        assert!(text.contains("the price list is damaged"), "{text}");
+        assert!(
+            text.contains("Caused by: java.io.IOException: unexpected end of file"),
+            "{text}"
+        );
+        assert!(text.contains(" | … | "), "{text}");
+        assert!(!text.contains("step7"), "{text}");
+        assert!(
+            text.chars().count() <= MESSAGE_CHARS,
+            "{}",
+            text.chars().count()
+        );
+    }
+
+    #[test]
+    fn a_long_line_is_cut_at_a_mark_and_never_without_one() {
+        let long = format!("E {}END", "w".repeat(600));
+        let text = launch_failure(&lines(&[&long, "HS_LAUNCH_FAIL ended-before-ready 1"]))
+            .unwrap()
+            .to_string();
+        assert!(text.ends_with('…'), "{text}");
+        assert!(
+            text.contains(&"w".repeat(100)),
+            "a line is allowed far more than 80 characters: {text}"
+        );
+        assert!(text.chars().count() <= MESSAGE_CHARS);
+        let fits = launch_failure(&lines(&[
+            "E short message",
+            "HS_LAUNCH_FAIL ended-before-ready 1",
+        ]))
+        .unwrap()
+        .to_string();
+        assert!(!fits.contains('…'), "{fits}");
     }
 
     #[test]

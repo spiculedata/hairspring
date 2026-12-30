@@ -305,8 +305,16 @@ fn loader_line(lines: &[Vec<u8>]) -> Option<String> {
 
 /// A guest's line as it is put in a message: control characters replaced, and cut short.
 pub(crate) fn shown(line: &str) -> String {
-    let mut out: String = line
-        .chars()
+    let mut out: String = safe_chars(line).chars().take(MAX_SHOWN_CHARS).collect();
+    if line.chars().count() > MAX_SHOWN_CHARS {
+        out.push_str("...");
+    }
+    out
+}
+
+/// The line with every control or unsafe character shown as `?`, whole and not cut.
+pub(crate) fn safe_chars(line: &str) -> String {
+    line.chars()
         .map(|c| {
             if c.is_control() || hairspring_core::environment::is_unsafe_display_char(c) {
                 '?'
@@ -314,12 +322,7 @@ pub(crate) fn shown(line: &str) -> String {
                 c
             }
         })
-        .take(MAX_SHOWN_CHARS)
-        .collect();
-    if line.chars().count() > MAX_SHOWN_CHARS {
-        out.push_str("...");
-    }
-    out
+        .collect()
 }
 
 /// How many unframed lines are exit reports.

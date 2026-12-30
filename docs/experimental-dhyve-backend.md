@@ -434,7 +434,7 @@ read seed < /dev/hs/seed          # 2. read the seed (this waits for a trial to 
 ```
 
 In C, the same three steps are `write(fd, "ready\n", 6)` on `/dev/hs/ready`, a `read` from `/dev/hs/seed`, and `strtoull` on what
-it gives. A small server that does exactly this, with two client threads that race on a counter, is
+it gives. A small server that does exactly this, with two server threads that add to a counter without a lock (a planted race that some seeds hit and some do not), is
 `guest/dhyve/programs/ready_server.c`. Build it as a static x86-64 Linux program, for example with
 `x86_64-linux-musl-gcc -static -O2 -pthread -o ready-server ready_server.c`, and put it in your `rootfs`.
 
@@ -447,18 +447,34 @@ What the program must do:
   which requests to send). In this mode `HAIRSPRING_SEED` is not in the environment, because the program starts before any seed.
 - Keep running after it says `ready`. A program that has ended by then leaves nothing to save, and is an error.
 
-**A server you cannot change.** Write a short shell script that starts it, waits until it answers, says `ready`, reads the seed
-and then runs the client that does the testing. It needs a shell and the tools it uses (here `sleep` and `nc`) in your
+**A server you cannot change.** Write a short shell script that starts it, waits until it is listening, says `ready`, reads the seed
+and then runs the client that does the testing. It needs a shell and the tools it uses (here `grep`, `sleep` and `kill`) in your
 `rootfs`, for example a static BusyBox. The exit status of the script is the exit status of its last command, which is the test's.
+
+The wait looks at the guest's own list of open TCP ports, `/proc/net/tcp`, for one in the listening state on the port of the
+server (9000 is 2328 in hexadecimal, the form that file uses). That needs no `nc` or other tool, which a small image often does
+not have. If the server ends before it listens, the script says so and stops, so that the run reports the end of the server at
+once and does not wait for ever.
 
 ```sh
 #!/bin/sh
 /usr/local/bin/myserver --port 9000 &          # starts once, before the save
-until nc -z 127.0.0.1 9000; do sleep 0.1; done # wait until it is listening
+server=$!
+port=$(printf ':%04X' 9000)
+until grep -qs "$port .* 0A " /proc/net/tcp /proc/net/tcp6; do
+    kill -0 "$server" 2>/dev/null || { echo "the server ended"; exit 1; }
+    sleep 0.1
+done
 echo ready > /dev/hs/ready                     # the machine is saved here
 read seed < /dev/hs/seed                       # each trial starts from here, with its own seed
 /usr/local/bin/myclient --port 9000 --seed "$seed"
 ```
+
+A port that is listening does not always mean a server that is ready: it may still be loading data or opening its files. Where
+the image has a client, a request of the server's own that has to be answered (a health check, a first query) is the better
+test, in place of the `until` loop. The script was run in QEMU with two small stand-ins for `myserver` and `myclient`, and on
+the machine a program made connections over loopback (127.0.0.1) after a restore; the script itself has not been run on the
+machine.
 
 **What is the same in every seed.** Everything that happened before `ready`: the server's memory, the files it wrote, its
 connections, the time it started, and the random numbers it drew (they come from a fixed stream until the save, so every seed
@@ -489,7 +505,7 @@ happened, what to do, and the end of the program's own output:
 - it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
 - it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow).
 
-While the program starts the run says `waiting for the program to say ready: 35 s so far, up to 900 s` every few seconds, so a
+While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a
 start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the
 beginning in every trial, so the run refuses such an image before any VM starts, and tells you to fetch the current guest kit
 (`get_guest_image.sh`) or to use `checkpoint_at = "start"`. A seed from a run in this mode repeats only in this mode: the id of
@@ -502,8 +518,9 @@ field is one from the start.
   cannot be found this way: use the default for that.
 - Any process of the program may write `ready` or read the seed, not one named process. If two processes open the seed pipe at
   once, one gets the seed and the other can wait for ever.
-- Replay and confirm are not available on this backend yet, in this mode or any other. To check a finding, run its seed again
-  with `--sweep --seeds N..N+1`, which starts from a fresh start.
+- Replay and confirm are not available on this backend yet, in this mode or any other. Running a seed again with
+  `--sweep --seeds N..N+1` makes a new save: its start-up can go differently, so a pass there does not cancel the finding. The
+  finding stands as a finding of the save it was made from, and the bundle records the mode.
 - The earlier seeds of a program do not carry over to this mode, and the guest image changed with it (see the change log).
 
 ## Getting the guest image on a FreeBSD machine
