@@ -18,9 +18,10 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > places where a new tester could get stuck. For a later release, use the copy that comes with it.
 >
 > We've followed the copy of this page inside v0.1-RC3, with a new account and the public downloads, on one machine that already
-> had an earlier set-up, so we used our own folders. Steps 1 to 14 worked. We haven't done the unload (step 16), a second load or
-> the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form. We
-> haven't followed the page on a clean machine with the default folders. See
+> had an earlier set-up, so we used our own folders. Steps 1 to 14 and the unload (step 16) worked. We then loaded the module a
+> second time, repeated the same failing seed and unloaded again, and the machine was as before apart from the new account and
+> folders the walk made. We haven't done the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
+> been run on FreeBSD in their new form. We haven't followed the page on a clean machine with the default folders. See
 > [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
@@ -602,13 +603,14 @@ administrator, `sh dhyve-module.sh unload` (step 16), then `dhyve-host-remove.sh
   the same results as before the restart. An earlier run used an account in `wheel` with `sudo`.
 - **Followed from the public release:** a second run on a machine with a new ordinary account and the public v0.1-RC3 downloads
   (the FreeBSD program, the guest kit and the source archive, with their checksums). It used the copy of this page inside v0.1-RC3,
-  not this page, and it stopped after step 14. It used its own folders (`--prefix` and
+  not this page, and it did not include the restart step. It used its own folders (`--prefix` and
   `--state`), because that machine already had an earlier set-up. The steps we could run worked: the downloads and their checks,
   the source and the patch, the build, root's own copy and its check, the install, the load, the guest image, the settings file,
-  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. We haven't done the unload
-  (step 16), a second load or the restart step in that run, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
-  been run on FreeBSD in their new form.
-- **Not tried:** the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
+  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. The unload (step 16) worked,
+  and so did a second load, a repeat of the same failing seed after it and a second unload; the machine was then as before apart
+  from the new account and folders the walk made. We haven't done the restart step in that run, and the commands corrected since
+  (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form.
+- **Not tried:** the restart step of the public-release walk; removal beyond a dry run; the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
   step 7 now describes; other Intel CPU models; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x, 15.0 and 15.1 are
   refused); building `hairspring` on FreeBSD itself.
 - That shows these steps ran on that machine. It says nothing about any program.
