@@ -131,10 +131,11 @@ pub const DHYVE_BACKEND_ID: &str = "dhyve";
 /// asks for more is refused.
 pub const DHYVE_MAX_TRIAL_SECS: u64 = 100;
 /// The guest memory of a `dhyve` target that names none, and the least and most it may name, in MiB. The step is the unit the
-/// guest's memory map is built in.
+/// guest's memory map is built in. The most is what `bhyve` puts in one block below its device area (`VM_LOWMEM_LIMIT`, 3 GiB);
+/// anything above would be a second block, which nothing here has been tried with.
 pub const DHYVE_DEFAULT_MEMORY_MIB: u32 = 256;
 pub const DHYVE_MIN_MEMORY_MIB: u32 = DHYVE_DEFAULT_MEMORY_MIB;
-pub const DHYVE_MAX_MEMORY_MIB: u32 = 2048;
+pub const DHYVE_MAX_MEMORY_MIB: u32 = 3072;
 pub const DHYVE_MEMORY_STEP_MIB: u32 = 64;
 /// The branch limit of a `dhyve` target that names none, and the least and most it may name. The most is 2^32: the kernel module counts down
 /// branches in a 32-bit counter (see `docs/experimental-dhyve-backend.md`).

@@ -38,6 +38,8 @@ pub(crate) struct UserRun {
     pub params: Vec<(&'static str, String)>,
     /// What the run says at its start about the room left to write (see `TreeLimits::room_note`).
     pub room_note: String,
+    /// What it says when the unpack may use up the branch limit (see `VmShape::unpack_note`).
+    pub unpack_note: Option<String>,
     _image: ImageFile,
 }
 
@@ -110,10 +112,12 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
             archive_bytes,
         },
     );
+    let unpack_note = session.host.shape.unpack_note(totals.bytes);
     Ok(UserRun {
         session,
         params,
         room_note,
+        unpack_note,
         _image: image,
     })
 }

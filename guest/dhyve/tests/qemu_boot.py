@@ -59,6 +59,12 @@ def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, bre
     return root
 
 
+def machine_for(memory):
+    """bhyve gives a guest up to 3 GiB in one block. QEMU's q35 splits more than 2.75 GiB in two (2 GiB below the devices and the rest
+    above 4 GiB), and the kernel then has less to unpack with; its older machine keeps up to 3.5 GiB whole."""
+    return "pc-i440fx-8.2" if int(memory.rstrip("M")) > 2048 else "pc-q35-8.2"
+
+
 def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120, extra_cmdline="", memory="256M"):
     """Boots INITRD once and returns what the console held. A boot that is still running at TIMEOUT is killed by its own
     handle and reported as timed out."""
@@ -67,7 +73,7 @@ def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120
     os.makedirs(d)
     fw = {"runner": D20(1), "seed": D20(seed), "job": D20(1), "plan": "-" * 64, "override": OVERRIDE, "trigger": D20(0)}
     serial = os.path.join(d, "serial.txt")
-    argv = [qemu, "-machine", "pc-q35-8.2", "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", memory, "-accel", "tcg,thread=single",
+    argv = [qemu, "-machine", machine_for(memory), "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", memory, "-accel", "tcg,thread=single",
             "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "file:" + serial, "-no-reboot", "-action", "panic=pause"]
     for k, v in fw.items():
         argv += ["-fw_cfg", f"name=opt/hs/{k},string={v}"]

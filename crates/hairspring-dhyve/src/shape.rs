@@ -70,6 +70,15 @@ pub fn write_room_bytes(memory_mib: u32, tree_bytes: u64) -> u64 {
     (seen * ROOT_PERCENT / 100).saturating_sub(tree_bytes.saturating_add(GUEST_OWN_FILES_MIB * MIB))
 }
 
+/// About what the guest's boot and the unpack of the files cost in branches: 0.44 billion and 2.6 million for each MiB of files.
+/// Fitted to one machine (0.68, 1.03, 1.68 and 3.02 billion with 96, 224, 480 and 992 MiB of files); more than 992 MiB is an estimate.
+const START_BRANCHES_BASE: u64 = 440_000_000;
+const START_BRANCHES_PER_MIB: u64 = 2_600_000;
+
+fn start_branches(tree_bytes: u64) -> u64 {
+    START_BRANCHES_BASE.saturating_add(tree_bytes.div_ceil(MIB) * START_BRANCHES_PER_MIB)
+}
+
 /// The entries a 256 MiB guest takes; the limit grows with the memory by the same ratio.
 const ENTRIES_AT_DEFAULT: usize = 15_000;
 
@@ -281,6 +290,23 @@ impl VmShape {
         }
     }
 
+    /// What a run is told at its start when unpacking `tree_bytes` of files is likely to use up nearly all of a branch limit that
+    /// counts from power-on (less than an eighth left, by the estimate above). A limit counted from the checkpoint is not touched.
+    pub fn unpack_note(&self, tree_bytes: u64) -> Option<String> {
+        let used = start_branches(tree_bytes);
+        let left = self.branch_limit.saturating_sub(used);
+        if self.limit_from == LimitFrom::Checkpoint || left >= self.branch_limit / 8 {
+            return None;
+        }
+        Some(format!(
+            "dhyve branches: starting the guest and unpacking {} MiB of files may use about {}.{:02} billion of the {} branches of `branch_limit`, so there may be too few left for a seed, or for the start itself; use fewer files, or `checkpoint_at = \"ready\"`, where the limit counts from the save (an estimate from one machine)",
+            tree_bytes.div_ceil(MIB),
+            used / 1_000_000_000,
+            used % 1_000_000_000 / 10_000_000,
+            self.branch_limit
+        ))
+    }
+
     pub fn is_default(&self) -> bool {
         *self == VmShape::default()
     }
@@ -300,7 +326,7 @@ impl VmShape {
     }
 
     /// How many times the default memory the guest has, rounded up: what the waits that depend on the memory's size grow by
-    /// (saving, loading and checking memory take time in proportion to it). 1 at 256 MiB, 8 at 2048.
+    /// (saving, loading and checking memory take time in proportion to it). 1 at 256 MiB, 12 at 3072.
     pub fn wait_factor(&self) -> u32 {
         self.memory_mib.div_ceil(DEFAULT_MEMORY_MIB)
     }
@@ -340,6 +366,8 @@ mod tests {
         assert_eq!(limits(512).bytes, 224 * MIB);
         assert_eq!(limits(1024).bytes, 480 * MIB);
         assert_eq!(limits(2048).bytes, 992 * MIB);
+        assert_eq!(limits(3072).bytes, 1504 * MIB);
+        assert_eq!(limits(3072).entries, 180_000);
         assert_eq!(limits(1024).entries, 60_000);
         assert_eq!(limits(2048).entries, 120_000);
     }
@@ -396,7 +424,7 @@ mod tests {
 
     #[test]
     fn a_tree_that_does_not_compress_is_held_to_the_unpack_peak_not_only_to_its_share() {
-        for mib in (256..=2048).step_by(64) {
+        for mib in (256..=DHYVE_MAX_MEMORY_MIB).step_by(64) {
             let share = TreeLimits::for_memory(mib).bytes;
             // Files that pack well are held to the share alone; the same files that do not pack to their archive as well.
             assert!(
@@ -483,9 +511,11 @@ mod tests {
         assert_eq!(fit(320, 10_000, 320), Some(832));
         assert_eq!(fit(100, 10, 200), Some(448));
         assert_eq!(fit(992, 120_000, 0), Some(2048));
-        assert_eq!(fit(992, 120_000, 1000), None);
-        assert_eq!(fit(993, 1, 0), None);
-        assert_eq!(fit(1, 120_001, 0), None);
+        assert_eq!(fit(992, 120_000, 1000), Some(2560));
+        assert_eq!(fit(1504, 180_000, 0), Some(3072));
+        assert_eq!(fit(1504, 180_000, 1000), None);
+        assert_eq!(fit(1505, 1, 0), None);
+        assert_eq!(fit(1, 180_001, 0), None);
     }
 
     #[test]
@@ -498,9 +528,9 @@ mod tests {
             words.contains("100 MiB") && words.contains("200 MiB packed"),
             "{words}"
         );
-        let none = TreeLimits::refusal(2048, load(992, 10, 1000)).unwrap();
+        let none = TreeLimits::refusal(3072, load(1504, 10, 1500)).unwrap();
         assert!(
-            none.contains("no `memory_mib` up to 2048 would do"),
+            none.contains("no `memory_mib` up to 3072 would do"),
             "{none}"
         );
         assert_eq!(TreeLimits::refusal(448, tight), None);
@@ -513,7 +543,8 @@ mod tests {
         assert!(VmShape::new(512, 4_294_967_297).is_err());
         assert!(VmShape::new(255, 4_000_000_000).is_err());
         assert!(VmShape::new(320 + 1, 4_000_000_000).is_err());
-        assert!(VmShape::new(4096, 4_000_000_000).is_err());
+        assert!(VmShape::new(3072, 4_000_000_000).is_ok());
+        assert!(VmShape::new(3136, 4_000_000_000).is_err());
         assert!(VmShape::new(256, 1).is_err());
         assert!(VmShape::new(256, u64::MAX).is_err());
         let big = VmShape::new(2048, 4_000_000_000).unwrap();
@@ -548,6 +579,28 @@ mod tests {
         );
         let small = TreeLimits::room_note(512, load(10, 100, 0));
         assert!(!small.contains("would leave"), "{small}");
+    }
+
+    #[test]
+    fn the_cost_of_the_unpack_matches_what_was_measured_and_is_told_when_little_of_the_limit_is_left(
+    ) {
+        for (files, billions) in [(96, 0.68), (224, 1.03), (480, 1.68), (992, 3.02)] {
+            let used = start_branches(files * MIB) as f64 / 1e9;
+            assert!((used - billions).abs() < 0.03, "{files}: {used}");
+        }
+        let shape = VmShape::new(3072, LIMIT).unwrap();
+        assert_eq!(shape.unpack_note(992 * MIB), None);
+        let note = shape.unpack_note(1504 * MIB).unwrap();
+        assert!(
+            note.contains("1504 MiB") && note.contains("about 4.35 billion"),
+            "{note}"
+        );
+        assert!(note.contains("`checkpoint_at = \"ready\"`"), "{note}");
+        assert_eq!(
+            shape.limited_from_checkpoint().unpack_note(1504 * MIB),
+            None
+        );
+        assert_eq!(VmShape::default().unpack_note(96 * MIB), None);
     }
 
     const LIMIT: u64 = 4_000_000_000;
