@@ -14,7 +14,9 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > You need **v0.1-RC3 or later**. Steps 2 and 8 download three files from a release: `hairspring-freebsd-x86_64` (the FreeBSD
 > `hairspring` program), `hairspring-dhyve-guest-kit.tar.gz` (the guest kit) and `hairspring-src.tar.gz` (the source, which
 > holds the scripts). Releases up to v0.1-RC2 don't have them. `TAG` in the addresses below means the release you're using, for
-> example `v0.1-RC3`. Use the page that comes inside that release's source archive if it differs from this one.
+> example `v0.1-RC3`. For
+> v0.1-RC3, follow this page and not the copy inside its source archive: the steps are the same, but this one corrects several
+> places where a new tester could get stuck. For a later release, use the copy that comes with it.
 >
 > We've followed this page with a new account and the public v0.1-RC3 downloads, on one machine that already had an earlier
 > set-up, so we used our own folders. The steps we could run worked. We haven't followed it on a clean machine with the default
