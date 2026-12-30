@@ -13,8 +13,9 @@ typedef struct {
 /* chroot(HS_ROOT_DIR) and chdir("/"). */
 int hs_root_enter(hs_fail *fail);
 
-/* The size of the RAM disk the tree was unpacked into, as a share of the guest's memory. The kernel gives it half; the tree
- * takes at most a quarter of what is left after 64 MiB (the host's limit), so the rest is room to write. A percentage of the
+/* The size of the RAM disk the tree was unpacked into, as a share of the guest's memory. The kernel starts it at
+ * half of what the archive does not hold (the host's command line widens that while the archive is unpacked); the tree takes
+ * at most half of what is left after 64 MiB (the host's limit, in crates/hairspring-dhyve/src/shape.rs), so the rest is room to write. A percentage of the
  * memory is the same on every boot of a guest of one size. */
 #define HS_ROOT_SIZE "size=60%"
 /* The size of the tmpfs on /dev/shm, as a share of the guest's memory: what a program that shares memory needs (a database's

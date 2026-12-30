@@ -28,6 +28,7 @@ mod facts;
 pub mod frames;
 pub mod fwcfg;
 mod gather;
+pub mod gzip;
 pub mod host;
 pub mod hostlock;
 pub mod image;

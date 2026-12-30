@@ -19,7 +19,9 @@ Rust crates (direct dependencies of the workspace)
 
   axum 0.8              MIT
   clap 4                MIT OR Apache-2.0
+  crc32fast 1.5         MIT OR Apache-2.0
   futures-util 0.3      MIT OR Apache-2.0
+  miniz_oxide 0.9       MIT OR Zlib OR Apache-2.0
   postgres 0.19         MIT OR Apache-2.0
   r2d2 0.8              MIT OR Apache-2.0
   r2d2_postgres 0.18    MIT

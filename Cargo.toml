@@ -9,3 +9,7 @@ opt-level = 3
 # dependency optimised in debug and test builds so hashing it does not dominate the time of a run.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The same for the compressor that packs a dhyve target's files: an unoptimised build is about thirty times slower.
+[profile.dev.package.miniz_oxide]
+opt-level = 3

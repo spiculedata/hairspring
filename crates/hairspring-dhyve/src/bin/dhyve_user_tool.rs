@@ -66,7 +66,8 @@ fn build(args: &[String]) -> Result<(), String> {
     }
     let files = user_files(&command, &env, cwd.as_deref())?;
     let tree = walk_for(Path::new(rootfs), memory_mib).map_err(|e| e.to_string())?;
-    build_image(Path::new(base), Path::new(out), &files, &tree).map_err(|e| e.to_string())?;
+    build_image(Path::new(base), Path::new(out), &files, &tree, memory_mib)
+        .map_err(|e| e.to_string())?;
     let totals = tree.totals();
     println!("built entries={} bytes={}", totals.entries, totals.bytes);
     Ok(())

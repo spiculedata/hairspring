@@ -115,12 +115,12 @@ t_end
 t_begin "host-check: --memory asks for twice the memory, the logs and the image"
 freebsd_box
 mkdir "$SB/state"
-# 2048 MiB: 2 x 2048 + 272 + 496 + 4 = 4868 MiB = 4984832 KiB. One KiB short fails; the sum passes.
-printf '4984831\n' >"$SB/df.kib"
+# 2048 MiB: 2 x 2048 + 272 + 992 + 4 = 5364 MiB = 5492736 KiB. One KiB short fails; the sum passes.
+printf '5492735\n' >"$SB/df.kib"
 hc --state "$SB/state" --memory 2048
 assert_rc 1
-assert_out_has "4984832 are needed"
-printf '4984832\n' >"$SB/df.kib"
+assert_out_has "5492736 are needed"
+printf '5492736\n' >"$SB/df.kib"
 hc --state "$SB/state" --memory 2048
 assert_rc 0
 assert_out_has "PASS  state"

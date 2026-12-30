@@ -94,8 +94,8 @@ fn a_tree_with_no_mount_points_gets_them_and_they_are_counted() {
 }
 
 #[test]
-fn the_default_caps_are_48_mib_of_whole_pages_and_15000_entries() {
-    assert_eq!(MAX_TREE_BYTES, 48 * 1024 * 1024);
+fn the_default_caps_are_96_mib_of_whole_pages_and_15000_entries() {
+    assert_eq!(MAX_TREE_BYTES, 96 * 1024 * 1024);
     assert_eq!(MAX_ENTRIES, 15_000);
 }
 
@@ -104,23 +104,28 @@ const ETC_ENTRIES: usize = 4;
 const ETC_BYTES: u64 = 3 * PAGE_BYTES;
 
 #[test]
-fn a_tree_of_tiny_files_is_counted_in_whole_pages_and_refused_though_its_raw_size_is_small() {
+fn a_tree_of_tiny_files_is_counted_in_whole_pages_though_its_raw_size_is_small() {
     let root = scratch("tiny");
-    let files = MAX_TREE_BYTES / PAGE_BYTES + 1;
+    let files = 3_000u64;
     for i in 0..files {
         std::fs::write(root.join(format!("f{i}")), b"x").unwrap();
     }
-    assert!(
-        files < MAX_ENTRIES as u64 - 8,
-        "the entry cap is not what refuses it"
-    );
-    match walk(&root) {
-        Err(TreeError::TooBig { counted, fit, .. }) => {
-            assert_eq!(counted, files * PAGE_BYTES + ETC_BYTES);
-            assert_eq!(fit, Some(320));
-        }
-        other => panic!("{other:?}"),
+    let totals = walk(&root).unwrap().totals();
+    assert_eq!(totals.bytes, files * PAGE_BYTES + ETC_BYTES);
+}
+
+#[test]
+fn at_the_new_limits_the_entries_run_out_before_the_bytes_do_for_tiny_files() {
+    // 15,000 entries of one page each are 58 MiB, under the 96 MiB cap: the entry cap is what refuses a tree of tiny files.
+    assert!(MAX_ENTRIES as u64 * PAGE_BYTES < MAX_TREE_BYTES);
+    let root = scratch("tinyentries");
+    for i in 0..MAX_ENTRIES {
+        std::fs::write(root.join(format!("f{i}")), b"x").unwrap();
     }
+    assert!(matches!(
+        walk(&root),
+        Err(TreeError::TooManyEntries { fit: Some(320), .. })
+    ));
 }
 
 #[test]
@@ -163,6 +168,7 @@ fn the_entry_cap_counts_what_the_host_adds_and_refuses_one_over() {
             limit: 15_000,
             memory_mib: 256,
             fit: Some(320),
+            worst: Some(320),
             ..
         })
     ));
@@ -176,13 +182,25 @@ fn a_bigger_memory_takes_a_bigger_tree_and_a_refusal_says_which_memory_would_fit
     let refused = walk(&root).unwrap_err().to_string();
     assert!(refused.contains("`memory_mib` = 256"), "{refused}");
     assert!(
-        refused.contains("`memory_mib` = 960 would fit it"),
+        refused.contains("a `memory_mib` of at least 512"),
         "{refused}"
     );
-    assert!(walk_for(&root, 960).is_ok());
+    assert!(walk_for(&root, 512).is_ok());
     assert!(
-        walk_for(&root, 768).is_err(),
-        "(768 - 64) / 4 = 176 MiB is too small for 217"
+        walk_for(&root, 448).is_err(),
+        "(448 - 64) / 2 = 192 MiB is too small for 217"
+    );
+}
+
+#[test]
+fn a_refusal_says_how_much_more_memory_files_that_do_not_compress_may_need() {
+    let root = scratch("worst");
+    let f = std::fs::File::create(root.join("big")).unwrap();
+    f.set_len(447 * 1024 * 1024).unwrap();
+    let refused = walk_for(&root, 512).unwrap_err().to_string();
+    assert!(
+        refused.contains("at least 960; if they do not compress, up to 1088"),
+        "{refused}"
     );
 }
 
@@ -190,10 +208,10 @@ fn a_bigger_memory_takes_a_bigger_tree_and_a_refusal_says_which_memory_would_fit
 fn a_tree_no_memory_takes_is_refused_without_a_suggestion() {
     let root = scratch("nomem");
     let f = std::fs::File::create(root.join("huge")).unwrap();
-    f.set_len(600 * 1024 * 1024).unwrap();
+    f.set_len(1000 * 1024 * 1024).unwrap();
     let refused = walk_for(&root, 2048).unwrap_err().to_string();
     assert!(
-        refused.contains("no `memory_mib` up to 2048 would fit it"),
+        refused.contains("no `memory_mib` up to 2048 would fit them"),
         "{refused}"
     );
 }

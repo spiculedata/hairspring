@@ -8,7 +8,7 @@
 //! What the program printed is scripted in the `events` file, one serial line each, already in frames (`O text`,
 //! `E text`), and `exit=N` or `signal=N` gives the exit report as for any other guest.
 use super::scenario::Fake;
-use hairspring_dhyve::cpio::{first_archive, read_entries};
+use hairspring_dhyve::image::archive_entries;
 
 const DATA_FILES: [&[u8]; 3] = [b"hs/argv", b"hs/env", b"hs/cwd"];
 
@@ -28,7 +28,7 @@ pub fn log_image(fake: &Fake, initrd: &str) {
         fake.append("user_image.log", "unreadable");
         return;
     };
-    let entries = first_archive(&bytes).and_then(|at| read_entries(&bytes[at..]).ok());
+    let entries = archive_entries(&bytes).ok();
     let Some(entries) = entries else {
         fake.append("user_image.log", "no archive");
         return;

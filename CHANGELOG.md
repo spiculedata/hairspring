@@ -14,6 +14,20 @@
   covers every byte, but it hashes only the memory pages that are not all zeros, on up to four threads. On the one machine we
   have timed, a seed of a small program took about 2 seconds at 256 MiB (it was about 3) and about 6 at 2048 (it was about
   19). The guest, the bundle format and `checkpoint_sha256` are unchanged. Not covered by the support matrix.
+- Experimental, off by default: dhyve targets can now hold about twice the files at the same `memory_mib`. The program's archive
+  is compressed (gzip, a fixed level, the same bytes for the same tree on every host) and the kernel is told, on its command
+  line, to let the RAM disk take the memory that is free while the archive is unpacked. The tree limit is now half of the memory
+  above 64 MiB: 96, 224, 480 and 992 MiB at 256, 512, 1024 and 2048 (with v0.1-RC3 it was 48, 112, 240 and 496); the entry limit
+  is unchanged. The archive and the files are also checked together against the memory before any VM starts (the files, the
+  archive and a reserve of `88 MiB + memory_mib / 20 + 3 KiB for each entry`), and the refusal names the smallest `memory_mib`
+  that would do, or says that none does. A run now prints at its start about how much room is left to write (25, 48, 94 and 185
+  MiB at the limits, measured under QEMU, and 25 MiB confirmed on a real machine at 256 MiB), and what a full disk does to the program. A guest that panics while it unpacks is no
+  longer reported as an image that cannot run programs. The new limits were run once on one Intel Xeon machine (real software files at the limit at 256, 512, 1024 and 2048 MiB, and the worst case at 256, 1536 and 2048): the guest unpacked and ran them and every seed repeated over three fresh prepares. The checkpoint used 0.68, 1.03, 1.68 and 3.02 billion branches, so at 2048 MiB with full files about 0.98 billion of the default 4 billion are left for a seed.
+  **Seeds recorded with an earlier build do not carry over**: the archive and the kernel command line are part of the input id
+  and have changed. The guest image and the guest kit have not changed. The bundle gains `archive_encoding`, which names the
+  compressor's version. `docs/experimental-dhyve-backend.md` now says what shares the memory, that a full disk can look like a
+  bug, that `fsync` has no effect on a RAM disk (so power-cut bugs cannot be found), that the guest has one core, how much of the
+  branch limit a big unpack uses (measured on one machine), and what fits at each size, and corrects the reason given for the limit.
 
 ## v0.1-RC3 (2026-12-29)
 

@@ -5,7 +5,7 @@
 //! chroot). A device node, a FIFO or a socket is skipped under `dev/`, where the guest has its own, and refused anywhere
 //! else. Nothing is read from a file here; only its size is taken, so the whole tree can be checked before anything is
 //! written.
-use crate::shape::TreeLimits;
+use crate::shape::{Load, TreeLimits};
 use hairspring_engine::config::{DHYVE_DEFAULT_MEMORY_MIB, DHYVE_MAX_MEMORY_MIB};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 pub const PAGE_BYTES: u64 = 4096;
 /// The most bytes a tree may count at the default memory, in whole pages (see `Tree::totals`). The kernel unpacks the archive
 /// into memory and drops, without an error, what does not fit, so a tree over its limit is refused here and the guest recounts
-/// what it got. A larger `memory_mib` raises the limit (see [`TreeLimits`]).
-pub const MAX_TREE_BYTES: u64 = 48 * 1024 * 1024;
+/// what it got. A larger `memory_mib` raises the limit (see [`TreeLimits`], which holds the rule).
+pub const MAX_TREE_BYTES: u64 = 96 * 1024 * 1024;
 /// The most entries a tree may hold at the default memory, the entries the host adds included. Each one costs the guest an
 /// inode and a name.
 pub const MAX_ENTRIES: usize = 15_000;
@@ -126,12 +126,14 @@ pub enum TreeError {
     Special(String),
     NameTooLong(String),
     MountPoint(String),
-    /// More entries than the guest memory takes. `fit` is the smallest `memory_mib` that would take them, if any.
+    /// More entries than the guest memory takes. `fit` is at least the smallest `memory_mib` that would take them, if any.
     TooManyEntries {
         count: u64,
         limit: u64,
         memory_mib: u32,
         fit: Option<u32>,
+        /// The same when the files do not compress at all, so that the archive is as big as they are.
+        worst: Option<u32>,
     },
     /// More bytes (in whole pages) than the guest memory takes, with the same `fit`.
     TooBig {
@@ -139,14 +141,25 @@ pub enum TreeError {
         limit: u64,
         memory_mib: u32,
         fit: Option<u32>,
+        /// The same when the files do not compress at all, so that the archive is as big as they are.
+        worst: Option<u32>,
     },
 }
 
-fn fit_hint(fit: Option<u32>) -> String {
-    match fit {
-        Some(mib) => format!("; `memory_mib` = {mib} would fit it"),
-        None => format!("; no `memory_mib` up to {DHYVE_MAX_MEMORY_MIB} would fit it"),
-    }
+/// The archive is not made yet when a tree is walked, so what is named is the least that the files themselves need; the packed
+/// archive is checked once it exists, and may ask for more.
+fn fit_hint(fit: Option<u32>, worst: Option<u32>) -> String {
+    let Some(least) = fit else {
+        return format!("; no `memory_mib` up to {DHYVE_MAX_MEMORY_MIB} would fit them");
+    };
+    let if_they_do_not_pack = match worst {
+        Some(mib) if mib == least => String::new(),
+        Some(mib) => format!("; if they do not compress, up to {mib}"),
+        None => format!(
+            "; if they do not compress, no `memory_mib` up to {DHYVE_MAX_MEMORY_MIB} may do"
+        ),
+    };
+    format!("; the files need a `memory_mib` of at least {least}{if_they_do_not_pack}, and the packed archive is checked next")
 }
 
 impl std::fmt::Display for TreeError {
@@ -167,20 +180,22 @@ impl std::fmt::Display for TreeError {
                 limit,
                 memory_mib,
                 fit,
+                worst,
             } => write!(
                 f,
                 "the tree holds {count} entries, more than the {limit} that `memory_mib` = {memory_mib} allows{}",
-                fit_hint(*fit)
+                fit_hint(*fit, *worst)
             ),
             TreeError::TooBig {
                 counted,
                 limit,
                 memory_mib,
                 fit,
+                worst,
             } => write!(
                 f,
                 "the files count {counted} bytes, in whole pages; the most allowed with `memory_mib` = {memory_mib} is {limit}{}",
-                fit_hint(*fit)
+                fit_hint(*fit, *worst)
             ),
         }
     }
@@ -380,17 +395,19 @@ pub fn walk_for(root: &Path, memory_mib: u32) -> Result<Tree, TreeError> {
     if !std::fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_dir()) {
         return Err(TreeError::NotADirectory);
     }
-    let too_many = |count: u64, fit| TreeError::TooManyEntries {
+    let too_many = |count: u64, (fit, worst)| TreeError::TooManyEntries {
         count,
         limit: limits.entries as u64,
         memory_mib,
         fit,
+        worst,
     };
-    let too_big = |counted: u64, fit| TreeError::TooBig {
+    let too_big = |counted: u64, (fit, worst)| TreeError::TooBig {
         counted,
         limit: limits.bytes,
         memory_mib,
         fit,
+        worst,
     };
     let mut nodes = Vec::new();
     let mut counted = 0u64;
@@ -412,10 +429,10 @@ pub fn walk_for(root: &Path, memory_mib: u32) -> Result<Tree, TreeError> {
             }
             nodes.push(node);
             if nodes.len() > ceiling.entries {
-                return Err(too_many(nodes.len() as u64, None));
+                return Err(too_many(nodes.len() as u64, (None, None)));
             }
             if counted > ceiling.bytes {
-                return Err(too_big(counted, None));
+                return Err(too_big(counted, (None, None)));
             }
         }
         pending.extend(subdirs.into_iter().rev());
@@ -423,7 +440,19 @@ pub fn walk_for(root: &Path, memory_mib: u32) -> Result<Tree, TreeError> {
     let nodes = with_etc_files(with_mount_points(nodes)?);
     let tree = Tree { nodes };
     let totals = tree.totals();
-    let fit = || TreeLimits::memory_that_fits(totals.bytes, totals.entries);
+    let load = Load {
+        tree_bytes: totals.bytes,
+        entries: totals.entries,
+        archive_bytes: 0,
+    };
+    let fit = || {
+        let packed_to_nothing = TreeLimits::memory_that_fits(load);
+        let not_packed = Load {
+            archive_bytes: load.tree_bytes,
+            ..load
+        };
+        (packed_to_nothing, TreeLimits::memory_that_fits(not_packed))
+    };
     // What the host adds counts like what the user has: a tree that only just fits without it is refused with it.
     if totals.bytes > limits.bytes {
         return Err(too_big(totals.bytes, fit()));
@@ -623,7 +652,7 @@ mod tests {
         f.set_len(MAX_TREE_BYTES + 1).unwrap();
         let refused = walk(&root).unwrap_err();
         assert!(
-            matches!(refused, TreeError::TooBig { counted, limit, memory_mib: 256, fit: Some(320) }
+            matches!(refused, TreeError::TooBig { counted, limit, memory_mib: 256, fit: Some(320), .. }
                 if counted > MAX_TREE_BYTES && limit == MAX_TREE_BYTES),
             "{refused:?}"
         );

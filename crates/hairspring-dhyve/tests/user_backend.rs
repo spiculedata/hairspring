@@ -124,6 +124,15 @@ fn a_finding_records_the_hashes_of_the_base_the_kernel_and_the_built_image() {
     assert_eq!(bundle.params["kernel_sha256"], kernel);
     assert_eq!(bundle.params["image_sha256"].len(), 64);
     assert_ne!(bundle.params["image_sha256"], base);
+    assert_eq!(
+        bundle.params["archive_encoding"],
+        hairspring_dhyve::gzip::ENCODING,
+        "the format and level of the archive are in the bundle"
+    );
+    assert!(
+        bundle.params["vm_args_sha256"].len() == 64,
+        "the kernel command line, with the root size for the unpack, is in the id's parts"
+    );
     assert!(bundle.params.contains_key("checkpoint_sha256"));
 }
 
@@ -423,7 +432,9 @@ fn the_start_of_a_run_says_the_input_and_it_is_the_one_in_the_finding() {
     .unwrap();
     let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
     let said = backend.notices();
-    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with("dhyve room: about "), "{said:?}");
+    assert!(said[1].contains("no space left on device"), "{said:?}");
     let id = &bundle.params["input_id"];
     assert!(
         said[0].starts_with(&format!("dhyve input {}:", &id[..12])),
@@ -951,22 +962,53 @@ fn a_tree_too_big_for_the_memory_is_refused_before_any_vm_starts_with_the_memory
     let rig = Rig::new("ub-toobig");
     rig.modes(&["user"]);
     let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
-    big.set_len(100 * 1024 * 1024).unwrap();
+    big.set_len(130 * 1024 * 1024).unwrap();
     let out = run_with(&rig, 1, quick(), user_spec(&rig, 2));
     assert_eq!(out.status, RunStatus::Error, "{out:?}");
     let text = out.error.unwrap();
     assert!(text.contains("`memory_mib` = 256"), "{text}");
-    assert!(text.contains("`memory_mib` = 512 would fit it"), "{text}");
+    assert!(text.contains("a `memory_mib` of at least 384"), "{text}");
     assert!(rig.start_words().is_empty(), "a VM was started");
     assert!(images_left(&rig).is_empty());
     // With the memory it names, the same tree is accepted.
     let rig = Rig::new("ub-fits");
     rig.modes(&["user"]);
     let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
-    big.set_len(100 * 1024 * 1024).unwrap();
-    let spec = with_vm_keys(user_spec(&rig, 2), Some(512), None);
+    big.set_len(130 * 1024 * 1024).unwrap();
+    let spec = with_vm_keys(user_spec(&rig, 2), Some(384), None);
     let out = run_with(&rig, 1, quick(), spec);
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+}
+
+/// `len` bytes that do not compress (a splitmix64 stream).
+fn noise(len: usize) -> Vec<u8> {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        out.extend_from_slice(&(z ^ (z >> 31)).to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+#[test]
+fn files_that_fit_the_share_but_do_not_compress_are_refused_for_the_target_s_own_memory_before_any_vm_starts(
+) {
+    // 90 MiB is inside the 96 MiB share at 256 MiB, but the archive is as big, and 90 + 90 + the reserve is over 256.
+    let rig = Rig::new("ub-noise");
+    rig.modes(&["user"]);
+    std::fs::write(rig.rootfs().join("noise"), noise(90 * 1024 * 1024)).unwrap();
+    let out = run_with(&rig, 1, quick(), user_spec(&rig, 2));
+    assert_eq!(out.status, RunStatus::Error, "{out:?}");
+    let text = out.error.unwrap();
+    assert!(text.contains("`memory_mib` = 256"), "{text}");
+    assert!(text.contains("`memory_mib` = 320 would do"), "{text}");
+    assert!(rig.start_words().is_empty(), "a VM was started");
+    assert!(images_left(&rig).is_empty());
 }
 
 /// Every file named `name` under `dir`.

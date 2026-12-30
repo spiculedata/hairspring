@@ -10,9 +10,12 @@ pub(crate) const CPUS: &str = "1";
 pub(crate) const READY_PATTERN: &str = "HS_READY";
 pub(crate) const LOG_MASK: &str = "0xff7f";
 pub(crate) const UUID: &str = "9a1983b1-8f4e-5c2a-9c43-8f7e12d4b6a1";
+/// `initramfs_options=size=100%` is the size the RAM root has while the kernel unpacks the archive into it. Without it the root is
+/// half of the memory that the archive does not hold, which a large tree can fill before the memory is full. The
+/// guest sets its own size (a share of the memory) once the unpack is done.
 pub(crate) const CMDLINE: &str =
     "console=ttyS0 nokaslr norandmaps rdinit=/init quiet earlyprintk=serial tsc=reliable \
-lpj=8000000 noapictimer hpet=disable nopcid preempt=none nmi_watchdog=0";
+lpj=8000000 noapictimer hpet=disable nopcid preempt=none nmi_watchdog=0 initramfs_options=size=100%";
 /// The seed the VM's own generator is held at on every run.
 pub const VM_SEED: u64 = 1;
 
@@ -241,5 +244,25 @@ mod tests {
             assert_eq!(b[b.iter().position(|x| x == "-m").unwrap() + 1], "1024M");
             assert!(options(&b).contains(&"deterministic.max_branches=3000000000"));
         }
+    }
+
+    #[test]
+    fn the_root_may_take_all_the_memory_while_the_archive_is_unpacked() {
+        assert!(CMDLINE
+            .split(' ')
+            .any(|w| w == "initramfs_options=size=100%"));
+        let (run, files, name) = fixtures();
+        let args = prepare_args(&host(), &run, &files, &name);
+        assert!(options(&args).contains(&format!("linux.cmdline={CMDLINE}").as_str()));
+    }
+
+    #[test]
+    fn the_qemu_test_boots_with_the_same_root_size_option() {
+        let boot = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../guest/dhyve/tests/qemu_boot.py"),
+        )
+        .unwrap();
+        assert!(boot.contains("initramfs_options=size=100%"));
     }
 }

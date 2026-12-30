@@ -793,10 +793,12 @@ dependencies = [
 name = "hairspring-dhyve"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "hairspring-core",
  "hairspring-dhyve",
  "hairspring-engine",
  "hairspring-props",
+ "miniz_oxide",
  "serde_json",
 ]
 

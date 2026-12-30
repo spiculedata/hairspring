@@ -314,6 +314,9 @@ fn run_prepared(
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
     let input = crate::input_id::compute(&session.host, &crate::input_id::gather_context(session));
     session.say(input.start_line());
+    if let Some(user) = user {
+        session.say(user.room_note.clone());
+    }
     let prepared = match session.prepare(inputs) {
         Ok(p) => p,
         Err(e) => return tally.errored(e.to_string(), started),

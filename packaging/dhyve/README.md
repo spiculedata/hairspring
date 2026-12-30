@@ -18,9 +18,10 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > places where a new tester could get stuck. For a later release, use the copy that comes with it.
 >
 > We've followed the copy of this page inside v0.1-RC3, with a new account and the public downloads, on one machine that already
-> had an earlier set-up, so we used our own folders. Steps 1 to 14 worked. We haven't done the unload (step 16), a second load or
-> the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form. We
-> haven't followed the page on a clean machine with the default folders. See
+> had an earlier set-up, so we used our own folders. Steps 1 to 14 and the unload (step 16) worked. We then loaded the module a
+> second time, repeated the same failing seed and unloaded again, and the machine was as before apart from the new account and
+> folders the walk made. We haven't done the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
+> been run on FreeBSD in their new form. We haven't followed the page on a clean machine with the default folders. See
 > [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
@@ -82,7 +83,7 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | 6 Build | ordinary user | about 1 to 3 minutes |
 | 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; a few seconds to a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
-| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.5 GiB at 1024 and 4.8 GiB at 2048 (`--state DIR --memory MIB` checks it) |
+| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it) |
 
 These times are upper ranges for slower machines and links. On the one Intel Xeon machine we timed, with a fast link and the guest at
 its default memory of 256 MiB, the release downloads took 3 seconds, the FreeBSD source about 30 seconds, the build 70 seconds and the
@@ -510,7 +511,8 @@ stay. To take them out, see "Removing it again".
 
 ## Next: your own program
 
-We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048. We haven't published
+We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048, at tree limits that were half
+of today's. We haven't published
 results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
 **A. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
@@ -548,15 +550,21 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 
 **E. Know the limits.**
 
-- **Size.** The tree goes into the guest's memory. At the default `memory_mib` of 256 it may hold 48 MiB and 15,000
-  entries. `memory_mib` goes from 256 to 2048 in steps of 64. The table in the reference gives the tree each size
-  allows (112 MiB and 30,000 entries at 512; 240 MiB and 60,000 at 1024; 496 MiB and 120,000 at 2048). If the tree is too big, Hairspring refuses
-  it before anything starts and names the `memory_mib` that would hold it. More memory makes the state
+- **Size.** Everything shares the guest's memory: the tree, the program's own memory, `/dev/shm` and whatever the program
+  writes. With v0.1-RC3 the tree at the default `memory_mib` of 256 may hold 48 MiB and 15,000 entries; builds after it allow 96
+  MiB and 15,000 entries, and about 25 MiB are left to write once it is unpacked. `memory_mib` goes from 256 to 2048 in steps of
+  64, and the reference page has a table for each size (with v0.1-RC3: 112, 240 and 496 MiB at 512, 1024 and 2048; after it: 224,
+  480 and 992 MiB, with 30,000, 60,000 and 120,000 entries), with how much room is left. Hairspring compresses the tree, and files
+  that do not compress take more memory than files that do. If the tree is too big, Hairspring refuses it before anything starts
+  and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits once on one Intel Xeon machine, with a test program and real software files, and all four sizes unpacked, ran and repeated. More memory makes the state
   folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
   we've timed, a small program run with v0.1-RC3 took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048. Builds
   of `main` after v0.1-RC3 check the memory faster: about 2 seconds at 256 and about 6 at 2048. A big tree or more work takes
   longer. Raise `--budget-secs` to match: with v0.1-RC3, the default 60 seconds holds only about three seeds at 2048.
-- **One CPU core**, loopback networking only, everything owned by root, a trial of 100 seconds at most, hard links counted in full.
+- **A full disk can look like a bug.** The root is a RAM disk, so a program that writes too much sees "no space left on device"
+  and may fail for that reason alone. `fsync` does nothing on a RAM disk, so bugs that need a sudden power cut cannot be found.
+- **One CPU core**, so bugs that need two cores running at the same moment cannot be found. Loopback networking only,
+  everything owned by root, a trial of 100 seconds at most, hard links counted in full.
 - **A program that makes the guest run out of memory** ends the trial as inconclusive, not as a failure.
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
   inconclusive. Raise it only if your trials end that way.
@@ -595,13 +603,14 @@ administrator, `sh dhyve-module.sh unload` (step 16), then `dhyve-host-remove.sh
   the same results as before the restart. An earlier run used an account in `wheel` with `sudo`.
 - **Followed from the public release:** a second run on a machine with a new ordinary account and the public v0.1-RC3 downloads
   (the FreeBSD program, the guest kit and the source archive, with their checksums). It used the copy of this page inside v0.1-RC3,
-  not this page, and it stopped after step 14. It used its own folders (`--prefix` and
+  not this page, and it did not include the restart step. It used its own folders (`--prefix` and
   `--state`), because that machine already had an earlier set-up. The steps we could run worked: the downloads and their checks,
   the source and the patch, the build, root's own copy and its check, the install, the load, the guest image, the settings file,
-  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. We haven't done the unload
-  (step 16), a second load or the restart step in that run, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
-  been run on FreeBSD in their new form.
-- **Not tried:** the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
+  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. The unload (step 16) worked,
+  and so did a second load, a repeat of the same failing seed after it and a second unload; the machine was then as before apart
+  from the new account and folders the walk made. We haven't done the restart step in that run, and the commands corrected since
+  (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form.
+- **Not tried:** the restart step of the public-release walk; removal beyond a dry run; the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
   step 7 now describes; other Intel CPU models; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x, 15.0 and 15.1 are
   refused); building `hairspring` on FreeBSD itself.
 - That shows these steps ran on that machine. It says nothing about any program.

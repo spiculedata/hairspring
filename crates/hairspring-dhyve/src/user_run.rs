@@ -5,6 +5,7 @@ use crate::host::HostConfig;
 use crate::image::build_image;
 use crate::rootwalk::walk_for;
 use crate::session::Session;
+use crate::shape::{Load, TreeLimits};
 use crate::userdata::user_files;
 use crate::vmname::Stamp;
 use hairspring_core::environment::sha256_file;
@@ -33,6 +34,8 @@ pub(crate) struct UserRun {
     pub session: Session,
     /// The base, kernel and built image, by SHA-256, as bundle parameters.
     pub params: Vec<(&'static str, String)>,
+    /// What the run says at its start about the room left to write (see `TreeLimits::room_note`).
+    pub room_note: String,
     _image: ImageFile,
 }
 
@@ -63,7 +66,13 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
     let stamp = image_stamp(session)?;
     let target = session.layout.image_path(&stamp);
     let base = session.host.initrd.clone();
-    build_image(&base, &target, &files, &tree)?;
+    let archive_bytes = build_image(
+        &base,
+        &target,
+        &files,
+        &tree,
+        session.host.shape.memory_mib(),
+    )?;
     let image = ImageFile(target.clone());
     let params = vec![
         ("base_initrd_sha256", hashed("read the base image", &base)?),
@@ -72,6 +81,7 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
             hashed("read the kernel", &session.host.kernel)?,
         ),
         ("image_sha256", hashed("read the built image", &target)?),
+        ("archive_encoding", crate::gzip::ENCODING.to_string()),
     ];
     let host = HostConfig {
         initrd: target,
@@ -82,9 +92,19 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
         user_guest: true,
         ..session.clone()
     };
+    let totals = tree.totals();
+    let room_note = TreeLimits::room_note(
+        session.host.shape.memory_mib(),
+        Load {
+            tree_bytes: totals.bytes,
+            entries: totals.entries,
+            archive_bytes,
+        },
+    );
     Ok(UserRun {
         session,
         params,
+        room_note,
         _image: image,
     })
 }
