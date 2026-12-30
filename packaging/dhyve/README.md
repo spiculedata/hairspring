@@ -709,7 +709,7 @@ Scripts that run as root set their own `PATH` and ignore the caller's `ENV`, `CD
 6. **`dhyve-write-env.sh --prefix DIR --state DIR --kernel FILE --initrd FILE --out FILE [--core N] [--stamp S]`**. Writes the
    settings file the backend reads. The three pins are computed from the files on this machine, never copied from ours: the
    SHA-256 of `bhyve`, of `bhyvectl`, and of the library directory's manifest (one `<sha256>  <name>` line per file, sorted by
-   name). It refuses links, missing files (including `libuvmem.so.1` or `libvmmapi.so.7` missing from the library directory), a core outside 1 to 3 and paths with spaces or odd characters. `--core` is the core the VM program is started on; the guest's own processor runs on host core 0 all the same. Changes: the one
+   name). It refuses links, missing files (including `libuvmem.so.1` or `libvmmapi.so.7` missing from the library directory), a core outside 1 to 3 and paths with spaces or odd characters. `--core` is the host core the VM is pinned to. Changes: the one
    output file, which is never overwritten if it differs. Load it with `. FILE`.
 7. **`dhyve-module.sh load --user NAME`** (and `unload`), as root. `load` refuses, changing nothing, if the stock `vmm` or
    `hwpmc` is loaded, if a virtual machine exists, if `hw.apic.x2apic_mode` is not 1, if the module or any directory above

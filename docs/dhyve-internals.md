@@ -76,8 +76,8 @@ The backend never loads or unloads a kernel module; an operator does that. It ru
 `sudo` (see "Running without root" on the user page). The three commands that drive a VM (start a VM, destroy a VM, checkpoint a VM) run as
 `env -i LD_LIBRARY_PATH=<lib> <program> ...` with the pinned program and library directory. The only other programs it runs
 are the read-only questions of the machine check, `kldstat` and `df -Pk <state directory>`. A start runs under
-`cpuset -l <core>` (core 1 unless the settings say 2 or 3). That limits the process; the thread of the guest's processor
-binds itself to host core 0, because the start gives `bhyve` no `-p` (see "Which host core a VM uses" on the user page). Anything else is refused before it is started: a name of
+`cpuset -l <core>` (core 1 unless the settings say 2 or 3). That holds the process; `-p 0:<core>` among the
+arguments of `bhyve` puts the guest's processor on the same core, and without it `bhyve` would use host core 0. Anything else is refused before it is started: a name of
 another stamp, a checkpoint anywhere but the session's checkpoint directory, an option the start does not use, a value
 of any option other than the one the builder gives it (a network backend, a disk, a device or a path outside the run's own
 directory, for example), and a

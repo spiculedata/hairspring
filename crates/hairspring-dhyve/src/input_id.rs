@@ -15,7 +15,7 @@
 //! compared part by part and the line can say what changed.
 use crate::checkpoint::{CheckpointRecord, RestoreKeys};
 use crate::fwcfg::Files;
-use crate::host::HostConfig;
+use crate::host::{HostConfig, DEFAULT_CORE};
 use crate::layout::StateLayout;
 use crate::session::Session;
 use crate::shape::LimitFrom;
@@ -149,6 +149,8 @@ fn args_text(host: &HostConfig) -> String {
     let mut shaped = host.clone();
     shaped.kernel = PathBuf::from(PLACEHOLDER_KERNEL);
     shaped.initrd = PathBuf::from(PLACEHOLDER_INITRD);
+    // The core is where a run happens, not what it is told to do. It is recorded beside the id.
+    shaped.core = DEFAULT_CORE;
     let stamp = Stamp::from_counter(PLACEHOLDER_STAMP);
     let name = VmName::new(&stamp, PLACEHOLDER_RUN)
         .unwrap_or_else(|_| unreachable!("a fixed stamp and run number make a valid name"));
@@ -230,6 +232,7 @@ pub fn compute_with(host: &HostConfig, context: &Context, ready: bool) -> InputI
     let info = [
         ("cpu_model", context.cpu_model.clone()),
         ("os_release", context.os_release.clone()),
+        ("host_core", Some(host.core.to_string())),
     ]
     .into_iter()
     .map(|(name, value)| (name, value.unwrap_or_else(|| UNKNOWN.to_string())))
@@ -508,6 +511,21 @@ mod tests {
     }
 
     #[test]
+    fn the_host_core_is_recorded_beside_the_id_and_is_not_in_it() {
+        let (h, _dir) = host("core");
+        let mut other = h.clone();
+        other.core = 3;
+        let (a, b) = (compute(&h, &context()), compute(&other, &context()));
+        assert_eq!(a.id, b.id, "a seed is the same input on every core");
+        assert!(a.info.contains(&("host_core", "1".to_string())));
+        assert!(b.info.contains(&("host_core", "3".to_string())));
+        assert!(
+            args_text(&other).contains("-p\n0:"),
+            "that there is a core is in it"
+        );
+    }
+
+    #[test]
     fn a_link_in_the_library_directory_is_recorded_as_a_link_and_does_not_fail_the_id() {
         let (h, dir) = host("links");
         let plain = compute(&h, &context());
@@ -699,9 +717,10 @@ mod tests {
     fn from_power_on_the_id_is_the_pinned_one_and_has_no_new_part() {
         let (h, _dir) = host("pinned");
         let id = compute(&h, &context());
+        // Changed once, when the start began to say which core the guest's processor is on (`-p`).
         assert_eq!(
             id.id,
-            "6e518f672059d6cf1c08d98096b74b49d99a944150d14759ff065298b0075ef6"
+            "ef0dfa02152d34437c441350e32d4cab4af4a8687d3bb30d4f5ebd2bbf7fdfee"
         );
         assert!(id.parts.iter().all(|(n, _)| *n != "branch_limit_from"));
     }

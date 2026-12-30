@@ -6,7 +6,7 @@
 use crate::fwcfg::FIELDS;
 use crate::host::HostConfig;
 use crate::layout::StateLayout;
-use crate::vmargs::{CMDLINE, CPUS, LOG_MASK, READY_PATTERN, UUID};
+use crate::vmargs::{guest_core, CMDLINE, CPUS, LOG_MASK, READY_PATTERN, UUID};
 use crate::vmname::{Stamp, VmName};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -81,6 +81,7 @@ pub(crate) fn start_args_ok(
         let fixed = |want: &str| (value == want).then(|| flag.clone());
         let key = match flag.as_str() {
             "-c" => fixed(CPUS),
+            "-p" => fixed(&guest_core(host)),
             "-m" => fixed(&host.shape.memory_arg()),
             "-s" => fixed("31,lpc"),
             "-l" => fixed("com1,det"),
@@ -105,6 +106,10 @@ pub(crate) fn start_args_ok(
             return false;
         }
         at += 2;
+    }
+    // Left out, the guest's processor would run on core 0 and nothing would say so.
+    if !seen.contains("-p") {
+        return false;
     }
     match limit {
         LimitRule::Exactly(expected) => {

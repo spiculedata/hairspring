@@ -111,6 +111,56 @@ fn a_network_backend_or_a_disk_or_a_device_in_a_slot_or_a_console_is_refused() {
 }
 
 #[test]
+fn a_start_must_hold_the_guest_s_processor_to_the_set_core_and_to_no_other() {
+    let rig = rig("guest-core");
+    for args in [&rig.prepare, &rig.restore] {
+        for bad in [
+            "0:0", "0:2", "0:3", "1:1", "0:1,2", "0-1:1-2", "0:01", "0: 1", "1", "",
+        ] {
+            assert_eq!(
+                approved(&rig, &with_value(args, "-p", "0:", bad)),
+                Err(Refusal::NotAllowed),
+                "{bad:?}"
+            );
+        }
+        // Left out, the guest's processor would be on core 0 and nobody would be told.
+        let at = args.iter().position(|a| a == "-p").unwrap();
+        let mut without = args.to_vec();
+        without.drain(at..at + 2);
+        assert_eq!(approved(&rig, &without), Err(Refusal::NotAllowed));
+        let mut twice = args.to_vec();
+        twice.splice(at..at, ["-p".to_string(), "0:1".to_string()]);
+        assert_eq!(approved(&rig, &twice), Err(Refusal::NotAllowed));
+    }
+    // The other way to give a core, as an option.
+    let mut by_option = rig.prepare.clone();
+    let at = by_option.len() - 1;
+    by_option.splice(at..at, ["-o".to_string(), "vcpu.0.cpuset=0".to_string()]);
+    assert_eq!(approved(&rig, &by_option), Err(Refusal::NotAllowed));
+}
+
+#[test]
+fn a_start_for_another_core_than_the_session_s_is_refused() {
+    let one = rig("core-one");
+    for core in [2, 3] {
+        let mut host = one.host.clone();
+        host.core = core;
+        let other = Commands::new(&host, &stamp());
+        assert_eq!(
+            other.check(&other.bhyve(&one.prepare)),
+            Err(Refusal::NotAllowed)
+        );
+        let args = with_value(&one.prepare, "-p", "0:", &format!("0:{core}"));
+        assert_eq!(other.check(&other.bhyve(&args)), Ok(Approved::Bhyve));
+        // Half a change is refused too: the guest's processor moved and the process not.
+        assert_eq!(
+            one.commands.check(&one.commands.bhyve(&args)),
+            Err(Refusal::NotAllowed)
+        );
+    }
+}
+
+#[test]
 fn a_path_outside_the_run_or_the_session_is_refused_for_every_option_that_takes_one() {
     let rig = rig("paths");
     let outside = "/dev/ada0";

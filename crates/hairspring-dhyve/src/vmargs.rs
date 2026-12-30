@@ -33,6 +33,12 @@ fn control_options(run: &RunPaths) -> Vec<String> {
     .concat()
 }
 
+/// The value of `-p`: the guest's one processor on the set host core. Without the option `bhyve` puts it on core 0, whatever core
+/// `cpuset -l` started the process on.
+pub(crate) fn guest_core(host: &HostConfig) -> String {
+    format!("0:{}", host.core)
+}
+
 /// The arguments the two shapes share. `limit` is the branch limit the VM is given, or `None` for a VM with no limit.
 fn base(
     host: &HostConfig,
@@ -42,9 +48,12 @@ fn base(
     limit: Option<u64>,
 ) -> Vec<String> {
     let memory = host.shape.memory_arg();
-    let mut args: Vec<String> = ["-c", CPUS, "-m", &memory, "-s", "31,lpc", "-l", "com1,det"]
-        .map(String::from)
-        .to_vec();
+    let core = guest_core(host);
+    let mut args: Vec<String> = [
+        "-c", CPUS, "-p", &core, "-m", &memory, "-s", "31,lpc", "-l", "com1,det",
+    ]
+    .map(String::from)
+    .to_vec();
     args.extend(pair("lpc.fwcfg", "qemu"));
     for item in fwcfg.items() {
         args.extend(["-f".to_string(), item]);
@@ -231,6 +240,31 @@ mod tests {
     }
 
     #[test]
+    fn both_shapes_hold_the_guest_s_processor_to_the_set_core_and_nothing_else_depends_on_it() {
+        let (run, files, name) = fixtures();
+        let shapes = |core: u32| {
+            let mut h = fixed_host();
+            h.core = core;
+            [
+                prepare_args(&h, &run, &files, &name),
+                restore_args(&h, &run, &files, &record(), &name).unwrap(),
+            ]
+        };
+        let first = shapes(1);
+        for core in crate::host::ALLOWED_CORES {
+            for (args, one) in shapes(core).iter().zip(&first) {
+                // Without this option `bhyve` puts the guest's processor on core 0, whatever `cpuset -l` says.
+                let at: Vec<_> = (0..args.len()).filter(|&i| args[i] == "-p").collect();
+                assert_eq!(at.len(), 1, "core {core}");
+                assert_eq!(args[at[0] + 1], format!("0:{core}"));
+                let mut as_one = args.clone();
+                as_one[at[0] + 1] = "0:1".to_string();
+                assert_eq!(&as_one, one, "core {core}");
+            }
+        }
+    }
+
+    #[test]
     fn a_shape_of_a_target_sets_the_memory_and_the_limit_in_both_shapes_and_nothing_else() {
         let (run, files, name) = fixtures();
         let small = host();
@@ -310,9 +344,18 @@ mod tests {
 
     #[test]
     fn from_power_on_both_lists_are_the_pinned_ones() {
+        // The hashes are of the lists from before `-p` was given: it is the one thing that was added to them.
+        let without_core = |mut args: Vec<String>| {
+            let at = args.iter().position(|a| a == "-p").unwrap();
+            assert_eq!(args.drain(at..at + 2).collect::<Vec<_>>(), ["-p", "0:1"]);
+            args
+        };
         let (prepare, restore) = fixed_args(&fixed_host(), 1000);
-        assert_eq!(sha(&prepare), POWER_ON_PREPARE_SHA256);
-        assert_eq!(sha(&restore.unwrap()), POWER_ON_RESTORE_SHA256);
+        assert_eq!(sha(&without_core(prepare)), POWER_ON_PREPARE_SHA256);
+        assert_eq!(
+            sha(&without_core(restore.unwrap())),
+            POWER_ON_RESTORE_SHA256
+        );
     }
 
     #[test]

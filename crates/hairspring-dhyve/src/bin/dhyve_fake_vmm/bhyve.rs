@@ -99,6 +99,7 @@ struct Parsed {
     options: BTreeMap<String, String>,
     fwcfg: BTreeMap<String, String>,
     restore: Option<String>,
+    core: String,
     name: String,
 }
 
@@ -107,6 +108,8 @@ fn parse(args: &[String]) -> Option<Parsed> {
         options: BTreeMap::new(),
         fwcfg: BTreeMap::new(),
         restore: None,
+        // Where the real program puts the guest's processor when it is not told.
+        core: "0".to_string(),
         name: args.last()?.clone(),
     };
     let mut i = 0;
@@ -123,6 +126,7 @@ fn parse(args: &[String]) -> Option<Parsed> {
                 p.fwcfg.insert(field.to_string(), file.to_string());
             }
             "-r" => p.restore = Some(value.clone()),
+            "-p" => p.core = value.strip_prefix("0:")?.to_string(),
             _ => {}
         }
         i += 2;
@@ -330,6 +334,7 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         eprintln!("bad name or input files");
         return 64;
     }
+    fake.log_call(&format!("guest core {}", p.core));
     // Every start, whatever it goes on to do, says which seed and job its input files hold.
     let number = |field: &str| {
         p.fwcfg

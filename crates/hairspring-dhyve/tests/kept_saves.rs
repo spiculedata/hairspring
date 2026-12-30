@@ -321,6 +321,25 @@ fn a_kept_save_that_stops_being_restorable_is_removed_but_one_that_gave_a_verdic
 }
 
 #[test]
+fn a_save_made_on_another_host_core_is_not_used_and_is_replaced() {
+    let mut rig = keeping("ks-core", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    rig.host.core = 3;
+    let notices = passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2);
+    assert!(
+        notices
+            .iter()
+            .any(|l| l.contains("the host is not the one")),
+        "{notices:?}"
+    );
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2, "the new save is used on its own core");
+    assert_eq!(kept(&rig).len(), 1, "the core is not in the input id");
+}
+
+#[test]
 fn a_host_that_differs_or_cannot_be_named_does_not_use_the_save() {
     for name in ["hw.model", "kern.osrelease", "kern.boottime"] {
         let rig = keeping("ks-host", 2);
