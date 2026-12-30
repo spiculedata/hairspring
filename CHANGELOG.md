@@ -12,7 +12,8 @@
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the
   processor against a thread of another session; with autogroups off it gets almost none. This is the fix for issue 331.
-  Checked in QEMU only; its effect on a sweep on the machine has not been measured. The guest kit is rebuilt (new size and
+  On one Intel Xeon machine a held-back process stayed held back
+  for longer, but about as many seeds found the planted bug as before (36 and 37 of 50). The guest kit is rebuilt (new size and
   SHA-256 in `guest/dhyve/get_guest_image.sh`, and `KIT_TAG` is now `v0.1-RC4`, which is the name the next release must
   have). `get_guest_image.sh` refuses a kit from an older release, such as the v0.1-RC3 kit, with a message that says so.
   The published v0.1-RC3 kit still works with the published v0.1-RC3 program. Old bundles still read.
