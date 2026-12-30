@@ -432,7 +432,9 @@ fn run_loop(
     );
     session.say(input.start_line());
     if let Some(user) = user {
-        session.say(user.room_note.clone());
+        for note in &user.start_notes {
+            session.say(note.clone());
+        }
     }
     if ready {
         session.say(READY_ONCE_NOTE.to_string());

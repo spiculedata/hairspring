@@ -94,7 +94,7 @@ assert_log_lacks "kldload"
 assert_no_forbidden
 t_end
 
-t_begin "host-check: --memory is for the free space check, in whole MiB from 256 to 2048"
+t_begin "host-check: --memory is for the free space check, in whole MiB from 256 to 3072"
 freebsd_box
 mkdir "$SB/state"
 hc --memory 2048
@@ -102,8 +102,8 @@ assert_rc 2
 assert_err_has "give --state DIR too"
 hc --state "$SB/state" --memory 99
 assert_rc 2
-assert_err_has "from 256 to 2048"
-hc --state "$SB/state" --memory 4096
+assert_err_has "from 256 to 3072"
+hc --state "$SB/state" --memory 3136
 assert_rc 2
 hc --state "$SB/state" --memory 12x
 assert_rc 2
@@ -115,13 +115,13 @@ t_end
 t_begin "host-check: --memory asks for twice the memory, the logs and the image"
 freebsd_box
 mkdir "$SB/state"
-# 2048 MiB: 2 x 2048 + 272 + 992 + 4 = 5364 MiB = 5492736 KiB. One KiB short fails; the sum passes.
-printf '5492735\n' >"$SB/df.kib"
-hc --state "$SB/state" --memory 2048
+# 3072 MiB: 2 x 3072 + 272 + 1504 + 4 = 7924 MiB = 8114176 KiB. One KiB short fails; the sum passes.
+printf '8114175\n' >"$SB/df.kib"
+hc --state "$SB/state" --memory 3072
 assert_rc 1
-assert_out_has "5492736 are needed"
-printf '5492736\n' >"$SB/df.kib"
-hc --state "$SB/state" --memory 2048
+assert_out_has "8114176 are needed"
+printf '8114176\n' >"$SB/df.kib"
+hc --state "$SB/state" --memory 3072
 assert_rc 0
 assert_out_has "PASS  state"
 printf '99999999\n' >"$SB/df.kib"

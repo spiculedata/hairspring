@@ -8,8 +8,8 @@ What it needs (the test is skipped, with the list of what is missing, when any i
   HS_E2E_CC       a static x86-64 musl C compiler            qemu-system-x86_64 on PATH (or HS_E2E_QEMU)
   HS_E2E_TOOL     the built `dhyve-user-tool`; when unset it is built with cargo (`--features driver`)
   HS_E2E_GUEST    the guest/dhyve folder to build the image from; defaults to the one this file is in
-  HS_E2E_AT_LIMIT set to 1 to run the tests that boot a tree of exactly the host's limit at 256, 512, 1024 and 2048 MiB (slow:
-                  the 2048 MiB boot unpacks 992 MiB). HS_E2E_LIMIT_MEMORIES="256,512" picks some of them.
+  HS_E2E_AT_LIMIT set to 1 to run the tests that boot a tree of exactly the host's limit at 256, 512, 1024, 2048 and 3072 MiB (slow:
+                  the 3072 MiB boot unpacks 1504 MiB). HS_E2E_LIMIT_MEMORIES="256,512" picks some of them.
 Run: python3 -B tests/qemu_e2e.py [-v] [TestName ...]   (a run for tests named on the command line fails when all of them were skipped)
          Scratch files go to a new folder under $TMPDIR and are removed
 unless HS_E2E_KEEP=1. Each boot is capped and stopped by its own handle."""
@@ -49,9 +49,9 @@ ENTRIES_PER_256_MIB = 15000
 HOST_ADDED_PAGES = 3
 SHARE_RESERVE_MIB = 64
 HEADER_SLACK_PAGES = 32  # the archive's headers and the compressor's own bytes, which the archive rule counts
-LIMIT_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_LIMIT_MEMORIES", "256,512,1024,2048").split(",")]
+LIMIT_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_LIMIT_MEMORIES", "256,512,1024,2048,3072").split(",")]
 # The memories the tree of most entries and long names is booted at: the ones the memory rule was found to be tightest at.
-ENTRY_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_ENTRY_MEMORIES", "256,320,512,1024,1280,1536,1664,2048").split(",")]
+ENTRY_MEMORIES = [int(m) for m in os.environ.get("HS_E2E_ENTRY_MEMORIES", "256,320,512,1024,1280,1536,1664,2048,3072").split(",")]
 NAME_BYTES = 255  # the longest a file name may be
 ARCHIVE_BYTES_PER_ENTRY = 120  # what an entry adds to the compressed archive, with room to spare
 
@@ -432,7 +432,7 @@ class E2E(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(out, "i")), "a refused image is removed")
 
     def test_one_page_over_the_limit_is_refused_by_the_host_with_the_memory_that_would_do(self):
-        for memory_mib in (256, 512, 1024, 2048):
+        for memory_mib in (256, 512, 1024, 2048, 3072):
             root = self.rootfs("over-%d" % memory_mib)
             with open(os.path.join(root, "big"), "wb") as f:
                 f.truncate((tree_limit_mib(memory_mib) * MIB // PAGE - HOST_ADDED_PAGES + 1) * PAGE)
@@ -441,10 +441,10 @@ class E2E(unittest.TestCase):
             r = subprocess.run([self.tool, "build-image", os.path.join(self.image, "initrd.cpio"), os.path.join(out_dir, "i"), root,
                                 "--memory-mib", str(memory_mib), "--", "/hs-case", "pass"], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0, memory_mib)
-            if memory_mib < 2048:
+            if memory_mib < 3072:
                 self.assertIn("a `memory_mib` of at least %d" % (memory_mib + 64), r.stderr)
             else:
-                self.assertIn("no `memory_mib` up to 2048", r.stderr)
+                self.assertIn("no `memory_mib` up to 3072", r.stderr)
 
     def test_a_file_with_holes_in_the_users_tree_is_whole_in_the_guest_and_the_run_goes_on(self):
         # The archive stores the zeros of a hole, so the guest's file has its pages and the guest's own count accepts it.

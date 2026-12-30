@@ -29,7 +29,7 @@ program inside the VM, the init that calls it, and the build and tests for them.
 
 ## Size of the guest
 
-The host starts the guest with the memory the target asks for (`memory_mib`, 256 to 2048; see [the reference](../../docs/experimental-dhyve-backend.md),
+The host starts the guest with the memory the target asks for (`memory_mib`, 256 to 3072; see [the reference](../../docs/experimental-dhyve-backend.md),
 "The guest's memory"). The guest does not read it: the RAM disk (`size=60%`) and `/dev/shm` (`size=25%`) are shares of whatever
 memory the kernel has, and the tree limit is checked by the host before the archive is built and again by the guest against
 `hs/tree`. When the host adds `etc/hosts`, `etc/passwd` or `etc/group` to the tree it counts them in `hs/tree`, so the guest's

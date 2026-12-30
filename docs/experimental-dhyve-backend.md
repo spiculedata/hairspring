@@ -41,9 +41,9 @@ it is still off until a target sets `backend = "dhyve"`.
 - **A program is started by an absolute path.** There is no `PATH` search for `command[0]`.
 - **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
-  of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 992 MiB and 120,000 entries at 2048
-  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run all four sizes with files at
-  these limits on one Intel Xeon machine (one run, three seeds each; see "How we measured").
+  of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 1504 MiB and 180,000 entries at 3072
+  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run 256, 512, 1024 and 2048 MiB with files at
+  their limits on one Intel Xeon machine (one run, three seeds each; see "How we measured").
 - **A program that exits is the test.** See "Running your own program" for what counts as a failure.
 
 ## Setting up a machine
@@ -170,7 +170,7 @@ rootfs = "/srv/myapp-root"                # a directory on the host that holds t
 env = { MODE = "test" }
 cwd = "/work"                             # optional, defaults to /
 trial_timeout_secs = 30                   # at most 100
-memory_mib = 512                          # optional: the guest's memory, 256 (the default) to 2048 in steps of 64
+memory_mib = 512                          # optional: the guest's memory, 256 (the default) to 3072 in steps of 64
 branch_limit = 4000000000                 # optional: 1,000,000,000 to 4,294,967,296 (the default is 4,000,000,000)
 ```
 
@@ -182,7 +182,7 @@ was, and prints `counter=<n> expected=<m>`. [packaging/dhyve/README.md](../packa
 `memory_mib` and `branch_limit` are for this backend only: they are refused on any other backend and any other kind, and a value
 out of range is refused when the file is loaded. Leave them out and the target is as it was before they existed. See "The guest's
 memory" below for what `memory_mib` changes and what it costs. **We have run
-`memory_mib` at 256, 512, 1024 and 2048 on one real machine. We have not run any `branch_limit` other than the default.**
+`memory_mib` at 256, 512, 1024 and 2048 on one real machine, and nothing above 2048. We have not run any `branch_limit` other than the default.**
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
 above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
@@ -557,7 +557,7 @@ repeats only with the same input".
 
 ## The guest's memory
 
-`memory_mib` sets the guest's memory: 256 (the default) to 2048, in steps of 64. The guest has no disk. Everything the program
+`memory_mib` sets the guest's memory: 256 (the default) to 3072, in steps of 64. Above 2048 it has been tried only in an emulator (QEMU), not on a real machine. The guest has no disk. Everything the program
 has sits in that one memory, and it is shared. The program's files, the program's own memory (its heap and its stacks),
 `/dev/shm` and everything the program writes all come out of the same memory. A program that writes a lot has less left for its
 heap, and the other way round.
@@ -565,7 +565,7 @@ heap, and the other way round.
 ### How big the files may be
 
 Three things limit the folder you give as `rootfs`. Hairspring checks all three before it starts a VM. When the files are too
-many or too big, the message gives a `memory_mib` that they need at least, or says that no value up to 2048 would do. The
+many or too big, the message gives a `memory_mib` that they need at least, or says that no value up to 3072 would do. The
 archive can be made only when the files are accepted; if archive and files together are then too big, the message names the
 smallest `memory_mib` that would do.
 
@@ -587,6 +587,7 @@ smallest `memory_mib` that would do.
 | 512 | 224 MiB | 30,000 | 199 MiB | about 155 MiB |
 | 1024 | 480 MiB | 60,000 | 442 MiB | about 354 MiB |
 | 2048 | 992 MiB | 120,000 | 928 MiB | about 752 MiB |
+| 3072 | 1504 MiB | 180,000 | 1415 MiB | about 1151 MiB |
 
 The fourth column is the most the rule lets through when the archive is as big as the files, which is the worst case for the
 files themselves; the fifth adds the most entries, each with a 255-character name, which is the worst case for the kernel's own
@@ -656,14 +657,14 @@ to 19 MiB) and to a sixth (696 MiB of tools and firmware to 108 MiB), so the pac
 | A web-server runtime image on a small Linux distribution | about 170 MiB | 448 |
 | A database server image on a small Linux distribution | about 300 MiB | 704 |
 | The same kind of image on a large distribution | 400 to 450 MiB | 896 to 1024 |
-| The most the host takes | 992 MiB | 2048 |
+| The most the host takes | 1504 MiB | 3072 |
 
 The sizes in the middle column are our estimates from what such images usually weigh. We did not build or boot these images.
 Measure your own folder: Hairspring counts it before it starts anything and names the `memory_mib` it needs.
 
 What does not fit at all, at any `memory_mib`:
 
-- A folder over 992 MiB, or over 120,000 entries. Full language-development images, full Java development kits and large
+- A folder over 1504 MiB, or over 180,000 entries. Full language-development images, full Java development kits and large
   database servers are usually over that.
 - Test data of more than about half a gigabyte, or a sort or a compaction that needs more room than the memory has.
 - Anything that must survive from one seed to the next. Each seed starts again from the same memory.
@@ -688,7 +689,13 @@ on one Intel Xeon machine, in one run, with real software files at each limit an
 So at 2048 MiB with full files only about a quarter of the default limit is left for a seed. A program that does a lot of work
 after a big unpack can reach the branch limit, or the 100 seconds of a trial, before it reaches the memory. Two things help: put fewer
 files in the folder, or raise `branch_limit`, which can go up to 4,294,967,296 and so adds only about 0.29 billion. Hairspring does not
-check the limit against the size of the files before it starts.
+refuse a folder for this, but it says so at the start of a run (a line beginning `dhyve branches:`) when less than an eighth of the
+limit is likely to be left.
+
+**Above about 1200 MiB of files, use `checkpoint_at = "ready"`.** By the same line (0.44 billion branches and 2.6 million for each MiB of
+files, an estimate beyond 992 MiB, and from files of ordinary software; files that do not pack may cost a different number), a folder of 1504 MiB uses about 4.35 billion branches before the program starts. That is more
+than the default, and more than the most that `branch_limit` can be. With `checkpoint_at = "ready"` the limit counts from
+the save, so the unpack uses none of it.
 
 ### How we measured
 
@@ -738,7 +745,7 @@ What else changes with the memory, and what does not:
   program took about 2 seconds at 256 MiB and about 6 at 2048 (v0.1-RC3 takes about 3 and about 19). Expect a larger state folder.
 - **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
   twice the memory, plus 272 MiB for logs, plus the image built for the run (at most about the tree limit and 4 MiB, a little more with very many files; usually a quarter of that, because the archive is compressed), and never
-  less than 2 GiB: about 2.7 GiB at 1024 MiB and 5.2 GiB at 2048 MiB. With `checkpoint_at = "ready"` the logs may take more: 256 MiB
+  less than 2 GiB: about 2.7 GiB at 1024 MiB, 5.2 GiB at 2048 MiB and 7.7 GiB at 3072 MiB. With `checkpoint_at = "ready"` the logs may take more: 256 MiB
   for every 150 seconds of `ready_timeout_secs`, and 16 MiB, so about 1.5 GiB at the default 900 seconds in place of the 272 MiB.
   The prepare checks the whole sum before it starts a VM.
   After it the checkpoint stays, and each trial asks again for room for one more copy of the memory and the logs.

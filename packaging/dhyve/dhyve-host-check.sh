@@ -5,7 +5,7 @@
 #   dhyve-host-check.sh [--state DIR] [--memory MIB] [--loaded]
 #
 # --state DIR  also check the free space under DIR (2 GiB, as the backend asks of a target without checkpoint_at = "ready").
-# --memory MIB with --state: the guest memory a target asks for (`memory_mib`, 256 to 2048). A prepare writes the memory to a
+# --memory MIB with --state: the guest memory a target asks for (`memory_mib`, 256 to 3072). A prepare writes the memory to a
 #              file and keeps a checkpoint as big again, the logs may take 272 MiB, and the image built for the run is
 #              at most about (MIB - 64) / 2 MiB (the tree limit; the archive is compressed, so it is usually much less, but files that do not
 #              compress take about that) and 4 MiB of base, a little more with very many files. So the need is twice the memory plus 272 MiB plus that,
@@ -35,8 +35,8 @@ done
 
 case $memory in
   '') ;;
-  *[!0-9]* | 0*) dh_usage "--memory wants a whole number of MiB from 256 to 2048" ;;
-  *) [ "$memory" -ge 256 ] && [ "$memory" -le 2048 ] || dh_usage "--memory wants a whole number of MiB from 256 to 2048"
+  *[!0-9]* | 0*) dh_usage "--memory wants a whole number of MiB from 256 to 3072" ;;
+  *) [ "$memory" -ge 256 ] && [ "$memory" -le 3072 ] || dh_usage "--memory wants a whole number of MiB from 256 to 3072"
      [ -n "$state" ] || dh_usage "--memory is for the free space check: give --state DIR too"
      need=$((memory * 2 * 1024 + LOGS_KIB + (memory - 64) * 512 + 4096))
      [ "$need" -le "$MIN_FREE_KIB" ] || MIN_FREE_KIB=$need ;;

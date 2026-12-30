@@ -208,10 +208,10 @@ fn a_refusal_says_how_much_more_memory_files_that_do_not_compress_may_need() {
 fn a_tree_no_memory_takes_is_refused_without_a_suggestion() {
     let root = scratch("nomem");
     let f = std::fs::File::create(root.join("huge")).unwrap();
-    f.set_len(1000 * 1024 * 1024).unwrap();
-    let refused = walk_for(&root, 2048).unwrap_err().to_string();
+    f.set_len(1510 * 1024 * 1024).unwrap();
+    let refused = walk_for(&root, 3072).unwrap_err().to_string();
     assert!(
-        refused.contains("no `memory_mib` up to 2048 would fit them"),
+        refused.contains("no `memory_mib` up to 3072 would fit them"),
         "{refused}"
     );
 }

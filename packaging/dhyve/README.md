@@ -512,7 +512,7 @@ stay. To take them out, see "Removing it again".
 ## Next: your own program
 
 We've run test programs this way on one machine, with `memory_mib` at 256, 512, 1024 and 2048, at tree limits that were half
-of today's. We haven't published
+of today's. Nothing above 2048 has run on a real machine yet. We haven't published
 results for any program, and we haven't tried a `branch_limit` other than the default, 4,000,000,000. The reference page has the full detail: [Running your own program](../../docs/experimental-dhyve-backend.md#running-your-own-program).
 
 **A. Build your program for Linux, not on the FreeBSD host.** The guest is a Linux x86-64 machine, and FreeBSD's `cc` makes FreeBSD
@@ -553,7 +553,7 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 - **Size.** Everything shares the guest's memory: the tree, the program's own memory, `/dev/shm` and whatever the program
   writes. With v0.1-RC3 the tree at the default `memory_mib` of 256 may hold 48 MiB and 15,000 entries; builds after it allow 96
   MiB and 15,000 entries, and about 25 MiB are left to write once it is unpacked. `memory_mib` goes from 256 to 2048 in steps of
-  64, and the reference page has a table for each size (with v0.1-RC3: 112, 240 and 496 MiB at 512, 1024 and 2048; after it: 224,
+  64 (to 3072 in builds after v0.1-RC3), and the reference page has a table for each size (with v0.1-RC3: 112, 240 and 496 MiB at 512, 1024 and 2048; after it: 224,
   480 and 992 MiB, with 30,000, 60,000 and 120,000 entries), with how much room is left. Hairspring compresses the tree, and files
   that do not compress take more memory than files that do. If the tree is too big, Hairspring refuses it before anything starts
   and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits once on one Intel Xeon machine, with a test program and real software files, and all four sizes unpacked, ran and repeated. More memory makes the state

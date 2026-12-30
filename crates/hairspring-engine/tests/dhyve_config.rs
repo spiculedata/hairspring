@@ -171,17 +171,17 @@ fn memory_mib_and_branch_limit_are_read_and_default_to_nothing() {
 }
 
 #[test]
-fn memory_mib_must_be_a_whole_number_of_64_mib_between_256_and_2048() {
-    for ok in [256, 320, 512, 1024, 2048] {
+fn memory_mib_must_be_a_whole_number_of_64_mib_between_256_and_3072() {
+    for ok in [256, 320, 512, 1024, 2048, 3008, 3072] {
         assert!(
             parse(&format!("{DHYVE}memory_mib = {ok}\n")).is_ok(),
             "{ok}"
         );
     }
-    for bad in [0, 64, 255, 257, 300, 2049, 2112, 4096] {
+    for bad in [0, 64, 255, 257, 300, 2049, 3073, 3136, 4096] {
         let text = refused(&format!("{DHYVE}memory_mib = {bad}\n"));
         assert!(
-            text.contains("`memory_mib`") && text.contains("256") && text.contains("2048"),
+            text.contains("`memory_mib`") && text.contains("256") && text.contains("3072"),
             "{bad}: {text}"
         );
         assert!(

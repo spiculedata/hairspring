@@ -16,6 +16,9 @@
   beside its result when the program never picked up its seed (`warnings` in the JSON, in `GET /api/runs/ID` and on the run's page). An example is
   `guest/dhyve/programs/ready_server.c`. It has been tried with one small Java web server on one machine. Not covered by the
   support matrix; see `docs/experimental-dhyve-backend.md`. Targets without the key run as before.
+- Experimental, off by default: a dhyve target may ask for up to 3072 MiB of memory (`memory_mib`; the most was 2048), which takes a
+  folder of up to 1504 MiB and 180,000 entries. Tried only in an emulator so far, not on a real machine. A run now says at its start when unpacking
+  a large folder is likely to use up nearly all of `branch_limit`; `checkpoint_at = "ready"` counts the limit from the save instead.
 
 ### Fixed
 

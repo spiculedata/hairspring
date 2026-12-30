@@ -198,7 +198,8 @@ The rule for what fits is in one place, `crates/hairspring-dhyve/src/shape.rs` (
   `88 MiB + ceil(memory_mib / 20) MiB + 3 KiB for each entry`. The doc comment on `unpack_reserve_bytes` has the four single-file
   measurements it was fitted to (a tree of random bytes, which does not compress, under QEMU with the real guest kernel) and what
   the per-entry term was fitted to: a folder of the most entries with 255-character names and random bytes. `qemu_e2e.py` has
-  that case (`test_a_tree_of_most_entries_with_255_character_names...`, at 256, 320, 512, 1024, 1280, 1536, 1664 and 2048 MiB).
+  that case (`test_a_tree_of_most_entries_with_255_character_names...`, at 256, 320, 512, 1024, 1280, 1536, 1664, 2048 and 3072 MiB; above 2048 the test
+  boots a machine laid out as `bhyve` lays it out: one block of memory, with the archive below 2 GiB).
 
 `write_room_bytes` (same file) estimates what is left to write: 60% of what the guest sees, less the tree and about 3 MiB of the
 guest's own files; a run prints it at its start (`dhyve room:`) and the refusal gives it for the memory it suggests.
