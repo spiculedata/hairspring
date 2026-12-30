@@ -18,6 +18,7 @@ use crate::fwcfg::Files;
 use crate::host::HostConfig;
 use crate::layout::StateLayout;
 use crate::session::Session;
+use crate::shape::LimitFrom;
 use crate::vmargs::{prepare_args, restore_args, CPUS};
 use crate::vmname::{Stamp, VmName};
 use hairspring_core::environment::sha256_file;
@@ -172,14 +173,19 @@ fn args_text(host: &HostConfig) -> String {
     let mut lines = vec!["prepare".to_string()];
     lines.extend(prepare_args(&shaped, &run, &files, &name));
     lines.push("restore".to_string());
-    lines.extend(restore_args(&shaped, &run, &files, &record, &name));
+    // A count of zero: from the checkpoint the id must not depend on the prepare, so the restore's text is made with the budget.
+    lines.extend(
+        restore_args(&shaped, &run, &files, &record, &name).unwrap_or_else(|_| {
+            unreachable!("a count of zero and a budget of at most 2^32 always fit in 64 bits")
+        }),
+    );
     lines.join("\n")
 }
 
 /// Computes the id for the files `host` names. Reads files; starts nothing; never fails: a part that cannot be read is
 /// `unknown`.
 pub fn compute(host: &HostConfig, context: &Context) -> InputId {
-    let parts: Vec<(&'static str, String)> = vec![
+    let mut parts: Vec<(&'static str, String)> = vec![
         ("image_sha256", file_part(&host.initrd)),
         ("kernel_sha256", file_part(&host.kernel)),
         ("bhyve_sha256", file_part(&host.bhyve)),
@@ -198,6 +204,14 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
         ("branch_limit", host.shape.branch_limit().to_string()),
         ("hairspring_build", context.build.clone()),
     ];
+    // Only when the limit is counted from the checkpoint, so that no earlier id changes.
+    if host.shape.limit_from() == LimitFrom::Checkpoint {
+        let at = parts
+            .iter()
+            .position(|(name, _)| *name == "branch_limit")
+            .map_or(parts.len(), |i| i + 1);
+        parts.insert(at, ("branch_limit_from", "checkpoint".to_string()));
+    }
     let info = [
         ("cpu_model", context.cpu_model.clone()),
         ("os_release", context.os_release.clone()),
@@ -281,6 +295,10 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
         ("vm_cpus", "the VM's CPU count changed"),
         ("vm_memory", "the VM's memory changed"),
         ("branch_limit", "the branch limit changed"),
+        (
+            "branch_limit_from",
+            "the point the branch limit is counted from changed",
+        ),
         ("hairspring_build", "the build of Hairspring changed"),
     ] {
         if differs(name) {
@@ -293,6 +311,7 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::VmShape;
     use crate::vmargs::CMDLINE;
     use std::os::unix::fs::symlink;
 
@@ -596,5 +615,45 @@ mod tests {
             "{restore}"
         );
         assert!(!restore.starts_with("prepare"));
+    }
+
+    #[test]
+    fn from_power_on_the_id_is_the_pinned_one_and_has_no_new_part() {
+        let (h, _dir) = host("pinned");
+        let id = compute(&h, &context());
+        assert_eq!(
+            id.id,
+            "6e518f672059d6cf1c08d98096b74b49d99a944150d14759ff065298b0075ef6"
+        );
+        assert!(id.parts.iter().all(|(n, _)| *n != "branch_limit_from"));
+    }
+
+    #[test]
+    fn counting_the_limit_from_the_checkpoint_is_part_of_the_id_and_is_named_when_it_changes() {
+        let (h, _dir) = host("from");
+        let power_on = compute(&h, &context());
+        let shaped = h.clone().with_shape(h.shape.limited_from_checkpoint());
+        let from = compute(&shaped, &context());
+        assert_ne!(from.id, power_on.id);
+        assert!(from
+            .parts
+            .contains(&("branch_limit_from", "checkpoint".to_string())));
+        // The budget is the same number in both; only the way it is counted differs.
+        let said = what_changed(&parts_of(&power_on), &from);
+        assert!(said.iter().any(|w| w.contains("counted")), "{said:?}");
+        assert!(said.iter().any(|w| w.contains("arguments")), "{said:?}");
+        // It does not depend on a prepare: nothing but the host and the context goes into it.
+        assert_eq!(from, compute(&shaped, &context()));
+    }
+
+    #[test]
+    fn from_the_checkpoint_the_restore_text_in_the_id_is_made_with_a_count_of_zero() {
+        let (h, _dir) = host("zero");
+        let shaped = h.with_shape(VmShape::default().limited_from_checkpoint());
+        let text = args_text(&shaped);
+        let (prepare, restore) = text.split_once("\nrestore\n").unwrap();
+        assert!(!prepare.contains("deterministic.max_branches"));
+        assert!(restore.contains("deterministic.max_branches=4000000000"));
+        assert!(restore.contains("dhyve.director.restore.branch_count=0"));
     }
 }

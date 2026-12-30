@@ -206,6 +206,35 @@ without `--allow-fake` and runs no machine check, and `--build-info` prints only
 build` or by any release: it needs the `driver` feature. It runs the backend's own prepare, restore and judging functions in
 its own loop and not through the engine's `run`.
 
+### Counting the branch limit from the checkpoint (experimental)
+
+Normally the branch limit is a count from power-on, for the prepare and for every restore, so a program whose start takes
+a large share of it leaves a trial little to use. `dhyve-session-driver --limit-from-checkpoint [--prepare-cap SECS]`
+(the plain session only) counts it the other way:
+
+- the prepare is started with no `deterministic.max_branches` option, so it is bounded by its time limit and by the size of
+  its log, not by a count. `--prepare-cap` sets that time limit, from 1 to 3,600 seconds, in place of the default for the
+  memory (420 seconds at 256 MiB);
+- each restore is given the checkpoint's own count plus the target's `branch_limit` as its limit. A checkpoint taken at
+  20,000,000,000 branches with the default budget gives 24,000,000,000. The VM counts its branches in 64 bits and the limit
+  is an absolute count, so the checkpoint's count is not set back to zero (that would turn the guest's clock back). A count
+  that would take the sum past 2^64 is an error and never wraps;
+- the director's answer to the resume and the reading of the end of the log use the same number, and the allow list refuses a
+  start of this kind that leaves the limit out, gives the old one, or is one off;
+- the input id gains a part, `branch_limit_from=checkpoint`, in this mode only, so no earlier id changes. It does not
+  depend on the prepare: the id is made with a checkpoint count of zero.
+
+`prepare.json` then says `limit_from`, `trial_branch_limit` and `prepare_cap_secs`. Counted from power-on (the default)
+this mode changes no argument list, input id or record. A trial's budget is still at most 2^32
+branches, because the VM's countdown to the limit is 32 bits wide; a longer budget would need a change to the patch.
+
+We ran this mode on one Intel Xeon machine, at 256 MiB, with a small test server that does a fixed amount of work before it is
+ready. Starts of 6,000,000,000 and 18,000,000,000 branches passed 2^32 with no limit, and the prepare took about 210 and 360
+seconds. Twelve seeds, each run twice from every checkpoint, gave the same report, registers and memory. Three prepares of the
+shorter start gave the same checkpoint memory. A seed took about 1.8 seconds after either start. A program that loops for ever
+ended as inconclusive at exactly the checkpoint's count plus the limit. That is one machine and one program: it does not say
+that the long start of another program gives the same checkpoint each time.
+
 ## The chained run (experimental)
 
 `dhyve-session-driver --chain --control N --other M [--job J]` runs one prepare, then one restore of it (the slice) that

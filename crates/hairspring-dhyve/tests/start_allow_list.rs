@@ -53,7 +53,7 @@ fn rig(tag: &str) -> Rig {
     Rig {
         commands: Commands::new(&host, &stamp),
         prepare: prepare_args(&host, &run, &files, &name),
-        restore: restore_args(&host, &run, &files, &record, &name),
+        restore: restore_args(&host, &run, &files, &record, &name).unwrap(),
         name,
         host,
     }
@@ -295,7 +295,7 @@ fn restore_of(rig: &Rig, dir: PathBuf, stop_seq: u64) -> Vec<String> {
         },
         rip: 1,
     };
-    restore_args(&rig.host, &run, &files, &record, &rig.name)
+    restore_args(&rig.host, &run, &files, &record, &rig.name).unwrap()
 }
 
 /// `argv` with the checkpoint target replaced by `target`, written as it would be (`<target>/boot` unless `exact`).
@@ -674,4 +674,132 @@ fn any_of_the_three_files_already_there_refuses_a_chained_save() {
             "{file}"
         );
     }
+}
+
+/// The rig of a target whose limit is counted from the checkpoint, and the lists the builder gives it for a checkpoint taken at
+/// `count` branches: the prepare (no limit) and the restore (the count plus the budget).
+fn from_checkpoint(tag: &str, count: u64) -> (Rig, Vec<String>, Vec<String>, u64) {
+    let mut rig = rig(tag);
+    rig.host = rig
+        .host
+        .clone()
+        .with_shape(rig.host.shape.limited_from_checkpoint());
+    let run = StateLayout::new(&rig.host.state_dir, false).run_paths(&stamp(), &rig.name);
+    let files = Inputs::new(1007, 0).write(&run.fwcfg_dir).unwrap();
+    let record = CheckpointRecord {
+        stamp: stamp(),
+        dir: c1_dir(&rig),
+        hashes: ["a".into(), "b".into(), "c".into()],
+        memory_seal: String::new(),
+        keys: RestoreKeys {
+            stop_seq: 1,
+            branch_count: count,
+            vtime_ns: 777,
+            probe_id: 0,
+            probe_arg0: 0,
+            vcpu_id: 0,
+        },
+        rip: 1,
+    };
+    let limit = rig.host.shape.trial_limit(count).unwrap();
+    let prepare = prepare_args(&rig.host, &run, &files, &rig.name);
+    let restore = restore_args(&rig.host, &run, &files, &record, &rig.name).unwrap();
+    rig.commands = Commands::new(&rig.host, &stamp());
+    (rig, prepare, restore, limit)
+}
+
+fn restore_commands(rig: &Rig, limit: Option<u64>) -> Commands {
+    Commands::new(&rig.host, &stamp())
+        .with_checkpoint_dir(&c1_dir(rig))
+        .with_start_limit(limit)
+}
+
+fn check(commands: &Commands, args: &[String]) -> Result<Approved, Refusal> {
+    commands.check(&commands.bhyve(args))
+}
+
+const BUDGET: u64 = 4_000_000_000;
+const AT_20_BILLION: u64 = 20_000_000_000;
+
+#[test]
+fn from_the_checkpoint_a_prepare_without_a_limit_and_a_restore_with_the_count_plus_the_budget_are_approved(
+) {
+    let (rig, prepare, restore, limit) = from_checkpoint("fc-good", AT_20_BILLION);
+    assert_eq!(limit, AT_20_BILLION + BUDGET);
+    let prepare_commands = Commands::new(&rig.host, &stamp()).with_start_limit(None);
+    assert_eq!(check(&prepare_commands, &prepare), Ok(Approved::Bhyve));
+    assert_eq!(
+        check(&restore_commands(&rig, Some(limit)), &restore),
+        Ok(Approved::Bhyve)
+    );
+}
+
+#[test]
+fn from_the_checkpoint_a_restore_without_the_limit_or_with_the_old_one_or_one_off_is_refused() {
+    let (rig, _, restore, limit) = from_checkpoint("fc-restore", AT_20_BILLION);
+    let commands = restore_commands(&rig, Some(limit));
+    let without = {
+        let at = restore
+            .iter()
+            .position(|a| a.starts_with("deterministic.max_branches="))
+            .unwrap();
+        let mut args = restore.clone();
+        args.drain(at - 1..=at);
+        args
+    };
+    assert_eq!(check(&commands, &without), Err(Refusal::NotAllowed));
+    for bad in [BUDGET, limit - 1, limit + 1, AT_20_BILLION, 0] {
+        let hostile = with_value(
+            &restore,
+            "-o",
+            "deterministic.max_branches=",
+            &format!("deterministic.max_branches={bad}"),
+        );
+        assert_eq!(
+            check(&commands, &hostile),
+            Err(Refusal::NotAllowed),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn from_the_checkpoint_a_prepare_with_a_limit_is_refused_and_so_is_a_restore_that_expects_none() {
+    let (rig, _, restore, _) = from_checkpoint("fc-prepare", AT_20_BILLION);
+    let prepare_commands = Commands::new(&rig.host, &stamp()).with_start_limit(None);
+    let power_on = self::rig("fc-power-on");
+    assert_eq!(
+        check(&prepare_commands, &power_on.prepare),
+        Err(Refusal::NotAllowed),
+        "a prepare with a limit"
+    );
+    assert_eq!(
+        check(&restore_commands(&rig, None), &restore),
+        Err(Refusal::NotAllowed),
+        "a restore when a start without a limit is expected"
+    );
+    assert_eq!(
+        check(&prepare_commands, &restore),
+        Err(Refusal::NotAllowed),
+        "a restore given to the prepare's commands"
+    );
+}
+
+#[test]
+fn from_the_checkpoint_commands_that_were_never_told_the_limit_refuse_every_start() {
+    let (rig, prepare, restore, _) = from_checkpoint("fc-unset", AT_20_BILLION);
+    let unset = Commands::new(&rig.host, &stamp());
+    assert_eq!(check(&unset, &prepare), Err(Refusal::NotAllowed));
+    let unset = Commands::new(&rig.host, &stamp()).with_checkpoint_dir(&c1_dir(&rig));
+    assert_eq!(check(&unset, &restore), Err(Refusal::NotAllowed));
+}
+
+#[test]
+fn from_power_on_the_limit_told_to_the_commands_changes_nothing() {
+    let rig = rig("fc-power-on-told");
+    for told in [None, Some(1), Some(BUDGET)] {
+        let commands = Commands::new(&rig.host, &stamp()).with_start_limit(told);
+        assert_eq!(check(&commands, &rig.prepare), Ok(Approved::Bhyve));
+    }
+    assert_eq!(approved(&rig, &rig.prepare), Ok(Approved::Bhyve));
 }

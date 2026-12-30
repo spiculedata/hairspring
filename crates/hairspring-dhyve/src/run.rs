@@ -9,7 +9,7 @@ use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::session::Session;
-use crate::shape::VmShape;
+use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
 use crate::user_judge::judge_user_trial;
 use crate::user_run::{set_up, Program, UserRun};
@@ -56,6 +56,15 @@ fn limit_already_used(limit: u64, used: u64) -> Option<String> {
             "`branch_limit` is {limit}, and the guest had used {used} branches when it was ready; raise `branch_limit` well above that"
         )
     })
+}
+
+/// [`limit_already_used`] for a target's shape: only a limit counted from power-on can have been used up by the start. Counted
+/// from the checkpoint, the budget begins at the checkpoint and the start never uses any of it.
+fn limit_used_by_start(shape: &VmShape, used: u64) -> Option<String> {
+    match shape.limit_from() {
+        LimitFrom::PowerOn => limit_already_used(shape.branch_limit(), used),
+        LimitFrom::Checkpoint => None,
+    }
 }
 
 /// Removes a checkpoint directory when the run ends, on every path.
@@ -339,10 +348,8 @@ fn run_prepared(
     }
     // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
     // at once. Said here, before any trial, with what to do.
-    if let Some(text) = limit_already_used(
-        session.host.shape.branch_limit(),
-        prepared.record.keys.branch_count,
-    ) {
+    if let Some(text) = limit_used_by_start(&session.host.shape, prepared.record.keys.branch_count)
+    {
         return tally.errored(text, started);
     }
     let mut params = bundle_params(user, prepared.image.as_ref());
@@ -494,6 +501,15 @@ mod streak_tests {
             .unwrap()
             .contains("1400000000 branches"));
         assert_eq!(limit_already_used(4_000_000_000, 430_000_000), None);
+    }
+
+    #[test]
+    fn only_a_limit_counted_from_power_on_can_have_been_used_up_by_the_start() {
+        let power_on = VmShape::new(256, 1_000_000_000).unwrap();
+        assert!(limit_used_by_start(&power_on, 1_400_000_000).is_some());
+        let from = power_on.limited_from_checkpoint();
+        assert_eq!(limit_used_by_start(&from, 1_400_000_000), None);
+        assert_eq!(limit_used_by_start(&from, 20_000_000_000), None);
     }
 
     #[test]

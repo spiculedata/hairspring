@@ -33,7 +33,14 @@ fn control_options(run: &RunPaths) -> Vec<String> {
     .concat()
 }
 
-fn base(host: &HostConfig, run: &RunPaths, fwcfg: &Files, name: &VmName) -> Vec<String> {
+/// The arguments the two shapes share. `limit` is the branch limit the VM is given, or `None` for a VM with no limit.
+fn base(
+    host: &HostConfig,
+    run: &RunPaths,
+    fwcfg: &Files,
+    name: &VmName,
+    limit: Option<u64>,
+) -> Vec<String> {
     let memory = host.shape.memory_arg();
     let mut args: Vec<String> = ["-c", CPUS, "-m", &memory, "-s", "31,lpc", "-l", "com1,det"]
         .map(String::from)
@@ -46,10 +53,9 @@ fn base(host: &HostConfig, run: &RunPaths, fwcfg: &Files, name: &VmName) -> Vec<
     args.extend(pair("linux.initrd", host.initrd.display()));
     args.extend(pair("linux.cmdline", CMDLINE));
     args.extend(pair("deterministic.seed", VM_SEED));
-    args.extend(pair(
-        "deterministic.max_branches",
-        host.shape.branch_limit(),
-    ));
+    if let Some(limit) = limit {
+        args.extend(pair("deterministic.max_branches", limit));
+    }
     args.extend(pair("uuid", UUID));
     args.extend(pair(
         "deterministic.state_manifest",
@@ -74,18 +80,20 @@ pub fn prepare_args(
     name: &VmName,
 ) -> Vec<String> {
     let mut args = control_options(run);
-    args.extend(base(host, run, fwcfg, name));
+    args.extend(base(host, run, fwcfg, name, host.shape.prepare_limit()));
     args
 }
 
-/// A restore of `record`, named `name`. The name is the last argument, which is where the module reads it from.
+/// A restore of `record`, named `name`. The name is the last argument, which is where the module reads it from. An error when
+/// the limit for this checkpoint does not fit in 64 bits (see `VmShape::trial_limit`).
 pub fn restore_args(
     host: &HostConfig,
     run: &RunPaths,
     fwcfg: &Files,
     record: &CheckpointRecord,
     name: &VmName,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
+    let limit = host.shape.trial_limit(record.keys.branch_count)?;
     let mut args = control_options(run);
     args.extend([
         "-r".to_string(),
@@ -94,8 +102,8 @@ pub fn restore_args(
     for (key, value) in record.keys.options() {
         args.extend(pair(&format!("dhyve.director.restore.{key}"), value));
     }
-    args.extend(base(host, run, fwcfg, name));
-    args
+    args.extend(base(host, run, fwcfg, name, Some(limit)));
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -104,6 +112,7 @@ mod tests {
     use crate::checkpoint::RestoreKeys;
     use crate::fwcfg::Inputs;
     use crate::layout::StateLayout;
+    use crate::shape::VmShape;
     use crate::vmname::Stamp;
     use std::path::PathBuf;
 
@@ -162,7 +171,7 @@ mod tests {
             prepare_args(&host(), &run, &files, &name).last().unwrap(),
             name.as_str()
         );
-        let restore = restore_args(&host(), &run, &files, &record(), &name);
+        let restore = restore_args(&host(), &run, &files, &record(), &name).unwrap();
         assert_eq!(restore.last().unwrap(), name.as_str());
         assert_eq!(restore.iter().filter(|a| *a == name.as_str()).count(), 1);
     }
@@ -189,7 +198,7 @@ mod tests {
     #[test]
     fn a_restore_names_the_checkpoint_and_all_seven_keys() {
         let (run, files, name) = fixtures();
-        let args = restore_args(&host(), &run, &files, &record(), &name);
+        let args = restore_args(&host(), &run, &files, &record(), &name).unwrap();
         let at = args.iter().position(|a| a == "-r").unwrap();
         assert_eq!(args[at + 1], "/w/state/ckpt/x/boot");
         let keys: Vec<_> = options(&args)
@@ -206,7 +215,7 @@ mod tests {
         let (run, files, name) = fixtures();
         for args in [
             prepare_args(&host(), &run, &files, &name),
-            restore_args(&host(), &run, &files, &record(), &name),
+            restore_args(&host(), &run, &files, &record(), &name).unwrap(),
         ] {
             assert_eq!(args.iter().filter(|a| *a == "-f").count(), 6);
             assert_eq!(args[args.iter().position(|a| a == "-c").unwrap() + 1], "1");
@@ -234,8 +243,8 @@ mod tests {
                 prepare_args(&big, &run, &files, &name),
             ),
             (
-                restore_args(&small, &run, &files, &record(), &name),
-                restore_args(&big, &run, &files, &record(), &name),
+                restore_args(&small, &run, &files, &record(), &name).unwrap(),
+                restore_args(&big, &run, &files, &record(), &name).unwrap(),
             ),
         ] {
             let differing: Vec<_> = a.iter().zip(&b).filter(|(x, y)| x != y).collect();
@@ -264,5 +273,94 @@ mod tests {
         )
         .unwrap();
         assert!(boot.contains("initramfs_options=size=100%"));
+    }
+
+    const POWER_ON_PREPARE_SHA256: &str =
+        "6e20e82bc59b603406e70e7ee875019b4c99299193a132f5d244e926fd25a4be";
+    const POWER_ON_RESTORE_SHA256: &str =
+        "fe4ea17d4c617a5514f3ce2d8652eb21ac465501c898efc6281e1c61eff0f276";
+
+    fn fixed_host() -> HostConfig {
+        HostConfig::new(
+            "/w/bin/bhyve".into(),
+            "/w/bin/bhyvectl".into(),
+            "/w/lib".into(),
+            "/w/state".into(),
+            "/w/img/kernel".into(),
+            "/w/img/initrd".into(),
+        )
+    }
+
+    fn fixed_args(host: &HostConfig, count: u64) -> (Vec<String>, Result<Vec<String>, String>) {
+        let stamp = Stamp::from_counter(1);
+        let name = VmName::new(&stamp, 3).unwrap();
+        let run = StateLayout::new(&host.state_dir, false).run_paths(&stamp, &name);
+        let files = Files::placeholder(&run.fwcfg_dir);
+        let mut at = record();
+        at.keys.branch_count = count;
+        (
+            prepare_args(host, &run, &files, &name),
+            restore_args(host, &run, &files, &at, &name),
+        )
+    }
+
+    fn sha(args: &[String]) -> String {
+        hairspring_core::point::encoding::sha256_hex(args.join("\n").as_bytes())
+    }
+
+    #[test]
+    fn from_power_on_both_lists_are_the_pinned_ones() {
+        let (prepare, restore) = fixed_args(&fixed_host(), 1000);
+        assert_eq!(sha(&prepare), POWER_ON_PREPARE_SHA256);
+        assert_eq!(sha(&restore.unwrap()), POWER_ON_RESTORE_SHA256);
+    }
+
+    #[test]
+    fn from_power_on_the_checkpoint_s_count_does_not_reach_the_limit() {
+        for count in [0, 1000, 20_000_000_000] {
+            let (_, restore) = fixed_args(&fixed_host(), count);
+            assert!(options(&restore.unwrap()).contains(&"deterministic.max_branches=4000000000"));
+        }
+    }
+
+    #[test]
+    fn from_the_checkpoint_the_prepare_has_no_limit_option_and_nothing_else_differs() {
+        let host = fixed_host().with_shape(VmShape::default().limited_from_checkpoint());
+        let (prepare, _) = fixed_args(&host, 1000);
+        assert!(!options(&prepare)
+            .iter()
+            .any(|o| o.starts_with("deterministic.max_branches")));
+        let (old_prepare, _) = fixed_args(&fixed_host(), 1000);
+        let at = old_prepare
+            .iter()
+            .position(|a| a.starts_with("deterministic.max_branches"))
+            .unwrap();
+        let mut expected = old_prepare.clone();
+        expected.drain(at - 1..=at);
+        assert_eq!(prepare, expected);
+    }
+
+    #[test]
+    fn from_the_checkpoint_a_restore_at_20_billion_with_a_budget_of_4_billion_has_24_billion() {
+        let host = fixed_host().with_shape(VmShape::default().limited_from_checkpoint());
+        let (_, restore) = fixed_args(&host, 20_000_000_000);
+        let restore = restore.unwrap();
+        assert!(options(&restore).contains(&"deterministic.max_branches=24000000000"));
+        assert_eq!(
+            options(&restore)
+                .iter()
+                .filter(|o| o.starts_with("deterministic.max_branches"))
+                .count(),
+            1
+        );
+        // The checkpoint's own keys are still the checkpoint's, not the limit.
+        assert!(options(&restore).contains(&"dhyve.director.restore.branch_count=20000000000"));
+    }
+
+    #[test]
+    fn from_the_checkpoint_a_count_that_cannot_take_the_budget_is_an_error_and_no_list() {
+        let host = fixed_host().with_shape(VmShape::default().limited_from_checkpoint());
+        let (_, restore) = fixed_args(&host, u64::MAX - 10);
+        assert!(restore.is_err());
     }
 }

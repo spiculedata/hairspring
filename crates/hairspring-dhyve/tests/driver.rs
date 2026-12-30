@@ -413,3 +413,166 @@ fn the_deadline_is_seconds_from_the_drivers_own_start_so_the_executor_hands_in_w
     );
     assert_eq!(s["control"]["count"], 0);
 }
+
+/// The limit option of each start the fake saw, in order; `None` for a start with no such option.
+fn start_limits(rig: &Rig) -> Vec<Option<u64>> {
+    rig.start_words()
+        .iter()
+        .map(|words| {
+            words
+                .iter()
+                .find_map(|w| w.strip_prefix("deterministic.max_branches="))
+                .map(|v| v.parse().unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn the_driver_can_count_the_limit_from_the_checkpoint_and_says_so_in_its_prepare_record() {
+    let rig = Rig::new("d-from-ckpt");
+    rig.modes(&["count=6000000000", ""]);
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "2",
+            "--other",
+            "1",
+            "--limit-from-checkpoint",
+            "--prepare-cap",
+            "600",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(summary(&out)["end"], "DONE");
+    assert_eq!(
+        start_limits(&rig),
+        [
+            None,
+            Some(10_000_000_000),
+            Some(10_000_000_000),
+            Some(10_000_000_000)
+        ],
+        "no limit for the prepare, and the count plus the budget for every restore"
+    );
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(records_dir(&session(&rig)).join("prepare.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record["limit_from"], "checkpoint");
+    assert_eq!(record["prepare_cap_secs"], 600);
+    assert_eq!(record["trial_branch_limit"], 10_000_000_000u64);
+}
+
+#[test]
+fn without_the_new_options_the_driver_counts_from_power_on_and_its_record_has_no_new_key() {
+    let rig = Rig::new("d-from-power-on");
+    let out = drive(&rig, &["--control", "1", "--other", "1"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(start_limits(&rig).iter().all(|l| *l == Some(4_000_000_000)));
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(records_dir(&session(&rig)).join("prepare.json")).unwrap(),
+    )
+    .unwrap();
+    for key in ["limit_from", "prepare_cap_secs", "trial_branch_limit"] {
+        assert!(record.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn a_prepare_cap_ends_a_prepare_that_never_gets_ready_and_leaves_no_vm() {
+    let rig = Rig::new("d-prep-cap");
+    rig.modes(&["no_ready"]);
+    let began = Instant::now();
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--limit-from-checkpoint",
+            "--prepare-cap",
+            "2",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(summary(&out)["end"], "END:PREPARE");
+    assert!(rig.vms().is_empty(), "{:?}", rig.vms());
+    assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "the cap of 2 seconds was not used: {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_prepare_cap_longer_than_the_session_has_left_starts_nothing_and_a_shorter_one_starts() {
+    let rig = Rig::new("d-cap-deadline");
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--prepare-cap",
+            "600",
+            "--deadline-secs",
+            "500",
+        ],
+    );
+    assert_eq!(summary(&out)["end"], "END:WCAP");
+    assert!(rig.start_words().is_empty(), "nothing was started");
+    let out = drive(
+        &rig,
+        &[
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--prepare-cap",
+            "100",
+            "--deadline-secs",
+            "1000",
+        ],
+    );
+    assert_eq!(summary(&out)["end"], "DONE");
+}
+
+#[test]
+fn a_bad_prepare_cap_or_the_new_options_with_another_session_are_a_bad_command_line() {
+    let rig = Rig::new("d-bad-new");
+    for args in [
+        vec!["--control", "1", "--other", "1", "--prepare-cap", "0"],
+        vec!["--control", "1", "--other", "1", "--prepare-cap", "3601"],
+        vec!["--control", "1", "--other", "1", "--prepare-cap", "x"],
+        vec![
+            "--chain",
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--limit-from-checkpoint",
+        ],
+        vec![
+            "--chain",
+            "--control",
+            "1",
+            "--other",
+            "1",
+            "--prepare-cap",
+            "60",
+        ],
+        vec!["--crash", "--limit-from-checkpoint"],
+        vec!["--crash", "--prepare-cap", "60"],
+    ] {
+        assert_eq!(drive(&rig, &args).status.code(), Some(2), "{args:?}");
+    }
+    assert!(rig.start_words().is_empty(), "nothing was started");
+}

@@ -13,7 +13,8 @@
 //! for each of three slices, each into the slice's own point directory and nowhere else; its recoveries never save.
 use crate::host::{HostConfig, ALLOWED_CORES};
 use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS};
-use crate::startcheck::start_args_ok;
+use crate::shape::LimitFrom;
+use crate::startcheck::{start_args_ok, LimitRule};
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
@@ -180,6 +181,10 @@ pub struct Commands {
     crash: Option<CrashMode>,
     /// The highest run number a name may carry; `None` outside a crash-point session.
     max_run: Option<u32>,
+    /// The branch limit the VM starts of these commands must carry, when the target's limit is counted from the checkpoint
+    /// (`Some(None)` for no limit, the prepare's). `None` is not told: every start is then refused. Not read when the limit
+    /// is counted from power-on, where it is the target's own.
+    start_limit: Option<Option<u64>>,
 }
 
 fn shown(path: &Path) -> String {
@@ -204,6 +209,26 @@ impl Commands {
             restoring: false,
             crash: None,
             max_run: None,
+            start_limit: None,
+        }
+    }
+
+    /// The same commands for starts that carry `limit` as their branch limit (`None` for no limit), for a target whose
+    /// limit is counted from the checkpoint: the prepare's commands are given `None`, a restore's the limit for its
+    /// checkpoint (`VmShape::trial_limit`). Without it such a target's starts are all refused.
+    pub fn with_start_limit(self, limit: Option<u64>) -> Commands {
+        Commands {
+            start_limit: Some(limit),
+            ..self
+        }
+    }
+
+    /// The limit a start must carry, by the rule of the host's shape (see `startcheck::start_args_ok`).
+    fn expected_limit(&self) -> LimitRule {
+        match (self.host.shape.limit_from(), self.start_limit) {
+            (LimitFrom::PowerOn, _) => LimitRule::PowerOn(self.host.shape.branch_limit()),
+            (LimitFrom::Checkpoint, Some(told)) => LimitRule::Exactly(told),
+            (LimitFrom::Checkpoint, None) => LimitRule::Untold,
         }
     }
 
@@ -533,6 +558,7 @@ impl Commands {
             &self.stamp,
             &self.checkpoint_dir,
             self.max_run,
+            self.expected_limit(),
             args,
         ) {
             return Err(Refusal::NotAllowed);
