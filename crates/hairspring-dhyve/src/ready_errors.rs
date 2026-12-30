@@ -152,6 +152,27 @@ pub(crate) fn not_ready_in_time(secs: u64, lines: &[Vec<u8>]) -> InfraError {
     InfraError::new(InfraKind::ReadyMode, format!("{text}{tail}"))
 }
 
+/// The error for a program that had not said `ready` when the VM's own log was full. The VM logs its timer while a program only
+/// waits, so this can come well before `ready_timeout_secs`, and raising that does not help.
+pub(crate) fn not_ready_log_full(waited: u64, limit: u64, lines: &[Vec<u8>]) -> InfraError {
+    let text = format!(
+        "The program did not say `ready` in {waited} seconds, and the VM's log is now full, so nothing was saved. The log fills while a program waits, so raising `ready_timeout_secs` ({limit}) does not help. Make it write `ready` to /dev/hs/ready sooner."
+    );
+    let tail = output_tail(lines, text.chars().count());
+    InfraError::new(InfraKind::ReadyMode, format!("{text}{tail}"))
+}
+
+/// The error for a program that filled the console log before it said `ready`. Its output is too long to read back, so none is shown.
+pub(crate) fn printed_too_much(bound_bytes: u64) -> InfraError {
+    InfraError::new(
+        InfraKind::ReadyMode,
+        format!(
+            "The program printed more than {} KiB before it said `ready`, which is the most that is kept, so nothing was saved. Make its start print less, or send its output to a file.",
+            bound_bytes / 1024
+        ),
+    )
+}
+
 /// What a run says while it waits for the program to say `ready`, which can take minutes: that it is waiting, for what, how long it
 /// has waited and how long it will.
 pub(crate) fn waiting_text(elapsed_secs: u64, limit_secs: u64) -> String {

@@ -503,7 +503,10 @@ happened, what to do, and the end of the program's own output:
 - the program ended before it said `ready`, or at the moment it said it;
 - the guest ran out of memory before `ready` (raise `memory_mib`);
 - it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
-- it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow).
+- it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow);
+- it had not said `ready` when the virtual machine's own log was full. That log grows while a program only waits, so this can come
+  within minutes and before `ready_timeout_secs`, and a higher `ready_timeout_secs` does not help: make the program say `ready` sooner;
+- it printed more than 16 MiB before it said `ready` (make its start print less, or send its output to a file).
 
 While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a
 start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the

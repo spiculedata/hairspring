@@ -436,6 +436,17 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
             return 0;
         }
         if vm.has("never_ready") {
+            // A program that only waits still makes the VM log its timer: `log_fills` is that log passing its bound.
+            if vm.has("log_fills") {
+                for _ in 0..8 * 1024 {
+                    vm.det("VMEXIT reason=INOUT(0) rip=0xffffffff812f0666");
+                }
+            }
+            if vm.has("console_fills") {
+                for _ in 0..4 * 1024 {
+                    vm.uart_line("O still loading the price list");
+                }
+            }
             return vm.idle_until_destroyed();
         }
     }
@@ -529,12 +540,19 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         eprintln!("checkpoint unreadable");
         return 67;
     };
-    // The real VM logs this first, from the restore's `deterministic.max_branches` option.
+    // The real VM nearly always logs this first, from the restore's `deterministic.max_branches` option.
     let target = fence_target(&vm.p);
     // `armed_off` logs a fence that is one branch away from the one the VM was given, as a VM armed at another number would.
     let logged = target + u64::from(vm.has("armed_off"));
-    vm.det(&format!("fence armed at target={logged}"));
-    vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+    let armed = format!("fence armed at target={logged}");
+    // `late_fence`: the stop line first, as a real log has shown now and then.
+    if vm.has("late_fence") {
+        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+        vm.det(&armed);
+    } else {
+        vm.det(&armed);
+        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+    }
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {
             rip.wrapping_add(1)

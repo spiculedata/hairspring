@@ -322,6 +322,8 @@ pub struct RestoreScan {
     tail: Vec<u8>,
     seen_stop: bool,
     vtime_skipped: bool,
+    /// The line that says the fence was armed at this restore's own limit, until it has been passed.
+    fence: Option<String>,
     skipped: u32,
     state: ScanState,
 }
@@ -335,8 +337,19 @@ impl RestoreScan {
             tail: Vec::new(),
             seen_stop: false,
             vtime_skipped: false,
+            fence: None,
             skipped: 0,
             state: ScanState::Pending,
+        }
+    }
+
+    /// The same scan for a restore whose fence is armed at `target` branches (0: it has none). The line about
+    /// the fence nearly always comes before the stop line, but a real log has shown it straight after. It is then passed over
+    /// once, and only at this very target.
+    pub fn with_fence(self, target: u64) -> RestoreScan {
+        RestoreScan {
+            fence: (target != 0).then(|| format!("{FENCE_ARMED_PREFIX}{target}")),
+            ..self
         }
     }
 
@@ -344,7 +357,7 @@ impl RestoreScan {
         &self.state
     }
 
-    /// How many lines of the two skipped kinds have been passed.
+    /// How many lines of the skipped kinds have been passed since the stop line.
     pub fn skipped(&self) -> u32 {
         self.skipped
     }
@@ -390,6 +403,12 @@ impl RestoreScan {
             let Some((_, body)) = parse_det(line) else {
                 continue;
             };
+            if self.fence.as_deref() == Some(body) {
+                // Said once for each start, before the stop line or after it.
+                self.fence = None;
+                self.skipped += u32::from(self.seen_stop);
+                continue;
+            }
             if !self.seen_stop {
                 self.seen_stop = body == self.stop;
                 continue;
@@ -520,6 +539,40 @@ mod tests {
         let mut scan = RestoreScan::new(keys(None));
         let log = [stop(), det(2, "VTIME 0 -> 5001 (+1000 branches)")].concat();
         assert!(matches!(feed_all(&mut scan, &log), ScanState::Other(_)));
+    }
+
+    #[test]
+    fn the_fence_line_may_follow_the_stop_line_once_and_only_at_this_restores_own_limit() {
+        // The start of the log of a real trial, whose VM logged the two lines in this order.
+        let fence = "fence armed at target=4763978711";
+        let connect = connect_text(SOCK);
+        let scan_of = |target: u64, lines: &[&str]| {
+            let mut scan = RestoreScan::new(keys(None)).with_fence(target);
+            let log: String = lines.iter().map(|l| det(2, l)).collect();
+            (feed_all(&mut scan, &log), scan.skipped())
+        };
+        let stop = stop_text(3, 1000);
+        let good = 4_763_978_711;
+        assert_eq!(
+            scan_of(good, &[&stop, fence, &connect]),
+            (ScanState::Seen, 1)
+        );
+        assert_eq!(
+            scan_of(good, &[fence, &stop, &connect]),
+            (ScanState::Seen, 0)
+        );
+        for (target, lines) in [
+            (good + 1, vec![stop.as_str(), fence, &connect]),
+            (0, vec![stop.as_str(), fence, &connect]),
+            (good, vec![stop.as_str(), fence, fence, &connect]),
+            (good, vec![fence, stop.as_str(), fence, &connect]),
+        ] {
+            let (state, _) = scan_of(target, &lines);
+            assert!(
+                matches!(&state, ScanState::Other(t) if t == fence),
+                "{target} {lines:?}: {state:?}"
+            );
+        }
     }
 
     #[test]

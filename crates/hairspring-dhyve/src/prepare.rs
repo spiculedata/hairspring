@@ -9,7 +9,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
 use crate::host::Timings;
 use crate::layout::{RunPaths, StateLayout};
-use crate::logs::{keep_tail, len_now};
+use crate::logs::{keep_tail, len_now, Breach};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
 use crate::spawn::Spawner;
@@ -275,7 +275,8 @@ impl Session {
         let (exit, report) = guard.finish()?;
         let end = self.check_prepare_end(ended, &report, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
-        let end = end.map_err(|e| self.say_not_ready_in_time(e, ended, run));
+        let end =
+            end.map_err(|e| self.say_not_ready(e, ended, report.ready, started.elapsed(), run));
         end?;
         let ready = report
             .ready_event
@@ -303,20 +304,37 @@ impl Session {
         })
     }
 
-    /// A program in ready mode that never said `ready` before the time ran out: the error says so, names the time and shows the
-    /// end of what the program printed. Any other error is returned as it was.
-    fn say_not_ready_in_time(&self, e: InfraError, ended: Ended, run: &RunPaths) -> InfraError {
+    /// A program in ready mode that never said `ready` before the time ran out, or before a log of the VM was full (a program that
+    /// only waits fills one in minutes): the error says so, names the time and shows the end of what the program printed. Any
+    /// other error is returned as it was.
+    fn say_not_ready(
+        &self,
+        e: InfraError,
+        ended: Ended,
+        ready_events: u32,
+        waited: Duration,
+        run: &RunPaths,
+    ) -> InfraError {
         let Some(secs) = self.ready_timeout_secs else {
             return e;
         };
-        if ended != Ended::Cap || e.kind != InfraKind::NoReady {
-            return e;
-        }
+        let log_full = match ended {
+            Ended::Cap if e.kind == InfraKind::NoReady => false,
+            Ended::Breach(Breach::RunLog(_)) if ready_events == 0 => true,
+            Ended::Breach(Breach::UartLog(_)) if ready_events == 0 => {
+                return crate::ready_errors::printed_too_much(self.bounds.uart_log_bytes);
+            }
+            _ => return e,
+        };
         let serial = crate::serial::read(&run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten()
             .unwrap_or_default();
-        crate::ready_errors::not_ready_in_time(secs, &serial.lines)
+        if log_full {
+            crate::ready_errors::not_ready_log_full(waited.as_secs(), secs, &serial.lines)
+        } else {
+            crate::ready_errors::not_ready_in_time(secs, &serial.lines)
+        }
     }
 
     fn check_prepare_end(

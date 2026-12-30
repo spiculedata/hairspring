@@ -119,6 +119,60 @@ fn the_prepare_is_given_the_time_the_target_names_and_not_the_default() {
 }
 
 #[test]
+fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a_bound_was_reached()
+{
+    let rig = ready_rig("rb-log-full");
+    rig.modes(&["user never_ready log_fills"]);
+    rig.put_pre_ready(&["O waiting for the price list on port 8080"]);
+    let out = run(&rig, &ready_spec(&rig, None), 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!((out.trials, rig.starts().len()), (0, 1));
+    assert!(out.failure.is_none());
+    let text = out.error.unwrap();
+    assert!(text.contains("did not say `ready`"), "{text}");
+    assert!(text.contains("`ready_timeout_secs`"), "{text}");
+    assert!(text.contains("900"), "{text}");
+    assert!(
+        text.contains("waiting for the price list on port 8080"),
+        "{text}"
+    );
+    assert!(text.chars().count() <= 500, "{text}");
+}
+
+#[test]
+fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
+    let rig = ready_rig("rb-console-full");
+    rig.modes(&["user never_ready console_fills"]);
+    let out = run(&rig, &ready_spec(&rig, None), 2);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(out.trials, 0);
+    let text = out.error.unwrap();
+    assert!(text.contains("printed more than"), "{text}");
+    assert!(text.contains("before it said `ready`"), "{text}");
+    assert!(!text.contains("printed nothing"), "{text}");
+}
+
+#[test]
+fn a_trial_whose_fence_line_is_logged_after_the_stop_line_is_judged_like_any_other() {
+    let rig = ready_rig("rb-late-fence");
+    rig.modes(&["user", "late_fence", "late_fence exit=3"]);
+    let request = RunRequest::new("demo", 10).with_mode(hairspring_engine::mode::RunMode::Sweep);
+    let out = run_with(&rig, &ready_spec(&rig, None), request, 2, &mut |_| true);
+    assert_eq!(
+        out.trial_log[0].verdict,
+        ReportedVerdict::Pass,
+        "{:?}",
+        out.trial_log[0]
+    );
+    assert_eq!(
+        out.trial_log[1].verdict,
+        ReportedVerdict::Violation,
+        "{:?}",
+        out.trial_log[1]
+    );
+}
+
+#[test]
 fn every_launch_failure_before_ready_is_an_error_with_no_trials_and_never_a_finding() {
     for (stage, n, says) in [
         ("ended-before-ready", 3, "exit status 3"),
