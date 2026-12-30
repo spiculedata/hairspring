@@ -841,11 +841,8 @@ others.
 its other work stay on that core. The thread that runs the guest's processor does not. It is on host core 0, whatever the
 setting says.
 
-- *From the source.* The patched `bhyve` binds that thread to core 0 when it is not given a core for it with `-p`
-  (`fbsdrun_start_thread` in `bhyverun.c`, in `packaging/dhyve/patches/dhyve-port.patch`), and Hairspring does not pass `-p`.
-- *Seen in one log.* In the log of one VM started under `cpuset -l 1`, every line that records the host core of the guest's
-  processor says 0. That was an earlier build of the port, for FreeBSD 15.0. The logs of an ordinary run leave those lines
-  out, so this has not been looked at for the current build.
+This is read from the source: the patched `bhyve` binds that thread to core 0 when it is not given a core for it with `-p`
+(`fbsdrun_start_thread` in `bhyverun.c`, in `packaging/dhyve/patches/dhyve-port.patch`), and Hairspring does not pass `-p`.
 
 So a program that keeps host core 0 busy competes with the guest, and changing the setting does not avoid it.
 
