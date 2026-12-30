@@ -8,6 +8,9 @@
 
 ### Added
 
+- Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
+  command with the same input starts its seeds at once and does not prepare again. Tried only with the stand-in VM programs so far;
+  see `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
   `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
   `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on

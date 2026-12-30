@@ -9,7 +9,8 @@
 //! digests in order. The length and the place together say how long a page is (only the file's last page can be short), so the
 //! header does not repeat it. Two different files therefore give two different texts to SHA-256.
 //!
-//! A seal is compared only with one taken by the same process. It is not written anywhere, and it is not the file's SHA-256.
+//! A seal is compared with one taken by the same process or, for a kept save, with the one in its record (see `kept`). It is not the
+//! file's SHA-256. A change to how it is made must change the version of that record.
 use crate::safe_open::open_regular;
 use hairspring_core::point::encoding::sha256_hex;
 use std::fs::File;

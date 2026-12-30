@@ -44,7 +44,7 @@ pub struct Prepared {
     pub image: Option<crate::image_info::GuestImage>,
 }
 
-const PREPARE_RUN: u32 = 1;
+pub(crate) const PREPARE_RUN: u32 = 1;
 
 struct Boot {
     stamp: Stamp,

@@ -1,0 +1,231 @@
+//! A save kept for the next run of the same input, through the backend against the fake VM programs: when it is used again, when
+//! it is not, what is said, and how many are kept. Without the setting nothing is kept, as before.
+mod common;
+use common::{quick, tiny_bounds, user_spec, Rig};
+use hairspring_dhyve::DhyveBackend;
+use hairspring_engine::backend::{Backend, RunRequest};
+use hairspring_engine::config::{Budget, TargetSpec};
+use hairspring_engine::report::{RunOutcome, RunStatus};
+use std::path::PathBuf;
+
+fn keeping(name: &str, saves: u32) -> Rig {
+    let mut rig = Rig::new(name);
+    rig.host.keep_saves = saves;
+    rig.modes(&["user"; 12]);
+    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
+    host_says(&rig, &[]);
+    rig
+}
+
+/// What the stand-in host answers: the module's file, so that the whole input is known, and `more`.
+fn host_says(rig: &Rig, more: &[&str]) {
+    let path = format!("kld_path={}", rig.root.join("vmm.ko").display());
+    let mut lines = vec![path.as_str()];
+    lines.extend(more);
+    rig.ctl(&lines);
+}
+
+fn run(rig: &Rig, spec: &TargetSpec, seed: u64) -> (RunOutcome, Vec<String>) {
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let budget = Budget {
+        max_trials: 2,
+        ..Budget::default()
+    };
+    let out = backend
+        .run(spec, &RunRequest::new("demo", seed), budget, &mut |_| true)
+        .unwrap();
+    (out, backend.notices())
+}
+
+fn passed(rig: &Rig, spec: &TargetSpec, seed: u64) -> Vec<String> {
+    let (out, notices) = run(rig, spec, seed);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(out.trials, 2);
+    notices
+}
+
+/// How many of the starts so far were prepares: a restore is given the checkpoint to start from.
+fn prepares(rig: &Rig) -> usize {
+    rig.starts().iter().filter(|l| l.contains("_r01 ")).count()
+}
+
+fn kept(rig: &Rig) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(rig.host.state_dir.join("kept")) else {
+        return Vec::new();
+    };
+    entries.flatten().map(|e| e.path()).collect()
+}
+
+#[test]
+fn without_the_setting_every_run_prepares_and_nothing_is_kept() {
+    let rig = keeping("ks-off", 0);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2);
+    assert!(kept(&rig).is_empty());
+    assert!(rig.left("kern").is_empty(), "the checkpoints are gone");
+}
+
+#[test]
+fn a_second_run_of_the_same_input_starts_from_the_kept_save_whatever_its_seeds() {
+    let rig = keeping("ks-again", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    let notices = passed(&rig, &spec, 500);
+    assert_eq!(prepares(&rig), 1, "{:?}", rig.starts());
+    assert!(
+        notices
+            .iter()
+            .any(|l| l.contains("kept from an earlier run")),
+        "{notices:?}"
+    );
+    let starts = rig.starts();
+    assert_eq!(starts.len(), 5, "{starts:?}");
+    assert!(starts[0].contains("seed=0 "), "the prepare's: {starts:?}");
+    assert!(starts[3].contains("seed=500 "), "{starts:?}");
+    let mut names: Vec<_> = starts.iter().map(|l| l.split(' ').next()).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 5, "no VM name is used twice: {starts:?}");
+}
+
+#[test]
+fn a_changed_program_is_prepared_anew() {
+    let rig = keeping("ks-changed", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    std::fs::write(rig.root.join("rootfs/bin/extra"), b"new").unwrap();
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2);
+    assert_eq!(kept(&rig).len(), 2);
+}
+
+#[test]
+fn a_damaged_save_is_never_used_and_is_replaced() {
+    for name in ["boot", "boot.kern", "boot.meta", "record"] {
+        let rig = keeping("ks-damaged", 2);
+        let spec = user_spec(&rig, 2);
+        passed(&rig, &spec, 100);
+        let path = kept(&rig)[0].join(name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        let notices = passed(&rig, &spec, 100);
+        assert_eq!(prepares(&rig), 2, "{name}");
+        assert!(
+            notices.iter().any(|l| l.contains("was not used")),
+            "{name}: {notices:?}"
+        );
+        passed(&rig, &spec, 100);
+        assert_eq!(prepares(&rig), 2, "{name}: the new save is used");
+        assert_eq!(kept(&rig).len(), 1);
+    }
+}
+
+#[test]
+fn no_more_than_the_number_asked_for_are_kept_and_the_one_used_longest_ago_goes() {
+    let rig = keeping("ks-limit", 1);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    let first = kept(&rig);
+    std::fs::write(rig.root.join("rootfs/bin/extra"), b"new").unwrap();
+    passed(&rig, &spec, 100);
+    let second = kept(&rig);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first, second);
+}
+
+#[test]
+fn a_prepare_that_failed_leaves_no_save() {
+    let rig = keeping("ks-failed", 2);
+    rig.modes(&["user no_connect"]);
+    let backend = DhyveBackend::with_settings(
+        rig.host.clone(),
+        common::quick_for(&["no_connect"]),
+        tiny_bounds(),
+    );
+    let out = backend
+        .run(
+            &user_spec(&rig, 2),
+            &RunRequest::new("demo", 100),
+            Budget::default(),
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(kept(&rig).is_empty());
+}
+
+#[test]
+fn a_failing_seed_found_from_a_kept_save_says_so_in_its_bundle() {
+    let rig = keeping("ks-bundle", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
+    let (out, _) = run(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let bundle = hairspring_core::bundle::Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(bundle.params.get("checkpoint_kept").unwrap(), "reused");
+}
+
+#[test]
+fn a_session_with_its_own_stamp_keeps_nothing() {
+    let mut rig = keeping("ks-stamp", 2);
+    rig.host.session_stamp =
+        Some(hairspring_dhyve::vmname::Stamp::parse(common::DRIVER_STAMP).unwrap());
+    let notices = passed(&rig, &user_spec(&rig, 2), 100);
+    assert!(kept(&rig).is_empty());
+    assert!(
+        notices.iter().any(|l| l.contains("HAIRSPRING_DHYVE_STAMP")),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn an_input_with_an_unknown_part_is_neither_kept_nor_looked_up() {
+    let rig = keeping("ks-unknown", 2);
+    rig.ctl(&["x=1"]);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    let notices = passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2);
+    assert!(kept(&rig).is_empty());
+    assert!(
+        notices.iter().any(|l| l.contains("`vmm_module_sha256`")),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn a_module_that_was_loaded_again_is_another_host_and_the_save_is_not_used() {
+    let rig = keeping("ks-module", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    host_says(&rig, &["kld_line= 9 1 0xffffffff83000000 4b000 vmm.ko"]);
+    let notices = passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2);
+    assert!(
+        notices.iter().any(|l| l.contains("the module or the host")),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn a_kept_save_outlives_a_run_that_was_cancelled() {
+    let rig = keeping("ks-cancel", 2);
+    let spec = user_spec(&rig, 2);
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let out = backend
+        .run(
+            &spec,
+            &RunRequest::new("demo", 100),
+            Budget::default(),
+            &mut |p| !p.message.starts_with("trial"),
+        )
+        .unwrap();
+    assert_eq!(out.status, RunStatus::Error);
+    passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 1);
+}

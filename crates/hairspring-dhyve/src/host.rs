@@ -26,6 +26,10 @@ pub const ENV_KERNEL: &str = "HAIRSPRING_DHYVE_KERNEL";
 pub const ENV_INITRD: &str = "HAIRSPRING_DHYVE_INITRD";
 pub const ENV_STAMP: &str = "HAIRSPRING_DHYVE_STAMP";
 pub const ENV_CORE: &str = "HAIRSPRING_DHYVE_CORE";
+/// How many saves to keep for later runs of the same input, 0 to [`MAX_KEEP_SAVES`]. Not set: none.
+pub const ENV_KEEP_SAVES: &str = "HAIRSPRING_DHYVE_KEEP_SAVES";
+/// A save is as big as the guest's memory, so a mistyped number must not fill the disk.
+pub const MAX_KEEP_SAVES: u32 = 16;
 pub const ENV_PIN_BHYVE: &str = "HAIRSPRING_DHYVE_PIN_BHYVE";
 pub const ENV_PIN_BHYVECTL: &str = "HAIRSPRING_DHYVE_PIN_BHYVECTL";
 pub const ENV_PIN_LIB: &str = "HAIRSPRING_DHYVE_PIN_LIB";
@@ -86,6 +90,8 @@ pub struct HostConfig {
     pub require_regular_files: bool,
     /// The memory and the branch limit of the VMs a session starts: what the target asked for, or the defaults.
     pub shape: VmShape,
+    /// How many saves are kept for later runs of the same input; 0, the default, keeps none.
+    pub keep_saves: u32,
 }
 
 /// A required setting that is missing.
@@ -154,6 +160,7 @@ impl HostConfig {
             pins: Pins::default(),
             require_regular_files: true,
             shape: VmShape::default(),
+            keep_saves: 0,
         }
     }
 
@@ -214,6 +221,13 @@ impl HostConfig {
                 .ok()
                 .filter(|c| ALLOWED_CORES.contains(c))
                 .ok_or(MissingSetting(ENV_CORE))?;
+        }
+        if let Some(saves) = text(ENV_KEEP_SAVES) {
+            host.keep_saves = saves
+                .parse()
+                .ok()
+                .filter(|n| *n <= MAX_KEEP_SAVES)
+                .ok_or(MissingSetting(ENV_KEEP_SAVES))?;
         }
         host.pins = Pins {
             bhyve: text(ENV_PIN_BHYVE),
@@ -431,5 +445,24 @@ mod tests {
         assert!(fast.connect_wait < std.connect_wait);
         assert!(fast.trial_cap < std.trial_cap);
         assert_eq!(std.connect_wait, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn saves_are_kept_only_when_a_sensible_number_is_asked_for() {
+        let with = |value: Option<&str>| {
+            let mut all = ALL.to_vec();
+            all.extend(value.map(|v| (ENV_KEEP_SAVES, v)));
+            HostConfig::from_lookup(lookup_of(&all)).map(|h| h.keep_saves)
+        };
+        assert_eq!(with(None), Ok(0));
+        assert_eq!(with(Some("0")), Ok(0));
+        assert_eq!(with(Some("3")), Ok(3));
+        for bad in ["17", "-1", "yes"] {
+            assert_eq!(
+                with(Some(bad)),
+                Err(MissingSetting(ENV_KEEP_SAVES).into()),
+                "{bad}"
+            );
+        }
     }
 }

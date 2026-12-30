@@ -5,6 +5,7 @@
 //! <state>/ckpt/<stamp>/boot*            the checkpoint of one prepare
 //! <state>/ckpt-c2/<stamp>/boot*         the checkpoint of a chained slice, beside the prepare's and never inside it
 //! <state>/ckpt-p<k>/<stamp>/boot*       the checkpoint of crash-point slice k (1 to 3), each its own sibling directory
+//! <state>/kept/<input id>/...           a save kept for later runs, only when asked for (see kept)
 //! <state>/images/<stamp>.cpio          the image built for a user's program, removed when the run ends
 //! <state>/runs/<stamp>/<rNN>/...        one VM's files: control socket, logs, fw_cfg files, state files
 //! ```

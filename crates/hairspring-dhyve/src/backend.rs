@@ -164,7 +164,7 @@ impl Backend for DhyveBackend {
         _progress: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<Vec<hairspring_engine::confirm::CheckResult>, EngineError> {
         Err(EngineError::BackendUnavailable(format!(
-            "`confirm` is not available on the {BACKEND_ID} backend yet; no checkpoint is kept between commands, so to check a finding run its seed again (`--sweep --seeds N..N+1`), which starts from a fresh prepare"
+            "`confirm` is not available on the {BACKEND_ID} backend yet; to check a finding run its seed again (`--sweep --seeds N..N+1`), which starts from a fresh prepare unless HAIRSPRING_DHYVE_KEEP_SAVES is set"
         )))
     }
 

@@ -114,7 +114,7 @@ A build without the feature answers `unknown backend` for this name, as for any 
 ## What every run does
 
 Each `hairspring test` command does one **prepare**: it boots the guest, stops it at its first stop and takes a checkpoint, and
-it keeps nothing between commands. Then each trial is one **restore** of that checkpoint with the trial's seed. How this works
+it keeps nothing between commands unless you ask it to (see "Keeping the save for the next command"). Then each trial is one **restore** of that checkpoint with the trial's seed. How this works
 inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is this:
 
 - **A fault of the host or the tooling is never a finding.** A trial that meets one (another run holds the host, a program or
@@ -361,8 +361,8 @@ done for each command; 50 seeds took five minutes. A sweep that gave no answer f
 The lowest failing seed is the failure with its bundle; each later failing seed has a bundle of its own, up to the same
 ten. The intent is that a seed gives the same verdict alone and in a sweep: the fake VM tests check that the verdict and its
 reason are equal, and on the real machine, two seeds (one that failed and one that passed) gave the same verdict alone and in a sweep. That is two seeds, not a proof. Each command prepares for itself and removes its
-checkpoint when it ends: nothing is kept between commands, so running a failing seed again (`--sweep --seeds 4..5`)
-starts from a fresh prepare. `--confirm` is refused before the prepare starts, with a message that names that command.
+checkpoint when it ends: nothing is kept between commands unless `HAIRSPRING_DHYVE_KEEP_SAVES` is set, so running a failing
+seed again (`--sweep --seeds 4..5`) starts from a fresh prepare. `--confirm` is refused before the prepare starts, with a message that names that command.
 
 *Bundles are written as the sweep goes.* Each finding's bundle is written to `--bundle-dir` as soon as the seed is judged,
 before the next seed starts, so an early end (below) or a crash of Hairspring later in the sweep cannot lose it. A
@@ -826,10 +826,36 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
 | `HAIRSPRING_DHYVE_KERNEL`, `HAIRSPRING_DHYVE_INITRD` | The guest's kernel and initial RAM disk. |
+| `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See the next section. |
 
 `HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
 (`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
 others.
+
+## Keeping the save for the next command
+
+**Experimental, not covered by the support matrix, no results published.** This has been tried only with the stand-in VM
+programs, not yet on a real machine.
+
+Set `HAIRSPRING_DHYVE_KEEP_SAVES=N` (1 to 16) and the backend keeps the save of a finished prepare. A later command with the
+same input starts its seeds from that save and does not prepare again. It says so on standard error, and a finding's bundle
+records `checkpoint_kept` as `reused` (or `made`, for the command that made the save).
+
+- **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model and the
+  host's release must be those the save was made with. All three files are read and checked first, and again before every seed,
+  as always. If any of this fails, the backend says why and prepares again.
+- **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
+  the first seed of the command.
+- **Space.** A save is about as big as the guest's memory. When there are more than N, the ones used longest ago are removed. A
+  save that another command is using is never removed, so there can be more than N for a while.
+- **Removing them.** They are in `<state>/kept/`, one directory for each input id. When no command is running, any of them can
+  be deleted. Unsetting the variable, or setting it to 0, stops their use and leaves the files.
+- **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp makes its own save.
+- **To check a finding, unset the variable.** A run from a kept save repeats the seed from the same start. A run from a fresh
+  prepare also shows that the start itself can be made again.
+
+A save has not been tried after a restart of the host. `hairspring_build` does not mark uncommitted changes, so delete the kept
+saves when you work on Hairspring itself.
 
 ## Running without root
 

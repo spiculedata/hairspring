@@ -439,7 +439,24 @@ fn run_loop(
     if ready {
         session.say(READY_ONCE_NOTE.to_string());
     }
-    let prepared = match prepare_run(session, inputs, progress) {
+    let store = crate::kept::Store::for_run(session, &input);
+    let found = match store.as_ref().map(|s| s.find(session, inputs)).transpose() {
+        Ok(found) => found.flatten(),
+        Err(e) => return tally.errored(e.to_string(), started),
+    };
+    let reused = found.is_some();
+    let made = match found {
+        Some((prepared, lease)) => Ok((prepared, Some(lease))),
+        // A save that may be kept does not depend on the seeds this run was asked for.
+        None if store.is_some() => prepare_run(
+            session,
+            inputs.with_seed(crate::kept::PREPARE_SEED),
+            progress,
+        )
+        .map(|p| (p, None)),
+        None => prepare_run(session, inputs, progress).map(|p| (p, None)),
+    };
+    let (prepared, lease) = match made {
         Ok(p) => p,
         Err((_, true)) if req.mode.is_sweep() => {
             return tally.sweep_end(Vec::new(), started, Some(CANCELLED.to_string()))
@@ -448,7 +465,9 @@ fn run_loop(
         Err((e, false)) => return tally.errored(e.to_string(), started),
     };
     // The checkpoint is as big as the guest's memory (256 MiB by default), and nothing else removes it.
-    let _checkpoint = (!session.keep_all).then(|| RemoveOnDrop(prepared.record.dir.clone()));
+    // A save that is kept below is moved away first, and then there is nothing here to remove.
+    let _checkpoint =
+        (!session.keep_all && !reused).then(|| RemoveOnDrop(prepared.record.dir.clone()));
     for line in notice_lines(prepared.image.as_ref()) {
         eprintln!("{line}");
     }
@@ -469,7 +488,25 @@ fn run_loop(
     {
         return tally.errored(text, started);
     }
+    // Held until the run ends, so that no other run removes the save meanwhile.
+    let (prepared, _lease) = match &store {
+        Some(store) if !reused => match store.keep(session, &prepared) {
+            Ok(Some((kept, lease))) => (kept, Some(lease)),
+            Ok(None) => (prepared, None),
+            Err(why) => {
+                session.warn(format!("the save could not be kept for later runs: {why}"));
+                (prepared, None)
+            }
+        },
+        _ => (prepared, lease),
+    };
     let mut params = bundle_params(user, prepared.image.as_ref());
+    if store.is_some() {
+        params.push((
+            "checkpoint_kept",
+            if reused { "reused" } else { "made" }.to_string(),
+        ));
+    }
     params.push(("input_id", input.id.clone()));
     params.extend(
         input
