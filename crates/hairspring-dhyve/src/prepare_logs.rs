@@ -18,14 +18,14 @@ pub(crate) const USER_GUEST_LINE: &str = "HS_USER_GUEST 1";
 pub(crate) const UNPACK_FAILED: &str = "Initramfs unpacking failed";
 const NO_FEATURES: &str = "it does not say which features it has";
 const UNPACK_TEXT: &str = "the kernel could not unpack the image";
-/// What the kernel prints when it stops for want of memory while it unpacks, or for any other reason: a guest that says so
-/// has not shown that its image cannot run programs, so it is not reported as that.
-pub(crate) const PANIC_MARKS: [&str; 3] = [
-    "Kernel panic",
-    "System is deadlocked on memory",
-    "Out of memory",
-];
-const PANIC_TEXT: &str = "the guest stopped with a kernel panic, most likely because it ran out of memory while it unpacked the files; a larger `memory_mib` may do";
+/// What the kernel prints when it stops for want of memory while it unpacks: a guest that says so has not shown that its image
+/// cannot run programs, and a larger `memory_mib` may do.
+const MEMORY_MARKS: [&str; 2] = ["System is deadlocked on memory", "Out of memory"];
+/// Any other panic ("Unable to mount root fs", "No working init found", ...): the memory is not what the kernel blamed.
+const PANIC_MARK: &str = "Kernel panic";
+const MEMORY_TEXT: &str = "the guest stopped with a kernel panic, most likely because it ran out of memory while it unpacked the files; a larger `memory_mib` may do";
+const PANIC_TEXT: &str =
+    "the guest kernel panicked, and the base image may be broken (the log says why)";
 
 /// What a prepare's logs said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,10 +69,16 @@ pub fn prepare_log_verdict(
     {
         return Err(InfraError::new(InfraKind::RootFs, UNPACK_TEXT));
     }
-    if serial.lines.iter().any(|l| {
-        let line = String::from_utf8_lossy(l);
-        PANIC_MARKS.iter().any(|m| line.contains(m))
-    }) {
+    let says = |marks: &[&str]| {
+        serial.lines.iter().any(|l| {
+            let line = String::from_utf8_lossy(l);
+            marks.iter().any(|m| line.contains(m))
+        })
+    };
+    if says(&MEMORY_MARKS) {
+        return Err(InfraError::new(InfraKind::RootFs, MEMORY_TEXT));
+    }
+    if says(&[PANIC_MARK]) {
         return Err(InfraError::new(InfraKind::RootFs, PANIC_TEXT));
     }
     if let Some(detail) = marks_of(&serial.lines).launch_failure {
@@ -124,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_that_panicked_for_want_of_memory_is_not_called_a_guest_that_cannot_run_programs() {
+    fn a_guest_that_ran_out_of_memory_is_told_to_use_a_larger_memory() {
         for line in [
             "Kernel panic - not syncing: System is deadlocked on memory",
             "Out of memory: Killed process 1 (init)",
@@ -133,6 +139,21 @@ mod tests {
                 let err = prepare_log_verdict(&serial(&[line]), finished).unwrap_err();
                 assert_eq!(err.kind, InfraKind::RootFs, "{line}");
                 assert!(err.detail.contains("ran out of memory"), "{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_guest_that_panicked_for_another_reason_is_not_told_to_use_more_memory() {
+        for line in [
+            "Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)",
+            "Kernel panic - not syncing: No working init found.  Try passing init= option to kernel.",
+        ] {
+            for finished in [true, false] {
+                let err = prepare_log_verdict(&serial(&[line]), finished).unwrap_err();
+                assert_eq!(err.kind, InfraKind::RootFs, "{line}");
+                assert!(err.detail.contains("base image may be broken"), "{err}");
+                assert!(!err.detail.contains("memory_mib"), "{err}");
             }
         }
     }

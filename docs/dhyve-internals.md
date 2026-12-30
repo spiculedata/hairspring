@@ -153,8 +153,10 @@ The rule for what fits is in one place, `crates/hairspring-dhyve/src/shape.rs` (
 `write_room_bytes` (same file) estimates what is left to write: 60% of what the guest sees, less the tree and about 3 MiB of the
 guest's own files; a run prints it at its start (`dhyve room:`) and the refusal gives it for the memory it suggests.
 
-A guest that stops with a kernel panic, or runs out of memory, while it unpacks is reported by `prepare_logs.rs` as a root
-filesystem problem with a larger `memory_mib` suggested, not as a guest image that cannot run programs.
+A guest that stops with "System is deadlocked on memory" or "Out of memory" while it unpacks is reported by `prepare_logs.rs` as a
+root filesystem problem with a larger `memory_mib` suggested, not as a guest image that cannot run programs. Any other kernel panic (for
+example "Unable to mount root fs" or "No working init found") is reported as a kernel panic with a base image that may be broken, and
+no memory is suggested.
 
 `walk_for` (`rootwalk.rs`) checks the first two before anything is read, with no archive, and a refusal there says the files need
 at least some `memory_mib`. `build_image` makes the archive and then checks all three with its real size, and removes the image

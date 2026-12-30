@@ -434,7 +434,7 @@ smallest `memory_mib` that would do.
    kernel and the launcher. We call that last part the reserve: `88 MiB + memory_mib / 20`, and 3 KiB for every entry (each file, folder
    or link costs the kernel an inode and a name while it unpacks, and a name can be 255 characters long). We fitted it to what the real guest
    kernel did under QEMU (see "How we measured" below). The folders of ordinary software that we tried packed to a quarter of their
-   size or less, and then the first rule is the one you meet. Files that are already compressed (video, archives, packed data) do not pack, and then
+   size or less, and with few entries the first rule is the one you meet; with very many entries the third can come first. Files that are already compressed (video, archives, packed data) do not pack, and then
    the third rule is the one you meet.
 
 | `memory_mib` | most bytes in the files | most entries | most bytes if the files do not pack at all | most bytes if they do not pack, with the most entries and the longest names |
@@ -499,9 +499,10 @@ fewer in the files is a MiB more to write, and about a MiB more for the heap.
 
 ### What fits
 
-The rule for the memory is `2 x files + 64 MiB`, rounded up to a multiple of 64, as long as the files pack to less than about two
+The rule for the memory is `2 x files + 64 MiB`, rounded up to a multiple of 64. It holds for folders with few entries, and each entry
+costs 3 KiB more: at 256 MiB, 96 MiB of files in 15,000 entries leave about 15 MiB for the archive. It also needs the files to pack to less than about two
 thirds of their size. The two folders of ordinary software that we measured packed to a quarter (79 MiB of a language runtime
-to 19 MiB) and to a sixth (696 MiB of tools and firmware to 108 MiB), so it holds for folders like these. Here are some examples.
+to 19 MiB) and to a sixth (696 MiB of tools and firmware to 108 MiB), so the packing part holds for folders like these. Here are some examples.
 
 | What | Files (estimate) | Smallest `memory_mib` |
 |---|---|---|
