@@ -123,6 +123,15 @@ impl Spawner {
         }
     }
 
+    /// The same spawner for starts that carry `limit` as their branch limit (`None` for none); see
+    /// `Commands::with_start_limit`. Needed only by a target whose limit is counted from the checkpoint.
+    pub fn with_start_limit(self, limit: Option<u64>) -> Spawner {
+        Spawner {
+            commands: self.commands.with_start_limit(limit),
+            ..self
+        }
+    }
+
     /// The same spawner for a checkpoint kept in `dir`, which a restore under another stamp still restores.
     pub fn with_checkpoint_dir(self, dir: &Path) -> Spawner {
         Spawner {

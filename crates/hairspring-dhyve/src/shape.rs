@@ -170,11 +170,22 @@ impl TreeLimits {
     }
 }
 
+/// Where a VM's branch count starts from when the limit is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitFrom {
+    /// The limit is a count from power-on, for the prepare and for every trial. What every target has.
+    PowerOn,
+    /// The limit is the budget of a trial: the prepare has none, and a trial's limit is the count the checkpoint was taken
+    /// at plus the budget, so that a long start of the program does not use up the budget.
+    Checkpoint,
+}
+
 /// The memory and the branch limit of one target's VM. The default is the shape every target had before they could be set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VmShape {
     memory_mib: u32,
     branch_limit: u64,
+    limit_from: LimitFrom,
 }
 
 impl Default for VmShape {
@@ -182,6 +193,7 @@ impl Default for VmShape {
         VmShape {
             memory_mib: DEFAULT_MEMORY_MIB,
             branch_limit: DHYVE_DEFAULT_BRANCH_LIMIT,
+            limit_from: LimitFrom::PowerOn,
         }
     }
 }
@@ -207,6 +219,7 @@ impl VmShape {
         Ok(VmShape {
             memory_mib,
             branch_limit,
+            limit_from: LimitFrom::PowerOn,
         })
     }
 
@@ -225,8 +238,47 @@ impl VmShape {
         self.memory_mib
     }
 
+    /// The branch limit the target asked for: from power-on the limit itself, from the checkpoint the budget of a trial.
+    /// The VM is never given this number directly in the second case; see [`VmShape::trial_limit`].
     pub fn branch_limit(&self) -> u64 {
         self.branch_limit
+    }
+
+    pub fn limit_from(&self) -> LimitFrom {
+        self.limit_from
+    }
+
+    /// The same shape with its limit counted from the checkpoint (see [`LimitFrom::Checkpoint`]).
+    pub fn limited_from_checkpoint(self) -> VmShape {
+        VmShape {
+            limit_from: LimitFrom::Checkpoint,
+            ..self
+        }
+    }
+
+    /// The limit the prepare's VM is given: `None` for no limit (it is then bounded by its time limit and the log's size).
+    /// This and [`VmShape::trial_limit`] are the only places that know how the limit is counted.
+    pub fn prepare_limit(&self) -> Option<u64> {
+        match self.limit_from {
+            LimitFrom::PowerOn => Some(self.branch_limit),
+            LimitFrom::Checkpoint => None,
+        }
+    }
+
+    /// The limit a trial's VM is given, an absolute count of branches since power-on, for a checkpoint taken at
+    /// `checkpoint_count`. An error, never a wrap, when the sum does not fit in 64 bits.
+    pub fn trial_limit(&self, checkpoint_count: u64) -> Result<u64, String> {
+        match self.limit_from {
+            LimitFrom::PowerOn => Ok(self.branch_limit),
+            LimitFrom::Checkpoint => checkpoint_count
+                .checked_add(self.branch_limit)
+                .ok_or_else(|| {
+                    format!(
+                        "the checkpoint was taken at {checkpoint_count} branches, and a budget of {} on top of that does not fit in 64 bits",
+                        self.branch_limit
+                    )
+                }),
+        }
     }
 
     pub fn is_default(&self) -> bool {
@@ -496,5 +548,50 @@ mod tests {
         );
         let small = TreeLimits::room_note(512, load(10, 100, 0));
         assert!(!small.contains("would leave"), "{small}");
+    }
+
+    const LIMIT: u64 = 4_000_000_000;
+    const AT_20_BILLION: u64 = 20_000_000_000;
+
+    #[test]
+    fn from_power_on_the_limit_is_the_target_s_own_for_the_prepare_and_for_every_trial() {
+        let shape = VmShape::default();
+        assert_eq!(shape.limit_from(), LimitFrom::PowerOn);
+        assert_eq!(shape.prepare_limit(), Some(LIMIT));
+        for count in [0, 430_000_000, AT_20_BILLION, u64::MAX] {
+            assert_eq!(shape.trial_limit(count), Ok(LIMIT), "{count}");
+        }
+    }
+
+    #[test]
+    fn from_the_checkpoint_the_prepare_has_no_limit_and_a_trial_has_the_count_plus_the_budget() {
+        let shape = VmShape::default().limited_from_checkpoint();
+        assert_eq!(shape.limit_from(), LimitFrom::Checkpoint);
+        assert_eq!(shape.prepare_limit(), None);
+        assert_eq!(shape.trial_limit(0), Ok(LIMIT));
+        assert_eq!(shape.trial_limit(430_000_000), Ok(4_430_000_000));
+        // Past 2^32 the sum must not wrap, and the count is not cut to 32 bits.
+        assert_eq!(shape.trial_limit(AT_20_BILLION), Ok(24_000_000_000));
+        assert_eq!(shape.trial_limit(1 << 32), Ok((1 << 32) + LIMIT));
+        assert_eq!(shape.trial_limit(934_969_594), Ok(4_934_969_594));
+    }
+
+    #[test]
+    fn a_count_that_would_not_fit_in_64_bits_is_an_error_and_never_a_wrap() {
+        let shape = VmShape::default().limited_from_checkpoint();
+        assert_eq!(shape.trial_limit(u64::MAX - LIMIT), Ok(u64::MAX));
+        assert!(shape.trial_limit(u64::MAX - LIMIT + 1).is_err());
+        assert!(shape.trial_limit(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn the_limit_rule_keeps_the_memory_and_the_budget_and_makes_the_shape_not_the_default() {
+        let shape = VmShape::new(1024, 3_000_000_000).unwrap();
+        let from = shape.limited_from_checkpoint();
+        assert_eq!(from.memory_mib(), 1024);
+        assert_eq!(from.branch_limit(), 3_000_000_000);
+        assert!(!from.is_default());
+        assert!(!VmShape::default().limited_from_checkpoint().is_default());
+        assert_eq!(from.trial_limit(AT_20_BILLION), Ok(23_000_000_000));
     }
 }

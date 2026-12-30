@@ -31,16 +31,38 @@ fn number(text: &str) -> bool {
     !text.is_empty() && text.len() <= 20 && text.bytes().all(|b| b.is_ascii_digit())
 }
 
+const LIMIT_KEY: &str = "deterministic.max_branches";
+
+/// What a start's branch limit option must be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitRule {
+    /// The limit was not told: every start is refused.
+    Untold,
+    /// Counted from power-on, the target's own limit: the option, when it is there, has exactly this value. (It has always
+    /// been so; a list a reference made without it is still approved.)
+    PowerOn(u64),
+    /// Counted from the checkpoint: the option is there with exactly this value, or, for `None`, is not there at all. A start
+    /// that leaves its limit out when one is expected, or gives one when none is, is refused, so that a trial cannot start
+    /// without its limit by mistake.
+    Exactly(Option<u64>),
+}
+
 /// Whether `args` (the VM program's arguments, the name last) is a start of this session: every value is one the builder
 /// gives for the run named by the last argument, whose number is at most `max_run` when there is a bound.
+///
+/// `limit` is what its branch limit option must be.
 pub(crate) fn start_args_ok(
     host: &HostConfig,
     layout: &StateLayout,
     stamp: &Stamp,
     checkpoint_dir: &Path,
     max_run: Option<u32>,
+    limit: LimitRule,
     args: &[String],
 ) -> bool {
+    if limit == LimitRule::Untold {
+        return false;
+    }
     let Some((name_text, options)) = args.split_last() else {
         return false;
     };
@@ -73,7 +95,7 @@ pub(crate) fn start_args_ok(
                 .map(|(field, _)| format!("-f {field}")),
             "-o" => value
                 .split_once('=')
-                .and_then(|(k, v)| option_ok(host, &run, k, v).then(|| format!("-o {k}"))),
+                .and_then(|(k, v)| option_ok(host, &run, limit, k, v).then(|| format!("-o {k}"))),
             _ => None,
         };
         let Some(key) = key else {
@@ -84,10 +106,21 @@ pub(crate) fn start_args_ok(
         }
         at += 2;
     }
-    true
+    match limit {
+        LimitRule::Exactly(expected) => {
+            seen.contains(&format!("-o {LIMIT_KEY}")) == expected.is_some()
+        }
+        _ => true,
+    }
 }
 
-fn option_ok(host: &HostConfig, run: &crate::layout::RunPaths, key: &str, value: &str) -> bool {
+fn option_ok(
+    host: &HostConfig,
+    run: &crate::layout::RunPaths,
+    limit: LimitRule,
+    key: &str,
+    value: &str,
+) -> bool {
     if let Some(rest) = key.strip_prefix(RESTORE_PREFIX) {
         return RESTORE_KEYS.iter().any(|(k, numeric)| {
             *k == rest
@@ -98,7 +131,6 @@ fn option_ok(host: &HostConfig, run: &crate::layout::RunPaths, key: &str, value:
                 }
         });
     }
-    let branches = host.shape.branch_limit().to_string();
     match key {
         "dhyve.director.enabled" => value == "true",
         "dhyve.director.control" => value == shown(&run.control_sock),
@@ -110,7 +142,10 @@ fn option_ok(host: &HostConfig, run: &crate::layout::RunPaths, key: &str, value:
         "linux.initrd" => value == shown(&host.initrd),
         "linux.cmdline" => value == CMDLINE,
         "deterministic.seed" => number(value),
-        "deterministic.max_branches" => value == branches,
+        LIMIT_KEY => match limit {
+            LimitRule::PowerOn(n) | LimitRule::Exactly(Some(n)) => value == n.to_string(),
+            LimitRule::Untold | LimitRule::Exactly(None) => false,
+        },
         "deterministic.state_manifest" => value == shown(&run.state_manifest),
         "deterministic.state_regs" => value == shown(&run.state_regs),
         "deterministic.state_mem" => value == shown(&run.state_mem),

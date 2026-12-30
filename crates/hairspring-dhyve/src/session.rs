@@ -203,6 +203,17 @@ impl Session {
         }
     }
 
+    /// The same session with a prepare cut off after `cap`.
+    pub fn with_prepare_cap(&self, cap: Duration) -> Session {
+        Session {
+            timings: Timings {
+                prepare_cap: cap,
+                ..self.timings
+            },
+            ..self.clone()
+        }
+    }
+
     /// The same session keeping every log and input file in full.
     pub fn with_keep_all(&self) -> Session {
         Session {

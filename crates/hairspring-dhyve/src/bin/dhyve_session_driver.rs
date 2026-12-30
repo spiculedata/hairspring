@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! dhyve-session-driver --control N --other M [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
+//!                      [--limit-from-checkpoint] [--prepare-cap SECS]
 //! dhyve-session-driver --chain --control N --other M [--job J] [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
 //! dhyve-session-driver --crash [--seed S] [--deadline-secs D] [--rdrand-accepted] [--allow-fake]
 //! dhyve-session-driver --build-info
@@ -20,6 +21,12 @@
 //! stop and is checkpointed there (c2), then `N` control restores of c2 and `M` restores of c2 given another seed file, in
 //! the order all controls then all branches, with the job value `J` (default 2) in every run. The summary has a `chain`
 //! object, and the session ends with an `END:` code from the chain's table when the slice or a gate fails.
+//!
+//! With `--limit-from-checkpoint` (the plain session only, experimental) the branch limit is counted from the checkpoint: the
+//! prepare is given no limit, and each restore is given the checkpoint's count plus the target's budget, so that a long start
+//! of the program does not use up the budget. `--prepare-cap SECS` (1 to 3600) is how long the prepare may take, in place of
+//! the default for its memory; a prepare with no limit is bounded by it and by the size of its log. Both are written to the
+//! session's prepare record.
 //!
 //! The restores run in a fixed order (two C, then one S, repeated) with a cap of 70 seconds each, group S is given the seed
 //! one past the checkpointed run's, the session stops if the first restore is not counted, and a restore starts only if it
@@ -39,7 +46,7 @@
 //! It is built only with the `driver` feature, which is no part of a default build. A build that also has the `fake-vmm`
 //! feature (the stand-in programs, which re-open the program overrides) refuses to run without `--allow-fake`, and every
 //! summary says whether the stand-in programs are built in (`fake_vmm`); `--build-info` prints only that.
-use hairspring_dhyve::driver::{run_session, Plan};
+use hairspring_dhyve::driver::{run_session, Plan, MAX_PREPARE_CAP_SECS};
 use hairspring_dhyve::driver_chain::{run_chain_session, ChainPlan};
 use hairspring_dhyve::driver_crash::{run_crash_session, CrashPlan};
 use hairspring_dhyve::host::{
@@ -106,7 +113,13 @@ fn known_flags(args: &[String], known: &[&str]) -> Result<(), String> {
 }
 
 fn plan(args: &[String]) -> Result<Plan, String> {
-    let known = ["--control", "--other", "--seed", "--deadline-secs"];
+    let known = [
+        "--control",
+        "--other",
+        "--seed",
+        "--deadline-secs",
+        "--prepare-cap",
+    ];
     if let Some(bad) = args
         .iter()
         .step_by(2)
@@ -123,7 +136,19 @@ fn plan(args: &[String]) -> Result<Plan, String> {
         number(args, "--other")?.ok_or("--other is required")?,
     );
     plan.deadline = deadline(args)?;
+    plan.prepare_cap = prepare_cap(args)?;
     Ok(plan)
+}
+
+/// The prepare's time limit `--prepare-cap` names: from 1 to `MAX_PREPARE_CAP_SECS` seconds.
+fn prepare_cap(args: &[String]) -> Result<Option<Duration>, String> {
+    match number::<u64>(args, "--prepare-cap")? {
+        None => Ok(None),
+        Some(s) if (1..=MAX_PREPARE_CAP_SECS).contains(&s) => Ok(Some(Duration::from_secs(s))),
+        Some(_) => Err(format!(
+            "--prepare-cap is from 1 to {MAX_PREPARE_CAP_SECS} seconds"
+        )),
+    }
 }
 
 /// The setting a session needs that is not there, if any.
@@ -221,10 +246,18 @@ fn main() -> ExitCode {
     let rdrand_accepted = all.iter().any(|a| a == "--rdrand-accepted");
     let chain = all.iter().any(|a| a == "--chain");
     let crash_run = all.iter().any(|a| a == "--crash");
+    let from_checkpoint = all.iter().any(|a| a == "--limit-from-checkpoint");
     let args: Vec<String> = all
         .into_iter()
         .filter(|a| {
-            a != "--allow-fake" && a != "--rdrand-accepted" && a != "--chain" && a != "--crash"
+            ![
+                "--allow-fake",
+                "--rdrand-accepted",
+                "--chain",
+                "--crash",
+                "--limit-from-checkpoint",
+            ]
+            .contains(&a.as_str())
         })
         .collect();
     if FAKE_BUILT && !allow_fake {
@@ -234,6 +267,9 @@ fn main() -> ExitCode {
     }
     if chain && crash_run {
         return refuse("--chain and --crash are two different sessions");
+    }
+    if from_checkpoint && (chain || crash_run) {
+        return refuse("--limit-from-checkpoint is for the plain session only");
     }
     if chain {
         return chained(&args, rdrand_accepted);
@@ -246,6 +282,7 @@ fn main() -> ExitCode {
         Err(e) => return refuse(&e),
     };
     plan.rdrand_accepted = rdrand_accepted;
+    plan.limit_from_checkpoint = from_checkpoint;
     if !FAKE_BUILT {
         plan.probe = Some(machine_check);
     }

@@ -1,7 +1,7 @@
 //! The fake `bhyve`: connects to the control socket it is given and plays a VM's part, as scripted by the `modes` file.
 //!
-//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N` (make runs);
-//! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `stop_logged`,
+//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N` (make runs);
+//! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `armed_off`, `stop_logged`,
 //! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
 //!
 //! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
@@ -143,6 +143,14 @@ struct Vm<'a> {
     words: Vec<String>,
     p: Parsed,
     counter: u32,
+}
+
+/// `key=N` as a 64-bit number, for the words whose value is a branch count.
+fn big_word_value(words: &[String], key: &str) -> Option<u64> {
+    words
+        .iter()
+        .find_map(|w| w.strip_prefix(&format!("{key}=")))
+        .and_then(|v| v.parse().ok())
 }
 
 fn word_value(words: &[String], key: &str) -> Option<i32> {
@@ -421,14 +429,19 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         return 0;
     }
     vm.det("VTIME_INIT");
-    vm.det(&stop_text(MAKE_STOP.stop_seq, MAKE_STOP.branch_count));
+    // `count=N` (make runs): the branch count of the guest's ready stop, which a real start of a long program has well past 2^32.
+    let stop = Message {
+        branch_count: big_word_value(&vm.words, "count").unwrap_or(MAKE_STOP.branch_count),
+        ..MAKE_STOP
+    };
+    vm.det(&stop_text(stop.stop_seq, stop.branch_count));
     if vm.has("not_held") {
         vm.det("VMEXIT reason=HLT");
     }
     if vm.has("no_ready") {
         return vm.idle_until_destroyed();
     }
-    send(conn, &MAKE_STOP);
+    send(conn, &stop);
     match recv(conn) {
         Some(m)
             if m.kind() == Some(Kind::Shutdown)
@@ -498,7 +511,9 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     };
     // The real VM logs this first, from the restore's `deterministic.max_branches` option.
     let target = fence_target(&vm.p);
-    vm.det(&format!("fence armed at target={target}"));
+    // `armed_off` logs a fence that is one branch away from the one the VM was given, as a VM armed at another number would.
+    let logged = target + u64::from(vm.has("armed_off"));
+    vm.det(&format!("fence armed at target={logged}"));
     vm.det(&stop_text(stop.stop_seq, stop.branch_count));
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {

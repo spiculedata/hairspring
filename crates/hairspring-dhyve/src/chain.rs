@@ -217,6 +217,8 @@ struct Slice {
     c2_dir: PathBuf,
     spawner: crate::spawn::Spawner,
     started: Instant,
+    /// The branch limit the slice's VM is given.
+    limit: u64,
 }
 
 impl Session {
@@ -281,9 +283,15 @@ impl Session {
         .ok_or_else(|| {
             ChainError::infra(InfraError::new(InfraKind::Settings, "no such crash point"))
         })?;
+        let limit = self
+            .host
+            .shape
+            .trial_limit(prepared.record.keys.branch_count)
+            .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e)))?;
         let restoring = self
             .spawner(&stamp)
-            .with_checkpoint_dir(&prepared.record.dir);
+            .with_checkpoint_dir(&prepared.record.dir)
+            .with_start_limit(Some(limit));
         // The slice's point is given after its checkpoint directory, which takes any point away.
         let spawner = match kind {
             SliceKind::Chain => restoring,
@@ -296,6 +304,7 @@ impl Session {
             c2_dir,
             spawner,
             started,
+            limit,
         };
         let done = self.run_slice(prepared, inputs, &slice);
         drop(lock);
@@ -315,6 +324,7 @@ impl Session {
             c2_dir,
             spawner,
             started,
+            limit,
         } = slice;
         let run = self.layout.run_paths(stamp, name);
         self.make_dirs(&run).map_err(ChainError::infra)?;
@@ -357,7 +367,7 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: self.chain.second_stop,
-                branch_target: self.host.shape.branch_limit(),
+                branch_target: *limit,
             },
             save_c2(
                 spawner.clone(),
@@ -377,7 +387,8 @@ impl Session {
             ),
         )
         .map_err(|e| ChainError::infra(InfraError::io("listen on the control socket", &e)))?;
-        let args = restore_args(&self.host, &run, &fwcfg, c1, name);
+        let args = restore_args(&self.host, &run, &fwcfg, c1, name)
+            .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e)))?;
         let mut guard = self
             .start_guarded(spawner.clone(), name.clone(), &args, &run, director)
             .map_err(ChainError::infra)?;

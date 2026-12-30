@@ -52,7 +52,17 @@ pub struct Plan {
     pub probe: Option<fn() -> ProbeReport>,
     pub prepare_worst: Duration,
     pub run_worst: Duration,
+    /// Count the branch limit from the checkpoint (experimental, for the session driver only): the prepare has no limit and
+    /// each restore's limit is the checkpoint's count plus the target's budget.
+    pub limit_from_checkpoint: bool,
+    /// How long the prepare may take, in place of the default for its memory. The default's own wait is kept when `None`.
+    pub prepare_cap: Option<Duration>,
 }
+
+/// The time a prepare may be given at most, as a plan or the driver's option takes it.
+pub const MAX_PREPARE_CAP_SECS: u64 = 3600;
+/// What is added to a prepare's cap to say how long the session must still have for it: the checkpoint's save and its checks.
+const PREPARE_CAP_MARGIN: Duration = Duration::from_secs(25);
 
 impl Plan {
     pub fn new(seed: u64, control_restores: u32, other_seed_restores: u32) -> Plan {
@@ -65,7 +75,49 @@ impl Plan {
             probe: None,
             prepare_worst: PREPARE_WORST,
             run_worst: RUN_WORST,
+            limit_from_checkpoint: false,
+            prepare_cap: None,
         }
+    }
+
+    /// The session this plan runs in: the given one, with its limit counted from the checkpoint and its prepare cap when the
+    /// plan asks.
+    fn session_for(&self, session: &Session) -> Session {
+        let counted = if self.limit_from_checkpoint {
+            session.with_shape(session.host.shape.limited_from_checkpoint())
+        } else {
+            session.clone()
+        };
+        match self.prepare_cap {
+            Some(cap) => counted.with_prepare_cap(cap),
+            None => counted,
+        }
+    }
+
+    /// The prepare's record; with the new options it also says how the limit was counted, what the restores were given and
+    /// the prepare's cap. Without them it is the record every earlier build wrote.
+    fn prepare_record(&self, session: &Session, prepared: &Prepared) -> Value {
+        let mut record = prepare_record(prepared);
+        if self.limit_from_checkpoint {
+            record["limit_from"] = json!("checkpoint");
+            if let Ok(limit) = session
+                .host
+                .shape
+                .trial_limit(prepared.record.keys.branch_count)
+            {
+                record["trial_branch_limit"] = json!(limit);
+            }
+        }
+        if let Some(cap) = self.prepare_cap {
+            record["prepare_cap_secs"] = json!(cap.as_secs());
+        }
+        record
+    }
+
+    /// How long the session must still have to start the prepare.
+    fn prepare_needs(&self) -> Duration {
+        self.prepare_cap
+            .map_or(self.prepare_worst, |cap| cap + PREPARE_CAP_MARGIN)
     }
 }
 
@@ -548,7 +600,8 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
     let _ = std::fs::create_dir_all(&dir);
     let steps = Arc::new(Steps::new(&steps_log(&dir), session.layout.root()));
     let log: Arc<dyn SpawnLog> = steps.clone();
-    let session = session
+    let session = plan
+        .session_for(session)
         .with_trial_cap(TRIAL_CAP.min(session.timings().trial_cap))
         .with_spawn_log(log);
     if let Some(probe) = plan.probe {
@@ -569,7 +622,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
             );
         }
     }
-    if !start_allowed(plan.deadline, plan.prepare_worst) {
+    if !start_allowed(plan.deadline, plan.prepare_needs()) {
         return summary(
             &steps,
             Ended::early("not started: the session's time is used"),
@@ -610,7 +663,7 @@ pub fn run_session(session: &Session, plan: &Plan) -> Summary {
             prepared.stamp.as_str()
         ),
     );
-    write_record(&dir, "prepare", &prepare_record(&prepared));
+    write_record(&dir, "prepare", &plan.prepare_record(&session, &prepared));
     let mut ended = Ended {
         prepare: Ok(PrepareSummary {
             stamp: prepared.stamp.as_str().to_string(),

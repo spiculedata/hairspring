@@ -161,7 +161,9 @@ impl Session {
         };
         let name = VmName::new(&stamp, PREPARE_RUN)
             .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
-        let spawner = self.spawner(&stamp);
+        let spawner = self
+            .spawner(&stamp)
+            .with_start_limit(self.host.shape.prepare_limit());
         let run = self.layout.run_paths(&stamp, &name);
         let ckpt_dir = self.layout.checkpoint_dir(&stamp);
         self.make_dirs(&run)?;
@@ -227,7 +229,8 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: Duration::ZERO,
-                branch_target: self.host.shape.branch_limit(),
+                // Zero means no limit: a prepare is saved and shut down at its stop, and is sent no target.
+                branch_target: self.host.shape.prepare_limit().unwrap_or(0),
             },
             on_ready(
                 spawner.clone(),

@@ -111,6 +111,13 @@ impl Session {
         }
         self.check_access()?;
         verify(&self.host)?;
+        // The one value of this trial's limit: the VM is given it, the director answers the resume with it, and the end of
+        // the log is read against it.
+        let limit = self
+            .host
+            .shape
+            .trial_limit(prepared.record.keys.branch_count)
+            .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
         let lock = self.lock()?;
         let number = ordinal.saturating_add(first_run);
         let (stamp, number) = if number < NAMES_PER_STAMP {
@@ -130,7 +137,8 @@ impl Session {
             .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
         let spawner = self
             .spawner(&stamp)
-            .with_checkpoint_dir(&prepared.record.dir);
+            .with_checkpoint_dir(&prepared.record.dir)
+            .with_start_limit(Some(limit));
         let run = self.layout.run_paths(&stamp, &name);
         self.make_dirs(&run)?;
         if !prepared.record.unchanged() {
@@ -163,12 +171,13 @@ impl Session {
                 resume_poll: self.timings.resume_poll,
                 shutdown_delay: self.timings.shutdown_delay,
                 second_stop_limit: Duration::ZERO,
-                branch_target: self.host.shape.branch_limit(),
+                branch_target: limit,
             },
             Box::new(|_| Ok(())),
         )
         .map_err(|e| InfraError::io("listen on the control socket", &e))?;
-        let args = restore_args(&self.host, &run, &fwcfg, record, &name);
+        let args = restore_args(&self.host, &run, &fwcfg, record, &name)
+            .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
         let argv_masked_sha256 = masked_hash(&args, &name, &run);
         let mut guard = self.start_guarded(spawner, name.clone(), &args, &run, director)?;
         let watch = Watch {
@@ -195,6 +204,7 @@ impl Session {
             run,
             started,
             argv_masked_sha256,
+            limit,
         }))
     }
 
@@ -213,7 +223,7 @@ impl Session {
         };
         let log_end = if matches!(c.ended, Ended::Exited(_)) {
             open_regular(&c.run.run_log).map_or(LogEnd::Other, |f| {
-                log_end_at(BufReader::new(f), &sock, self.host.shape.branch_limit())
+                log_end_at(BufReader::new(f), &sock, c.limit)
             })
         } else {
             LogEnd::Other
@@ -271,4 +281,6 @@ struct Collected {
     run: RunPaths,
     started: Instant,
     argv_masked_sha256: String,
+    /// The branch limit the VM was given.
+    limit: u64,
 }
