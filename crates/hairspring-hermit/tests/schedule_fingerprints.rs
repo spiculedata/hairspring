@@ -90,6 +90,8 @@ fn rig(
             rootfs: None,
             memory_mib: None,
             branch_limit: None,
+            checkpoint_at: None,
+            ready_timeout_secs: None,
             backend: None,
         },
         budget: Budget {
@@ -284,6 +286,8 @@ fn a_symlink_planted_where_the_private_directory_goes_is_not_followed() {
             rootfs: None,
             memory_mib: None,
             branch_limit: None,
+            checkpoint_at: None,
+            ready_timeout_secs: None,
             backend: None,
         },
         budget: Budget {

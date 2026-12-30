@@ -453,6 +453,8 @@ impl Service {
                 coverage,
                 no_answer,
                 rows_held,
+                // The store keeps no warnings; a run read back from it has none.
+                warnings: Vec::new(),
             }
             .named_if(sweep::range_named_of(&run.config_json)),
         ))

@@ -109,6 +109,11 @@ pub struct RunOutcome {
     /// it holds and how many were reported. Such a run's figures are those of the rows held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows_held: Option<RowsHeld>,
+    /// Things the run's own backend wants the reader to know that are not the verdict, such as that a program the run saved
+    /// once it was ready never took the seed. Printed beside the result and kept in the JSON; a warning never changes the
+    /// status. Absent in older stored runs, and left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// The trial rows the server holds for a run, and the number of trials its worker reported.
@@ -171,6 +176,11 @@ impl RunOutcome {
             more_failures: self.more_failures.into_iter().map(fit_failure).collect(),
             ..self
         }
+    }
+
+    /// The same outcome with `warnings` beside its result (see [`RunOutcome::warnings`]).
+    pub fn with_warnings(self, warnings: Vec<String>) -> Self {
+        RunOutcome { warnings, ..self }
     }
 
     /// Marks the outcome as one whose rate must not be stated (see [`RunOutcome::rate_withheld`]).
@@ -349,6 +359,7 @@ impl RunOutcome {
             coverage: None,
             no_answer: None,
             rows_held: None,
+            warnings: Vec::new(),
         }
     }
     pub fn failed(
@@ -378,6 +389,7 @@ impl RunOutcome {
             coverage: None,
             no_answer: None,
             rows_held: None,
+            warnings: Vec::new(),
         }
     }
     pub fn error(message: impl Into<String>) -> Self {
@@ -403,6 +415,7 @@ impl RunOutcome {
             coverage: None,
             no_answer: None,
             rows_held: None,
+            warnings: Vec::new(),
         }
     }
 }

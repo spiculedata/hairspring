@@ -21,6 +21,23 @@ pub struct UserFiles {
     pub argv: Vec<u8>,
     pub env: Vec<u8>,
     pub cwd: Vec<u8>,
+    /// Ready mode (experimental): the image also holds `hs/ready`, which tells the guest to start the program before the
+    /// checkpoint and save the machine when the program says `ready`. Not set, no such file is written and the image is the one
+    /// every earlier build made.
+    pub ready: bool,
+}
+
+/// The text of `hs/ready`: the one way the guest is told the program says `ready` through a pipe.
+pub const READY_FILE_TEXT: &[u8] = b"pipe\n";
+
+impl UserFiles {
+    /// The same files for a program that is saved once it is ready.
+    pub fn with_ready_mode(self) -> UserFiles {
+        UserFiles {
+            ready: true,
+            ..self
+        }
+    }
 }
 
 /// The environment the program is given, apart from the trial's seed, which the guest sets itself: the pinned base the
@@ -114,6 +131,7 @@ pub fn user_files(
         argv,
         env: env_bytes,
         cwd: [cwd.as_bytes(), &[0]].concat(),
+        ready: false,
     };
     let total = files.argv.len() + files.env.len() + files.cwd.len();
     if total > MAX_USER_DATA_BYTES {

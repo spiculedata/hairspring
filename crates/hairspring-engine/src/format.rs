@@ -63,6 +63,9 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
     }
     out.push_str(&crate::format_rate::section(outcome));
     out.push_str(&crate::format_props::sections(outcome));
+    for warning in &outcome.warnings {
+        out.push_str(&format!("  warning: {warning}\n"));
+    }
     out
 }
 

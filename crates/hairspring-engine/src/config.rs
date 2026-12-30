@@ -54,6 +54,9 @@ impl Budget {
     }
 }
 
+// A few targets are read from a file and held for a run, so the size gap between the process variant and the others costs nothing;
+// boxing its fields would only burden every caller that names them.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum TargetKind {
@@ -92,11 +95,34 @@ pub enum TargetKind {
         /// [`DHYVE_DEFAULT_BRANCH_LIMIT`].
         #[serde(skip_serializing_if = "Option::is_none")]
         branch_limit: Option<u64>,
+        /// Where the guest is saved, for the `dhyve` backend only. `None` means [`CheckpointAt::Start`], what every target
+        /// did before the key existed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        checkpoint_at: Option<CheckpointAt>,
+        /// How long the program may take to say `ready`, in seconds, for the `dhyve` backend with `checkpoint_at = "ready"`
+        /// only. `None` means [`DHYVE_DEFAULT_READY_TIMEOUT_SECS`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ready_timeout_secs: Option<std::num::NonZeroU16>,
     },
     Wasm {
         module: String,
     },
 }
+
+/// Where a `dhyve` target's guest is saved: when it has started (the default), or once the program has said it is ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckpointAt {
+    #[default]
+    Start,
+    Ready,
+}
+
+/// How long a program that is saved once it is ready may take to say so, when the target names no time, and the least and most
+/// it may name, in seconds.
+pub const DHYVE_DEFAULT_READY_TIMEOUT_SECS: u64 = 900;
+pub const DHYVE_MIN_READY_TIMEOUT_SECS: u64 = 1;
+pub const DHYVE_MAX_READY_TIMEOUT_SECS: u64 = 3600;
 
 /// The id of the experimental backend that runs a program from a root filesystem inside a virtual machine. It is not a
 /// [`BackendKind`]: it records no identity, so no identity scheme names it.
@@ -123,6 +149,26 @@ pub const PROCESS_BACKENDS: [&str; 2] = [BackendKind::Hermit.as_str(), DHYVE_BAC
 pub const DEFAULT_PROCESS_BACKEND: BackendKind = BackendKind::Hermit;
 
 impl TargetKind {
+    /// Where this target's guest is saved. Only a `dhyve` target can say `Ready`.
+    pub fn checkpoint_at(&self) -> CheckpointAt {
+        match self {
+            TargetKind::Process { checkpoint_at, .. } => checkpoint_at.unwrap_or_default(),
+            _ => CheckpointAt::Start,
+        }
+    }
+
+    /// The seconds a program saved once it is ready has to say so.
+    pub fn ready_timeout_secs(&self) -> u64 {
+        match self {
+            TargetKind::Process {
+                ready_timeout_secs, ..
+            } => {
+                ready_timeout_secs.map_or(DHYVE_DEFAULT_READY_TIMEOUT_SECS, |s| u64::from(s.get()))
+            }
+            _ => DHYVE_DEFAULT_READY_TIMEOUT_SECS,
+        }
+    }
+
     /// The id of the backend that runs this kind of target: the one the config names, or the kind's default.
     pub fn backend_id(&self) -> &str {
         match self {
@@ -208,6 +254,8 @@ struct RawTarget {
     rootfs: Option<String>,
     memory_mib: Option<u32>,
     branch_limit: Option<u64>,
+    checkpoint_at: Option<String>,
+    ready_timeout_secs: Option<u64>,
     module: Option<String>,
     #[serde(default)]
     budget: Budget,
@@ -330,6 +378,40 @@ fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result
     Ok(())
 }
 
+/// The `checkpoint_at` key: `"start"` or `"ready"`. The message never repeats the value, which is text from a file.
+fn checkpoint_at_of(target: &str, text: Option<&str>) -> Result<Option<CheckpointAt>, ConfigError> {
+    match text {
+        None => Ok(None),
+        Some("start") => Ok(Some(CheckpointAt::Start)),
+        Some("ready") => Ok(Some(CheckpointAt::Ready)),
+        Some(_) => Err(ConfigError::Invalid(format!(
+            "target `{target}`: `checkpoint_at` must be \"start\" (save the guest when it has started) or \"ready\" (save it once the program says it is ready)"
+        ))),
+    }
+}
+
+/// `ready_timeout_secs` is the time the program has to say `ready`, so it means nothing, and is refused, without that mode.
+fn check_ready_timeout(
+    target: &str,
+    at: Option<CheckpointAt>,
+    secs: Option<u64>,
+) -> Result<(), ConfigError> {
+    let Some(secs) = secs else {
+        return Ok(());
+    };
+    if at != Some(CheckpointAt::Ready) {
+        return Err(ConfigError::Invalid(format!(
+            "target `{target}`: `ready_timeout_secs` is the time the program has to say `ready`, so it is only valid with checkpoint_at = \"ready\""
+        )));
+    }
+    if !(DHYVE_MIN_READY_TIMEOUT_SECS..=DHYVE_MAX_READY_TIMEOUT_SECS).contains(&secs) {
+        return Err(ConfigError::Invalid(format!(
+            "target `{target}`: `ready_timeout_secs` must be from {DHYVE_MIN_READY_TIMEOUT_SECS} to {DHYVE_MAX_READY_TIMEOUT_SECS} (the default is {DHYVE_DEFAULT_READY_TIMEOUT_SECS})"
+        )));
+    }
+    Ok(())
+}
+
 fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
     if !valid_name(&name) {
         return Err(ConfigError::Invalid(format!(
@@ -365,6 +447,13 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             "target `{name}`: `memory_mib` and `branch_limit` are only valid for kind = \"process\""
         )));
     }
+    if !matches!(raw.kind, RawKind::Process)
+        && (raw.checkpoint_at.is_some() || raw.ready_timeout_secs.is_some())
+    {
+        return Err(ConfigError::Invalid(format!(
+            "target `{name}`: `checkpoint_at` and `ready_timeout_secs` are only valid for kind = \"process\""
+        )));
+    }
     let kind = match raw.kind {
         RawKind::Sim => TargetKind::Sim {
             sim: raw
@@ -384,7 +473,13 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 return Err(ConfigError::Invalid(format!(
                     "target `{name}`: `memory_mib` and `branch_limit` are only valid with backend = \"{DHYVE_BACKEND_ID}\""
                 )));
+            } else if raw.checkpoint_at.is_some() || raw.ready_timeout_secs.is_some() {
+                return Err(ConfigError::Invalid(format!(
+                    "target `{name}`: `checkpoint_at` and `ready_timeout_secs` are only valid with backend = \"{DHYVE_BACKEND_ID}\""
+                )));
             }
+            let checkpoint_at = checkpoint_at_of(&name, raw.checkpoint_at.as_deref())?;
+            check_ready_timeout(&name, checkpoint_at, raw.ready_timeout_secs)?;
             let command = raw
                 .command
                 .filter(|c| !c.is_empty() && !c[0].is_empty())
@@ -415,6 +510,12 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 rootfs: raw.rootfs,
                 memory_mib: raw.memory_mib,
                 branch_limit: raw.branch_limit,
+                checkpoint_at,
+                // Checked above to be from 1 to 3600, so it fits.
+                ready_timeout_secs: raw
+                    .ready_timeout_secs
+                    .and_then(|s| u16::try_from(s).ok())
+                    .and_then(std::num::NonZeroU16::new),
             }
         }
         RawKind::Wasm => TargetKind::Wasm {

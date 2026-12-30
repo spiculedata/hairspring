@@ -147,6 +147,16 @@ fn failure_of(report: &Report, exit: Option<i32>) -> Option<InfraError> {
 impl Session {
     /// Boots the guest to its ready stop, checkpoints it there and shuts it down.
     pub fn prepare(&self, inputs: Inputs) -> Result<Prepared, InfraError> {
+        self.prepare_ticking(inputs, None)
+    }
+
+    /// As [`Session::prepare`], calling `tick` with the time the prepare has lasted now and then. A `false` answer ends the
+    /// prepare, which is then an error.
+    pub fn prepare_ticking(
+        &self,
+        inputs: Inputs,
+        tick: Option<&dyn Fn(Duration) -> bool>,
+    ) -> Result<Prepared, InfraError> {
         let started = Instant::now();
         // Before the lock, the stamp, the counter or any file: a refused run leaves nothing behind.
         self.check_access()?;
@@ -188,17 +198,20 @@ impl Session {
         spawner.destroy(&name)?;
         // A start may load a module by itself when none is loaded, so it is checked each time, just before.
         let vmm = spawner.vmm_identity()?;
-        let done = self.boot_and_checkpoint(&Boot {
-            stamp,
-            name,
-            run: run.clone(),
-            ckpt_dir,
-            fwcfg,
-            inputs,
-            started,
-            vmm,
-            spawner,
-        });
+        let done = self.boot_and_checkpoint(
+            &Boot {
+                stamp,
+                name,
+                run: run.clone(),
+                ckpt_dir,
+                fwcfg,
+                inputs,
+                started,
+                vmm,
+                spawner,
+            },
+            tick,
+        );
         if done.is_err() && !self.keep_all {
             keep_tail(&run.run_log);
             keep_tail(&run.uart_log);
@@ -206,7 +219,11 @@ impl Session {
         done
     }
 
-    fn boot_and_checkpoint(&self, boot: &Boot) -> Result<Prepared, InfraError> {
+    fn boot_and_checkpoint(
+        &self,
+        boot: &Boot,
+        tick: Option<&dyn Fn(Duration) -> bool>,
+    ) -> Result<Prepared, InfraError> {
         let Boot {
             stamp,
             name,
@@ -251,12 +268,14 @@ impl Session {
             every: self.timings.watch_every,
             stop_on_failure: true,
             stop_on_launch_failure: self.user_guest,
+            tick,
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);
         let (exit, report) = guard.finish()?;
         let end = self.check_prepare_end(ended, &report, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
+        let end = end.map_err(|e| self.say_not_ready_in_time(e, ended, run));
         end?;
         let ready = report
             .ready_event
@@ -282,6 +301,22 @@ impl Session {
             rdrand_warning: logs.rdrand,
             image: logs.image,
         })
+    }
+
+    /// A program in ready mode that never said `ready` before the time ran out: the error says so, names the time and shows the
+    /// end of what the program printed. Any other error is returned as it was.
+    fn say_not_ready_in_time(&self, e: InfraError, ended: Ended, run: &RunPaths) -> InfraError {
+        let Some(secs) = self.ready_timeout_secs else {
+            return e;
+        };
+        if ended != Ended::Cap || e.kind != InfraKind::NoReady {
+            return e;
+        }
+        let serial = crate::serial::read(&run.uart_log, self.bounds.uart_log_bytes)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        crate::ready_errors::not_ready_in_time(secs, &serial.lines)
     }
 
     fn check_prepare_end(

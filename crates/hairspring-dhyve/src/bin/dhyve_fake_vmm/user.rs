@@ -7,10 +7,24 @@
 //!
 //! What the program printed is scripted in the `events` file, one serial line each, already in frames (`O text`,
 //! `E text`), and `exit=N` or `signal=N` gives the exit report as for any other guest.
+//!
+//! Ready mode (the image's archive holds `hs/ready`): the lines in the `pre_ready_events` file are the program's output before it
+//! says `ready`, printed before `HS_READY`. The words `ready_fail=STAGE` (with `ready_fail_n=N`) end the start with the
+//! launcher's failure line for that stage instead, and `never_ready` ends it with neither: the program never says it. After the
+//! restore, the stand-in ends the trial with `HS_SEED_READ 1` before the exit report, or `0` for `seed_read=0`, or no line for
+//! `no_seed_read_line`.
 use super::scenario::Fake;
 use hairspring_dhyve::image::archive_entries;
 
-const DATA_FILES: [&[u8]; 3] = [b"hs/argv", b"hs/env", b"hs/cwd"];
+const DATA_FILES: [&[u8]; 4] = [b"hs/argv", b"hs/env", b"hs/cwd", b"hs/ready"];
+
+/// Whether the image the stand-in was given asks for ready mode: its archive holds `hs/ready`, as the real guest's `init` looks
+/// for. `user_image.log` is what [`log_image`] wrote.
+pub fn is_ready_image(fake: &Fake) -> bool {
+    fake.read("user_image.log")
+        .lines()
+        .any(|l| l.starts_with("hs/ready mode="))
+}
 
 fn shown(data: &[u8]) -> String {
     data.iter()

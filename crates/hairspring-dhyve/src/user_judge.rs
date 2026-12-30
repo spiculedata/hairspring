@@ -43,21 +43,36 @@ pub(crate) struct Marks {
 /// The detail of a launch-failure line, whose stage and error number are the guest's and so are read strictly. Empty when
 /// the line is not exactly `HS_LAUNCH_FAIL <stage> <errno>`.
 pub(crate) fn launch_failure_detail(line: &str) -> String {
-    let rest = line.strip_prefix(LAUNCH_FAIL).unwrap_or("");
+    match launch_failure_parts(line) {
+        Some((stage, errno)) => format!("stage {stage}, error {errno}"),
+        None => String::new(),
+    }
+}
+
+/// The stage and the error number of a launch-failure line, read as strictly as [`launch_failure_detail`]. `None` when the line
+/// is not exactly `HS_LAUNCH_FAIL <stage> <errno>`.
+pub(crate) fn launch_failure_parts(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix(LAUNCH_FAIL)?;
     let mut parts = rest.split(' ');
     let stage = parts.next().filter(|s| {
         !s.is_empty()
             && s.len() <= MAX_STAGE_BYTES
             && s.bytes()
                 .all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'-')
-    });
+    })?;
     let errno = parts.next().filter(|e| {
         !e.is_empty() && e.len() <= MAX_ERRNO_DIGITS && e.bytes().all(|b| b.is_ascii_digit())
-    });
-    match (stage, errno, parts.next()) {
-        (Some(stage), Some(errno), None) => format!("stage {stage}, error {errno}"),
-        _ => String::new(),
-    }
+    })?;
+    parts.next().is_none().then_some((stage, errno))
+}
+
+/// The first launch-failure line among the console's lines, as its stage and error number.
+pub(crate) fn first_launch_failure(lines: &[Vec<u8>]) -> Option<(String, String)> {
+    let line = lines
+        .iter()
+        .filter_map(|l| std::str::from_utf8(l).ok())
+        .find(|l| l.starts_with(LAUNCH_FAIL))?;
+    launch_failure_parts(line).map(|(s, e)| (s.to_string(), e.to_string()))
 }
 
 pub(crate) fn marks_of(lines: &[Vec<u8>]) -> Marks {
@@ -289,7 +304,7 @@ fn loader_line(lines: &[Vec<u8>]) -> Option<String> {
 }
 
 /// A guest's line as it is put in a message: control characters replaced, and cut short.
-fn shown(line: &str) -> String {
+pub(crate) fn shown(line: &str) -> String {
     let mut out: String = line
         .chars()
         .map(|c| {

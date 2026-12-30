@@ -401,6 +401,111 @@ to its end. A child that is still writing when the program exits can therefore l
 still pass.
 
 
+## Save the program once it is ready
+
+**The `checkpoint_at` setting has not been run on a machine.** The guest side was run on one Intel Xeon machine, through a test driver
+(not through `hairspring`): a threaded program and a small server of three processes were saved at `ready` and repeated. The host side
+has been tried only against a stand-in VM program. Nothing here says what a sweep of a real server finds.
+
+**When to use it.** Normally the machine is saved before your program starts, so every seed starts the program from its first
+line. That is wasteful for a program that takes a long time to get ready (it starts a server, loads data, warms a cache), and
+wrong for one whose start-up must happen once. With `checkpoint_at = "ready"` the program starts first, says when it is ready,
+and the machine is saved at that moment. Every seed then carries on from that point.
+
+```toml
+[target.myserver]
+kind = "process"
+backend = "dhyve"
+command = ["/bin/sh", "/run-test.sh"]
+rootfs = "/srv/myserver-root"
+checkpoint_at = "ready"        # "start" is the default and is what every target did before
+ready_timeout_secs = 900       # optional: 1 to 3600, the default is 900; only with "ready"
+```
+
+Both keys are for this backend only, and refused on any other backend or kind. `ready_timeout_secs` without
+`checkpoint_at = "ready"` is refused when the file is loaded, because it has nothing to time. The time is for the whole start,
+from power-on to the save. `branch_limit` is then counted from the save, so a long start does not use up the budget of the trials.
+
+**The three lines a program needs.** The guest makes two named pipes in the program's own `/dev`. In a shell:
+
+```sh
+echo ready > /dev/hs/ready        # 1. say it is ready: the machine is saved here
+read seed < /dev/hs/seed          # 2. read the seed (this waits for a trial to start), 3. then use it
+```
+
+In C, the same three steps are `write(fd, "ready\n", 6)` on `/dev/hs/ready`, a `read` from `/dev/hs/seed`, and `strtoull` on what
+it gives. A small server that does exactly this, with two client threads that race on a counter, is
+`guest/dhyve/programs/ready_server.c`. Build it as a static x86-64 Linux program, for example with
+`x86_64-linux-musl-gcc -static -O2 -pthread -o ready-server ready_server.c`, and put it in your `rootfs`.
+
+What the program must do:
+
+- Write the line `ready` (with its new line) once, when it can take its work. Anything else, or a second `ready`, is an error.
+- Read `/dev/hs/seed` only after it has said `ready`. The seed does not exist before the machine is saved, and a program that
+  opens the pipe earlier is refused.
+- Keep the seed once it has it: it is given once. Use it for whatever should differ from seed to seed (random numbers, delays,
+  which requests to send). In this mode `HAIRSPRING_SEED` is not in the environment, because the program starts before any seed.
+- Keep running after it says `ready`. A program that has ended by then leaves nothing to save, and is an error.
+
+**A server you cannot change.** Write a short shell script that starts it, waits until it answers, says `ready`, reads the seed
+and then runs the client that does the testing. It needs a shell and the tools it uses (here `sleep` and `nc`) in your
+`rootfs`, for example a static BusyBox. The exit status of the script is the exit status of its last command, which is the test's.
+
+```sh
+#!/bin/sh
+/usr/local/bin/myserver --port 9000 &          # starts once, before the save
+until nc -z 127.0.0.1 9000; do sleep 0.1; done # wait until it is listening
+echo ready > /dev/hs/ready                     # the machine is saved here
+read seed < /dev/hs/seed                       # each trial starts from here, with its own seed
+/usr/local/bin/myclient --port 9000 --seed "$seed"
+```
+
+**What is the same in every seed.** Everything that happened before `ready`: the server's memory, the files it wrote, its
+connections, the time it started, and the random numbers it drew (they come from a fixed stream until the save, so every seed
+sees the same ones). Only what happens after the seed is read can differ. What the program printed before `ready` is on the
+console before the save and is not part of any trial: a failure is judged on what a trial itself printed and how it ended.
+
+**A warning for a program that never reads the seed.** If the program says `ready` and never opens `/dev/hs/seed`, it never picks
+up its seed, so its own choices (its input, its test case) are the same in every trial. The seed still steers the guest's random
+numbers and which thread runs after the restore, so the trials are not identical, but a pass says little. The run counts the trials
+that ended with an exit report, and says, beside the result:
+
+```
+warning: In 3 of 3 trials the program never picked up its seed, so its own choices (input, test case) were the same in every one
+of them. The seed still steers the guest's random numbers and thread switching, but a pass from these trials says little. The
+program must open and read /dev/hs/seed after it has said `ready`.
+```
+
+A finding stays a finding when the warning is there: the warning stands beside it, and is in the JSON as `warnings`. A trial that
+ended without an exit report (it ran out of time, work or memory) is not counted either way. The check says only that a process
+had `/dev/hs/seed` open when the seed was offered, not that it used the number, and a program that runs as root can write the line
+itself, so it is a hint and not proof.
+
+**When the start goes wrong.** Each of these is an error of the run with no trial run, never a finding, and each says what
+happened, what to do, and the end of the program's own output:
+
+- the program ended before it said `ready`, or at the moment it said it;
+- the guest ran out of memory before `ready` (raise `memory_mib`);
+- it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
+- it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow).
+
+While the program starts the run says `waiting for the program to say ready: 35 s so far, up to 900 s` every few seconds, so a
+start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the
+beginning in every trial, so the run refuses such an image before any VM starts, and tells you to fetch the current guest kit
+(`get_guest_image.sh`) or to use `checkpoint_at = "start"`. A seed from a run in this mode repeats only in this mode: the id of
+the input has a part for it (`checkpoint_at`), the finding's bundle records `checkpoint_at = "ready"`, and a bundle with no such
+field is one from the start.
+
+**Limits.**
+
+- One save, one point. Whatever the start left behind is in every trial, so a bug that needs the start itself to go a certain way
+  cannot be found this way: use the default for that.
+- Any process of the program may write `ready` or read the seed, not one named process. If two processes open the seed pipe at
+  once, one gets the seed and the other can wait for ever.
+- Replay and confirm are not available on this backend yet, in this mode or any other. To check a finding, run its seed again
+  with `--sweep --seeds N..N+1`, which starts from a fresh start.
+- The earlier seeds of a program do not carry over to this mode, and the guest image changed with it (see the change log).
+
 ## Getting the guest image on a FreeBSD machine
 
 `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` makes the guest's kernel and initial RAM disk

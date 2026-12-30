@@ -399,6 +399,7 @@ impl Session {
             uart_log: &run.uart_log,
             every: self.timings.watch_every,
             stop_on_failure: true,
+            tick: None,
             stop_on_launch_failure: false,
             grace_after_done: Some(self.timings.helper_cap),
         };

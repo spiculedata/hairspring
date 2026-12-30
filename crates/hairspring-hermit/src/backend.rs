@@ -232,6 +232,8 @@ impl HermitBackend {
                 rootfs: _,
                 memory_mib: _,
                 branch_limit: _,
+                checkpoint_at: _,
+                ready_timeout_secs: _,
             } => Ok(ProcessSpec {
                 target: &spec.name,
                 command,

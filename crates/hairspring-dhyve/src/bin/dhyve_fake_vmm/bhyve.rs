@@ -153,6 +153,13 @@ fn big_word_value(words: &[String], key: &str) -> Option<u64> {
         .and_then(|v| v.parse().ok())
 }
 
+/// `key=text`, for the words whose value is a name.
+fn word_text<'a>(words: &'a [String], key: &str) -> Option<&'a str> {
+    words
+        .iter()
+        .find_map(|w| w.strip_prefix(&format!("{key}=")))
+}
+
 fn word_value(words: &[String], key: &str) -> Option<i32> {
     words
         .iter()
@@ -418,6 +425,19 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
             sleep(Duration::from_millis(50));
         }
         return 0;
+    }
+    if user::is_ready_image(vm.fake) {
+        for line in vm.fake.read("pre_ready_events").lines() {
+            vm.uart_line(line);
+        }
+        if let Some(stage) = word_text(&vm.words, "ready_fail") {
+            let n = word_value(&vm.words, "ready_fail_n").unwrap_or(0);
+            vm.uart_line(&format!("HS_LAUNCH_FAIL {stage} {n}"));
+            return 0;
+        }
+        if vm.has("never_ready") {
+            return vm.idle_until_destroyed();
+        }
     }
     if vm.has("launch_fail_unpack") {
         vm.uart_line("HS_USER_GUEST 1");
@@ -840,6 +860,11 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         let by_seed = i32::from(vm.has("exit_odd") && seed % 2 == 1);
         let code = word_value(&vm.words, "exit").unwrap_or(by_seed);
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
+        // Ready mode: the launcher says, just before the exit report, whether it handed the seed to a process that had the pipe open.
+        if user_guest && user::is_ready_image(vm.fake) && !vm.has("no_seed_read_line") {
+            let read = word_value(&vm.words, "seed_read").unwrap_or(1);
+            vm.uart_line(&format!("HS_SEED_READ {read}"));
+        }
         vm.uart_line(&format!("HS_EXIT {code} {signal}"));
         if vm.has("exit_past_log_bound") {
             // The exit report is out; then, in one write, more run-log output than any bound, so the VM is gone before a watcher

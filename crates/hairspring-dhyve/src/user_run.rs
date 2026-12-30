@@ -18,6 +18,8 @@ pub(crate) struct Program<'a> {
     pub env: &'a BTreeMap<String, String>,
     pub cwd: Option<&'a str>,
     pub rootfs: &'a str,
+    /// Save the program once it says `ready` (experimental).
+    pub ready: bool,
 }
 
 /// Removes the image when the run ends, on every path.
@@ -58,6 +60,13 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
     session.check_access()?;
     let files = user_files(program.command, program.env, program.cwd)
         .map_err(|m| InfraError::new(InfraKind::Settings, m))?;
+    // Before the tree is read or any file is written: an older guest image would ignore the mode.
+    let files = if program.ready {
+        crate::ready_errors::check_image(&session.host.initrd)?;
+        files.with_ready_mode()
+    } else {
+        files
+    };
     let tree = walk_for(Path::new(program.rootfs), session.host.shape.memory_mib())
         .map_err(|e| InfraError::new(InfraKind::RootFs, e.to_string()))?;
     // Before any VM is started: the guest would find this out only at the end of a prepare.

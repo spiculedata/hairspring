@@ -1,0 +1,299 @@
+//! What a run says when a program that is saved once it is ready does not get that far, and the check that the guest image can
+//! do it at all (the experimental ready mode, see `docs/experimental-dhyve-backend.md`).
+//!
+//! Every message is a few plain sentences: what happened, what to do, and the end of the program's own output, so that the
+//! reason is in the message and the log need not be opened. They are errors of the run, never findings: no trial has run.
+use crate::error::{InfraError, InfraKind};
+use crate::frames::decode;
+use crate::safe_open::open_regular;
+use crate::user_judge::{first_launch_failure, shown};
+use std::io::Read;
+use std::path::Path;
+
+/// How many of the program's last lines a message shows, at most, and how many characters of each.
+const TAIL_LINES: usize = 8;
+const TAIL_LINE_CHARS: usize = 80;
+/// A message is at most this long, the longest an error text is kept whole (see `RunOutcome::with_texts_fitted`), so that the
+/// end of the program's output is never the part that is cut off.
+const MESSAGE_CHARS: usize = hairspring_engine::trial_log::MAX_REASON_CHARS;
+/// The most bytes of a guest image that are looked at for the marks below.
+const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A string only a launcher that has ready mode holds: the line it writes at the end of a trial.
+pub(crate) const LAUNCHER_MARK: &[u8] = b"HS_SEED_READ";
+/// A string only an `init` that starts ready mode holds: the name of the file that asks for it.
+pub(crate) const INIT_MARK: &[u8] = b"HS_READY_FILE";
+
+const OLD_IMAGE: &str = "This guest image was built before ready mode existed, so it would start the program from the beginning in every trial and ignore `checkpoint_at = \"ready\"`. Fetch the current guest kit (get_guest_image.sh) and use the image it builds, or set `checkpoint_at = \"start\"`.";
+
+/// The end of the program's own output as lines of text that fit what is left of the message after `used` characters, or a
+/// plain sentence when it printed nothing. The last lines are the ones kept.
+fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
+    const HEADING: &str = "\nThe end of its output:";
+    const INDENT: &str = "\n    ";
+    let decoded = decode(lines);
+    let shown_lines: Vec<String> = decoded
+        .ordered
+        .iter()
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            shown(&String::from_utf8_lossy(l))
+                .chars()
+                .take(TAIL_LINE_CHARS)
+                .collect()
+        })
+        .collect();
+    if shown_lines.is_empty() {
+        return "\nThe program printed nothing.".to_string();
+    }
+    let mut room = MESSAGE_CHARS.saturating_sub(used + HEADING.chars().count());
+    let mut kept: Vec<&str> = Vec::new();
+    for line in shown_lines.iter().rev().take(TAIL_LINES) {
+        let cost = INDENT.chars().count() + line.chars().count();
+        if cost > room {
+            break;
+        }
+        room -= cost;
+        kept.push(line);
+    }
+    if kept.is_empty() {
+        return String::new();
+    }
+    kept.reverse();
+    let mut text = HEADING.to_string();
+    for line in kept {
+        text.push_str(INDENT);
+        text.push_str(line);
+    }
+    text
+}
+
+/// What happened and what to do for a stage of the launcher's failure line before the program said `ready`. `n` is the number
+/// the line carries (the program's exit status for the two stages that say it ended).
+fn sentence_of(stage: &str, n: &str) -> Option<String> {
+    Some(match stage {
+        "ended-before-ready" => format!("The program ended (exit status {n}) before it said `ready`, so there was nothing to save. Make it keep running until it has written `ready` to /dev/hs/ready."),
+        "ended-at-ready" => format!("The program ended (exit status {n}) at the moment it said `ready`, so it was not left running to be saved. Make it keep running after it writes `ready`."),
+        "oom-before-ready" => "The guest ran out of memory before the program said `ready`; the program, or a process it started, was killed. Raise `memory_mib`, or make its start use less memory.".to_string(),
+        "seed-before-ready" => "The program opened /dev/hs/seed before it said `ready`, and the seed does not exist until a trial starts. Open and read /dev/hs/seed only after writing `ready`.".to_string(),
+        "ready-word" => "The program wrote something other than the word `ready` to /dev/hs/ready. Write exactly `ready` and a new line, once.".to_string(),
+        "ready-twice" => "The program said `ready` more than once. Say it once, when it can take its work.".to_string(),
+        "ready-mode" | "ready-pipes" => "The guest could not set up ready mode, and its image may be too old or damaged. Fetch the current guest kit (get_guest_image.sh).".to_string(),
+        _ => return None,
+    })
+}
+
+/// The error for a launcher failure line seen in the console of a prepare in ready mode, when there is one: a sentence for the
+/// stages ready mode adds, the usual one for the others, and the end of the program's output in both.
+pub(crate) fn launch_failure(lines: &[Vec<u8>]) -> Option<InfraError> {
+    let (stage, n) = first_launch_failure(lines)?;
+    let text = match sentence_of(&stage, &n) {
+        Some(sentence) => sentence,
+        None => format!(
+            "The program could not be started in the guest (stage {stage}, error {n}). Its own output may say why."
+        ),
+    };
+    let tail = output_tail(lines, text.chars().count());
+    Some(InfraError::new(
+        InfraKind::ReadyMode,
+        format!("{text}{tail}"),
+    ))
+}
+
+/// The error for a program that did not say `ready` before the time ran out.
+pub(crate) fn not_ready_in_time(secs: u64, lines: &[Vec<u8>]) -> InfraError {
+    let text = format!(
+        "The program did not say `ready` within {secs} seconds from power-on, so nothing was saved. If it is only slow, raise `ready_timeout_secs` (at most 3600). Otherwise make it write `ready` to /dev/hs/ready when it can take its work."
+    );
+    let tail = output_tail(lines, text.chars().count());
+    InfraError::new(InfraKind::ReadyMode, format!("{text}{tail}"))
+}
+
+/// What a run says while it waits for the program to say `ready`, which can take minutes: that it is waiting, for what, how long it
+/// has waited and how long it will.
+pub(crate) fn waiting_text(elapsed_secs: u64, limit_secs: u64) -> String {
+    format!("waiting for the program to say `ready`: {elapsed_secs} s so far, up to {limit_secs} s")
+}
+
+/// Whether `bytes` hold both marks of an image that can run ready mode.
+pub(crate) fn has_ready_marks(bytes: &[u8]) -> bool {
+    let holds = |mark: &[u8]| bytes.windows(mark.len()).any(|w| w == mark);
+    holds(LAUNCHER_MARK) && holds(INIT_MARK)
+}
+
+/// Refuses, before any VM starts, a guest image that was built before ready mode: it would ignore the mode and start the
+/// program from the beginning in each trial. The images are plain archives, so the launcher's and `init`'s own text is in the
+/// file and is what is looked for, not a guess from the file's name or size.
+pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
+    let file = open_regular(base).map_err(|e| InfraError::io("read the guest image", &e))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| InfraError::io("read the guest image", &e))?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES || !has_ready_marks(&bytes) {
+        return Err(InfraError::new(InfraKind::ReadyMode, OLD_IMAGE));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(items: &[&str]) -> Vec<Vec<u8>> {
+        items.iter().map(|s| s.as_bytes().to_vec()).collect()
+    }
+
+    #[test]
+    fn every_stage_ready_mode_adds_says_what_happened_and_what_to_do() {
+        for (stage, n, must) in [
+            ("ended-before-ready", "3", "exit status 3"),
+            ("ended-at-ready", "0", "exit status 0"),
+            ("oom-before-ready", "0", "memory_mib"),
+            ("seed-before-ready", "0", "only after writing `ready`"),
+            ("ready-word", "22", "exactly `ready`"),
+            ("ready-twice", "0", "once"),
+            ("ready-mode", "22", "guest kit"),
+            ("ready-pipes", "2", "guest kit"),
+        ] {
+            let line = format!("HS_LAUNCH_FAIL {stage} {n}");
+            let e = launch_failure(&lines(&[&line])).unwrap();
+            assert_eq!(e.kind, InfraKind::ReadyMode, "{stage}");
+            let text = e.to_string();
+            assert!(text.contains(must), "{stage}: {text}");
+            assert!(!text.contains("stage "), "{stage}: {text}");
+        }
+    }
+
+    #[test]
+    fn another_stage_keeps_its_name_and_number_and_gets_the_programs_output_too() {
+        let e = launch_failure(&lines(&["O starting", "HS_LAUNCH_FAIL sched 1"])).unwrap();
+        let text = e.to_string();
+        assert!(text.contains("stage sched, error 1"), "{text}");
+        assert!(text.contains("starting"), "{text}");
+    }
+
+    #[test]
+    fn no_failure_line_is_no_error_and_a_framed_line_is_not_a_failure_line() {
+        assert!(launch_failure(&lines(&["HS_READY", "O HS_LAUNCH_FAIL ready-twice 0"])).is_none());
+        assert!(launch_failure(&lines(&["HS_LAUNCH_FAIL ready-twice"])).is_none());
+    }
+
+    #[test]
+    fn the_end_of_the_programs_output_is_shown_and_only_the_end() {
+        let mut all: Vec<String> = (1..=20).map(|i| format!("O line {i}")).collect();
+        all.push("HS_LAUNCH_FAIL ended-before-ready 1".to_string());
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let text = launch_failure(&lines(&refs)).unwrap().to_string();
+        assert!(
+            text.contains("line 20") && text.contains("line 13"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("line 12\n") && !text.ends_with("line 12"),
+            "{text}"
+        );
+        assert_eq!(text.matches("\n    line ").count(), TAIL_LINES, "{text}");
+    }
+
+    #[test]
+    fn no_message_is_longer_than_an_error_text_may_be_kept_whole() {
+        let long = "x".repeat(400);
+        let mut all: Vec<String> = (0..20).map(|_| format!("O {long}")).collect();
+        all.push("HS_LAUNCH_FAIL ended-before-ready 255".to_string());
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let a = launch_failure(&lines(&refs)).unwrap().to_string();
+        let b = not_ready_in_time(3600, &lines(&refs[..20])).to_string();
+        for text in [a, b] {
+            assert!(
+                text.chars().count() <= MESSAGE_CHARS,
+                "{}",
+                text.chars().count()
+            );
+            assert!(
+                text.contains("xxxx"),
+                "some of the output is still shown: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_that_printed_nothing_is_told_so() {
+        let text = launch_failure(&lines(&["HS_LAUNCH_FAIL ended-before-ready 1"]))
+            .unwrap()
+            .to_string();
+        assert!(text.ends_with("The program printed nothing."), "{text}");
+    }
+
+    #[test]
+    fn what_the_program_printed_is_made_safe_to_show() {
+        let text = launch_failure(&lines(&[
+            "E bad \\x1b[31mred",
+            "HS_LAUNCH_FAIL ended-before-ready 1",
+        ]))
+        .unwrap()
+        .to_string();
+        assert!(!text.contains('\u{1b}'), "{text}");
+    }
+
+    #[test]
+    fn a_program_that_never_says_ready_gets_an_error_that_names_the_key() {
+        let text = not_ready_in_time(900, &lines(&["O listening on 8080"])).to_string();
+        assert!(text.contains("900 seconds") && text.contains("`ready_timeout_secs`"));
+        assert!(text.contains("3600") && text.contains("/dev/hs/ready"));
+        assert!(text.contains("listening on 8080"), "{text}");
+    }
+
+    #[test]
+    fn the_wait_says_what_it_waits_for_and_for_how_long() {
+        assert_eq!(
+            waiting_text(35, 900),
+            "waiting for the program to say `ready`: 35 s so far, up to 900 s"
+        );
+    }
+
+    /// The marks are text the guest's own sources hold, so a guest image that has ready mode has them and an older one does not.
+    #[test]
+    fn the_marks_are_in_the_guests_sources_that_have_ready_mode() {
+        let guest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guest/dhyve");
+        let read = |file: &str| std::fs::read_to_string(guest.join(file)).unwrap();
+        let mark = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+        assert!(read("src/hs_launch.c").contains(&mark(LAUNCHER_MARK)));
+        assert!(read("init/init.sh").contains(&mark(INIT_MARK)));
+    }
+
+    #[test]
+    fn an_image_is_ready_capable_only_when_it_holds_both_marks() {
+        let both = [b"xx".as_slice(), LAUNCHER_MARK, b"yy", INIT_MARK].concat();
+        assert!(has_ready_marks(&both));
+        assert!(!has_ready_marks(
+            &[b"xx".as_slice(), LAUNCHER_MARK].concat()
+        ));
+        assert!(!has_ready_marks(&[b"xx".as_slice(), INIT_MARK].concat()));
+        assert!(!has_ready_marks(b"an image from before ready mode"));
+    }
+
+    #[test]
+    fn an_older_image_is_refused_with_what_to_do_and_a_current_one_is_not() {
+        let dir = std::env::temp_dir().join(format!("hs-ready-image-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.cpio");
+        std::fs::write(&old, b"busybox and an older launcher").unwrap();
+        let err = check_image(&old).unwrap_err();
+        assert_eq!(err.kind, InfraKind::ReadyMode);
+        assert!(err.to_string().contains("get_guest_image.sh"), "{err}");
+        assert!(
+            err.to_string().contains("checkpoint_at = \"start\""),
+            "{err}"
+        );
+        let new = dir.join("new.cpio");
+        std::fs::write(&new, [LAUNCHER_MARK, b"\0", INIT_MARK].concat()).unwrap();
+        assert!(check_image(&new).is_ok());
+        assert_eq!(
+            check_image(&dir.join("missing")).unwrap_err().kind,
+            InfraKind::FileOperation
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

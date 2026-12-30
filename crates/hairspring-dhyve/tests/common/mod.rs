@@ -188,6 +188,11 @@ impl Rig {
         self.put("events", lines);
     }
 
+    /// The program's output before it says `ready`, in frames, as a ready-mode start prints it.
+    pub fn put_pre_ready(&self, lines: &[&str]) {
+        self.put("pre_ready_events", lines);
+    }
+
     pub fn expect_lib(&self, value: &str) {
         std::fs::write(self.fake.join("lib"), value).unwrap();
     }
@@ -403,6 +408,8 @@ pub fn user_spec(rig: &Rig, timeout_secs: u64) -> hairspring_engine::config::Tar
             rootfs: Some(rig.rootfs().display().to_string()),
             memory_mib: None,
             branch_limit: None,
+            checkpoint_at: None,
+            ready_timeout_secs: None,
         },
         budget: Budget::default(),
     }
