@@ -162,8 +162,8 @@ no memory is suggested.
 at least some `memory_mib`. `build_image` makes the archive and then checks all three with its real size, and removes the image
 when they fail, with a refusal that names the smallest `memory_mib` that would do or says that none does. This is before any VM
 starts. The guest's own recount of `hs/root` against `hs/tree` stays, so a tree that was not unpacked whole is never run. The
-reserve was fitted under QEMU; a real machine may need a different one, which only a run on the real machine can show (none has
-been made at these limits).
+reserve was fitted under QEMU. One run on one real machine at these limits (real files at the limit at all four sizes, and the worst case
+at 256, 1536 and 2048 MiB) unpacked, ran and repeated; another machine or guest kernel may still need a different reserve.
 
 ## The session driver
 

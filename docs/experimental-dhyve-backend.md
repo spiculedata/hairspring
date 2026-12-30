@@ -42,8 +42,8 @@ it is still off until a target sets `backend = "dhyve"`.
 - **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
   of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 992 MiB and 120,000 entries at 2048
-  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run 256, 512, 1024 and 2048 on
-  one real machine at the smaller limits that came before; the limits here have been run only under QEMU so far.
+  MiB (see "The guest's memory", which also says how much memory is left for the program). We have run all four sizes with files at
+  these limits on one Intel Xeon machine (one run, three seeds each; see "How we measured").
 - **A program that exits is the test.** See "Running your own program" for what counts as a failure.
 
 ## Setting up a machine
@@ -125,8 +125,12 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
   a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory.
 - **The branch limit.** The default limit is 4,000,000,000 branches for every trial; `branch_limit` changes it (see "The guest's
   memory"). A trial that uses it all up ends by itself and is judged **inconclusive**, not an error and not a finding. For a small
-  tree roughly 3.57 billion branches remain after the prepare, about 14 seconds of guest time. The unpack counts as well, so a
-  big tree leaves less: see "How much of the branch limit the unpack uses" in "The guest's memory".
+  tree roughly 3.57 billion branches remain after the prepare, about 14 seconds of guest time. The boot and the unpack count as
+  well, so a big tree leaves less. With files at the limit, the checkpoint was at 0.68, 1.03, 1.68 and 3.02 billion branches at 256, 512,
+  1024 and 2048 MiB, which leaves about 3.3, 3.0, 2.3 and **0.98** billion of the default 4 billion for a seed (measured on one machine, once; see
+  "How much of the branch limit the unpack uses" in "The guest's memory"). At 2048 MiB with full files a program has about a quarter of the
+  default limit to work in. A user can put fewer files in the folder, which leaves more; `branch_limit` can go up to 4,294,967,296, which adds only
+  about 0.29 billion.
 - **Cleaning up.** If Hairspring returns, errors or panics, it ends the VM, its starting process and its control socket first.
   If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine loses power) nothing can clean up, and a VM may be
   left running: see "Running without root" for how to find and remove it.
@@ -287,7 +291,7 @@ is a hang whatever the console holds, so a program that writes `HS_EXIT 0 0` to 
 open it through `/proc/1/fd/1`) and then hangs is not a pass. Two unframed exit lines, or any unframed line after the job
 line that the guest does not write, make a clean exit inconclusive (a finding is still a finding). Denying the program
 access to the console is not done: there are too many ways to reach it, so the judging is strict instead. A trial that uses its branch limit ends when the limit is reached, not at the trial's time limit (see "The branch limit" above). For a small tree roughly 3.57
-billion branches remain after the prepare, about 14 seconds of guest time; a big tree leaves less (see "The guest's memory").
+billion branches remain after the prepare, about 14 seconds of guest time; a big tree leaves less (0.98 billion of the 4 billion at 2048 MiB with files at the limit; see "The guest's memory").
 
 **What a run prints and what it does not do.** The default guest image has the random-number stream, the start timing and
 seeded preemption (`both`). The image says which it has on a console line and the run prints the notice that matches. For
@@ -460,7 +464,7 @@ unpacks, so that the memory is the only limit, and the guest sets its own size a
 
 Once the files are unpacked, the guest sets the root RAM disk to 60% of the memory it sees, and the rest of the memory is for
 everything else. With the files at the limit the guest has this much left. We measured it under QEMU, with the real guest
-kernel, by writing 1 MiB files into `/tmp` until the disk was full, and by reading the memory the kernel reported as available
+kernel (and on the machine at 256 MiB, see "How we measured"), by writing 1 MiB files into `/tmp` until the disk was full, and by reading the memory the kernel reported as available
 (the two overlap: a file you write takes memory that the heap could have had).
 
 | `memory_mib` | files at the limit | space left to write in the root | memory the kernel reports as available |
@@ -530,27 +534,42 @@ A larger memory does not raise the work limit, which is the branch limit (4,000,
 
 #### How much of the branch limit the unpack uses
 
-The guest unpacks the files on the way up, and the branches that takes count against the limit. We counted them under QEMU
-(not on the real machine, where the number may differ), from the start of the boot to the program's exit:
+The guest boots and unpacks the files before the program starts, and the branches that takes count against the limit. We measured them
+on one Intel Xeon machine, in one run, with real software files at each limit and the default limit of 4 billion branches
+(the checkpoint count is the same in all three prepares at each size):
 
-| Files | Branches counted, from boot to exit (QEMU) |
-|---|---|
-| a tiny tree | 0.29 billion |
-| 92 MiB of real software files, at 256 MiB | 0.49 billion |
-| 956 MiB, at 2048 MiB | 2.44 billion |
+| `memory_mib` | Files | Prepare | Seconds for one seed | Branches used at the checkpoint | Left of 4 billion for a seed |
+|---|---|---|---|---|---|
+| 256 | 96 MiB | 144 to 145 s | 1.4 to 1.7 | 0.68 billion | about 3.3 billion |
+| 512 | 224 MiB | 149 to 151 s | 2.2 to 2.6 | 1.03 billion | about 3.0 billion |
+| 1024 | 480 MiB | 157 to 160 s | 4.1 to 4.6 | 1.68 billion | about 2.3 billion |
+| 2048 | 992 MiB | 186 to 192 s | 7.6 to 8.6 | 3.02 billion | about **0.98 billion** |
 
-That is about 2.2 million branches for each MiB of files, on top of 0.29 billion. Against the default limit of 4 billion, the
-largest trees use more than half of it before the program has run. A program that does a lot of work after a big unpack can
-reach the branch limit, or the 100 seconds of a trial, before it reaches the memory. `branch_limit` can be raised to 4,294,967,296.
-Hairspring does not check the limit against the size of the files before it starts: the figure comes from QEMU only, and we have
-not measured it on the real machine.
+So at 2048 MiB with full files only about a quarter of the default limit is left for a seed. A program that does a lot of work
+after a big unpack can reach the branch limit, or the 100 seconds of a trial, before it reaches the memory. Two things help: put fewer
+files in the folder, or raise `branch_limit`, which can go up to 4,294,967,296 and so adds only about 0.29 billion. Hairspring does not
+check the limit against the size of the files before it starts.
 
 ### How we measured
 
-All of this was run with the real guest kernel under QEMU (`guest/dhyve/tests/qemu_e2e.py`, with `HS_E2E_AT_LIMIT=1`). QEMU shows
-that the guest unpacks the files and runs the program. It shows nothing about whether a seed repeats, and **we have not run the
-new limits on the real machine**. With v0.1-RC3 the limits are 48, 112, 240 and 496 MiB at 256, 512, 1024 and 2048, and we had run
-those sizes on one real machine. Builds after it allow 96, 224, 480 and 992 MiB.
+The limits and the reserve were fitted with the real guest kernel under QEMU (`guest/dhyve/tests/qemu_e2e.py`, with
+`HS_E2E_AT_LIMIT=1`). QEMU shows that the guest unpacks the files and runs the program; it shows nothing about whether a seed repeats.
+With v0.1-RC3 the limits are 48, 112, 240 and 496 MiB at 256, 512, 1024 and 2048. Builds after it allow 96, 224, 480 and 992 MiB.
+
+**On the machine.** We then ran the new limits once on one Intel Xeon machine (FreeBSD 15.2-RELEASE) with the test program from
+`guest/dhyve/programs/hs_case.c`, which prints 16 random bytes from the seed. In 18 runs, all completed:
+- With real software files at the limit (96, 224, 480 and 992 MiB at 256, 512, 1024 and 2048 MiB), three fresh prepares of the same
+  folder and three seeds each gave the same input id and, for each seed, the same verdict, console report and final registers and
+  memory at every size. The device state did not always match, as it is not part of the comparison. The measured times and branch
+  counts are in the table above.
+- The worst case (the most entries, 255-character names and data that does not pack, at the rule's limit) started and passed at 256,
+  1536 and 2048 MiB, once each.
+- At 256 MiB with 96 MiB of files, a program that fills the disk got "No space left on device" after 25 MiB, which matches the room that
+  the run printed. A program that asked for 120 MiB of heap was inconclusive ("the guest ran out of memory"). A folder one page over the limit was
+  refused before any VM started.
+
+The limits of this evidence: one machine, one run, one test program (with real software files as ballast, not the program of a user),
+and three seeds each. It does not say that any other program repeats.
 
 - **The share (rule 1).** A folder of exactly the limit, of text that packs very well, unpacked whole and ran at 256, 512, 1024
   and 2048 MiB.

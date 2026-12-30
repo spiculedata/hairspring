@@ -42,7 +42,7 @@ const UNPACK_BYTES_PER_ENTRY: u64 = 3 * 1024;
 /// to unpack, at those four memories. Trees with many entries cost the kernel more for each entry, which is what the third
 /// term is for: a folder of 255-character names, at the most entries the memory takes, panicked the guest when the reserve
 /// had no such term (2 KiB an entry was not enough at 1024 and 2048 MiB; 2.5 and 3 KiB were). Between the measured memories
-/// the reserve is an estimate. Another guest kernel, or a real machine, may differ: see the docs.
+/// the reserve is an estimate. Another guest kernel may differ: see the docs.
 pub fn unpack_reserve_bytes(memory_mib: u32, entries: u64) -> u64 {
     let fixed_mib =
         UNPACK_RESERVE_BASE_MIB + u64::from(memory_mib).div_ceil(UNPACK_RESERVE_DIVISOR);

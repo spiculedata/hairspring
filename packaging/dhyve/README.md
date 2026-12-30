@@ -556,7 +556,7 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
   64, and the reference page has a table for each size (with v0.1-RC3: 112, 240 and 496 MiB at 512, 1024 and 2048; after it: 224,
   480 and 992 MiB, with 30,000, 60,000 and 120,000 entries), with how much room is left. Hairspring compresses the tree, and files
   that do not compress take more memory than files that do. If the tree is too big, Hairspring refuses it before anything starts
-  and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits only under QEMU so far. More memory makes the state
+  and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits once on one Intel Xeon machine, with a test program and real software files, and all four sizes unpacked, ran and repeated. More memory makes the state
   folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
   we've timed, a small program run with v0.1-RC3 took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048. Builds
   of `main` after v0.1-RC3 check the memory faster: about 2 seconds at 256 and about 6 at 2048. A big tree or more work takes
