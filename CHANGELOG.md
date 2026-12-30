@@ -8,6 +8,9 @@
 
 ### Added
 
+- The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
+  memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
+  `hairspring confirm` where the backend has neither, and says why.
 - Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
   `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
   `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on

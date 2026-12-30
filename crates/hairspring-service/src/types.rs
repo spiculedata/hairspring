@@ -1,5 +1,8 @@
 use crate::RunCompletion;
-use hairspring_engine::config::Budget;
+use hairspring_engine::config::{
+    Budget, CheckpointAt, TargetKind, DHYVE_BACKEND_ID, DHYVE_DEFAULT_BRANCH_LIMIT,
+    DHYVE_DEFAULT_MEMORY_MIB,
+};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::Step;
 use hairspring_engine::sweep::SweepSummary;
@@ -40,6 +43,41 @@ pub struct TargetInfo {
     /// What that backend can do, or `None` when this server's engine has no backend registered for the target (a worker
     /// that has one may still run it).
     pub capabilities: Option<hairspring_engine::backend_info::Capabilities>,
+    /// The guest machine's settings, for a `dhyve` target only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dhyve: Option<DhyveSettings>,
+}
+
+/// What a `dhyve` target's guest is given, with the defaults filled in. No path on the host is part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DhyveSettings {
+    pub memory_mib: u32,
+    pub branch_limit: u64,
+    pub checkpoint_at: CheckpointAt,
+    /// Only with `checkpoint_at` = `ready`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_timeout_secs: Option<u64>,
+}
+
+impl DhyveSettings {
+    pub(crate) fn of(kind: &TargetKind) -> Option<Self> {
+        let TargetKind::Process {
+            memory_mib,
+            branch_limit,
+            ..
+        } = kind
+        else {
+            return None;
+        };
+        let checkpoint_at = kind.checkpoint_at();
+        (kind.backend_id() == DHYVE_BACKEND_ID).then(|| DhyveSettings {
+            memory_mib: memory_mib.unwrap_or(DHYVE_DEFAULT_MEMORY_MIB),
+            branch_limit: branch_limit.unwrap_or(DHYVE_DEFAULT_BRANCH_LIMIT),
+            checkpoint_at,
+            ready_timeout_secs: (checkpoint_at == CheckpointAt::Ready)
+                .then(|| kind.ready_timeout_secs()),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

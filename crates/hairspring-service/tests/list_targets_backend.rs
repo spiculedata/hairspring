@@ -52,3 +52,32 @@ fn a_run_records_the_backend_the_listing_names() {
         assert_eq!(run.backend, "hermit", "{name}");
     }
 }
+
+const DHYVE: &str = "[target.plain]\nkind = \"process\"\ncommand = [\"/bin/true\"]\n\
+    [target.vm]\nkind = \"process\"\ncommand = [\"/bin/app\"]\nbackend = \"dhyve\"\nrootfs = \"/srv/private-root\"\n\
+    [target.big]\nkind = \"process\"\ncommand = [\"/bin/app\"]\nbackend = \"dhyve\"\nrootfs = \"/srv/private-root\"\n\
+    memory_mib = 1024\nbranch_limit = 2000000000\ncheckpoint_at = \"ready\"\nready_timeout_secs = 60\n";
+
+#[test]
+fn only_a_dhyve_target_lists_its_machine_settings_with_the_defaults_filled_in() {
+    let engine = Engine::new(Arc::new(Registry::new()), Config::parse(DHYVE).unwrap());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let listed = serde_json::to_value(Service::new(store).list_targets(&engine)).unwrap();
+    let of = |name: &str| {
+        let all = listed.as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap().clone()
+    };
+    assert!(of("plain").get("dhyve").is_none());
+    assert_eq!(
+        of("vm")["dhyve"],
+        serde_json::json!({"memory_mib": 256, "branch_limit": 4_000_000_000_u64, "checkpoint_at": "start"})
+    );
+    assert_eq!(
+        of("big")["dhyve"],
+        serde_json::json!({"memory_mib": 1024, "branch_limit": 2_000_000_000_u64, "checkpoint_at": "ready", "ready_timeout_secs": 60})
+    );
+    assert!(
+        !listed.to_string().contains("private-root"),
+        "no host path is listed"
+    );
+}

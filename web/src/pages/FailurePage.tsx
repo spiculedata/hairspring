@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRefusals } from '../abilities';
 import { api } from '../api';
 import { useReportMissing } from '../PageStatus';
 import { FailureConfirmation } from '../components/FailureConfirmation';
@@ -24,6 +25,7 @@ export function FailurePage({ id }: { id: string }) {
   const [replayError, setReplayError] = useState<string>();
   const [open, setOpen] = useState<number>();
   useReportMissing(detail.notFound);
+  const refusals = useRefusals(detail.data?.record.target);
 
   if (detail.notFound) return <NotFound what="failure" />;
   if (detail.error) return <LoadFailed what="this failure" message={detail.error} network={detail.networkError} retries={false} />;
@@ -41,20 +43,23 @@ export function FailurePage({ id }: { id: string }) {
       <p>{record.message}</p>
       <FailureActions record={record} bundle={bundle} />
       <div className="row">
-        <button
-          onClick={async () => {
-            try {
-              setReplayError(undefined);
-              setReplay(await api.replay(bundle));
-            } catch (e) {
-              setReplayError(e instanceof Error ? e.message : String(e));
-            }
-          }}
-        >
-          Replay
-        </button>
+        {refusals.replay === undefined && (
+          <button
+            onClick={async () => {
+              try {
+                setReplayError(undefined);
+                setReplay(await api.replay(bundle));
+              } catch (e) {
+                setReplayError(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            Replay
+          </button>
+        )}
         <button onClick={() => download(`${record.target}-${record.bundle_hash.slice(0, 8)}.hairspring`, bundle)}>Download bundle</button>
       </div>
+      {refusals.replay !== undefined && <p className="muted">{refusals.replay}</p>}
       {replayError && <p className="error" role="alert">{replayError}</p>}
       {replay && ranNothing && (
         <p role="status">
@@ -62,7 +67,7 @@ export function FailurePage({ id }: { id: string }) {
         </p>
       )}
       {replay && !ranNothing && <ReplayVerdict failedAgain={replay.reproduced} />}
-      <FailureConfirmation failureId={id} />
+      <FailureConfirmation failureId={id} refusal={refusals.confirm} />
       <ol className="timeline">
         {stepsToShow.map((s) => (
           <li key={s.index}>

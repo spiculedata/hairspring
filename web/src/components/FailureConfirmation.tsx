@@ -13,9 +13,10 @@ const POLL_MS = 30_000;
  * The confirmation section of a failure page: where the failure stands and the checks that say so, from
  * `GET /api/failures/{id}/checks` only. It reads and shows; it starts nothing itself (`ConfirmRun` does, for a caller the
  * server allows). A failed load names what was loading and
- * why, and is never shown as "no checks".
+ * why, and is never shown as "no checks". `refusal` says why this failure's backend has no checks to run; the command and
+ * the button are then left out.
  */
-export function FailureConfirmation({ failureId }: { failureId: string }) {
+export function FailureConfirmation({ failureId, refusal }: { failureId: string; refusal?: string }) {
   const checks = usePolling(() => api.failureChecks(failureId), POLL_MS);
   const data = checks.data;
   if (data === undefined) {
@@ -29,12 +30,18 @@ export function FailureConfirmation({ failureId }: { failureId: string }) {
     <>
       {checks.error !== undefined && <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />}
       <ConfirmationLadder finding={data.finding} environmentPinned={data.environment_pinned} />
-      <ConfirmRun failureId={failureId} onFinished={checks.reload} />
+      {refusal === undefined && <ConfirmRun failureId={failureId} onFinished={checks.reload} />}
       {data.checks.length === 0 ? (
         <>
           <p>{NO_CHECKS_TEXT}</p>
-          <p className="muted">{NO_CHECKS_HINT}</p>
-          <pre className="state">{noChecksCommand(failureId)}</pre>
+          {refusal === undefined ? (
+            <>
+              <p className="muted">{NO_CHECKS_HINT}</p>
+              <pre className="state">{noChecksCommand(failureId)}</pre>
+            </>
+          ) : (
+            <p className="muted">{refusal}</p>
+          )}
         </>
       ) : (
         <CheckTable checks={data.checks} confirmationId={data.confirmation_id} />

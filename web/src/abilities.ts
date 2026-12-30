@@ -1,0 +1,61 @@
+import { api } from './api';
+import type { Capabilities, DhyveSettings, Target } from './types';
+import { usePolling } from './usePolling';
+
+/** Words for what a target's backend can do, and what the server says of its machine. Names and meanings: docs/api.md, `GET /api/targets`. */
+const ABILITY_LABELS: Readonly<Record<keyof Capabilities, string>> = Object.freeze({
+  replay: 'replay',
+  confirm: 'confirm',
+  shrink: 'shrink a failure',
+  strict_verify: 'strict verify',
+  snapshot_branch: 'branch from a saved state',
+  fault_injection: 'inject faults',
+  multi_process: 'several processes',
+});
+
+export const NO_ABILITIES = 'none of the optional features';
+export const ABILITIES_NOT_KNOWN = 'not known: this server does not have the backend';
+
+/** Empty for a server too old to send them. */
+export function abilitiesText(c: Capabilities | null | undefined): string {
+  if (c === undefined) return '';
+  if (c === null) return ABILITIES_NOT_KNOWN;
+  const has = (Object.keys(ABILITY_LABELS) as (keyof Capabilities)[]).filter((k) => c[k] === true);
+  return has.length === 0 ? NO_ABILITIES : has.map((k) => ABILITY_LABELS[k]).join(', ');
+}
+
+/** One line for each setting of a `dhyve` target's machine. */
+export function machineLines(d: DhyveSettings): string[] {
+  const within = d.ready_timeout_secs === undefined ? '' : ` (within ${d.ready_timeout_secs.toLocaleString('en-GB')} seconds)`;
+  return [
+    `${d.memory_mib.toLocaleString('en-GB')} MiB of memory`,
+    `${d.branch_limit.toLocaleString('en-GB')} branches at most`,
+    d.checkpoint_at === 'ready' ? `saved when the program says it is ready${within}` : 'saved before the program starts',
+  ];
+}
+
+export const noReplayText = (backend: string): string =>
+  `The ${backend} backend cannot replay a recorded failure. To see it again, run the target with the same seed.`;
+export const noConfirmText = (backend: string): string =>
+  `The ${backend} backend has no confirmation checks, so this failure cannot be confirmed here.`;
+
+export interface Refusals {
+  /** Why there is no replay; undefined when there is one, or when that is not known. */
+  readonly replay?: string;
+  readonly confirm?: string;
+}
+
+/** What the backend of `target` is known not to do. Anything not known is not refused. */
+export function refusalsOf(target: Target | undefined): Refusals {
+  const c = target?.capabilities;
+  if (target?.backend === undefined || c === undefined || c === null) return {};
+  return {
+    ...(c.replay === false ? { replay: noReplayText(target.backend) } : {}),
+    ...(c.confirm === false ? { confirm: noConfirmText(target.backend) } : {}),
+  };
+}
+
+export function useRefusals(targetName: string | undefined): Refusals {
+  const targets = usePolling(api.targets, 3_600_000, () => true);
+  return refusalsOf(targets.data?.find((t) => t.name === targetName));
+}
