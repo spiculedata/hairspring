@@ -252,6 +252,44 @@ page's event stream (`/api/runs/{id}/events`) stays open for as long as the page
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
 tab is hidden.
 
+## Comparing two runs
+
+**Compare with another run** on a run's page opens the page at `/compare`, which lists the newest runs of the same target
+to choose from and has a box for each run id. The address `/compare?a=<run id>&b=<run id>` opens a comparison directly,
+so it can be bookmarked or shared. The page needs the `read` role and starts nothing.
+
+- **Were the inputs the same?** comes first. When the targets or the backends differ, the page says the inputs differ.
+  Otherwise it says that it is not known: the server sends the target's name and the backend, which do not show whether
+  the program, its settings and the machine were the same. In both cases the page says that it cannot tell what a
+  difference between the runs means. It never says that two runs had equal inputs. It also says when the budgets differ.
+- **Facts and counts**: target, backend, state, how the run ended, time, first seed, budget, trials, steps and failure
+  records of each run, and its stored trials counted as failed, did not fail or no clear result. A trial that was
+  inconclusive, cut short, unusable or hit by an infrastructure error has no clear result, and neither has a pass that
+  lost events or sent no report. A simulation trial that did not fail counts as one that did not fail, although the seed
+  explorer lists it as excluded (it is in no rate). Warnings the run finished with are listed under the table.
+- **Seeds**: every seed either run has a stored trial for, with both results (each a link to its trial) and how they
+  compare. The **Show** list narrows the table and has the count of each group; it opens on the seeds that differ when
+  there are any.
+- **Properties**: matched by id, with each run's status and the server's own rate. Only the status is compared; the page
+  does not test whether two rates differ.
+
+| Compared | A seed | A property |
+|---|---|---|
+| Same | neither trial failed, or both failed the same properties (where neither names a property, with the same text) | the same status |
+| Different | one failed and the other did not, or they failed different properties | another status |
+| Cannot tell | a trial has no clear result; both failed but the failed properties are not all known, or none is named and the text differs; a run holds the seed twice; or one run was not read to its end | unrated in either run, declared in two ways, or one run was not read to its end |
+| Only in run A or B | only that run has a stored trial of it | only that run lists it |
+
+"Same" is about the result only. It does not say that two trials did the same things.
+
+Some pairs are not compared in full, and the page says why: runs of two targets show their facts only, because a seed
+means something only to its own program; while a run is still going its facts are kept up to date, and seeds and
+properties are read once both runs have ended; a run with no stored trials (a search may leave none) has no seeds to
+compare; a run that does not exist is named, with the boxes to choose another. The page reads up to 10,000 trials (the
+most a run may have) and 5,000 properties of each run, 500 to a request, from
+[`GET /api/runs/{id}/trials` and `/properties`](api.md#endpoints-and-the-role-each-needs), so two of the largest runs
+take 40 requests for their trials.
+
 ## Coverage chart on the run page
 
 A run page has a **Coverage over trials** section, on the Properties tab, drawn from `GET /api/runs/{id}/coverage`. It has three small charts

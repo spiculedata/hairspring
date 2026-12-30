@@ -54,6 +54,8 @@ export interface Run {
   error: string | null;
   /** The stored column. Servers older than schema version 6 read `search` for sweeps too (issue #132), so do not decide anything from it. */
   mode?: string;
+  /** What the run was asked for (target, seed, budget, mode), as JSON text. Absent from a server too old to send it. */
+  config_json?: string;
 }
 
 /** Where a failure stands, derived by the server from its stored confirmation checks. */

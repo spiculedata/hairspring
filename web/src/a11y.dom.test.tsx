@@ -159,6 +159,25 @@ describe('axe-core over the main pages', () => {
     expect(await violations()).toEqual([]);
   });
 
+  it.each(['/compare', '/compare?a=run_1', '/compare?a=run_1&b=run_1', '/compare?a=run_1&b=run_missing'])('%s has no markup violations', async (path) => {
+    mount(path);
+    await settled('Compare two runs');
+    expect(await violations()).toEqual([]);
+  });
+
+  it('two runs compared, with their tables of facts, seeds and properties, has no markup violations', async () => {
+    const pages = serve();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes('/trials?')) return json({ run_id: 'run_1', trials: u.includes('run_12') ? [seedRow({ seed: '1016' })] : [failingRow()], next_cursor: null, scanned_trials: 1 });
+      return u === '/api/runs/run_12' ? json({ run: { ...run, id: 'run_12' }, failures: [] }) : pages(u);
+    }));
+    mount('/compare?a=run_1&b=run_12');
+    await settled('Compare two runs');
+    expect((await screen.findAllByRole('table')).length).toBe(3);
+    expect(await violations()).toEqual([]);
+  });
+
   it('a failure page has no markup violations', async () => {
     mount('/failures/f_1');
     await settled(/shortest failing steps/);

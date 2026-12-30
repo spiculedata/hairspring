@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failurePath, matchRoute, seedPath, trialPath } from './router';
+import { comparePath, failurePath, matchRoute, seedPath, trialPath } from './router';
 
 describe('the failures list route', () => {
   it('matches /failures, with or without a trailing slash, apart from one failure', () => {
@@ -71,5 +71,18 @@ describe('glossary route', () => {
   it('matches /glossary exactly', () => {
     expect(matchRoute('/glossary')).toEqual({ name: 'glossary' });
     expect(matchRoute('/glossary/seed')).toEqual({ name: 'notfound' });
+  });
+});
+
+describe('comparePath', () => {
+  it('has a route and an address that names each valid run', () => {
+    expect(matchRoute('/compare')).toEqual({ name: 'compare' });
+    expect(matchRoute('/compare/x')).toEqual({ name: 'notfound' });
+    expect(comparePath('run_1', 'run_2')).toBe('/compare?a=run_1&b=run_2');
+    expect(comparePath('run_1')).toBe('/compare?a=run_1');
+    expect(comparePath(undefined, 'run_2')).toBe('/compare?b=run_2');
+  });
+  it('leaves out an id that is not one', () => {
+    expect(comparePath('../x', 'run_2&a=y')).toBe('/compare');
   });
 });

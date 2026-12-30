@@ -24,6 +24,8 @@ export interface TrialRow {
   failing_idx: readonly number[];
   /** The stored digest could not be read, so `failing_count` and the failing ids are unknown, not zero. */
   digest_unreadable: boolean;
+  /** The digest was not stored (the run's allowance was used up), so which properties failed is unknown. Absent from an older server. */
+  digest_capped?: boolean;
   timed_out: boolean;
   degraded: boolean;
   perturbing: boolean;

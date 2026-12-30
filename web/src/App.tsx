@@ -3,6 +3,7 @@ import { onUnauthorized } from './api';
 import { Layout } from './components/Layout';
 import { NotFound } from './components/Notices';
 import { TokenPrompt } from './components/TokenPrompt';
+import { ComparePage } from './compare/ComparePage';
 import { FailurePage } from './pages/FailurePage';
 import { FailuresPage } from './pages/FailuresPage';
 import { GlossaryPage } from './glossary/GlossaryPage';
@@ -64,6 +65,7 @@ export function App() {
         {route.name === 'targets' && <Targets />}
         {route.name === 'workers' && <WorkersPage />}
         {route.name === 'glossary' && <GlossaryPage />}
+        {route.name === 'compare' && <ComparePage />}
         {route.name === 'notfound' && <NotFound what="page" />}
       </div>
       </MissingPageContext.Provider>
