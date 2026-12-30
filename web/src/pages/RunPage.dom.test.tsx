@@ -53,6 +53,18 @@ const mount = async (search: string, detail: RunDetail = { run, failures: [failu
 
 const tab = (name: RegExp) => screen.getByRole('tab', { name });
 
+describe('RunPage, compare', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
+  it('links to the page that compares this run with another', async () => {
+    await mount('');
+    expect(screen.getByRole('link', { name: 'Compare with another run' }).getAttribute('href')).toBe('/compare?a=run_1');
+  });
+});
+
 describe('RunPage tabs', () => {
   beforeEach(() => vi.useRealTimers());
   afterEach(() => {

@@ -86,7 +86,7 @@ describe('Layout', () => {
   });
 
   it('counts a run, its seeds and its trials as part of Runs', () => {
-    for (const path of ['/runs', '/runs/run_1', '/runs/run_1/seeds', '/runs/run_1/trials/3']) {
+    for (const path of ['/runs', '/runs/run_1', '/runs/run_1/seeds', '/runs/run_1/trials/3', '/compare']) {
       expect(isNavActive('/runs', path), path).toBe(true);
       expect(isNavActive('/', path), path).toBe(false);
       expect(isNavActive('/targets', path), path).toBe(false);

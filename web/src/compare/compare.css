@@ -1,0 +1,16 @@
+/* Two runs side by side. Colour only repeats what the words say. */
+table.compare-facts { table-layout: fixed; }
+table.compare-facts th, table.compare-facts td, table.compare th, table.compare td { vertical-align: top; overflow-wrap: anywhere; }
+table.compare-facts thead a { display: block; }
+table.compare-facts .badge, table.compare .badge { white-space: normal; overflow-wrap: normal; }
+table.compare { table-layout: fixed; min-width: 36rem; margin-top: 0; }
+table.compare thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+table.compare tbody th { color: var(--fg); font-weight: 400; }
+.compare-detail { font-size: .8rem; }
+.compare-show { max-width: 16rem; margin: .75rem 0; }
+@media (max-width: 40rem) {
+  /* The seeds table has short cells, so all four columns fit a phone; the properties table keeps its width for the rates. */
+  table.compare-seeds { min-width: 0; font-size: .85rem; }
+  table.compare-seeds th, table.compare-seeds td { padding: .45rem .35rem; }
+  table.compare-facts th, table.compare-facts td { padding: .45rem .35rem; }
+}

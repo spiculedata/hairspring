@@ -80,6 +80,17 @@ export function trialPath(runId: string, seq: number): string | undefined {
   return RUN_ID.test(runId) && Number.isSafeInteger(seq) && seq >= 0 ? `/runs/${runId}/trials/${seq}` : undefined;
 }
 
+export const isRunId = (s: string): boolean => RUN_ID.test(s);
+
+/** The page that puts two runs side by side. A run that is missing or not a valid id is left out, and the page asks for it. */
+export function comparePath(a?: string, b?: string): string {
+  const p = new URLSearchParams();
+  if (a !== undefined && isRunId(a)) p.set('a', a);
+  if (b !== undefined && isRunId(b)) p.set('b', b);
+  const text = p.toString();
+  return text === '' ? '/compare' : `/compare?${text}`;
+}
+
 export type Route =
   | { name: 'overview' }
   | { name: 'runs' }
@@ -92,6 +103,7 @@ export type Route =
   | { name: 'targets' }
   | { name: 'workers' }
   | { name: 'glossary' }
+  | { name: 'compare' }
   | { name: 'notfound' };
 
 export function matchRoute(path: string): Route {
@@ -112,5 +124,6 @@ export function matchRoute(path: string): Route {
   if (parts.length === 1 && parts[0] === 'targets') return { name: 'targets' };
   if (parts.length === 1 && parts[0] === 'workers') return { name: 'workers' };
   if (parts.length === 1 && parts[0] === 'glossary') return { name: 'glossary' };
+  if (parts.length === 1 && parts[0] === 'compare') return { name: 'compare' };
   return { name: 'notfound' };
 }

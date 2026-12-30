@@ -9,6 +9,9 @@
 ### Added
 
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
+- The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
+  page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
+  run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
 - The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
   memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
   `hairspring confirm` where the backend has neither, and says why.

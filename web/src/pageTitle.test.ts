@@ -44,3 +44,9 @@ describe('pageTitle, glossary', () => {
     expect(title('/glossary')).toBe('Glossary · Hairspring');
   });
 });
+
+describe('pageTitle, compare', () => {
+  it('names the page that compares two runs', () => {
+    expect(title('/compare')).toBe('Compare two runs · Hairspring');
+  });
+});
