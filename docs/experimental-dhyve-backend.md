@@ -838,8 +838,9 @@ others.
 
 ## Keeping the save for the next command
 
-**Experimental, not covered by the support matrix, no results published.** This has been tried only with the stand-in VM
-programs, not yet on a real machine.
+**Experimental, not covered by the support matrix, no results published.** Tried on one real machine with one 3 GiB
+target: a second command with the same input started from the kept save and gave the same results, and a save with one changed
+byte was refused and made again.
 
 Set `HAIRSPRING_DHYVE_KEEP_SAVES=N` (1 to 16) and the backend keeps the save of a finished prepare. A later command with the
 same input starts its seeds from that save and does not prepare again. It says so on standard error, and a finding's bundle

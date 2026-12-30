@@ -9,8 +9,9 @@
 ### Added
 
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
-  command with the same input starts its seeds at once and does not prepare again. Tried only with the stand-in VM programs so far;
-  see `docs/experimental-dhyve-backend.md`. Without it nothing changes.
+  command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
+  with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
+  one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
   memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
