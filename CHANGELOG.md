@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
+  was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
+  `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at
+  3600).
 - Experimental, off by default: now and then a dhyve trial was counted as a host error ("the resume command was not taken (another
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
   and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its

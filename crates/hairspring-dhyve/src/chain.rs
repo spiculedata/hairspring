@@ -338,7 +338,7 @@ impl Session {
         if !prepared.record.unchanged() {
             return Err(ChainError::of(ChainEnd::C1ChangedInSlice));
         }
-        self.check_space(spawner, dir_bytes(&prepared.record.dir))
+        self.check_space(spawner, &self.bounds, dir_bytes(&prepared.record.dir))
             .map_err(ChainError::infra)?;
         let fwcfg = inputs
             .write(&run.fwcfg_dir)

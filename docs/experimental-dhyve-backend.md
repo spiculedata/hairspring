@@ -124,7 +124,9 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
   prepare.
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
-  a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory.
+  a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory. With
+  `checkpoint_at = "ready"` the VM's log may be larger until the program says `ready`: 256 MiB for every 150 seconds of
+  `ready_timeout_secs`, and that much must be free as well.
 - **The branch limit.** The default limit is 4,000,000,000 branches for every trial; `branch_limit` changes it (see "The guest's
   memory"). A trial that uses it all up ends by itself and is judged **inconclusive**, not an error and not a finding. For a small
   tree roughly 3.57 billion branches remain after the prepare, about 14 seconds of guest time. The boot and the unpack count as
@@ -512,8 +514,10 @@ happened, what to do, and the end of the program's own output (unless there is t
 - it wrote something other than `ready`, or `ready` twice, or opened the seed pipe too early;
 - it never said `ready` within `ready_timeout_secs` (the message names the key; raise it, at most 3600, if the program is only slow);
 - it had not said `ready` when the virtual machine's own log was full. That log grows while a program only waits, and faster while it
-  prints, so this can come within minutes and before `ready_timeout_secs` (after about five minutes for the small Java server above, when it only waited), and a higher `ready_timeout_secs` does not help: make the
-  program say `ready` sooner, or print less.
+  prints. Its limit grows with `ready_timeout_secs` (256 MiB for every 150 seconds, so 1.5 GiB for the default 900), which is
+  about twice what a waiting program wrote on the one machine we measured. So this error most likely means that the program printed
+  too much: make it print less, or say `ready` sooner;
+- it had printed 16 MiB to the console before it said `ready`. This limit does not grow with the time.
 
 While the program starts the run says on standard error (never in a `--format json` result on standard output) ``waiting for the program to say `ready`: 35 s so far, up to 900 s`` when the wait begins and then every 30 seconds, so a
 start of minutes is not silent. A guest image built before this mode existed would ignore it and start the program from the
@@ -734,9 +738,11 @@ What else changes with the memory, and what does not:
   program took about 2 seconds at 256 MiB and about 6 at 2048 (v0.1-RC3 takes about 3 and about 19). Expect a larger state folder.
 - **Free space.** A prepare writes the guest's memory to a file and keeps a checkpoint as big again, so the state folder needs
   twice the memory, plus 272 MiB for logs, plus the image built for the run (at most about the tree limit and 4 MiB, a little more with very many files; usually a quarter of that, because the archive is compressed), and never
-  less than 2 GiB: about 2.7 GiB at 1024 MiB and 5.2 GiB at 2048 MiB. The prepare checks the whole sum before it starts a VM.
+  less than 2 GiB: about 2.7 GiB at 1024 MiB and 5.2 GiB at 2048 MiB. With `checkpoint_at = "ready"` the logs may take more: 256 MiB
+  for every 150 seconds of `ready_timeout_secs`, and 16 MiB, so about 1.5 GiB at the default 900 seconds in place of the 272 MiB.
+  The prepare checks the whole sum before it starts a VM.
   After it the checkpoint stays, and each trial asks again for room for one more copy of the memory and the logs.
-  `dhyve-host-check.sh --state DIR --memory MIB` checks it ahead of time.
+  `dhyve-host-check.sh --state DIR --memory MIB` checks it ahead of time, but does not count the larger log of `checkpoint_at = "ready"`.
   A trial that does not pass keeps its logs for you to read but not `state_mem.bin`, a whole copy of the guest's memory: it is
   removed once the trial is judged (nothing reads it again; the maintainers' session-driver tool, which keeps everything, still has it).
 - **The input id and the bundle** record the memory (`vm_memory`), the branch limit and the VM arguments, so a finding made at

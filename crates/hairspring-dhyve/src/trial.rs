@@ -144,7 +144,7 @@ impl Session {
         if !prepared.record.unchanged() {
             return Err(InfraError::bare(InfraKind::CheckpointChanged));
         }
-        self.check_space(&spawner, dir_bytes(&prepared.record.dir))?;
+        self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
         let fwcfg = inputs.write(&run.fwcfg_dir).map_err(inputs_error)?;
         spawner.destroy(&name)?;
         // A start may load a module by itself when none is loaded, and the module must be the one the checkpoint came

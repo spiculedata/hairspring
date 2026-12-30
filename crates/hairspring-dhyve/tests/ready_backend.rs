@@ -124,7 +124,7 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
     let rig = ready_rig("rb-log-full");
     rig.modes(&["user never_ready log_fills"]);
     rig.put_pre_ready(&["O waiting for the price list on port 8080"]);
-    let out = run(&rig, &ready_spec(&rig, None), 2);
+    let out = run(&rig, &ready_spec(&rig, Some(100)), 2);
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!((out.trials, rig.starts().len()), (0, 1));
     assert!(out.failure.is_none());
@@ -134,14 +134,41 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
         "{text}"
     );
     assert!(text.contains("`ready_timeout_secs`"), "{text}");
-    assert!(text.contains("900"), "{text}");
-    // A program that prints much fills the same log, so the advice has to fit it too.
+    assert!(text.contains("100") && text.contains("more room"), "{text}");
     assert!(text.contains("print less"), "{text}");
     assert!(
         text.contains("waiting for the price list on port 8080"),
         "{text}"
     );
     assert!(text.chars().count() <= 500, "{text}");
+}
+
+#[test]
+fn a_ready_said_while_the_vm_is_being_ended_is_too_late_and_does_not_hide_why_it_was_ended() {
+    for (name, modes, secs, why) in [
+        (
+            "rb-late-time",
+            "user never_ready late_ready",
+            1,
+            "within 1 seconds",
+        ),
+        (
+            "rb-late-log",
+            "user never_ready log_fills late_ready",
+            100,
+            "log was full",
+        ),
+    ] {
+        let rig = ready_rig(name);
+        rig.modes(&[modes]);
+        let out = run(&rig, &ready_spec(&rig, Some(secs)), 2);
+        assert_eq!((out.status, out.trials), (RunStatus::Error, 0));
+        let text = out.error.unwrap();
+        assert!(
+            text.contains("did not say `ready`") && text.contains(why),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -155,6 +182,40 @@ fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
     assert!(text.contains("did not say `ready` within "), "{text}");
     assert!(text.contains("print less"), "{text}");
     assert!(!text.contains("printed nothing"), "{text}");
+    // The console's bound does not grow with the time, so more time is no advice here.
+    assert!(!text.contains("more room"), "{text}");
+}
+
+#[test]
+fn the_vms_log_has_room_for_the_time_the_program_may_take_to_say_ready() {
+    // This start writes as much as the one above that ends a wait of 100 seconds, and here the program has the default 900.
+    let rig = ready_rig("rb-log-room");
+    rig.modes(&["user slow_start_log", "user", "user"]);
+    let out = run(&rig, &ready_spec(&rig, None), 2);
+    assert_eq!(
+        (out.status, out.trials),
+        (RunStatus::Passed, 2),
+        "{:?}",
+        out.error
+    );
+}
+
+#[test]
+fn a_trial_in_ready_mode_keeps_the_ordinary_bound_of_its_log() {
+    // `log_overrun` passes one trial's bound, and would fit the six that the prepare is given here.
+    let rig = ready_rig("rb-trial-bound");
+    rig.modes(&["user", "log_overrun"]);
+    let mut spec = ready_spec(&rig, None);
+    if let TargetKind::Process {
+        trial_timeout_secs, ..
+    } = &mut spec.kind
+    {
+        *trial_timeout_secs = Some(60);
+    }
+    let out = run(&rig, &spec, 1);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("log size bound reached"), "{text}");
 }
 
 #[test]
