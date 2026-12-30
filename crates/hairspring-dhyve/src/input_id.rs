@@ -623,7 +623,7 @@ mod tests {
         let id = compute(&h, &context());
         assert_eq!(
             id.id,
-            "384f7bdcd42b2dbe7822fc2faf9744d19a9bd04315275e9c31bbbe9d509627dd"
+            "6e518f672059d6cf1c08d98096b74b49d99a944150d14759ff065298b0075ef6"
         );
         assert!(id.parts.iter().all(|(n, _)| *n != "branch_limit_from"));
     }

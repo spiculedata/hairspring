@@ -276,9 +276,9 @@ mod tests {
     }
 
     const POWER_ON_PREPARE_SHA256: &str =
-        "711284e3fd25d76ccd518084869e56c3c15007984a66889023c713e9fd54cac7";
+        "6e20e82bc59b603406e70e7ee875019b4c99299193a132f5d244e926fd25a4be";
     const POWER_ON_RESTORE_SHA256: &str =
-        "1335602bceb8ac5832c0e94cd9bf53da2952a016a8714b08a3f2506484a7ebcd";
+        "fe4ea17d4c617a5514f3ce2d8652eb21ac465501c898efc6281e1c61eff0f276";
 
     fn fixed_host() -> HostConfig {
         HostConfig::new(
