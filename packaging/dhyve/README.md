@@ -14,13 +14,13 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > You need **v0.1-RC3 or later**. Steps 2 and 8 download three files from a release: `hairspring-freebsd-x86_64` (the FreeBSD
 > `hairspring` program), `hairspring-dhyve-guest-kit.tar.gz` (the guest kit) and `hairspring-src.tar.gz` (the source, which
 > holds the scripts). Releases up to v0.1-RC2 don't have them. `TAG` in the addresses below means the release you're using, for
-> example `v0.1-RC3`. For
-> v0.1-RC3, follow this page and not the copy inside its source archive: the steps are the same, but this one corrects several
+> example `v0.1-RC3`. For v0.1-RC3, follow this page and not the copy inside its source archive: the steps are the same, but this one corrects several
 > places where a new tester could get stuck. For a later release, use the copy that comes with it.
 >
-> We've followed this page with a new account and the public v0.1-RC3 downloads, on one machine that already had an earlier
-> set-up, so we used our own folders. The steps we could run worked. We haven't followed it on a clean machine with the default
-> folders, and we haven't tested the restart step. See
+> We've followed the copy of this page inside v0.1-RC3, with a new account and the public downloads, on one machine that already
+> had an earlier set-up, so we used our own folders. Steps 1 to 14 worked. We haven't done the unload (step 16), a second load or
+> the restart step, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form. We
+> haven't followed the page on a clean machine with the default folders. See
 > [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
@@ -101,12 +101,12 @@ that one shell. `sudo` before single commands does not work for these steps: the
 
 **Already have an earlier set-up on this machine?** The scripts' default folders are `/opt/hs-dhyve` and `/var/db/hs-dhyve`, and
 `dhyve-host-setup.sh` stops if the state folder exists with a different owner or mode. You have two choices. Either take the old
-set-up out first (see "Removing it again"), or give every script its own folders: add `--prefix /opt/hs-dhyve-new --state
-/var/db/hs-dhyve-new` (any two new absolute paths) to `dhyve-host-setup.sh`, `dhyve-host-remove.sh` and `dhyve-write-env.sh`, add
+set-up out first (see "Removing it again"), or give every script its own folders. Only one `vmm` module can be loaded at a time, so
+unload the earlier set-up's module first, with its own scripts and `--prefix`. Then add or change `--prefix /opt/hs-dhyve-new --state
+/var/db/hs-dhyve-new` (any two new absolute paths) on `dhyve-host-setup.sh`, `dhyve-host-remove.sh` and `dhyve-write-env.sh`, add
 `--prefix` alone to `dhyve-module.sh load` and `unload`, and use the new state folder wherever the page says
-`/var/db/hs-dhyve` (including `dhyve-host-check.sh --state`) and the new prefix wherever it says `/opt/hs-dhyve`. We tried this
-with different folders on a machine that already had an earlier set-up. We haven't followed the page with the default folders on
-such a machine.
+`/var/db/hs-dhyve` (including `dhyve-host-check.sh --state`) and the new prefix wherever it says `/opt/hs-dhyve`. We tried the install, load and settings
+this way, not the unload or removal. We haven't followed the page with the default folders on such a machine.
 
 **1. Make the account. (administrator)**
 
@@ -211,14 +211,27 @@ What `dhyve-host-setup.sh` does is listed as item 4 of the reference list furthe
 `hw.apic.x2apic_mode` to be 1, and that setting changes the interrupt mode of the whole machine at every boot, with or without our
 module. The best time is now, before step 8. As the administrator, in the root shell, with console or rescue access:
 
+<!-- loader-conf:begin -->
 ```
 cp -n /boot/loader.conf /boot/loader.conf.orig
-echo 'hw.apic.x2apic_mode="1"' >> /boot/loader.conf
+printf '\nhw.apic.x2apic_mode="1"\n' >> /boot/loader.conf
+tail -n 3 /boot/loader.conf
+```
+<!-- loader-conf:end -->
+
+The first command keeps a copy, and `-n` stops it from replacing a copy you already have. If `loader.conf.orig` was already
+there, it may be older than your current file: make a copy under another name. The second command starts with a newline on
+purpose: if the file has no final newline, a plain `echo >>` would join the setting to the last line. If `/boot/loader.conf`
+doesn't exist, the second command makes it. `tail` shows the end of the file: the setting must stand alone on its own line.
+
+Restart only if the setting stands alone on its line and your console or rescue access works:
+
+```
 shutdown -r now
 ```
 
-(The first command keeps a copy, and `-n` stops it from replacing a copy you already have. If `/boot/loader.conf` doesn't exist,
-the second command makes it.) The restart ends every shell, so afterwards open a root shell
+If the machine doesn't start, use that access to put `/boot/loader.conf.orig` back, or delete the added line if there was no file
+before. The restart ends every shell, so afterwards open a root shell
 (`su -`, then `sh`) and a shell of the ordinary account again, and put the `PATH` line from step 4 back if it isn't in `~/.profile`.
 Nothing you made in steps 1 to 6 is lost: the account, the downloads, the source and the build all stay. Then run step 7 again;
 the `x2apic` line should now say `PASS`.
@@ -424,14 +437,17 @@ first; see "If a run is refused" in [the reference](../../docs/experimental-dhyv
 **14. Repeat a failing seed, and see why it failed. (ordinary user)** Use a seed from **your own** `failing seeds:` line in
 `~/hs/try/step13.txt`, because the numbers in the sample above belong to another run. Take the lowest one (in one run it
 was 1005; yours will differ), or copy the command at the end of its `bundle written` line, after `run again with:`. A single seed
-`N` is written `N..N+1`, so 1005 is `1005..1006`. It prepares again, so it takes the 2 to 3 minutes of one seed:
+`N` is written `N..N+1`. It prepares again, so it takes the 2 to 3 minutes of one seed:
 
+<!-- repeat-seed:begin -->
 ```
 cd ~/hs/try
 . ~/hs/env.sh
-hairspring test lost-update --sweep --seeds 1005..1006 2>&1 | tee ~/hs/try/step14.txt
-grep 'dhyve input' step13.txt step14.txt
+SEED=1005   # change this to a seed from your own list
+hairspring test lost-update --sweep --seeds $SEED..$((SEED + 1)) 2>&1 | tee ~/hs/try/step14.txt
+grep -h 'dhyve input' step13.txt step14.txt
 ```
+<!-- repeat-seed:end -->
 
 It should fail again (`FAILED  lost-update (dhyve)`, `exit code 1`, the bundle text, and one `bundle written` line). The two
 `dhyve input` lines from the `grep` must be identical. A seed repeats only with the same guest image, kernel, program, Hairspring
@@ -439,7 +455,8 @@ build and settings: do not carry a seed to another image or build.
 
 **Check that the failure is the planted race, and not a mistake in your set-up.** `hairspring test` says only `exit code 1`,
 because this backend stores none of the program's output on the server. A finding keeps the guest's console log, though, in the
-state folder, and the program's own text is in it. The newest one is the seed you just ran:
+state folder, and the program's own text is in it. Only if step 14 said `FAILED`, the newest one is the seed you just ran. If it
+said `PASSED`, its log is gone and this shows an older run:
 
 ```
 f=$(ls -t /var/db/hs-dhyve/runs/*/*/uart.log | head -1)
@@ -448,10 +465,10 @@ grep 'counter=' "$f"
 
 (Use your own state folder if you gave `--state`.) You should see a line with `counter=` and `expected=`, where `counter` is smaller
 than `expected`: updates were lost, which is the planted race. The program's lines start with `O ` in the log, and the program's
-exit shows as `HS_EXIT 1 0`. If there is no `counter=` line, the seed failed for another reason, such as a program that could not
+exit shows as `HS_EXIT 1 0`. In an earlier run with another build, a failing seed's log read `O counter=733 expected=800`, then
+`HS_EXIT 1 0`. We haven't printed one from the v0.1-RC3 run. If there is no `counter=` line, the seed failed for another reason, such as a program that could not
 start or an exit that has nothing to do with the race: check `rootfs` and `command` in `hairspring.toml` and the reasons in
-[the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused), and open an issue if you can't find it. We haven't
-printed this log from a real run for this page. The kept log holds the last 1 MiB of the console, and only failing seeds keep one.
+[the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused), and open an issue if you can't find it. The kept log holds the last 1 MiB of the console, and a seed that passes keeps none.
 
 When this works, go on to "Next: your own program", after step 16.
 
@@ -474,10 +491,11 @@ the paths back and removing it.`, then loads as in step 9. Then, in a shell of t
 sh ~/hs/hairspring/packaging/dhyve/dhyve-host-check.sh --loaded --state /var/db/hs-dhyve
 hairspring doctor --backend dhyve
 cd ~/hs/try
-hairspring test lost-update --sweep --seeds 1003..1004
+SEED=1005   # change this to a seed from your own list
+hairspring test lost-update --sweep --seeds $SEED..$((SEED + 1))
 ```
 
-The failing seed and a passing seed gave the same results as before the restart. If you removed root's copy, make it again,
+In our one restart test, a failing seed and a passing seed gave the same results as before. If you removed root's copy, make it again,
 with the checks, as in step 8.
 
 **16. Unload. (administrator, in the root shell)**
@@ -576,11 +594,13 @@ administrator, `sh dhyve-module.sh unload` (step 16), then `dhyve-host-remove.sh
   the module loaded; after it the module was loaded again, `hairspring doctor` was ok, and a failing seed and a passing seed gave
   the same results as before the restart. An earlier run used an account in `wheel` with `sudo`.
 - **Followed from the public release:** a second run on a machine with a new ordinary account and the public v0.1-RC3 downloads
-  (the FreeBSD program, the guest kit and the source archive, with their checksums). It used its own folders (`--prefix` and
+  (the FreeBSD program, the guest kit and the source archive, with their checksums). It used the copy of this page inside v0.1-RC3,
+  not this page, and it stopped after step 14. It used its own folders (`--prefix` and
   `--state`), because that machine already had an earlier set-up. The steps we could run worked: the downloads and their checks,
   the source and the patch, the build, root's own copy and its check, the install, the load, the guest image, the settings file,
-  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. We didn't do the restart step in
-  that run.
+  `hairspring doctor`, the sweep in step 13 (which found failing seeds) and the repeat in step 14. We haven't done the unload
+  (step 16), a second load or the restart step in that run, and the commands corrected since (steps 3, 7, 8, 13 and 14) haven't
+  been run on FreeBSD in their new form.
 - **Not tried:** the page on a clean machine with the default folders; the set-up with `/boot/loader.conf` and a restart done as
   step 7 now describes; other Intel CPU models; **AMD (not tried)**; FreeBSD other than 15.2-RELEASE (14.x, 15.0 and 15.1 are
   refused); building `hairspring` on FreeBSD itself.

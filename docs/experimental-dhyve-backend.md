@@ -60,8 +60,9 @@ not theirs**, and they have not reviewed it. See [the patch notes](../packaging/
   root steps only; the backend never calls it), and again as an account outside `wheel` with no `sudo`, with the root steps done
   from another login. One restart was done with the module loaded; after it the module was loaded again, `hairspring doctor`
   was ok, and the same failing seed and the same passing seed gave the same results as before. A later run followed the
-  set-up page with the public v0.1-RC3 downloads, in its own folders on a machine that already had an earlier set-up, and every
-  step we could run worked (the restart step was not part of it). **Not tried:** the page on a clean machine with the default
+  copy of the set-up page inside v0.1-RC3, with the public downloads, in its own folders on a machine that already had an earlier
+  set-up. Steps 1 to 14 worked. The unload, a second load and the restart were not part of it, and the commands corrected since
+  (steps 3, 7, 8, 13 and 14) haven't been run on FreeBSD in their new form. **Not tried:** the page on a clean machine with the default
   folders, other Intel models, **AMD (not tried)**, and any FreeBSD release other than 15.2-RELEASE.
 - **The guest kernel and initial RAM disk come from `guest/dhyve/get_guest_image.sh`**, which downloads two Ubuntu packages after
   you agree and builds the image on your machine (see "Getting the guest image on a FreeBSD machine" below). It needs the guest

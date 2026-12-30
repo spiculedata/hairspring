@@ -130,3 +130,57 @@ chmod +x "$SB/bin/cp"
 readme_run
 expect_line "DIFFERENT bin/bhyve"; expect_no_same_for bin/bhyve
 t_end
+
+# The loader.conf block of step 7, run from the README on a stand-in file.
+loader_block() {
+  awk '/<!-- loader-conf:begin -->/ { on = 1; next } /<!-- loader-conf:end -->/ { on = 0 } on && !/^```/ { print }' "$README"
+}
+loader_case() {
+  t_begin "$1"
+  mkdir -p "$SB/boot"
+  loader_block | sed "s|/boot/loader.conf|$SB/boot/loader.conf|g" >"$SB/loader.sh"
+  [ -s "$SB/loader.sh" ] || fail_now "no loader-conf block in the README"
+}
+loader_run() { (cd "$SB" && "$TEST_SH" "$SB/loader.sh") >"$SB/out" 2>&1; }
+setting_alone() { grep -qx 'hw.apic.x2apic_mode="1"' "$SB/boot/loader.conf" || fail_now "the setting is not alone on its line" "$(cat "$SB/boot/loader.conf")"; }
+
+loader_case "loader: a file without a final newline keeps its last line apart from the setting"
+printf 'kern.x="1"' >"$SB/boot/loader.conf"
+loader_run
+setting_alone
+grep -qx 'kern.x="1"' "$SB/boot/loader.conf" || fail_now "the last line was joined to the setting" "$(cat "$SB/boot/loader.conf")"
+[ "$(cat "$SB/boot/loader.conf.orig")" = 'kern.x="1"' ] || fail_now "the copy is not the original"
+t_end
+
+loader_case "loader: a file with a final newline gets the setting alone on its line"
+printf 'kern.x="1"\n' >"$SB/boot/loader.conf"
+loader_run
+setting_alone
+grep -qx 'kern.x="1"' "$SB/boot/loader.conf" || fail_now "the first line changed" "$(cat "$SB/boot/loader.conf")"
+t_end
+
+loader_case "loader: no file at all is made, with the setting alone on its line"
+rm -f "$SB/boot/loader.conf" "$SB/boot/loader.conf.orig"
+loader_run
+setting_alone
+[ ! -e "$SB/boot/loader.conf.orig" ] || fail_now "a copy of a file that was not there"
+t_end
+
+loader_case "loader: an earlier copy is not replaced"
+printf 'old\n' >"$SB/boot/loader.conf.orig"; printf 'kern.x="1"\n' >"$SB/boot/loader.conf"
+loader_run
+[ "$(cat "$SB/boot/loader.conf.orig")" = old ] || fail_now "the earlier copy was replaced"
+t_end
+
+# The step 14 block, with a stand-in `hairspring`, from a fresh HOME.
+loader_case "repeat: the seed form works in sh and the range is SEED..SEED+1"
+H=$SB/home; mkdir -p "$H/hs/try" "$SB/bin"
+printf 'dhyve input abc\n' >"$H/hs/try/step13.txt"; : >"$H/hs/env.sh"
+printf '#!/bin/sh\necho "args: $*"\necho "dhyve input abc" >&2\n' >"$SB/bin/hairspring"; chmod +x "$SB/bin/hairspring"
+awk '/<!-- repeat-seed:begin -->/ { on = 1; next } /<!-- repeat-seed:end -->/ { on = 0 } on && !/^```/ { print }' "$README" >"$SB/repeat.sh"
+[ -s "$SB/repeat.sh" ] || fail_now "no repeat-seed block in the README"
+(cd "$SB" && HOME=$H PATH="$SB/bin:$TMP/real:$PATH" "$TEST_SH" "$SB/repeat.sh") >"$SB/out" 2>&1 || fail_now "the block failed" "$(cat "$SB/out")"
+grep -q -- '--seeds 1005..1006' "$H/hs/try/step14.txt" || fail_now "the range is not SEED..SEED+1" "$(cat "$H/hs/try/step14.txt")"
+[ "$(grep -c '^dhyve input abc' "$SB/out")" = 3 ] || fail_now "the run line and two bare grep lines are expected" "$(cat "$SB/out")"
+! grep -q 'step13.txt:' "$SB/out" || fail_now "grep printed file names" "$(cat "$SB/out")"
+t_end
