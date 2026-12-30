@@ -1312,7 +1312,7 @@ fn cell(kind: Kind, held: usize, verdict: &str) -> (RunState, String) {
 fn the_table_of_modes_rows_held_and_verdicts() {
     use RunState::{Failed, Inconclusive as Inc, Passed};
     // (kind, rows held of 3, verdict, stored state, first word of the text, whether the rows line is printed). A named
-    // range that is short is stored `passed` and read back as INCONCLUSIVE.
+    // range that is short is stored and read back as inconclusive.
     let cases: [(Kind, usize, &str, RunState, &str, bool); 29] = [
         (Kind::Search, 3, "pass", Passed, "PASSED", false),
         (Kind::Search, 2, "pass", Passed, "PASSED", true),
@@ -1335,8 +1335,8 @@ fn the_table_of_modes_rows_held_and_verdicts() {
         (Kind::Sweep, 2, "violation", Failed, "FAILED", true),
         (Kind::Sweep, 0, "violation", Failed, "FAILED", true),
         (Kind::NamedSweep, 3, "pass", Passed, "PASSED", false),
-        (Kind::NamedSweep, 2, "pass", Passed, "INCONCLUSIVE", true),
-        (Kind::NamedSweep, 0, "pass", Passed, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 2, "pass", Inc, "INCONCLUSIVE", true),
+        (Kind::NamedSweep, 0, "pass", Inc, "INCONCLUSIVE", true),
         (Kind::NamedSweep, 3, "undecided", Inc, "INCONCLUSIVE", false),
         (Kind::NamedSweep, 2, "undecided", Inc, "INCONCLUSIVE", true),
         (Kind::NamedSweep, 0, "undecided", Inc, "INCONCLUSIVE", true),

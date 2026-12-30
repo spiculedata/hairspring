@@ -92,6 +92,24 @@ describe('runOutcome for the other states', () => {
     expect(runOutcome({ state: 'running', trials: 3 }).tone).toBe('busy');
   });
 
+  it('says how many of the planned trials ran when a limit ended an inconclusive run, and keeps the state\'s word', () => {
+    const limited = (run: number, budget: number) =>
+      runOutcome({ state: 'inconclusive', trials: run, completion: { kind: 'time_or_step_limited', trials_run: run, trials_budget: budget } });
+    expect(limited(2, 30)).toEqual({
+      label: 'Inconclusive',
+      scope: '2 of 30 planned trials',
+      tone: 'idle',
+      title: 'Server state: inconclusive',
+    });
+    expect(limited(30, 30).scope).toBeUndefined();
+    expect(runOutcome({ state: 'inconclusive', trials: 2 }).scope).toBeUndefined();
+  });
+
+  it('gives no other state a scope when a limit ended the run', () => {
+    const completion = { kind: 'time_or_step_limited', trials_run: 2, trials_budget: 30 } as const;
+    for (const state of ['failed', 'error', 'cancelled']) expect(runOutcome({ state, trials: 2, completion }).scope).toBeUndefined();
+  });
+
   it('shows a state it does not know as a neutral "Unknown" and keeps the server word in the title', () => {
     expect(runOutcome({ state: 'succeeded', trials: 3, completion: { kind: 'complete' } })).toEqual({
       label: 'Unknown',

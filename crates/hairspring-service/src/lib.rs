@@ -218,9 +218,9 @@ impl Service {
         self.start_run_in(engine, req, mode, false)
     }
 
-    /// [`Service::start_run_with_mode`], recording whether the caller named the seed range or trial count. Only the
-    /// command line says so: a sweep over a named range that ends before its last seed with no failure then reads as
-    /// inconclusive instead of passed.
+    /// [`Service::start_run_with_mode`], recording whether the caller named the seed range or trial count, as the
+    /// command line, the HTTP API and MCP do: a sweep over a named range that ends before its last seed with no failure
+    /// is then stored as inconclusive instead of passed. It changes nothing for a search.
     pub fn start_run_in(
         &self,
         engine: &Engine,
@@ -458,6 +458,7 @@ impl Service {
                 rows_held,
                 warnings: self.stored_warnings(run_id)?,
             }
+            // The state stored now says this itself. It is worked out again for runs stored as passed before it did.
             .named_if(sweep::range_named_of(&run.config_json)),
         ))
     }

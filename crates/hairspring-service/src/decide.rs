@@ -14,6 +14,44 @@ pub(crate) struct Evidence<'a> {
     pub claimed_trials: u64,
     /// The worker's own count of trials without a verdict.
     pub claimed_inconclusive: u64,
+    /// For a sweep whose caller named how many seeds to run; `None` for every other run.
+    pub named: Option<NamedRange>,
+}
+
+/// What tells whether a sweep ran every seed its caller named.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NamedRange {
+    /// The seeds asked for.
+    pub seeds: u64,
+    /// The worker says it sent trial rows, so when none are held they were lost and its own count is not read.
+    pub sends_rows: bool,
+    /// The worker's error is that no trial was rated, and not that something broke.
+    pub claims_nothing_rated: bool,
+}
+
+impl NamedRange {
+    /// Seeds that ran. A seed the run's own limit cut short has a row but did not run.
+    fn seeds_run(&self, e: &Evidence<'_>) -> u64 {
+        match e.rows {
+            Some(s) => s.trials.saturating_sub(s.cut),
+            None if self.sends_rows => 0,
+            None => e.claimed_trials,
+        }
+    }
+
+    /// Whether what the verdicts alone say (`by_verdicts`) must give way, because the seeds named did not all run.
+    fn overrules(&self, by_verdicts: Decision, e: &Evidence<'_>) -> bool {
+        let short = self.seeds_run(e) < self.seeds;
+        let rows_lost = e.rows.is_some_and(|s| s.trials < e.claimed_trials);
+        // Every seed was cut: none ran, which for a named range is a range not finished and not an error. Only rows that
+        // are all held can say so: a lost one may be a seed the host failed on, which is an error.
+        let all_cut = !rows_lost && e.rows.is_some_and(|s| s.cut > 0 && s.cut == s.trials);
+        match by_verdicts {
+            Decision::NothingRated => short && all_cut,
+            Decision::Claimed(RunState::Error) => short && all_cut && self.claims_nothing_rated,
+            other => other.state() == RunState::Passed && (short || rows_lost),
+        }
+    }
 }
 
 /// The decision: the state to store and why it differs from the claim, when it does.
@@ -29,6 +67,8 @@ pub(crate) enum Decision {
     NoAnswer,
     /// Every row was answered, and the rows are all the worker's trials.
     AllAnswered,
+    /// No failure, but the caller named how many seeds to run and they did not all run.
+    NamedRangeShort,
 }
 
 impl Decision {
@@ -37,13 +77,22 @@ impl Decision {
             Decision::Claimed(s) => s,
             Decision::ViolationFromRows => RunState::Failed,
             Decision::NothingRated => RunState::Error,
-            Decision::NoAnswer => RunState::Inconclusive,
+            Decision::NoAnswer | Decision::NamedRangeShort => RunState::Inconclusive,
             Decision::AllAnswered => RunState::Passed,
         }
     }
 }
 
 pub(crate) fn decide(e: &Evidence<'_>) -> Decision {
+    let decision = by_verdicts(e);
+    match e.named {
+        Some(named) if named.overrules(decision, e) => Decision::NamedRangeShort,
+        _ => decision,
+    }
+}
+
+/// The decision from the verdicts alone, whatever number of seeds was asked for.
+fn by_verdicts(e: &Evidence<'_>) -> Decision {
     match e.claim {
         RunStatus::Failed => return Decision::Claimed(RunState::Failed),
         RunStatus::Error => return Decision::Claimed(RunState::Error),
@@ -97,6 +146,142 @@ mod tests {
             rows,
             claimed_trials: trials,
             claimed_inconclusive: inc,
+            named: None,
+        }
+    }
+
+    #[test]
+    fn a_named_range_that_did_not_finish_overrules_a_pass_and_nothing_else() {
+        use Decision::*;
+        use RunStatus::{Error, Failed, Passed};
+        let ok = rows(&[Pass, Pass]);
+        let cut = rows(&[Pass, Cut]);
+        let all_cut = rows(&[Cut, Cut]);
+        let hung = rows(&[Inconclusive, Inconclusive]);
+        let viol = rows(&[Pass, Violation]);
+        let rows_of = |claim, rows, trials| ev(claim, Some(rows), trials, 0);
+        // (what, evidence, seeds named, the worker sends rows, its error is that nothing was rated, decision)
+        let cases: Vec<(&str, Evidence<'_>, u64, bool, bool, Decision)> = vec![
+            (
+                "all ran",
+                rows_of(Passed, &ok, 2),
+                2,
+                true,
+                false,
+                AllAnswered,
+            ),
+            (
+                "short",
+                rows_of(Passed, &ok, 2),
+                3,
+                true,
+                false,
+                NamedRangeShort,
+            ),
+            (
+                "one cut",
+                rows_of(Passed, &cut, 2),
+                2,
+                true,
+                false,
+                NamedRangeShort,
+            ),
+            (
+                "a row lost",
+                rows_of(Passed, &ok, 3),
+                2,
+                true,
+                false,
+                NamedRangeShort,
+            ),
+            (
+                "all cut",
+                rows_of(Passed, &all_cut, 2),
+                2,
+                true,
+                false,
+                NamedRangeShort,
+            ),
+            (
+                "all cut, said so",
+                rows_of(Error, &all_cut, 2),
+                2,
+                true,
+                true,
+                NamedRangeShort,
+            ),
+            (
+                "all held cut, some lost",
+                rows_of(Error, &all_cut, 3),
+                4,
+                true,
+                true,
+                Claimed(RunState::Error),
+            ),
+            (
+                "all cut, then broke",
+                rows_of(Error, &all_cut, 2),
+                2,
+                true,
+                false,
+                Claimed(RunState::Error),
+            ),
+            (
+                "all hung",
+                rows_of(Passed, &hung, 2),
+                3,
+                true,
+                false,
+                NothingRated,
+            ),
+            (
+                "failed",
+                rows_of(Failed, &cut, 2),
+                3,
+                true,
+                false,
+                Claimed(RunState::Failed),
+            ),
+            (
+                "violation row",
+                rows_of(Passed, &viol, 2),
+                3,
+                true,
+                false,
+                ViolationFromRows,
+            ),
+            (
+                "no rows, all ran",
+                ev(Passed, None, 2, 0),
+                2,
+                false,
+                false,
+                Claimed(RunState::Passed),
+            ),
+            (
+                "no rows, short",
+                ev(Passed, None, 2, 0),
+                3,
+                false,
+                false,
+                NamedRangeShort,
+            ),
+            (
+                "every row lost",
+                ev(Passed, None, 2, 0),
+                2,
+                true,
+                false,
+                NamedRangeShort,
+            ),
+        ];
+        for (name, e, seeds, sends_rows, claims_nothing_rated, want) in cases {
+            let named = Some(NamedRange {
+                seeds,
+                sends_rows,
+                claims_nothing_rated,
+            });
+            assert_eq!(decide(&Evidence { named, ..e }), want, "{name}");
         }
     }
 

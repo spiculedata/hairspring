@@ -28,14 +28,24 @@ export const STOPPED_AT_FIRST_FAILURE = 'Stopped at first failure';
 
 const trialsPhrase = (n: number): string => `${formatCount(n)} ${n === 1 ? 'trial' : 'trials'}`;
 
+/** "2 of 30 planned trials" for a run its time or step limit cut short. None when every planned trial ran first. */
+function limitedScope(completion: RunCompletion | undefined): string | undefined {
+  if (completion?.kind !== 'time_or_step_limited') return undefined;
+  const { trials_run: run, trials_budget: budget } = completion;
+  return budget > 0 && run < budget ? `${formatCount(run)} of ${formatCount(budget)} planned trials` : undefined;
+}
+
 /**
  * The outcome shown for a run. A run the server calls `passed` is never shown as "passed": that reads as a clean bill
  * of health. "No failure seen" needs two things: the run's completion is known and it finished, and at least one trial
  * ran. Until the completion is known the label is the neutral "Finished". The word "planned" is used only when the
  * server sent a planned count (a run cut short by a time or step limit). Every other state comes from the status table; one it does not know is a neutral "Unknown".
+ * An inconclusive run that a limit cut short keeps its word and also says how much of the plan ran, which is often why.
  */
 export function runOutcome({ state, trials, completion }: RunOutcomeInput): RunOutcome {
   const title = `Server state: ${state}`;
+  const limited = limitedScope(completion);
+  if (state === 'inconclusive' && limited !== undefined) return { ...runStateEntry(state), scope: limited, title };
   if (state !== 'passed') return { ...runStateEntry(state), title };
   const stopped = (scope: string): RunOutcome => ({ label: STOPPED_EARLY, scope, tone: 'idle', title });
   switch (completion?.kind) {
@@ -47,12 +57,9 @@ export function runOutcome({ state, trials, completion }: RunOutcomeInput): RunO
     case 'ended_early':
     case 'digest_allowance_used_up':
       return stopped(trialsPhrase(trials));
-    case 'time_or_step_limited': {
-      const { trials_run: run, trials_budget: budget } = completion;
-      // A limit that was reached only after every planned trial ran did not cut the run short.
-      if (budget > 0 && run < budget) return stopped(`${formatCount(run)} of ${formatCount(budget)} planned trials`);
+    case 'time_or_step_limited':
+      if (limited !== undefined) return stopped(limited);
       break;
-    }
     case 'complete':
       break;
     default:

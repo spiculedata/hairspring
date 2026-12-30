@@ -14,9 +14,9 @@ pub(crate) fn mode_of(payload_json: &str) -> RunMode {
     serde_json::from_str::<JobPayload>(payload_json).map_or(RunMode::Search, |p| p.mode)
 }
 
-/// Whether the caller named the seed range or trial count when the run was started; false for an older payload.
+/// Whether the run is a sweep whose caller named the seed range or trial count; false for an older payload.
 pub(crate) fn range_named_of(payload_json: &str) -> bool {
-    serde_json::from_str::<JobPayload>(payload_json).is_ok_and(|p| p.range_named)
+    serde_json::from_str::<JobPayload>(payload_json).is_ok_and(|p| p.is_named_sweep())
 }
 
 /// What the rows of a job must look like, from the job itself.

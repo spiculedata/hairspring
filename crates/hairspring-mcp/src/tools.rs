@@ -6,6 +6,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_service::sanitize::public_text;
 use hairspring_service::{FailureDetail, Role, ServiceError, StartRun};
 use serde_json::{json, Value};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -39,7 +40,7 @@ const TOOLS: &[Tool] = &[
                     "max_steps": { "type": "integer", "minimum": 1, "description": "Step budget override" },
                     "wall_secs": { "type": "integer", "minimum": 1, "description": "Wall-clock budget override, in seconds; values above 600 are held to 600 here" },
                     "mode": { "type": "string", "enum": ["search", "sweep"], "description": "search (default) stops at the first confirmed failure; sweep runs the whole trial budget past every failure and stores every trial, so a rate with an interval can be stated. The summary comes back as `sweep` once the run is over. A simulation target's trial is one exploration round and rounds share max_steps, so with default budgets a simulation sweep runs few trials: raise max_steps" },
-                    "max_trials": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Trial budget override (a sweep runs this many trials unless its step or wall-clock budget ends first)" },
+                    "max_trials": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Trial budget override (a sweep runs this many trials unless its step or wall-clock budget ends first; a sweep given this number that ends before its last trial with no failure is inconclusive, not passed)" },
                     "wait": { "type": "boolean", "description": "Wait for completion (default false; always true in local stdio mode)" },
                     "wait_secs": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Maximum time to wait (default 60)" }
                 }),
@@ -317,11 +318,13 @@ fn start_run(server: &McpServer, args: &Value) -> Result<Value, Failed> {
         seed,
         budget,
     };
+    let trials_named = max_trials.is_some();
     if server.inline() {
-        let detail = svc.run_sync_with_mode(server.engine(), &req, mode)?;
+        let never = AtomicBool::new(false);
+        let detail = svc.run_sync_range_until(server.engine(), &req, mode, trials_named, &never)?;
         return Ok(serde_json::to_value(detail).unwrap_or_default());
     }
-    let run = svc.start_run_with_mode(server.engine(), &req, mode)?;
+    let run = svc.start_run_in(server.engine(), &req, mode, trials_named)?;
     if wait {
         let Some(_slot) = server.try_acquire_wait() else {
             return Err(Failed::Tool("too many requests are already waiting for runs to finish; omit `wait` and poll get_run instead".to_string()));
