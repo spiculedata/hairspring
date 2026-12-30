@@ -1,3 +1,4 @@
+import { abilitiesText, machineLines } from '../abilities';
 import { api } from '../api';
 import { LoadFailed } from '../components/Notices';
 import { ScrollRegion } from '../components/ScrollRegion';
@@ -17,13 +18,18 @@ export function Targets() {
       <ScrollRegion label="Targets" hint={SCROLL_HINT} maxHeight={TABLE_MAX_HEIGHT}>
         <table>
           <thead>
-            <tr><th>Name</th><th>Kind</th><th>Budget</th><th>Description</th></tr>
+            <tr><th>Name</th><th>Kind</th><th>Backend</th><th>What the backend can do</th><th>Budget</th><th>Description</th></tr>
           </thead>
           <tbody>
             {(t.data ?? []).map((x) => (
               <tr key={x.name}>
                 <td>{x.name}</td>
                 <td>{x.kind}</td>
+                <td>
+                  {x.backend}
+                  {x.dhyve !== undefined && machineLines(x.dhyve).map((line) => <div key={line} className="muted">{line}</div>)}
+                </td>
+                <td>{abilitiesText(x.capabilities)}</td>
                 <td className="muted">{x.budget === undefined ? '' : `${x.budget.max_steps.toLocaleString()} steps / ${x.budget.wall_secs}s`}</td>
                 <td>{x.description}</td>
               </tr>

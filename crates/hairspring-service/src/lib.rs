@@ -198,6 +198,7 @@ impl Service {
                 budget: t.budget,
                 backend: t.kind.backend_id().to_string(),
                 capabilities: engine.backend_info(t).map(|info| info.capabilities),
+                dhyve: DhyveSettings::of(&t.kind),
             })
             .collect()
     }
