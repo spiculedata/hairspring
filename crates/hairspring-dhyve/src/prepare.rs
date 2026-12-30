@@ -274,11 +274,13 @@ impl Session {
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);
+        // As it stood when the wait ended: ending the VM takes a moment, and a `ready` said meanwhile came too late.
+        let ready_in_time = guard.ready_seen();
         let (exit, report) = guard.finish()?;
         let end = self.check_prepare_end(ended, &report, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
         let end =
-            end.map_err(|e| self.say_not_ready(e, ended, report.ready, started.elapsed(), run));
+            end.map_err(|e| self.say_not_ready(e, ended, ready_in_time, started.elapsed(), run));
         end?;
         let ready = report
             .ready_event
@@ -306,21 +308,21 @@ impl Session {
         })
     }
 
-    /// A program in ready mode that never said `ready` before the time ran out, or before a log of the VM was full (a program that
-    /// only waits fills one in minutes): the error says so, names the time and shows the end of what the program printed. Any
+    /// A program in ready mode that never said `ready` before the time ran out, or before a log of the VM was full (what
+    /// the program prints fills them): the error says so, names the time and shows the end of what the program printed. Any
     /// other error is returned as it was.
     fn say_not_ready(
         &self,
         e: InfraError,
         ended: Ended,
-        ready_events: u32,
+        ready_in_time: bool,
         waited: Duration,
         run: &RunPaths,
     ) -> InfraError {
         let Some(secs) = self.ready_timeout_secs else {
             return e;
         };
-        let Some(why) = not_ready_why(ended, e.kind, ready_events) else {
+        let Some(why) = not_ready_why(ended, e.kind, ready_in_time) else {
             return e;
         };
         let serial = crate::serial::read(&run.uart_log, self.bounds.uart_log_bytes)
@@ -375,10 +377,10 @@ enum NotReady {
     ConsoleFull,
 }
 
-/// The reason, when the end of the prepare is the program's not saying `ready`. After a `ready` it never is.
-fn not_ready_why(ended: Ended, kind: InfraKind, ready_events: u32) -> Option<NotReady> {
+/// The reason, when the end of the prepare is the program's not saying `ready`. After a `ready` in time it never is.
+fn not_ready_why(ended: Ended, kind: InfraKind, ready_in_time: bool) -> Option<NotReady> {
     match ended {
-        _ if ready_events > 0 => None,
+        _ if ready_in_time => None,
         Ended::Cap if kind == InfraKind::NoReady => Some(NotReady::TimeRanOut),
         Ended::Breach(Breach::RunLog(_)) if kind == InfraKind::LogBound => {
             Some(NotReady::RunLogFull)
@@ -408,10 +410,14 @@ mod not_ready_tests {
             (run_log, InfraKind::LogBound, NotReady::RunLogFull),
             (console, InfraKind::LogBound, NotReady::ConsoleFull),
         ] {
-            assert_eq!(not_ready_why(ended, kind, 0), Some(why));
-            assert_eq!(not_ready_why(ended, kind, 1), None, "{why:?} after `ready`");
+            assert_eq!(not_ready_why(ended, kind, false), Some(why));
+            assert_eq!(
+                not_ready_why(ended, kind, true),
+                None,
+                "{why:?} after `ready`"
+            );
             // Another error found first, such as a launch failure, keeps its own message.
-            assert_eq!(not_ready_why(ended, InfraKind::ReadyMode, 0), None);
+            assert_eq!(not_ready_why(ended, InfraKind::ReadyMode, false), None);
         }
     }
 }

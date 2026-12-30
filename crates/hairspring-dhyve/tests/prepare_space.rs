@@ -43,3 +43,23 @@ fn a_prepare_that_would_fit_one_copy_of_the_memory_but_not_two_is_refused_before
         "a VM was started before the check"
     );
 }
+
+#[test]
+fn a_prepare_that_waits_for_ready_asks_for_room_for_its_larger_log() {
+    let rig = Rig::new("space-ready");
+    std::fs::create_dir_all(&rig.host.state_dir).unwrap();
+    // A third of the free space: one log fits, and the six of a wait of 900 seconds do not.
+    let bounds = Bounds {
+        run_log_bytes: free_bytes(&rig.host.state_dir) / 3,
+        uart_log_bytes: MIB,
+        min_free_kib: 1,
+    };
+    let session = Session::new(rig.host.clone(), quick(), bounds);
+    let err = session
+        .with_ready(900)
+        .prepare(Inputs::new(7, 0))
+        .unwrap_err();
+    assert_eq!(err.kind, InfraKind::LowSpace, "{err}");
+    assert!(rig.vm_nodes().is_empty());
+    session.prepare(Inputs::new(7, 0)).unwrap();
+}

@@ -190,6 +190,7 @@ pub struct Director {
     vm_exited: Arc<AtomicBool>,
     progress: Arc<AtomicU8>,
     saving: Arc<AtomicBool>,
+    ready_seen: Arc<AtomicBool>,
 }
 
 impl Director {
@@ -206,11 +207,13 @@ impl Director {
         let vm_exited = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU8::new(PENDING));
         let saving = Arc::new(AtomicBool::new(false));
+        let ready_seen = Arc::new(AtomicBool::new(false));
         let ctx = Context {
             spec,
             cancel: Arc::clone(&cancel),
             vm_exited: Arc::clone(&vm_exited),
             saving: Arc::clone(&saving),
+            ready_seen: Arc::clone(&ready_seen),
             started: Instant::now(),
         };
         let mark = Arc::clone(&progress);
@@ -225,6 +228,7 @@ impl Director {
             vm_exited,
             progress,
             saving,
+            ready_seen,
         })
     }
 
@@ -241,6 +245,11 @@ impl Director {
             FAILED => Progress::Failed,
             _ => Progress::Pending,
         }
+    }
+
+    /// Whether the VM has reported its ready stop so far.
+    pub fn ready_seen(&self) -> bool {
+        self.ready_seen.load(Ordering::SeqCst)
     }
 
     /// Tells the endpoint the VM process has exited.
@@ -276,6 +285,7 @@ struct Context {
     cancel: Arc<AtomicBool>,
     vm_exited: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
+    ready_seen: Arc<AtomicBool>,
     /// When the endpoint was started, just before the VM program: a chained restore's deadline for its second stop counts
     /// from here.
     started: Instant,
@@ -433,6 +443,7 @@ fn handle(
     match event.kind() {
         Some(Kind::Ready) => {
             report.ready += 1;
+            ctx.ready_seen.store(true, Ordering::SeqCst);
             if report.ready_event.is_none() {
                 report.ready_event = Some(*event);
             }

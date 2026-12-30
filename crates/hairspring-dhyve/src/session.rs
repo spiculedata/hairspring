@@ -486,6 +486,11 @@ impl VmGuard<'_> {
         self.director.as_ref().is_some_and(Director::saving)
     }
 
+    /// Whether the VM has reported its ready stop so far.
+    pub(crate) fn ready_seen(&self) -> bool {
+        self.director.as_ref().is_some_and(Director::ready_seen)
+    }
+
     /// The one way a VM is ended, on every path (a finished run, an error, a panic):
     ///
     /// 1. it is destroyed;

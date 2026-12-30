@@ -160,22 +160,34 @@ fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
 
 #[test]
 fn the_vms_log_has_room_for_the_time_the_program_may_take_to_say_ready() {
-    // The same start writes the same log in both: too much for a wait of 100 seconds, and not for the default of 900.
-    let long = ready_rig("rb-log-room");
-    long.modes(&["user slow_start_log", "user", "user"]);
-    let out = run(&long, &ready_spec(&long, None), 2);
+    // This start writes as much as the one above that ends a wait of 100 seconds, and here the program has the default 900.
+    let rig = ready_rig("rb-log-room");
+    rig.modes(&["user slow_start_log", "user", "user"]);
+    let out = run(&rig, &ready_spec(&rig, None), 2);
     assert_eq!(
         (out.status, out.trials),
         (RunStatus::Passed, 2),
         "{:?}",
         out.error
     );
-    let short = ready_rig("rb-log-no-room");
-    short.modes(&["user slow_start_log"]);
-    let out = run(&short, &ready_spec(&short, Some(100)), 2);
-    assert_eq!((out.status, out.trials), (RunStatus::Error, 0));
+}
+
+#[test]
+fn a_trial_in_ready_mode_keeps_the_ordinary_bound_of_its_log() {
+    // `log_overrun` passes one trial's bound, and would fit the six that the prepare is given here.
+    let rig = ready_rig("rb-trial-bound");
+    rig.modes(&["user", "log_overrun"]);
+    let mut spec = ready_spec(&rig, None);
+    if let TargetKind::Process {
+        trial_timeout_secs, ..
+    } = &mut spec.kind
+    {
+        *trial_timeout_secs = Some(60);
+    }
+    let out = run(&rig, &spec, 1);
+    assert_eq!(out.status, RunStatus::Error);
     let text = out.error.unwrap();
-    assert!(text.contains("the VM's log was full"), "{text}");
+    assert!(text.contains("log size bound reached"), "{text}");
 }
 
 #[test]

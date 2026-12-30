@@ -45,7 +45,7 @@ language or program.
 - Network access from the machine to github.com, release-assets.githubusercontent.com (where GitHub sends its release downloads),
   download.freebsd.org, launchpad.net and launchpadlibrarian.net. If you use a firewall rule or a proxy allow-list, add all five.
 - About 8 GiB of free disk in the ordinary account's home folder, and at least 2 GiB under `/var/db/hs-dhyve`. A larger guest
-  memory needs more (see "Before you start").
+  memory needs more, and so does `checkpoint_at = "ready"` (see "Before you start").
 - An **administrator** login (root, with `su`, or `sudo` if you've installed it) and one **ordinary account** that will run
   Hairspring. Each step below says which one to use. This page calls the ordinary account `NAME`.
 
@@ -83,7 +83,7 @@ that these seeds gave no failure. It doesn't show that the program is correct.
 | 6 Build | ordinary user | about 1 to 3 minutes |
 | 10 Guest image | ordinary user | two downloads from Ubuntu's archive, 16,039,826 and 1,008,874 bytes; a few seconds to a minute |
 | 13 and 14 Runs | ordinary user | one seed alone takes about 2 to 3 minutes; a sweep of 50 seeds took 5 minutes |
-| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it); a target with `checkpoint_at = "ready"` needs up to 256 MiB more for every 150 seconds of `ready_timeout_secs` (1.5 GiB at the default 900), which the script does not count but the run checks before it starts a VM |
+| State folder | administrator | at least 2 GiB free under `/var/db/hs-dhyve` (`dhyve-host-check.sh --state` checks it); a target with `memory_mib` above 768 needs more: twice its memory plus 272 MiB plus its image, about 2.7 GiB at 1024 and 5.2 GiB at 2048 (`--state DIR --memory MIB` checks it); a target with `checkpoint_at = "ready"` needs room for a larger log, 256 MiB for every 150 seconds of `ready_timeout_secs` (so a little over 2 GiB in all at the defaults), which the script does not count but the run checks before it starts a VM |
 
 These times are upper ranges for slower machines and links. On the one Intel Xeon machine we timed, with a fast link and the guest at
 its default memory of 256 MiB, the release downloads took 3 seconds, the FreeBSD source about 30 seconds, the build 70 seconds and the
@@ -557,7 +557,7 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
   480 and 992 MiB, with 30,000, 60,000 and 120,000 entries), with how much room is left. Hairspring compresses the tree, and files
   that do not compress take more memory than files that do. If the tree is too big, Hairspring refuses it before anything starts
   and names the smallest `memory_mib` that would hold the files (once they are packed it may name a larger one, if they do not compress). A run says at its start how much room is left to write. We have run those limits once on one Intel Xeon machine, with a test program and real software files, and all four sizes unpacked, ran and repeated. More memory makes the state
-  folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB) and each seed slower. On the one machine
+  folder bigger (twice the memory plus 272 MiB plus the image, and never under 2 GiB; more with `checkpoint_at = "ready"`) and each seed slower. On the one machine
   we've timed, a small program run with v0.1-RC3 took about 3 seconds a seed at 256, 6 at 512, 10 at 1024 and 19 at 2048. Builds
   of `main` after v0.1-RC3 check the memory faster: about 2 seconds at 256 and about 6 at 2048. A big tree or more work takes
   longer. Raise `--budget-secs` to match: with v0.1-RC3, the default 60 seconds holds only about three seeds at 2048.

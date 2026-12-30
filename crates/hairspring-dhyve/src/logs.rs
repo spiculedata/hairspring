@@ -48,6 +48,14 @@ impl Bounds {
         }
     }
 
+    /// The shortest wait whose `run.log` may be larger than that of a wait of `secs`.
+    pub fn next_ready_step(secs: u64) -> u64 {
+        secs.div_ceil(SECS_PER_RUN_LOG)
+            .max(1)
+            .saturating_mul(SECS_PER_RUN_LOG)
+            .saturating_add(1)
+    }
+
     /// The first log past its bound, if any.
     pub fn breach(&self, run_log_len: u64, uart_log_len: u64) -> Option<Breach> {
         if run_log_len > self.run_log_bytes {
@@ -146,6 +154,14 @@ mod tests {
             assert!(ready.run_log_bytes > secs * 256 * MIB / 291, "{secs} s");
         }
         assert_eq!(b.for_ready(u64::MAX).run_log_bytes, u64::MAX);
+        for secs in [1, 149, 150, 151, 900, 3449] {
+            let (now, next) = (b.for_ready(secs), Bounds::next_ready_step(secs));
+            assert!(
+                b.for_ready(next).run_log_bytes > now.run_log_bytes,
+                "{secs}"
+            );
+            assert_eq!(b.for_ready(next - 1), now, "{secs}");
+        }
     }
 
     #[test]
