@@ -9,7 +9,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
 use crate::host::Timings;
 use crate::layout::{RunPaths, StateLayout};
-use crate::logs::{keep_tail, len_now};
+use crate::logs::{keep_tail, len_now, Breach};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
 use crate::spawn::Spawner;
@@ -147,6 +147,16 @@ fn failure_of(report: &Report, exit: Option<i32>) -> Option<InfraError> {
 impl Session {
     /// Boots the guest to its ready stop, checkpoints it there and shuts it down.
     pub fn prepare(&self, inputs: Inputs) -> Result<Prepared, InfraError> {
+        self.prepare_ticking(inputs, None)
+    }
+
+    /// As [`Session::prepare`], calling `tick` with the time the prepare has lasted now and then. A `false` answer ends the
+    /// prepare, which is then an error.
+    pub fn prepare_ticking(
+        &self,
+        inputs: Inputs,
+        tick: Option<&dyn Fn(Duration) -> bool>,
+    ) -> Result<Prepared, InfraError> {
         let started = Instant::now();
         // Before the lock, the stamp, the counter or any file: a refused run leaves nothing behind.
         self.check_access()?;
@@ -188,17 +198,20 @@ impl Session {
         spawner.destroy(&name)?;
         // A start may load a module by itself when none is loaded, so it is checked each time, just before.
         let vmm = spawner.vmm_identity()?;
-        let done = self.boot_and_checkpoint(&Boot {
-            stamp,
-            name,
-            run: run.clone(),
-            ckpt_dir,
-            fwcfg,
-            inputs,
-            started,
-            vmm,
-            spawner,
-        });
+        let done = self.boot_and_checkpoint(
+            &Boot {
+                stamp,
+                name,
+                run: run.clone(),
+                ckpt_dir,
+                fwcfg,
+                inputs,
+                started,
+                vmm,
+                spawner,
+            },
+            tick,
+        );
         if done.is_err() && !self.keep_all {
             keep_tail(&run.run_log);
             keep_tail(&run.uart_log);
@@ -206,7 +219,11 @@ impl Session {
         done
     }
 
-    fn boot_and_checkpoint(&self, boot: &Boot) -> Result<Prepared, InfraError> {
+    fn boot_and_checkpoint(
+        &self,
+        boot: &Boot,
+        tick: Option<&dyn Fn(Duration) -> bool>,
+    ) -> Result<Prepared, InfraError> {
         let Boot {
             stamp,
             name,
@@ -251,12 +268,15 @@ impl Session {
             every: self.timings.watch_every,
             stop_on_failure: true,
             stop_on_launch_failure: self.user_guest,
+            tick,
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);
         let (exit, report) = guard.finish()?;
         let end = self.check_prepare_end(ended, &report, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
+        let end =
+            end.map_err(|e| self.say_not_ready(e, ended, report.ready, started.elapsed(), run));
         end?;
         let ready = report
             .ready_event
@@ -282,6 +302,37 @@ impl Session {
             rdrand_warning: logs.rdrand,
             image: logs.image,
         })
+    }
+
+    /// A program in ready mode that never said `ready` before the time ran out, or before a log of the VM was full (a program that
+    /// only waits fills one in minutes): the error says so, names the time and shows the end of what the program printed. Any
+    /// other error is returned as it was.
+    fn say_not_ready(
+        &self,
+        e: InfraError,
+        ended: Ended,
+        ready_events: u32,
+        waited: Duration,
+        run: &RunPaths,
+    ) -> InfraError {
+        let Some(secs) = self.ready_timeout_secs else {
+            return e;
+        };
+        let Some(why) = not_ready_why(ended, e.kind, ready_events) else {
+            return e;
+        };
+        let serial = crate::serial::read(&run.uart_log, self.bounds.uart_log_bytes)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let waited = waited.as_secs();
+        match why {
+            NotReady::TimeRanOut => crate::ready_errors::not_ready_in_time(secs, &serial.lines),
+            NotReady::RunLogFull => {
+                crate::ready_errors::not_ready_log_full(waited, secs, Some(&serial.lines))
+            }
+            NotReady::ConsoleFull => crate::ready_errors::not_ready_log_full(waited, secs, None),
+        }
     }
 
     fn check_prepare_end(
@@ -314,7 +365,51 @@ impl Session {
     }
 }
 
+/// Why a prepare in ready mode ended with no `ready` from the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotReady {
+    TimeRanOut,
+    RunLogFull,
+    ConsoleFull,
+}
+
+/// The reason, when the end of the prepare is the program's not saying `ready`. After a `ready` it never is.
+fn not_ready_why(ended: Ended, kind: InfraKind, ready_events: u32) -> Option<NotReady> {
+    match ended {
+        _ if ready_events > 0 => None,
+        Ended::Cap if kind == InfraKind::NoReady => Some(NotReady::TimeRanOut),
+        Ended::Breach(Breach::RunLog(_)) if kind == InfraKind::LogBound => {
+            Some(NotReady::RunLogFull)
+        }
+        Ended::Breach(Breach::UartLog(_)) if kind == InfraKind::LogBound => {
+            Some(NotReady::ConsoleFull)
+        }
+        _ => None,
+    }
+}
+
 /// Removes the files of a prepare that succeeded: the logs and inputs are no longer needed.
 fn remove_run_files(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(test)]
+mod not_ready_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_log_or_the_time_is_the_programs_not_saying_ready_only_before_it_said_it() {
+        let run_log = Ended::Breach(Breach::RunLog(1));
+        let console = Ended::Breach(Breach::UartLog(1));
+        for (ended, kind, why) in [
+            (Ended::Cap, InfraKind::NoReady, NotReady::TimeRanOut),
+            (run_log, InfraKind::LogBound, NotReady::RunLogFull),
+            (console, InfraKind::LogBound, NotReady::ConsoleFull),
+        ] {
+            assert_eq!(not_ready_why(ended, kind, 0), Some(why));
+            assert_eq!(not_ready_why(ended, kind, 1), None, "{why:?} after `ready`");
+            // Another error found first, such as a launch failure, keeps its own message.
+            assert_eq!(not_ready_why(ended, InfraKind::ReadyMode, 0), None);
+        }
+    }
 }

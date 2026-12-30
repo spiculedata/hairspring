@@ -6,6 +6,24 @@
 
 - The FreeBSD set-up page (`packaging/dhyve/README.md`) is easier to follow for a new tester. Step 3 starts in its own folder and says `MISSING` for an absent file. The `/boot/loader.conf` edit and restart are the administrator's job in step 7. The network list names `release-assets.githubusercontent.com`. Step 14 uses your own failing seed and shows how to read the program's own text. The copy-and-check block of step 8 ends with a failing status when a file differs. The page also says how to run on a machine that already has an earlier set-up, and that the checksums come from the same place as the downloads.
 
+### Added
+
+- Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
+  `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
+  `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on
+  from that point, and `branch_limit` is counted from the save. A run says on standard error while it waits (at the start, then every 30 seconds), refuses a guest image from before the
+  mode, ends with an error, never a finding, when the program ends, never says `ready` or fills the VM's log first (with the end of its output), and warns
+  beside its result when the program never picked up its seed (`warnings` in the JSON, in `GET /api/runs/ID` and on the run's page). An example is
+  `guest/dhyve/programs/ready_server.c`. It has been tried with one small Java web server on one machine. Not covered by the
+  support matrix; see `docs/experimental-dhyve-backend.md`. Targets without the key run as before.
+
+### Fixed
+
+- Experimental, off by default: now and then a dhyve trial was counted as a host error ("the resume command was not taken (another
+  line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
+  and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
+  `branch_limit`.
+
 ### Changed
 
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
@@ -18,7 +36,7 @@
   have). `get_guest_image.sh` refuses a kit from an older release, such as the v0.1-RC3 kit, with a message that says so.
   The published v0.1-RC3 kit still works with the published v0.1-RC3 program. Old bundles still read.
 - Experimental: a ready mode for the guest launcher (`hs-launch ready-run`), off unless the archive says so, so that a program
-  can say when it is ready and read its seed afterwards, with a line at the end of a trial (`HS_SEED_READ 0` or `1`) that says whether the seed was handed to a process that had the pipe open (a hint, not proof that it was read). Nothing in `hairspring` uses it yet; see `docs/dhyve-internals.md`.
+  can say when it is ready and read its seed afterwards, with a line at the end of a trial (`HS_SEED_READ 0` or `1`) that says whether the seed was handed to a process that had the pipe open (a hint, not proof that it was read). A target asks for it with `checkpoint_at = "ready"` (see the entry above and `docs/experimental-dhyve-backend.md`); see `docs/dhyve-internals.md`.
 - The GitHub Action's `version` input now defaults to `v0.1-RC3` (it was `v0.1-RC2`). A workflow that does not set it gets
   the new release, in which an undecided run exits 3 and not 0.
 - Experimental, off by default: the dhyve backend checks the checkpoint before each trial much faster. The check still

@@ -30,6 +30,19 @@ function detail(over: Partial<RunDetail['run']> = {}, rest: Partial<RunDetail> =
 const withCompletion = (completion: RunCompletion, label = 'x') => page({ header: header({ completion, completion_label: label }) });
 
 describe('RunPanel', () => {
+  it('shows the warnings a run finished with, as text and not as markup', () => {
+    const d = detail({}, { warnings: ['the program never picked up its seed <b>x</b>'] });
+    const html = renderToString(<RunPanel detail={d} page={withCompletion({ kind: 'complete' })} />);
+    expect(text(html)).toContain('Warning: the program never picked up its seed');
+    expect(html).not.toContain('<b>x</b>');
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
+  });
+
+  it('shows no warning line for a run without any', () => {
+    const html = renderToString(<RunPanel detail={detail()} page={withCompletion({ kind: 'complete' })} />);
+    expect(html).not.toContain('run-panel-warning');
+  });
+
   it('has the two headings and the outcome badge', () => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion({ kind: 'complete' })} />);
     expect(text(html)).toContain('What this run shows');

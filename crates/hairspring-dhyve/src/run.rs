@@ -8,15 +8,16 @@ use crate::error::InfraError;
 use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
+use crate::ready_seed::SeedTally;
 use crate::session::Session;
 use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
-use crate::user_judge::judge_user_trial;
+use crate::user_judge::{judge_user_trial, judge_user_trial_as};
 use crate::user_run::{set_up, Program, UserRun};
 use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
-use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
 use hairspring_engine::no_answer::NoAnswer;
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FIRST_FAILING_SEEDS};
@@ -234,8 +235,15 @@ fn keep_finding(req: &RunRequest, seed: u64, finding: &FailureReport) -> Result<
     }
 }
 
-fn judge_for(user: bool, run: &TrialRun, timeout_secs: u64) -> Result<Judged, InfraError> {
-    if user {
+fn judge_for(
+    user: bool,
+    ready: bool,
+    run: &TrialRun,
+    timeout_secs: u64,
+) -> Result<Judged, InfraError> {
+    if user && ready {
+        judge_user_trial_as(run, timeout_secs, true)
+    } else if user {
         judge_user_trial(run, timeout_secs)
     } else {
         judge_trial(run, timeout_secs, false)
@@ -277,7 +285,24 @@ pub(crate) fn run_trials(
         Ok(shape) => shape,
         Err(e) => return Ok(Tally::default().errored(e, started)),
     };
-    let session = &session.with_shape(shape);
+    let ready = spec.kind.checkpoint_at() == CheckpointAt::Ready;
+    if ready && rootfs.is_none() {
+        let text = "`checkpoint_at = \"ready\"` needs `rootfs`, the program's own root filesystem";
+        return Ok(Tally::default().errored(text, started));
+    }
+    // A program saved once it is ready has used branches by then that no trial repeats: the budget is counted from the save.
+    let shape = if ready {
+        shape.limited_from_checkpoint()
+    } else {
+        shape
+    };
+    // The shape first: it scales the prepare's time with the memory, and the time the target names is the one to keep.
+    let session = session.with_shape(shape);
+    let session = &if ready {
+        session.with_ready(spec.kind.ready_timeout_secs())
+    } else {
+        session
+    };
     let user = match rootfs {
         Some(rootfs) => {
             let program = Program {
@@ -285,6 +310,7 @@ pub(crate) fn run_trials(
                 env,
                 cwd: cwd.as_deref(),
                 rootfs,
+                ready,
             };
             match set_up(session, &program) {
                 Ok(run) => Some(run),
@@ -318,17 +344,106 @@ fn run_prepared(
     started: Instant,
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> RunOutcome {
+    let mut seeds = SeedTally::default();
+    let outcome = run_loop(
+        session,
+        spec,
+        req,
+        budget,
+        user,
+        timeout_secs,
+        started,
+        progress,
+        &mut seeds,
+    );
+    // Beside the result, whatever it is: a finding stays a finding, and the warning says what a pass would not have shown.
+    match seeds.warning() {
+        Some(text) => {
+            session.warn(text.clone());
+            outcome.with_warnings(vec![text])
+        }
+        None => outcome,
+    }
+}
+
+/// Said once at the start of a run saved at `ready`: what every seed has in common.
+const READY_ONCE_NOTE: &str = "checkpoint_at = \"ready\": the program's start-up runs once and is the same for every seed; each seed starts after it said `ready`.";
+
+/// How often a long wait for `ready` says that it is still waiting.
+const SAY_WAITING_EVERY_SECS: u64 = 30;
+
+/// The prepare of a run. A program that is saved once it says `ready` can take minutes to get there, so the run says now and
+/// then that it is waiting, and a stop asked for meanwhile ends the prepare. `Err(true)` is that stop.
+fn prepare_run(
+    session: &Session,
+    inputs: Inputs,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<crate::prepare::Prepared, (InfraError, bool)> {
+    let Some(limit) = session.ready_timeout_secs() else {
+        return session.prepare(inputs).map_err(|e| (e, false));
+    };
+    let cancelled = std::cell::Cell::new(false);
+    let sink = std::cell::RefCell::new(progress);
+    let last_said: std::cell::Cell<Option<u64>> = std::cell::Cell::new(None);
+    let tick = |elapsed: Duration| {
+        // Standard error only, so that a JSON result on standard output stays what it is: said at the start of the wait,
+        // and then every half minute.
+        let secs = elapsed.as_secs();
+        if last_said
+            .get()
+            .is_none_or(|t| secs >= t + SAY_WAITING_EVERY_SECS)
+        {
+            last_said.set(Some(secs));
+            eprintln!("{}", crate::ready_errors::waiting_text(secs, limit));
+        }
+        let keep_going = (*sink.borrow_mut())(Progress {
+            steps: 0,
+            trials: 0,
+            message: crate::ready_errors::waiting_text(elapsed.as_secs(), limit),
+        });
+        cancelled.set(!keep_going);
+        keep_going
+    };
+    session
+        .prepare_ticking(inputs, Some(&tick))
+        .map_err(|e| (e, cancelled.get()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_loop(
+    session: &Session,
+    spec: &TargetSpec,
+    req: &RunRequest,
+    budget: Budget,
+    user: Option<&UserRun>,
+    timeout_secs: u64,
+    started: Instant,
+    progress: &mut dyn FnMut(Progress) -> bool,
+    seeds: &mut SeedTally,
+) -> RunOutcome {
     let mut tally = Tally::default();
     let inputs = Inputs::new(req.seed, GUEST_JOB);
+    let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
-    let input = crate::input_id::compute(&session.host, &crate::input_id::gather_context(session));
+    let input = crate::input_id::compute_with(
+        &session.host,
+        &crate::input_id::gather_context(session),
+        ready,
+    );
     session.say(input.start_line());
     if let Some(user) = user {
         session.say(user.room_note.clone());
     }
-    let prepared = match session.prepare(inputs) {
+    if ready {
+        session.say(READY_ONCE_NOTE.to_string());
+    }
+    let prepared = match prepare_run(session, inputs, progress) {
         Ok(p) => p,
-        Err(e) => return tally.errored(e.to_string(), started),
+        Err((_, true)) if req.mode.is_sweep() => {
+            return tally.sweep_end(Vec::new(), started, Some(CANCELLED.to_string()))
+        }
+        Err((_, true)) => return RunOutcome::error(CANCELLED),
+        Err((e, false)) => return tally.errored(e.to_string(), started),
     };
     // The checkpoint is as big as the guest's memory (256 MiB by default), and nothing else removes it.
     let _checkpoint = (!session.keep_all).then(|| RemoveOnDrop(prepared.record.dir.clone()));
@@ -415,7 +530,7 @@ fn run_prepared(
             }
             Err(e) => return tally.errored(e.to_string(), started),
         };
-        let judged = judge_for(user.is_some(), &trial, timeout_secs);
+        let judged = judge_for(user.is_some(), ready, &trial, timeout_secs);
         let passed = matches!(
             &judged,
             Ok(Judged {
@@ -434,6 +549,9 @@ fn run_prepared(
             },
             Err(e) => return tally.errored(e.to_string(), started),
         };
+        if ready {
+            seeds.add(&judged, trial.serial.as_ref());
+        }
         let (kind, reason) = reported(&judged.verdict);
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
         tally.log.push(TrialReport::without_events(

@@ -69,5 +69,6 @@ Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarde
 - `python3 -B tests/test_init.py` and `tests/test_hsframe.py`: init logic against fakes; the reference decoder.
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.
+- `tests/qemu_ready_docs.py`: takes the wrapper script out of `docs/experimental-dhyve-backend.md` and runs it in QEMU with the stand-ins in `programs/doc_demo.c`, and runs `programs/ready_server.c` over several seeds; so that a change to the document that breaks the script is noticed. Same limits as `qemu_boot.py`.
 - `python3 -B tests/test_cpio_newc.py`: the archive writer, a pinned digest, and (with `HS_REFERENCE_CPIO_TOOL`) byte equality with the earlier tool.
 - `tests/qemu_e2e.py`: builds a per-target image with the Rust code (`dhyve-user-tool`), boots it in QEMU and judges the real console with the Rust judge. Needs `HS_E2E_BASE`, `HS_E2E_KERNEL`, `HS_E2E_CC` and `qemu-system-x86_64`; skips with a message when any is missing.

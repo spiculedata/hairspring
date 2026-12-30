@@ -62,6 +62,16 @@ pub fn prepare_log_verdict(
     serial: &Serial,
     finished: bool,
 ) -> Result<Option<GuestImage>, InfraError> {
+    prepare_log_verdict_as(serial, finished, false)
+}
+
+/// As [`prepare_log_verdict`]; with `ready` set, a failure of the launcher is told in the words of ready mode, with the end of
+/// the program's output.
+pub(crate) fn prepare_log_verdict_as(
+    serial: &Serial,
+    finished: bool,
+    ready: bool,
+) -> Result<Option<GuestImage>, InfraError> {
     if serial
         .lines
         .iter()
@@ -82,6 +92,12 @@ pub fn prepare_log_verdict(
         return Err(InfraError::new(InfraKind::RootFs, PANIC_TEXT));
     }
     if let Some(detail) = marks_of(&serial.lines).launch_failure {
+        if let Some(e) = ready
+            .then(|| crate::ready_errors::launch_failure(&serial.lines))
+            .flatten()
+        {
+            return Err(e);
+        }
         return Err(InfraError::new(InfraKind::LaunchFailed, detail));
     }
     if !finished {
@@ -113,7 +129,7 @@ impl Session {
             .ok()
             .flatten()
             .unwrap_or_default();
-        let image = prepare_log_verdict(&serial, finished)?;
+        let image = prepare_log_verdict_as(&serial, finished, self.ready_timeout_secs.is_some())?;
         Ok(PrepareLogs { rdrand, image })
     }
 }

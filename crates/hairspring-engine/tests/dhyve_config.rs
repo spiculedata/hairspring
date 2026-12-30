@@ -1,7 +1,9 @@
 //! The `rootfs` key and the `dhyve` backend id: what a config may say, what it must not, and what a build without the
 //! backend does with a file that names it.
 use hairspring_engine::backend::RunRequest;
-use hairspring_engine::config::{Config, ConfigError, TargetKind};
+use hairspring_engine::config::{
+    CheckpointAt, Config, ConfigError, TargetKind, DHYVE_DEFAULT_READY_TIMEOUT_SECS,
+};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::erased::Registry;
 use hairspring_engine::EngineError;
@@ -146,6 +148,8 @@ fn memory_mib_and_branch_limit_are_read_and_default_to_nothing() {
         TargetKind::Process {
             memory_mib: None,
             branch_limit: None,
+            checkpoint_at: None,
+            ready_timeout_secs: None,
             ..
         }
     ));
@@ -207,6 +211,105 @@ fn the_vm_keys_are_refused_without_the_dhyve_backend_and_on_other_kinds() {
     for key in ["memory_mib = 512", "branch_limit = 4000000000"] {
         let text = refused(&format!("{hermit}{key}\n"));
         assert!(text.contains("only valid with backend"), "{key}: {text}");
+        let sim = refused(&format!("[target.p]\nkind = \"sim\"\nsim = \"x\"\n{key}\n"));
+        assert!(sim.contains("only valid for kind"), "{key}: {sim}");
+    }
+}
+
+#[test]
+fn checkpoint_at_defaults_to_the_start_and_leaves_no_trace_in_the_target() {
+    let plain = parse(DHYVE).unwrap();
+    assert!(matches!(
+        &plain.targets["p"].kind,
+        TargetKind::Process {
+            checkpoint_at: None,
+            ready_timeout_secs: None,
+            ..
+        }
+    ));
+    let json = serde_json::to_string(&plain.targets["p"]).unwrap();
+    assert!(
+        !json.contains("checkpoint_at") && !json.contains("ready_timeout"),
+        "{json}"
+    );
+    let start = parse(&format!("{DHYVE}checkpoint_at = \"start\"\n")).unwrap();
+    assert!(matches!(
+        &start.targets["p"].kind,
+        TargetKind::Process {
+            checkpoint_at: Some(CheckpointAt::Start),
+            ..
+        }
+    ));
+    assert_eq!(start.targets["p"].kind.checkpoint_at(), CheckpointAt::Start);
+}
+
+#[test]
+fn ready_mode_is_read_with_its_default_and_its_own_timeout() {
+    let ready = parse(&format!("{DHYVE}checkpoint_at = \"ready\"\n")).unwrap();
+    let kind = &ready.targets["p"].kind;
+    assert_eq!(kind.checkpoint_at(), CheckpointAt::Ready);
+    assert_eq!(kind.ready_timeout_secs(), DHYVE_DEFAULT_READY_TIMEOUT_SECS);
+    assert_eq!(DHYVE_DEFAULT_READY_TIMEOUT_SECS, 900);
+    let timed = parse(&format!(
+        "{DHYVE}checkpoint_at = \"ready\"\nready_timeout_secs = 120\n"
+    ))
+    .unwrap();
+    assert_eq!(timed.targets["p"].kind.ready_timeout_secs(), 120);
+    let json = serde_json::to_string(&timed.targets["p"]).unwrap();
+    assert!(json.contains("\"checkpoint_at\":\"ready\""), "{json}");
+    assert!(json.contains("\"ready_timeout_secs\":120"), "{json}");
+}
+
+#[test]
+fn ready_timeout_secs_stays_within_one_second_and_an_hour() {
+    for ok in [1u64, 900, 3600] {
+        let text = format!("{DHYVE}checkpoint_at = \"ready\"\nready_timeout_secs = {ok}\n");
+        assert!(parse(&text).is_ok(), "{ok}");
+    }
+    for bad in [0u64, 3601, 100_000] {
+        let text = refused(&format!(
+            "{DHYVE}checkpoint_at = \"ready\"\nready_timeout_secs = {bad}\n"
+        ));
+        assert!(
+            text.contains("`ready_timeout_secs`") && text.contains("3600"),
+            "{bad}: {text}"
+        );
+    }
+}
+
+#[test]
+fn ready_timeout_secs_without_ready_mode_says_why_it_is_refused() {
+    for lead in ["", "checkpoint_at = \"start\"\n"] {
+        let text = refused(&format!("{DHYVE}{lead}ready_timeout_secs = 60\n"));
+        assert!(
+            text.contains("`ready_timeout_secs`")
+                && text.contains("checkpoint_at = \"ready\"")
+                && text.contains("only"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn checkpoint_at_takes_only_start_or_ready_and_never_repeats_the_value() {
+    let text = refused(&format!("{DHYVE}checkpoint_at = \"later-than-ready\"\n"));
+    assert!(
+        text.contains("`checkpoint_at`")
+            && text.contains("\"start\"")
+            && text.contains("\"ready\""),
+        "{text}"
+    );
+    assert!(!text.contains("later-than-ready"), "{text}");
+}
+
+#[test]
+fn the_ready_keys_are_refused_without_the_dhyve_backend_and_on_other_kinds() {
+    let hermit = "[target.p]\nkind = \"process\"\ncommand = [\"/bin/true\"]\n";
+    for key in ["checkpoint_at = \"ready\"", "ready_timeout_secs = 60"] {
+        let text = refused(&format!("{hermit}{key}\n"));
+        assert!(text.contains("only valid with backend"), "{key}: {text}");
+        let named = refused(&format!("{hermit}backend = \"hermit\"\n{key}\n"));
+        assert!(named.contains("only valid with backend"), "{key}: {named}");
         let sim = refused(&format!("[target.p]\nkind = \"sim\"\nsim = \"x\"\n{key}\n"));
         assert!(sim.contains("only valid for kind"), "{key}: {sim}");
     }

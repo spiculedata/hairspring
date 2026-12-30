@@ -185,6 +185,12 @@ fn args_text(host: &HostConfig) -> String {
 /// Computes the id for the files `host` names. Reads files; starts nothing; never fails: a part that cannot be read is
 /// `unknown`.
 pub fn compute(host: &HostConfig, context: &Context) -> InputId {
+    compute_with(host, context, false)
+}
+
+/// As [`compute`], for a program that is saved once it says `ready` when `ready` is set: the id then has a part for it. Without
+/// it the parts and the id are those of every earlier build.
+pub fn compute_with(host: &HostConfig, context: &Context, ready: bool) -> InputId {
     let mut parts: Vec<(&'static str, String)> = vec![
         ("image_sha256", file_part(&host.initrd)),
         ("kernel_sha256", file_part(&host.kernel)),
@@ -212,6 +218,15 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
             .map_or(parts.len(), |i| i + 1);
         parts.insert(at, ("branch_limit_from", "checkpoint".to_string()));
     }
+    if ready {
+        let at = parts
+            .iter()
+            .position(|(name, _)| *name == "branch_limit")
+            .map_or(parts.len(), |i| {
+                i + 1 + usize::from(host.shape.limit_from() == LimitFrom::Checkpoint)
+            });
+        parts.insert(at, ("checkpoint_at", "ready".to_string()));
+    }
     let info = [
         ("cpu_model", context.cpu_model.clone()),
         ("os_release", context.os_release.clone()),
@@ -223,6 +238,22 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
         id: id_of(&parts),
         parts,
         info,
+    }
+}
+
+/// Where the run that made `bundle` saved the program: `ready` when its bundle says so, and the start when it has no such field,
+/// which is every bundle made before the mode existed. A value this build does not know is an error, not the start.
+pub fn bundle_checkpoint_at(
+    bundle: &hairspring_core::bundle::Bundle,
+) -> Result<hairspring_engine::config::CheckpointAt, String> {
+    use hairspring_engine::config::CheckpointAt;
+    match bundle.params.get("checkpoint_at").map(String::as_str) {
+        None | Some("start") => Ok(CheckpointAt::Start),
+        Some("ready") => Ok(CheckpointAt::Ready),
+        Some(_) => Err(
+            "the bundle names a point the program was saved at that this build does not know"
+                .to_string(),
+        ),
     }
 }
 
@@ -299,6 +330,10 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
             "branch_limit_from",
             "the point the branch limit is counted from changed",
         ),
+        (
+            "checkpoint_at",
+            "the point the program is saved at (when it starts, or once it says ready) changed",
+        ),
         ("hairspring_build", "the build of Hairspring changed"),
     ] {
         if differs(name) {
@@ -353,6 +388,49 @@ mod tests {
             .iter()
             .map(|(n, v)| ((*n).to_string(), v.clone()))
             .collect()
+    }
+
+    #[test]
+    fn a_bundle_says_where_the_program_was_saved_and_one_without_the_field_means_the_start() {
+        use hairspring_core::bundle::Bundle;
+        use hairspring_engine::config::CheckpointAt;
+        let plain = Bundle::new(1, "b", Vec::new());
+        assert_eq!(bundle_checkpoint_at(&plain), Ok(CheckpointAt::Start));
+        let start = plain.clone().with_param("checkpoint_at", "start");
+        assert_eq!(bundle_checkpoint_at(&start), Ok(CheckpointAt::Start));
+        let ready = plain.clone().with_param("checkpoint_at", "ready");
+        assert_eq!(bundle_checkpoint_at(&ready), Ok(CheckpointAt::Ready));
+        let odd = plain.with_param("checkpoint_at", "later");
+        assert!(bundle_checkpoint_at(&odd)
+            .unwrap_err()
+            .contains("does not know"));
+    }
+
+    #[test]
+    fn the_id_of_a_target_that_is_not_in_ready_mode_is_the_one_every_earlier_build_made_and_ready_mode_adds_one_part(
+    ) {
+        let (host, dir) = host("ready-part");
+        let plain = compute(&host, &context());
+        assert_eq!(compute_with(&host, &context(), false), plain);
+        assert!(plain.parts.iter().all(|(n, _)| *n != "checkpoint_at"));
+        let ready = compute_with(&host, &context(), true);
+        assert_ne!(ready.id, plain.id);
+        assert!(ready
+            .parts
+            .contains(&("checkpoint_at", "ready".to_string())));
+        assert_eq!(ready.parts.len(), plain.parts.len() + 1);
+        let before: Vec<(String, String)> = plain
+            .parts
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.clone()))
+            .collect();
+        assert_eq!(
+            what_changed(&before, &ready),
+            vec![
+                "the point the program is saved at (when it starts, or once it says ready) changed"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -223,6 +223,14 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
     if let Some(e) = &outcome.error {
         bounded(e, MAX_MESSAGE_CHARS, "error text")?;
     }
+    if outcome.warnings.len() > MAX_WARNINGS {
+        return Err(invalid(&format!(
+            "a run may carry at most {MAX_WARNINGS} warnings"
+        )));
+    }
+    for w in &outcome.warnings {
+        bounded(w, MAX_WARNING_CHARS, "warning text")?;
+    }
     let failure = outcome
         .failure
         .as_ref()
@@ -240,6 +248,7 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
         .collect::<Result<Vec<_>, _>>()?;
     Ok(RunOutcome {
         error: outcome.error.as_deref().map(single_line),
+        warnings: outcome.warnings.iter().map(|w| single_line(w)).collect(),
         failure,
         more_failures,
         // Derived from the status, as the stored flag is: a worker's own claim is not read.
@@ -290,5 +299,16 @@ mod tests {
     fn cutting_twice_changes_nothing() {
         let once = public_text(&"y".repeat(5000));
         assert_eq!(public_text(&once), once);
+    }
+
+    #[test]
+    fn warnings_of_an_outcome_are_bounded_and_kept_to_one_line() {
+        let with = |warnings: Vec<String>| {
+            outcome(&RunOutcome::passed(1, 1, 0).with_warnings(warnings), "t")
+        };
+        let clean = with(vec!["a\nb".to_string()]).unwrap();
+        assert_eq!(clean.warnings, vec!["a b".to_string()]);
+        assert!(with(vec!["w".to_string(); MAX_WARNINGS + 1]).is_err());
+        assert!(with(vec!["x".repeat(MAX_WARNING_CHARS + 1)]).is_err());
     }
 }

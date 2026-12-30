@@ -184,7 +184,7 @@ const NOT_DET: char = '\u{0}';
 /// VM talking to its director after it. After the last exit line the log holds only the lines bhyve writes on that end, then the
 /// three final state hashes in order, then at most the note that no device state was captured:
 ///
-/// * [`LogEnd::BranchLimit`]: the fence was armed at the branch limit (`fence armed at target=<limit>`) before the connect line, the last exit is
+/// * [`LogEnd::BranchLimit`]: the fence was armed at the branch limit (`fence armed at target=<limit>`) before the connect line or straight after it, the last exit is
 ///   `VMEXIT reason=DET_FENCE(29)`, and after the note may come the one line `director event write failed` that bhyve writes
 ///   (with no det prefix) when the host has closed its end; nothing else. Which of that line or death by SIGPIPE follows is not
 ///   shown by the log, so both are accepted and the exit status is not read.
@@ -235,6 +235,11 @@ pub fn log_end_at<R: std::io::BufRead>(mut reader: R, sock: &str, limit: u64) ->
         }
         if end.len() == END_LINES {
             end.pop_front();
+        }
+        // The fence's own line can come straight after the connect line, before the guest has run (see `with_fence`).
+        if !armed && end.is_empty() && body == Some(armed_text.as_str()) {
+            armed = true;
+            continue;
         }
         end.push_back(body.map_or_else(|| format!("{NOT_DET}{line}"), str::to_string));
     }
@@ -322,6 +327,8 @@ pub struct RestoreScan {
     tail: Vec<u8>,
     seen_stop: bool,
     vtime_skipped: bool,
+    /// The line that says the fence was armed at this restore's own limit, until it has been passed.
+    fence: Option<String>,
     skipped: u32,
     state: ScanState,
 }
@@ -335,8 +342,19 @@ impl RestoreScan {
             tail: Vec::new(),
             seen_stop: false,
             vtime_skipped: false,
+            fence: None,
             skipped: 0,
             state: ScanState::Pending,
+        }
+    }
+
+    /// The same scan for a restore whose fence is armed at `target` branches (0: it has none). The line about
+    /// the fence nearly always comes before the stop line, but real logs have shown it straight after that line, or after
+    /// the connect line. After the stop line it is passed over once, and only at this very target.
+    pub fn with_fence(self, target: u64) -> RestoreScan {
+        RestoreScan {
+            fence: (target != 0).then(|| format!("{FENCE_ARMED_PREFIX}{target}")),
+            ..self
         }
     }
 
@@ -344,7 +362,7 @@ impl RestoreScan {
         &self.state
     }
 
-    /// How many lines of the two skipped kinds have been passed.
+    /// How many lines of the skipped kinds have been passed since the stop line.
     pub fn skipped(&self) -> u32 {
         self.skipped
     }
@@ -390,6 +408,12 @@ impl RestoreScan {
             let Some((_, body)) = parse_det(line) else {
                 continue;
             };
+            if self.fence.as_deref() == Some(body) {
+                // Said once for each start, before the stop line or after it.
+                self.fence = None;
+                self.skipped += u32::from(self.seen_stop);
+                continue;
+            }
             if !self.seen_stop {
                 self.seen_stop = body == self.stop;
                 continue;
@@ -520,6 +544,40 @@ mod tests {
         let mut scan = RestoreScan::new(keys(None));
         let log = [stop(), det(2, "VTIME 0 -> 5001 (+1000 branches)")].concat();
         assert!(matches!(feed_all(&mut scan, &log), ScanState::Other(_)));
+    }
+
+    #[test]
+    fn the_fence_line_may_follow_the_stop_line_once_and_only_at_this_restores_own_limit() {
+        // The start of the log of a real trial, whose VM logged the two lines in this order.
+        let fence = "fence armed at target=4763978711";
+        let connect = connect_text(SOCK);
+        let scan_of = |target: u64, lines: &[&str]| {
+            let mut scan = RestoreScan::new(keys(None)).with_fence(target);
+            let log: String = lines.iter().map(|l| det(2, l)).collect();
+            (feed_all(&mut scan, &log), scan.skipped())
+        };
+        let stop = stop_text(3, 1000);
+        let good = 4_763_978_711;
+        assert_eq!(
+            scan_of(good, &[&stop, fence, &connect]),
+            (ScanState::Seen, 1)
+        );
+        assert_eq!(
+            scan_of(good, &[fence, &stop, &connect]),
+            (ScanState::Seen, 0)
+        );
+        for (target, lines) in [
+            (good + 1, vec![stop.as_str(), fence, &connect]),
+            (0, vec![stop.as_str(), fence, &connect]),
+            (good, vec![stop.as_str(), fence, fence, &connect]),
+            (good, vec![fence, stop.as_str(), fence, &connect]),
+        ] {
+            let (state, _) = scan_of(target, &lines);
+            assert!(
+                matches!(&state, ScanState::Other(t) if t == fence),
+                "{target} {lines:?}: {state:?}"
+            );
+        }
     }
 
     #[test]
@@ -787,6 +845,22 @@ mod tests {
             log_end(LIMIT_END.as_bytes(), "/other/ctl.sock"),
             LogEnd::Other
         );
+    }
+
+    #[test]
+    fn the_fence_line_may_come_before_the_stop_after_it_or_straight_after_the_connect_line() {
+        // All three orders are in logs of real trials.
+        let mut lines: Vec<&str> = LIMIT_END.lines().collect();
+        assert!(lines[0].contains("fence armed") && lines[2].contains("runtime connected"));
+        let text = |l: &[&str]| l.join("\n") + "\n";
+        lines.swap(0, 1);
+        assert!(ends(&text(&lines)), "after the stop line");
+        lines.swap(1, 2);
+        assert!(ends(&text(&lines)), "straight after the connect line");
+        let other = text(&lines).replace("target=4000000000", "target=4000000001");
+        assert!(!ends(&other), "another limit");
+        lines.swap(2, 3);
+        assert!(!ends(&text(&lines)), "once the guest has run");
     }
 
     #[test]

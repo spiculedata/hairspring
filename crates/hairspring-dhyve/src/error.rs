@@ -37,6 +37,8 @@ pub enum InfraKind {
     WrongImage,
     LaunchFailed,
     RdrandUnsupported,
+    /// A program saved once it is ready could not be: the text of the error is the whole message (see `Display`).
+    ReadyMode,
 }
 
 impl InfraKind {
@@ -75,6 +77,7 @@ impl InfraKind {
             InfraKind::WrongImage => "the guest image does not run user programs",
             InfraKind::LaunchFailed => "the program could not be started in the guest",
             InfraKind::RdrandUnsupported => "the CPU cannot trap the random-number instruction",
+            InfraKind::ReadyMode => "the program could not be saved once it was ready",
         }
     }
 }
@@ -107,6 +110,9 @@ impl std::fmt::Display for InfraError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.detail.is_empty() {
             f.write_str(self.kind.text())
+        } else if self.kind == InfraKind::ReadyMode {
+            // The detail is whole sentences, with what to do; it needs no heading in brackets.
+            f.write_str(&self.detail)
         } else {
             write!(f, "{} ({})", self.kind.text(), self.detail)
         }
@@ -119,7 +125,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 31] = [
+    const ALL: [InfraKind; 32] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -151,6 +157,7 @@ mod tests {
         InfraKind::WrongImage,
         InfraKind::LaunchFailed,
         InfraKind::RdrandUnsupported,
+        InfraKind::ReadyMode,
     ];
 
     #[test]
@@ -184,5 +191,15 @@ mod tests {
         assert_eq!(e.to_string(), "the resume command was not taken (excluded)");
         let io = InfraError::io("read", &std::io::Error::from(std::io::ErrorKind::NotFound));
         assert!(io.to_string().contains("not found"));
+    }
+
+    #[test]
+    fn a_ready_mode_error_is_its_own_sentences_and_not_a_heading_with_brackets() {
+        let e = InfraError::new(InfraKind::ReadyMode, "The program ended. Do this.");
+        assert_eq!(e.to_string(), "The program ended. Do this.");
+        assert_eq!(
+            InfraError::bare(InfraKind::ReadyMode).to_string(),
+            InfraKind::ReadyMode.text()
+        );
     }
 }

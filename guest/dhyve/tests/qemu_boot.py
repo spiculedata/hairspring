@@ -27,7 +27,7 @@ CMDLINE = "console=ttyS0 nokaslr norandmaps rdinit=/init quiet initramfs_options
 OVERRIDE = "k=0000000000v=00000000000000000000"
 
 
-def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, break_exec=False, ready=None):
+def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, break_exec=False, ready=None, links=None):
     """A per-target archive: hs/argv, hs/env, hs/cwd, hs/root/** (the test programs and any extra files)."""
     root = os.path.join(scratch, "target-" + name)
     shutil.rmtree(root, ignore_errors=True)
@@ -42,6 +42,10 @@ def make_target(scratch, name, image_dir, argv, env=(), cwd="/", files=None, bre
         with open(p, "wb") as f:
             f.write(data)
         os.chmod(p, mode)
+    for rel, dest in (links or []):  # symbolic links in the program's tree, as (path, target)
+        p = os.path.join(root, "hs", "root", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        os.symlink(dest, p)
     with open(os.path.join(root, "hs", "argv"), "wb") as f:
         f.write(b"".join(a.encode() + b"\0" for a in argv))
     with open(os.path.join(root, "hs", "env"), "wb") as f:
@@ -131,7 +135,7 @@ def run_simple(a, name, argv, **kw):
     off = kw.pop("off", None)
     kw["off"] = off
     root = make_target(a.scratch, name, a.image_dir, argv, env=kw.pop("env", ()), files=kw.pop("files", None), cwd=kw.pop("cwd", "/"),
-                       ready=kw.pop("ready", None))
+                       ready=kw.pop("ready", None), links=kw.pop("links", None))
     r = boot(a, name, root, **kw)
     r["parts"] = parts(r["text"])
     return r

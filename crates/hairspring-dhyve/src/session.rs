@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 /// How often a waiting loop looks at the VM and the endpoint.
 const LOOK_EVERY: Duration = Duration::from_millis(10);
+/// How often a wait that was given a `tick` calls it, and so how long a prepare can go without a word.
+pub(crate) const TICK_EVERY: Duration = Duration::from_secs(5);
 
 /// Why a wait for a VM ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,9 @@ pub struct Watch<'a> {
     pub stop_on_failure: bool,
     /// Stop as soon as the console holds the launcher's `HS_LAUNCH_FAIL` line (a prepare of a user's program).
     pub stop_on_launch_failure: bool,
+    /// Told how long the wait has lasted, now and then ([`TICK_EVERY`]); a `false` answer ends the wait as if its time had run
+    /// out, and the caller knows why. Used to keep a long prepare from being silent.
+    pub tick: Option<&'a dyn Fn(Duration) -> bool>,
     /// Once the endpoint is done, how long the VM has to exit; `None` waits for the cap.
     pub grace_after_done: Option<Duration>,
 }
@@ -97,6 +102,8 @@ pub struct Session {
     /// The guest image is a user-program one: a prepare is refused unless its serial log says so, and says what the
     /// launcher found wrong when it does.
     pub(crate) user_guest: bool,
+    /// Set for a program that is saved once it says `ready`: the seconds it has to say so.
+    pub(crate) ready_timeout_secs: Option<u64>,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
     /// What was said to the user about a VM that may be left, so a test can read it. It is also written to standard error.
@@ -123,6 +130,7 @@ impl Session {
             saves: None,
             crash: false,
             user_guest: false,
+            ready_timeout_secs: None,
             chain: crate::chain::ChainTimings::default(),
             warnings: Arc::new(Mutex::new(Vec::new())),
             notices: Arc::new(Mutex::new(Vec::new())),
@@ -212,6 +220,20 @@ impl Session {
             },
             ..self.clone()
         }
+    }
+
+    /// The same session for a program that is saved once it says `ready` (experimental): the prepare is given `secs` seconds,
+    /// from power-on to the save, and its failures are told in the words of that mode.
+    pub fn with_ready(&self, secs: u64) -> Session {
+        Session {
+            ready_timeout_secs: Some(secs),
+            ..self.with_prepare_cap(Duration::from_secs(secs))
+        }
+    }
+
+    /// The seconds a program has to say `ready` when the session is for ready mode.
+    pub fn ready_timeout_secs(&self) -> Option<u64> {
+        self.ready_timeout_secs
     }
 
     /// The same session keeping every log and input file in full.
@@ -349,7 +371,16 @@ impl Session {
         let started = Instant::now();
         let mut last_look = Instant::now();
         let mut done_at: Option<Instant> = None;
+        let mut last_tick: Option<Instant> = None;
         loop {
+            if let Some(tick) = w.tick {
+                if last_tick.is_none_or(|at| at.elapsed() >= TICK_EVERY) {
+                    last_tick = Some(Instant::now());
+                    if !tick(started.elapsed()) {
+                        return Ended::Cap;
+                    }
+                }
+            }
             match child.try_wait() {
                 Ok(Some(status)) => return Ended::Exited(status.code()),
                 Ok(None) => {}

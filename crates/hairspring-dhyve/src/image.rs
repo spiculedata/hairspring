@@ -13,7 +13,7 @@ use crate::gzip::{find_stream, gunzip, GzipWriter};
 use crate::rootwalk::{escape, Node, NodeKind, Tree};
 use crate::safe_open::open_regular;
 use crate::shape::{Load, TreeLimits};
-use crate::userdata::UserFiles;
+use crate::userdata::{UserFiles, READY_FILE_TEXT};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -26,6 +26,7 @@ const ROOT_DIR: &[u8] = b"hs/root";
 const ARGV: &[u8] = b"hs/argv";
 const ENV: &[u8] = b"hs/env";
 const CWD: &[u8] = b"hs/cwd";
+const READY: &[u8] = b"hs/ready";
 const TREE_TOTALS: &[u8] = b"hs/tree";
 const DIR_MODE: u32 = 0o755;
 const DATA_FILE_MODE: u32 = 0o644;
@@ -66,6 +67,10 @@ fn write_all<W: Write>(
     w.entry(DATA_DIR, S_IFDIR | DIR_MODE, &[]).map_err(io)?;
     for (name, data) in [(ARGV, &files.argv), (ENV, &files.env), (CWD, &files.cwd)] {
         w.entry(name, S_IFREG | DATA_FILE_MODE, data).map_err(io)?;
+    }
+    if files.ready {
+        w.entry(READY, S_IFREG | DATA_FILE_MODE, READY_FILE_TEXT)
+            .map_err(io)?;
     }
     // Before the tree, so an archive the kernel stops unpacking part way has no totals to match.
     let totals = tree.totals();
@@ -215,6 +220,37 @@ mod tests {
             format!("entries={} bytes={}\n", totals.entries, totals.bytes).into_bytes(),
             "the totals the guest recounts before it starts anything"
         );
+    }
+
+    #[test]
+    fn a_program_saved_once_it_is_ready_has_a_ready_file_after_the_three_data_files_and_no_other_image_has_one(
+    ) {
+        let dir = scratch("ready-file");
+        std::fs::create_dir_all(dir.join("root")).unwrap();
+        std::fs::write(dir.join("base"), b"base").unwrap();
+        let tree = walk(&dir.join("root")).unwrap();
+        let names_of = |files: &UserFiles, out: &str| {
+            let target = dir.join(out);
+            build_image(&dir.join("base"), &target, files, &tree, 256).unwrap();
+            let bytes = std::fs::read(&target).unwrap();
+            archive_entries(&bytes).unwrap()
+        };
+        let plain = names_of(&files(), "plain.cpio");
+        let ready = names_of(&files().with_ready_mode(), "ready.cpio");
+        let names = |e: &[Entry]| -> Vec<String> {
+            e.iter()
+                .map(|e| String::from_utf8_lossy(&e.name).into_owned())
+                .collect()
+        };
+        assert!(!names(&plain).contains(&"hs/ready".to_string()));
+        assert_eq!(
+            &names(&ready)[..6],
+            ["hs", "hs/argv", "hs/env", "hs/cwd", "hs/ready", "hs/tree"]
+        );
+        assert_eq!(ready[4].data, b"pipe\n");
+        let mut without = names(&ready);
+        without.remove(4);
+        assert_eq!(without, names(&plain), "nothing else differs");
     }
 
     #[test]

@@ -534,7 +534,7 @@ fn restore(
         &Message::answer_at(Kind::Resume, event, ctx.spec.branch_target),
     )?;
     report.resume_sent += 1;
-    let mut scan = RestoreScan::new(keys.clone());
+    let mut scan = RestoreScan::new(keys.clone()).with_fence(ctx.spec.branch_target);
     let started = Instant::now();
     let mut offset = 0u64;
     let mut closed = false;

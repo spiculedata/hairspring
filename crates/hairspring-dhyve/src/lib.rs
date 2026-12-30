@@ -44,6 +44,8 @@ mod prepare_logs;
 pub mod program_check;
 #[cfg(any(target_os = "freebsd", test))]
 mod read;
+mod ready_errors;
+mod ready_seed;
 pub mod rootwalk;
 mod run;
 pub mod runlog;
