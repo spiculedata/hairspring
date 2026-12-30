@@ -144,6 +144,34 @@ fn a_program_that_waits_until_the_vms_log_is_full_is_told_so_and_not_only_that_a
 }
 
 #[test]
+fn a_ready_said_while_the_vm_is_being_ended_is_too_late_and_does_not_hide_why_it_was_ended() {
+    for (name, modes, secs, why) in [
+        (
+            "rb-late-time",
+            "user never_ready late_ready",
+            1,
+            "within 1 seconds",
+        ),
+        (
+            "rb-late-log",
+            "user never_ready log_fills late_ready",
+            100,
+            "log was full",
+        ),
+    ] {
+        let rig = ready_rig(name);
+        rig.modes(&[modes]);
+        let out = run(&rig, &ready_spec(&rig, Some(secs)), 2);
+        assert_eq!((out.status, out.trials), (RunStatus::Error, 0));
+        let text = out.error.unwrap();
+        assert!(
+            text.contains("did not say `ready`") && text.contains(why),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_program_that_prints_too_much_before_ready_is_told_to_print_less() {
     let rig = ready_rig("rb-console-full");
     rig.modes(&["user never_ready console_fills"]);

@@ -277,7 +277,7 @@ impl Session {
         // As it stood when the wait ended: ending the VM takes a moment, and a `ready` said meanwhile came too late.
         let ready_in_time = guard.ready_seen();
         let (exit, report) = guard.finish()?;
-        let end = self.check_prepare_end(ended, &report, exit);
+        let end = self.check_prepare_end(ended, &report, ready_in_time, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
         let end =
             end.map_err(|e| self.say_not_ready(e, ended, ready_in_time, started.elapsed(), run));
@@ -343,6 +343,7 @@ impl Session {
         &self,
         ended: Ended,
         report: &Report,
+        ready_in_time: bool,
         exit: Option<i32>,
     ) -> Result<(), InfraError> {
         match ended {
@@ -351,7 +352,7 @@ impl Session {
                 if !report.connected {
                     return Err(connect_failure(exit));
                 }
-                if report.ready == 0 {
+                if !ready_in_time {
                     return Err(InfraError::bare(InfraKind::NoReady));
                 }
                 if let Some(e) = failure_of(report, exit) {

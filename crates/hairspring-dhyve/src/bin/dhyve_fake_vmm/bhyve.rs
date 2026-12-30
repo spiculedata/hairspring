@@ -451,7 +451,11 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
                     vm.uart_line("O still loading the price list");
                 }
             }
-            return vm.idle_until_destroyed();
+            vm.idle_until_destroyed();
+            // `late_ready`: the program says `ready` while the host is already ending the VM.
+            if !vm.has("late_ready") {
+                return 0;
+            }
         }
         // A start that writes as much as `log_fills` and then says `ready`, long enough after for the host to look at the log.
         if vm.has("slow_start_log") {
