@@ -1,11 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Access } from '../me';
-import { buildStartRun, enforcedBudget, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
+import { buildStartRun, enforcedBudget, parseSeconds, seedRangeText, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
 import {
   BUDGET_HEADING,
   RUN_TYPE_LEGEND,
   SEARCH_EXPLAINED,
   SEARCH_LABEL,
+  SECONDS_LABEL,
   SIMULATION_KIND,
   START_RUN,
   START_SWEEP,
@@ -30,13 +31,19 @@ interface Props {
 
 const ACCESS_NOTE_ID = 'start-access-note';
 
-function BudgetFacts({ budget, showSteps }: { budget: Budget; showSteps: boolean }) {
+function BudgetFacts({ budget, showSteps, seeds }: { budget: Budget; showSteps: boolean; seeds: string | undefined }) {
   return (
     <div className="start-budget">
       <h2>{BUDGET_HEADING}</h2>
       <dl className="facts">
         <dt>Trial budget</dt>
         <dd>{plural(budget.max_trials, 'trial', 'trials')}</dd>
+        {seeds !== undefined && (
+          <>
+            <dt>Seeds</dt>
+            <dd>{seeds}</dd>
+          </>
+        )}
         {showSteps && (
           <>
             <dt>Step budget</dt>
@@ -59,12 +66,13 @@ function FieldError({ id, message }: { id: string; message: string | undefined }
   );
 }
 
-/** The start-run form: target, search or sweep, an optional seed and, for a sweep, the number of trials. */
+/** The start-run form: target, search or sweep, an optional seed and time limit and, for a sweep, the number of trials. */
 export function StartRunForm({ targets, start, onStarted, access = { canStart: true } }: Props) {
   const [targetName, setTargetName] = useState('');
   const [mode, setMode] = useState<RunMode>('search');
   const [seedText, setSeedText] = useState('');
   const [trialsText, setTrialsText] = useState('');
+  const [secondsText, setSecondsText] = useState('');
   const [errors, setErrors] = useState<StartFormErrors>({});
   const [message, setMessage] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -72,16 +80,17 @@ export function StartRunForm({ targets, start, onStarted, access = { canStart: t
   const inFlight = useRef(false);
   const seedInput = useRef<HTMLInputElement>(null);
   const trialsInput = useRef<HTMLInputElement>(null);
+  const secondsInput = useRef<HTMLInputElement>(null);
   const target = targets.find((t) => t.name === targetName) ?? targets[0];
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (target === undefined || inFlight.current || !access.canStart) return;
-    const built = buildStartRun({ target, mode, seedText, trialsText });
+    const built = buildStartRun({ target, mode, seedText, trialsText, secondsText });
     setMessage(undefined);
     if (!built.ok) {
       setErrors(built.errors);
-      (built.errors.seed !== undefined ? seedInput : trialsInput).current?.focus();
+      (built.errors.seed !== undefined ? seedInput : built.errors.trials !== undefined ? trialsInput : secondsInput).current?.focus();
       return;
     }
     setErrors({});
@@ -99,7 +108,8 @@ export function StartRunForm({ targets, start, onStarted, access = { canStart: t
   }
 
   const trials = mode === 'sweep' && /^\d+$/.test(trialsText.trim()) ? Number(trialsText.trim()) : undefined;
-  const shown = target === undefined ? undefined : enforcedBudget(target.budget, mode, trials);
+  const seconds = parseSeconds(secondsText);
+  const shown = target === undefined ? undefined : enforcedBudget(target.budget, mode, trials, seconds.ok ? seconds.value : undefined);
   const isSweep = mode === 'sweep';
   // Trials are sent inside the whole budget, so without the target's budget there is nothing safe to put them in.
   const canSetTrials = isSweep && target?.budget !== undefined;
@@ -163,7 +173,27 @@ export function StartRunForm({ targets, start, onStarted, access = { canStart: t
           <FieldError id="trials-error" message={errors.trials} />
         </div>
       )}
-      {shown !== undefined && <BudgetFacts budget={shown} showSteps={target?.kind === SIMULATION_KIND} />}
+      {target?.budget !== undefined && (
+        <div className="field">
+          <label>
+            {SECONDS_LABEL}
+            <input
+              ref={secondsInput}
+              name="seconds"
+              inputMode="numeric"
+              placeholder={TRIALS_PLACEHOLDER}
+              value={secondsText}
+              aria-invalid={errors.seconds !== undefined}
+              aria-describedby={errors.seconds === undefined ? undefined : 'seconds-error'}
+              onChange={(e) => setSecondsText(e.target.value)}
+            />
+          </label>
+          <FieldError id="seconds-error" message={errors.seconds} />
+        </div>
+      )}
+      {shown !== undefined && (
+        <BudgetFacts budget={shown} showSteps={target?.kind === SIMULATION_KIND} seeds={isSweep ? seedRangeText(seedText, shown.max_trials) : undefined} />
+      )}
       <div className="row">
         <button
           type="submit"

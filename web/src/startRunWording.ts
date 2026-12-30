@@ -22,6 +22,7 @@ export const SWEEP_EXPLAINED = [
 export const SIMULATION_KIND = 'sim';
 export const BUDGET_HEADING = 'Budget the server will enforce';
 export const TRIALS_LABEL = 'Trials (1 to 10,000)';
+export const SECONDS_LABEL = 'Time limit in seconds (1 to 600)';
 export const TRIALS_PLACEHOLDER = "the target's own";
 export const START_RUN = 'Start run';
 export const START_SWEEP = 'Start sweep';
