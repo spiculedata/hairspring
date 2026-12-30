@@ -559,7 +559,7 @@ fn run_loop(
         fake_panic_before(ordinal);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let trial_started = Instant::now();
-        // An error here came before or around the VM (the host is busy, say) and is not held against a kept save.
+        // An error here is about the host (it is busy, or a VM would not end) and is not held against a kept save.
         let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
             Ok(t) => t,
             Err(e) if sweep => {
@@ -581,9 +581,12 @@ fn run_loop(
         if let Some(held) = &mut held {
             match &judged {
                 Ok(j) => match j.verdict {
-                    Verdict::Pass | Verdict::Violation(_) | Verdict::Deadlock(_) => held.judged(),
+                    // `Infra` here is a program that ran and lacks a library, so the save works.
+                    Verdict::Pass
+                    | Verdict::Violation(_)
+                    | Verdict::Deadlock(_)
+                    | Verdict::Infra(_) => held.judged(),
                     Verdict::Hang(_) | Verdict::Inconclusive(_) => held.undecided(),
-                    Verdict::Infra(_) => held.failed(),
                 },
                 Err(_) => held.failed(),
             }

@@ -420,3 +420,26 @@ fn a_run_that_got_no_result_from_a_kept_save_names_it_and_leaves_it() {
     let dir = kept(&rig)[0].display().to_string();
     assert!(notices.iter().any(|l| l.contains(&dir)), "{notices:?}");
 }
+
+#[test]
+fn a_save_is_left_when_one_seed_hung_and_another_met_a_host_error() {
+    let rig = keeping("ks-mixed", 2);
+    rig.modes(&["user", "user hang", "user rip_mismatch"]);
+    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(rig.starts().len(), 3, "both seeds were started");
+    let dir = kept(&rig)[0].display().to_string();
+    assert!(notices.iter().any(|l| l.contains(&dir)), "{notices:?}");
+}
+
+#[test]
+fn a_program_that_lacks_a_library_does_not_cost_the_save_it_ran_from() {
+    let rig = keeping("ks-library", 2);
+    rig.modes(&["user", "user exit=127"]);
+    rig.events(&["E /bin/app: error while loading shared libraries: libx.so.1: cannot open shared object file: No such file or directory"]);
+    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("shared library"), "{text}");
+    assert_eq!(kept(&rig).len(), 1, "{notices:?}");
+}
