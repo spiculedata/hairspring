@@ -121,6 +121,9 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `snapshot_branch` means it is exposed to callers, which is `false` for every backend today, `sim` and `wasm` included.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
+- `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
+  `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
+  names a path on the host.
 
 The MCP `list_targets` tool returns the same fields.
 

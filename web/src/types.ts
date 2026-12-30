@@ -6,12 +6,38 @@ export interface Budget {
   wall_secs: number;
 }
 
+/** What a backend can do. It describes the backend, not the machine the server runs on. */
+export interface Capabilities {
+  replay: boolean;
+  confirm: boolean;
+  shrink: boolean;
+  strict_verify: boolean;
+  snapshot_branch: boolean;
+  fault_injection: boolean;
+  multi_process: boolean;
+}
+
+/** The guest machine's settings, with the defaults filled in. */
+export interface DhyveSettings {
+  memory_mib: number;
+  branch_limit: number;
+  checkpoint_at: 'start' | 'ready';
+  /** Only with `checkpoint_at` = `ready`. */
+  ready_timeout_secs?: number;
+}
+
 export interface Target {
   name: string;
   kind: string;
   description: string;
   /** Absent from a server too old to send it. */
   budget?: Budget;
+  /** The backend that runs the target. Absent from a server too old to send it. */
+  backend?: string;
+  /** `null` when the server does not have the backend, which means "not known", not "no". Absent from an old server. */
+  capabilities?: Capabilities | null;
+  /** Only for a `dhyve` target. */
+  dhyve?: DhyveSettings;
 }
 
 export interface Run {
