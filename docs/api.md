@@ -121,6 +121,9 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `snapshot_branch` means it is exposed to callers, which is `false` for every backend today, `sim` and `wasm` included.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
+- `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
+  `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
+  names a path on the host.
 
 The MCP `list_targets` tool returns the same fields.
 
@@ -406,13 +409,15 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 | `target` | required: a target name |
 | `seed` | optional whole number; without it the server picks one |
 | `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial; see [Over HTTP and MCP](guides/measure-a-failure-rate.md#over-http-and-mcp)) |
-| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400 |
+| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400. |
 
 ```text
 $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \
     -d '{"target":"pubsub-buggy","seed":5}' http://127.0.0.1:7878/api/runs
 {"run":{"backend":"sim",...,"id":"run_26aae667a02bbe2c",...,"mode":"search","seed":5,"state":"queued","target":"pubsub-buggy",...}}
 ```
+
+An unknown field is a 400, so a limit put beside `budget` instead of inside it is refused and not ignored.
 
 Poll `GET /api/runs/{id}` (or follow the events) until `state` is `passed`, `inconclusive`, `failed`, `error` or `cancelled`. A body that
 is not valid is a 400, for example `{"error":"invalid request body: ... missing field `target` ..."}` or

@@ -155,6 +155,29 @@ describe('StartRunForm', () => {
     expect(document.activeElement).toBe(q('input[name="seed"]'));
   });
 
+  it('names the seeds a sweep will run, and sends the time limit', async () => {
+    const { container, q, start } = setup();
+    pick(container, 'Measure how often');
+    fireEvent.change(q('input[name="seed"]'), { target: { value: '1000' } });
+    fireEvent.change(q('input[name="trials"]'), { target: { value: '50' } });
+    fireEvent.change(q('input[name="seconds"]'), { target: { value: '300' } });
+    expect(q('.start-budget').textContent).toContain('Seeds 1000 to 1049');
+    expect(q('.start-budget').textContent).toContain('300 seconds');
+    submit(container);
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ target: 'pubsub-buggy', seed: 1000, mode: 'sweep', budget: { max_steps: 200_000, max_trials: 50, wall_secs: 300 } }));
+  });
+
+  it('ties a bad time limit to its own field and focuses it', () => {
+    const { container, q, start } = setup();
+    fireEvent.change(q('input[name="seconds"]'), { target: { value: '601' } });
+    submit(container);
+    const input = q('input[name="seconds"]');
+    expect(input.getAttribute('aria-describedby')).toBe('seconds-error');
+    expect(q('#seconds-error').textContent).toContain('between 1 and 600');
+    expect(document.activeElement).toBe(input);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('disables the button while the request is pending, so a second click cannot start a second run', async () => {
     let resolve!: (v: { run: { id: string } }) => void;
     const start = vi.fn((_: StartRunBody) => new Promise<{ run: { id: string } }>((r) => (resolve = r)));

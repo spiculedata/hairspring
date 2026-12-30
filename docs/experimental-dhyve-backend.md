@@ -182,7 +182,7 @@ was, and prints `counter=<n> expected=<m>`. [packaging/dhyve/README.md](../packa
 `memory_mib` and `branch_limit` are for this backend only: they are refused on any other backend and any other kind, and a value
 out of range is refused when the file is loaded. Leave them out and the target is as it was before they existed. See "The guest's
 memory" below for what `memory_mib` changes and what it costs. **We have run
-`memory_mib` at 256, 512, 1024 and 2048 on one real machine, and nothing above 2048. We have not run any `branch_limit` other than the default.**
+`memory_mib` at 256, 512, 1024 and 2048 on one real machine; for 3072 see "The guest's memory". We have not run any `branch_limit` other than the default.**
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
 above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
@@ -557,7 +557,11 @@ repeats only with the same input".
 
 ## The guest's memory
 
-`memory_mib` sets the guest's memory: 256 (the default) to 3072, in steps of 64. Above 2048 it has been tried only in an emulator (QEMU), not on a real machine. The guest has no disk. Everything the program
+`memory_mib` sets the guest's memory: 256 (the default) to 3072, in steps of 64. On one FreeBSD machine at 3072 MiB, with a PostgreSQL test program: 5 seeds, each run twice from one save, gave
+the same output, registers and memory, in each of three separate prepares. `hairspring test` judged all 10 seeds it was given. Not
+tried on any other machine.
+
+The guest has no disk. Everything the program
 has sits in that one memory, and it is shared. The program's files, the program's own memory (its heap and its stacks),
 `/dev/shm` and everything the program writes all come out of the same memory. A program that writes a lot has less left for its
 heap, and the other way round.

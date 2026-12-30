@@ -11,6 +11,10 @@
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried only with the stand-in VM programs so far;
   see `docs/experimental-dhyve-backend.md`. Without it nothing changes.
+- The web UI's start form takes a time limit, and names the seeds that a sweep will run.
+- The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
+  memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
+  `hairspring confirm` where the backend has neither, and says why.
 - Experimental, off by default: a dhyve target can ask to be saved once its program says it is ready, with
   `checkpoint_at = "ready"` (and `ready_timeout_secs`, 1 to 3600, default 900, only with it). The program starts first, writes
   `ready` to `/dev/hs/ready` when it can take its work, and reads its seed from `/dev/hs/seed` afterwards; every seed carries on
@@ -20,11 +24,13 @@
   `guest/dhyve/programs/ready_server.c`. It has been tried with one small Java web server on one machine. Not covered by the
   support matrix; see `docs/experimental-dhyve-backend.md`. Targets without the key run as before.
 - Experimental, off by default: a dhyve target may ask for up to 3072 MiB of memory (`memory_mib`; the most was 2048), which takes a
-  folder of up to 1504 MiB and 180,000 entries. Tried only in an emulator so far, not on a real machine. A run now says at its start when unpacking
+  folder of up to 1504 MiB and 180,000 entries. What has been tried is in `docs/experimental-dhyve-backend.md`. A run now says at its start when unpacking
   a large folder is likely to use up nearly all of `branch_limit`; `checkpoint_at = "ready"` counts the limit from the save instead.
 
 ### Fixed
 
+- `POST /api/runs` refuses an unknown field with a 400. Before, a `max_trials` put beside `budget` was ignored and the run used the
+  target's own number.
 - Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
   was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
   `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at
