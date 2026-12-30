@@ -16,7 +16,9 @@ way doesn't back any claim about a language or a program. Further down you'll fi
 > holds the scripts). Releases up to v0.1-RC2 don't have them. `TAG` in the addresses below means the release you're using, for
 > example `v0.1-RC3`. Use the page that comes inside that release's source archive if it differs from this one.
 >
-> We haven't followed this page from the first download to the end on a clean machine yet. See
+> We've followed this page with a new account and the public v0.1-RC3 downloads, on one machine that already had an earlier
+> set-up, so we used our own folders. The steps we could run worked. We haven't followed it on a clean machine with the default
+> folders, and we haven't tested the restart step. See
 > [what has and has not been tried](#what-has-and-has-not-been-tried).
 
 ## What it gives you
@@ -208,12 +210,13 @@ What `dhyve-host-setup.sh` does is listed as item 4 of the reference list furthe
 module. The best time is now, before step 8. As the administrator, in the root shell, with console or rescue access:
 
 ```
-cp /boot/loader.conf /boot/loader.conf.orig
+cp -n /boot/loader.conf /boot/loader.conf.orig
 echo 'hw.apic.x2apic_mode="1"' >> /boot/loader.conf
 shutdown -r now
 ```
 
-(If `/boot/loader.conf` doesn't exist, the second command makes it.) The restart ends every shell, so afterwards open a root shell
+(The first command keeps a copy, and `-n` stops it from replacing a copy you already have. If `/boot/loader.conf` doesn't exist,
+the second command makes it.) The restart ends every shell, so afterwards open a root shell
 (`su -`, then `sh`) and a shell of the ordinary account again, and put the `PATH` line from step 4 back if it isn't in `~/.profile`.
 Nothing you made in steps 1 to 6 is lost: the account, the downloads, the source and the build all stay. Then run step 7 again;
 the `x2apic` line should now say `PASS`.
