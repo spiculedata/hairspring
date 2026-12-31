@@ -9,7 +9,7 @@
  *                     prints `<what> <errno>` for the first step that is refused, or `wrote`
  *   refused           tries calls that reach out of a box and prints the errno of each
  *   ports             reads an I/O port: 0 when that is refused, 9 when it is not
- *   fill              starts processes until there is no room for another, prints `full` and stays
+ *   fill              starts processes until there is no room for another, prints `full` and takes every place that becomes free
  *   crash             touches address 0: killed by signal 11, first process or not
  *   eat <MiB>         takes and touches that much memory, then sleeps for ever */
 #ifndef _GNU_SOURCE
@@ -193,19 +193,23 @@ static int ports(void)
 
 static void __attribute__((noreturn)) fill(void)
 {
+	int said = 0;
+
 	for (;;) {
 		pid_t pid = fork();
 
-		if (pid < 0)
-			break;
 		if (pid == 0)
 			for (;;)
 				(void)pause();
+		if (pid > 0)
+			continue;
+		if (!said) {
+			said = 1;
+			printf("full\n");
+			(void)fflush(stdout);
+		}
+		(void)usleep(10000); /* a health check that was running had a place, which is free when it has ended: take that too */
 	}
-	printf("full\n");
-	(void)fflush(stdout);
-	for (;;)
-		(void)pause();
 }
 
 static void take_one_mib(void)
