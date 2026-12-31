@@ -125,6 +125,8 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
+- `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's
+  usual time in `GET /api/me`. Only the experimental `dhyve` backend does.
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
   `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
   names a path on the host.
@@ -245,7 +247,7 @@ been heard from for 24 hours is removed when the table is full. A real reply fro
 `run` token:
 
 ```json
-{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["embedded"]},"caps_json":"{\"backends\":[\"embedded\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
+{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["sim","wasm"]},"caps_json":"{\"backends\":[\"sim\",\"wasm\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
 ```
 
 and the shape of a worker that holds a job (a trimmed example, not a captured reply):
@@ -278,7 +280,9 @@ and the shape of a worker that holds a job (a trimmed example, not a captured re
 - `trusted` is the flag an administrator sets ([`POST /api/workers/{id}/trust`](#post-apiworkersidtrust)). Remote workers
   start untrusted; the server's own workers are trusted.
 - `capabilities` is what the worker sent when it registered, when that was valid JSON, and `null` otherwise. The
-  original text is `caps_json`. Capabilities are the worker's own statement and are not checked.
+  original text is `caps_json`. Capabilities are the worker's own statement and are not checked. `backends` names the
+  backends whose machine check (`hairspring doctor --backend ID`) found nothing missing when the worker started. Workers
+  of earlier versions sent `sim` (the server's own: `embedded`) whatever they could run.
 - `current_jobs` names up to three jobs the worker holds, oldest first: the run, the kind of job, when the lease ends
   and how many times the job has been leased. `leased_jobs` counts the live leases the server reads at once, which is at
   most 5000 in all, so a fleet holding more than that is undercounted.
@@ -544,7 +548,8 @@ $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: applic
 the recording; a replay that did not reproduce the failure then shows nothing about whether it is fixed. A bundle
 recorded on another backend than the target's is not run: the answer is `200` with `"ran":false`,
 `"environment_changed":true`, `"reproduced":false` and no steps, and `warnings` says which backends are involved. `ran`
-is left out when the replay ran. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
+is left out when the replay ran. `inconclusive` is there when the replay ran, did not reproduce the failure and shows nothing for another
+reason than the environment, and says which; only the experimental `dhyve` backend gives it, and a replay there takes minutes. `other_failure` is there when the target still fails but not as recorded, and says how (that backend only); `inconclusive` is then set too. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
 loader changed is a `409` with `"code":"environment_mismatch"`. Only a few replays run at once, and one over the cap
 is refused with a 429 (below).
 The command-line form is `hairspring replay`, with its own exit codes, in the [quickstart](quickstart.md#replay-a-bundle).

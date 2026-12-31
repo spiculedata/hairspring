@@ -782,6 +782,24 @@ fn a_cli_worker_executes_runs_for_a_server_without_embedded_workers() {
     );
     // Printed once the server has accepted the registration.
     wait_for_line(&mut worker, "serving");
+    let (_, workers) = http("GET", &format!("{base}/api/workers"), Some(tok), None);
+    let workers: serde_json::Value = serde_json::from_str(&workers).unwrap();
+    let backends = &workers["workers"][0]["capabilities"]["backends"];
+    let names: Vec<&str> = backends
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b.as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"sim") && names.contains(&"wasm"),
+        "{workers}"
+    );
+    // On FreeBSD it depends on how the machine is set up.
+    assert!(
+        cfg!(target_os = "freebsd") || !names.contains(&"dhyve"),
+        "a backend this machine cannot run is not named: {workers}"
+    );
     let (status, body) = http(
         "POST",
         &format!("{base}/api/runs"),
@@ -1188,7 +1206,10 @@ fn confirm_on_a_dhyve_sweep_is_refused_before_any_run_starts() {
         e.contains("--confirm is not available for target `t` on the dhyve backend"),
         "{e}"
     );
-    assert!(e.contains("--sweep --seeds"), "{e}");
+    assert!(
+        e.contains("takes minutes") && e.contains("`hairspring confirm"),
+        "{e}"
+    );
     // Nothing ran: no run is stored.
     assert!(!out(&o).contains("sweeping"), "{}", out(&o));
 }

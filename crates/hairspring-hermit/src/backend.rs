@@ -718,7 +718,7 @@ impl Backend for HermitBackend {
     fn limits(&self) -> BackendLimits {
         BackendLimits {
             max_parallelism: Some(MAX_PARALLELISM),
-            max_trial_seconds: None,
+            ..BackendLimits::default()
         }
     }
 

@@ -1,6 +1,6 @@
 import type { PropertyStatus } from './types';
 import { CHECK_STATUS_LABELS, FINDING_LABELS } from './confirmationWording';
-import { REPLAY_DID_NOT_FAIL, REPLAY_FAILED_AGAIN, UNKNOWN_LABEL, statusLabel } from './wording';
+import { REPLAY_DID_NOT_FAIL, REPLAY_FAILED_AGAIN, REPLAY_FAILED_OTHERWISE, REPLAY_NO_ANSWER, UNKNOWN_LABEL, statusLabel } from './wording';
 
 /**
  * The one table from a server status word to the words and colour a person sees. The label is always text; the tone
@@ -46,11 +46,14 @@ export const PROPERTY_STATUSES: Readonly<Record<PropertyStatus, StatusEntry>> = 
 export const REPLAY_STATUSES = Object.freeze({
   failedAgain: { label: REPLAY_FAILED_AGAIN, tone: 'bad' },
   didNotFail: { label: REPLAY_DID_NOT_FAIL, tone: 'idle' },
+  failedOtherwise: { label: REPLAY_FAILED_OTHERWISE, tone: 'gap' },
+  noAnswer: { label: REPLAY_NO_ANSWER, tone: 'gap' },
 } satisfies Record<string, StatusEntry>);
 
 export const runStateEntry = (state: string): StatusEntry => lookup(RUN_STATES, state);
 export const propertyStatusEntry = (status: string): StatusEntry => lookup(PROPERTY_STATUSES, status);
-export const replayEntry = (failedAgain: boolean): StatusEntry => (failedAgain ? REPLAY_STATUSES.failedAgain : REPLAY_STATUSES.didNotFail);
+export type ReplayAnswer = keyof typeof REPLAY_STATUSES;
+export const replayEntry = (answer: ReplayAnswer): StatusEntry => REPLAY_STATUSES[answer];
 
 /**
  * Where a failure stands, by the six words the server derives from its stored checks. Only `confirmed` and `verified`

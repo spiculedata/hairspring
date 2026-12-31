@@ -26,7 +26,7 @@ fn a_replay_is_cut_at_what_is_left_of_the_wall_budget_and_is_inconclusive() {
     rig.set("sleep_from", "2");
     let req = ConfirmRequest {
         reruns: 1,
-        wall_secs: 2,
+        wall_secs: Some(2),
         ..ConfirmRequest::default()
     };
     let started = Instant::now();
@@ -146,7 +146,7 @@ fn a_rerun_the_wall_budget_cut_short_is_inconclusive_even_where_a_hang_is_the_bu
     rig.set("sleep", "5");
     let req = ConfirmRequest {
         reruns: 1,
-        wall_secs: 1,
+        wall_secs: Some(1),
         ..ConfirmRequest::default()
     };
     let checks = rig.engine.confirm(&bundle, &req, &mut |_| true).unwrap();
@@ -168,7 +168,7 @@ fn a_control_the_wall_budget_cut_short_is_inconclusive_not_control_failed() {
     rig.set("sleep_from", "3");
     let req = ConfirmRequest {
         reruns: 1,
-        wall_secs: 3,
+        wall_secs: Some(3),
         control: Some("fixed".into()),
         ..ConfirmRequest::default()
     };

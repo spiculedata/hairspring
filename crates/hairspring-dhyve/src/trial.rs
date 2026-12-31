@@ -2,6 +2,7 @@
 //! guest's exit report. This module only collects what happened; `judge` says what it means.
 use crate::director::{Director, DirectorSpec, Mode, Report};
 use crate::error::{InfraError, InfraKind};
+use crate::final_state::{final_state, FinalState};
 use crate::fwcfg::Inputs;
 use crate::layout::RunPaths;
 use crate::logs::{dir_bytes, keep_tail, len_now};
@@ -39,6 +40,8 @@ pub struct TrialRun {
     /// has used up the branch limit, the guest's own exit call, or anything else (see [`crate::runlog::log_end`]). Positive proof
     /// only: a log that cannot be read whole is `Other`.
     pub log_end: LogEnd,
+    /// The VM's final state, when it ended by itself and its log says so whole.
+    pub final_state: Option<FinalState>,
     pub run_log_len: u64,
     pub uart_len: u64,
     pub elapsed: Duration,
@@ -229,6 +232,11 @@ impl Session {
         } else {
             LogEnd::Other
         };
+        // Before the log is cut to its tail: the branches are counted over all of it.
+        let final_state = matches!(c.ended, Ended::Exited(_))
+            .then(|| open_regular(&c.run.run_log).ok())
+            .flatten()
+            .and_then(|f| final_state(BufReader::new(f)));
         let run_log_len = len_now(&c.run.run_log);
         let uart_len = len_now(&c.run.uart_log);
         if !self.keep_all {
@@ -246,6 +254,7 @@ impl Session {
             serial,
             stop_after_resume,
             log_end,
+            final_state,
             run_log_len,
             uart_len,
             elapsed: c.started.elapsed(),

@@ -106,12 +106,15 @@ pub fn replay_steps(out: ReplayOutcome) -> ReplayOutcome {
         .take(MAX_WARNINGS)
         .map(|w| single_line(w).chars().take(MAX_WARNING_CHARS).collect())
         .collect();
+    let line = |w: String| single_line(&w).chars().take(MAX_WARNING_CHARS).collect();
     ReplayOutcome {
         reproduced: out.reproduced,
         steps,
         warnings,
         environment_changed: out.environment_changed,
         ran: out.ran,
+        inconclusive: out.inconclusive.map(line),
+        other_failure: out.other_failure.map(line),
     }
 }
 

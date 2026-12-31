@@ -132,3 +132,14 @@ fn backend_ids_are_listed_in_registration_order() {
     let engine = engine_with(&[("fake", Behaviour::Default)]);
     assert_eq!(engine.backend_ids(), ["sim", "fake"]);
 }
+
+#[test]
+fn only_the_backends_whose_check_finds_nothing_missing_are_ready() {
+    let engine = engine_with(&[
+        ("fine", Behaviour::Default),
+        ("lacking", Behaviour::Missing),
+        ("broken", Behaviour::Panics),
+    ]);
+    assert_eq!(engine.ready_backend_ids(), ["sim", "fine"]);
+    assert_eq!(engine.backend_ids().len(), 4);
+}

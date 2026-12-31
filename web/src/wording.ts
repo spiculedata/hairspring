@@ -213,6 +213,10 @@ export function excludedText(e: { degraded: number; perturbing: number; inconclu
 /** What one replay of a stored bundle says. It is one more run of the same steps, so it never says "confirmed". */
 export const REPLAY_FAILED_AGAIN = 'Failed again on replay';
 export const REPLAY_DID_NOT_FAIL = 'Did not fail on replay';
+export const REPLAY_FAILED_OTHERWISE = 'Failed in another way';
+export const REPLAY_NO_ANSWER = 'No answer';
+export const REPLAY_NO_ANSWER_CAVEAT = 'This replay says nothing about the failure: not that it is still there, and not that it is fixed.';
+export const REPLAY_OTHERWISE_CAVEAT = 'The steps failed again, but not as recorded. This is not the recorded failure, and it does not show that the recorded one is fixed.';
 
 export const REPLAY_CAVEAT =
   'A replay runs the stored steps once more on this server. It shows whether this bundle fails here, now. One replay is not a confirmation, and it does not show how often the failure occurs or that it is fixed.';

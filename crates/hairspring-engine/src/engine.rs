@@ -2,7 +2,8 @@ use crate::backend::{Backend, Progress, ReplayOptions};
 use crate::backend_info::BackendInfo;
 use crate::config::{Config, TargetSpec, PROCESS_BACKENDS};
 use crate::confirm::{
-    CheckKind, CheckResult, CheckStatus, ConfirmRequest, ENVIRONMENT_CHANGED_KEY, RAN_KEY,
+    CheckKind, CheckResult, CheckStatus, ConfirmLimits, ConfirmRequest, ENVIRONMENT_CHANGED_KEY,
+    RAN_KEY,
 };
 use crate::erased::Registry;
 use crate::probe::ProbeReport;
@@ -92,6 +93,15 @@ impl Engine {
     /// The ids of the registered backends, in registration order.
     pub fn backend_ids(&self) -> Vec<&'static str> {
         self.backends.iter().map(|b| b.id()).collect()
+    }
+
+    /// The ids of the registered backends whose machine check finds nothing missing here, in registration order. The checks
+    /// only read, and each returns in bounded time, but they may start programs: ask once, not on every request.
+    pub fn ready_backend_ids(&self) -> Vec<&'static str> {
+        self.backend_ids()
+            .into_iter()
+            .filter(|id| self.probe_backend(id).is_ok_and(|r| r.is_ready()))
+            .collect()
     }
 
     /// Runs the machine probe of the backend registered as `id`. A probe that panics comes back as a report that is not
@@ -205,6 +215,16 @@ impl Engine {
         bundle: &Bundle,
         options: ReplayOptions,
     ) -> Result<ReplayOutcome, EngineError> {
+        self.replay_watched(bundle, options, &mut |_| true)
+    }
+
+    /// [`Engine::replay_with`] for a caller that may ask it to stop (see [`Backend::replay_watched`]).
+    pub fn replay_watched(
+        &self,
+        bundle: &Bundle,
+        options: ReplayOptions,
+        progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<ReplayOutcome, EngineError> {
         let spec = self
             .config
             .targets
@@ -217,7 +237,7 @@ impl Engine {
                 backend.id(),
             )));
         }
-        backend.replay_with(spec, bundle, options)
+        backend.replay_watched(spec, bundle, options, progress)
     }
 
     /// Runs the confirmation pipeline on the failure `bundle` records. The request is checked and every target it
@@ -228,13 +248,15 @@ impl Engine {
         req: &ConfirmRequest,
         progress: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<Vec<CheckResult>, EngineError> {
-        let req = req.clone().validated()?;
         let spec = self
             .config
             .targets
             .get(&bundle.target)
             .ok_or_else(|| EngineError::UnknownTarget(bundle.target.clone()))?;
         let backend = self.backend_for(spec)?;
+        let req = req
+            .clone()
+            .validated(ConfirmLimits::of(&backend.limits()))?;
         let control = req
             .control
             .as_ref()

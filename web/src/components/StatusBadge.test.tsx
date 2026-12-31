@@ -100,12 +100,12 @@ describe('StatusBadge for a property', () => {
 
 describe('StatusBadge for a replay', () => {
   it('says "Failed again on replay" in the failure tone', () => {
-    const html = renderToString(<StatusBadge kind="replay" failedAgain />);
+    const html = renderToString(<StatusBadge kind="replay" answer="failedAgain" />);
     expect(text(html)).toBe('Failed again on replay');
     expect(html).toContain('badge-bad');
   });
   it('says "Did not fail on replay" in a neutral tone, since one replay is not a clean bill of health', () => {
-    const html = renderToString(<StatusBadge kind="replay" failedAgain={false} />);
+    const html = renderToString(<StatusBadge kind="replay" answer="didNotFail" />);
     expect(text(html)).toBe('Did not fail on replay');
     expect(html).toContain('badge-idle');
     expect(html).not.toContain('badge-good');
@@ -119,7 +119,7 @@ describe('StatusBadge accessibility', () => {
     <StatusBadge key="c" kind="run" state="odd" trials={3} />,
     <StatusBadge key="d" kind="property" status="unmet" />,
     <StatusBadge key="e" kind="property" status="pass" />,
-    <StatusBadge key="f" kind="replay" failedAgain />,
+    <StatusBadge key="f" kind="replay" answer="failedAgain" />,
   ];
   it('always carries its meaning in text, so colour is never the only signal', () => {
     for (const c of cases) {

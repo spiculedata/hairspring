@@ -486,10 +486,14 @@ fn spawn_workers(
     engine: &Engine,
     stop: &Arc<AtomicBool>,
 ) -> Vec<JoinHandle<()>> {
+    let backends = match n {
+        0 => Vec::new(),
+        _ => engine.ready_backend_ids(),
+    };
+    let caps = serde_json::json!({ "backends": backends }).to_string();
     (0..n)
         .filter_map(|i| {
-            let caps = "{\"backends\":[\"embedded\"]}";
-            let worker = match svc.register_local_worker(&format!("embedded-{i}"), caps) {
+            let worker = match svc.register_local_worker(&format!("embedded-{i}"), &caps) {
                 Ok(w) => w,
                 Err(e) => {
                     eprintln!("hairspring-server: cannot register embedded worker {i}: {e}");

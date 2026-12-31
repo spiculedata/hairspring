@@ -102,7 +102,9 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
   `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
-- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
+- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
+  states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
+  experimental dhyve backend states them.
 
 | Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -251,7 +253,8 @@ Stored run mode).
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
   it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
   digest. The simulation and WebAssembly backends have no guest events, so their rows carry the excluded digest, as a
-  process trial whose guest sent no events does.
+  process trial whose guest sent no events does. So do the rows of the experimental dhyve backend: its trials keep the
+  events in their detail, and are in no property rate (`trials_count_in_rates` in the engine).
 - **Confirmation.** A violating trial is confirmed by re-running its seed, as in search, but the sweep goes on. Only the
   first ten violations are confirmed (`MAX_CONFIRMED_VIOLATIONS`): a flaky target would otherwise spend its budget on
   reruns. A confirmation is held to the sweep's wall-clock budget and asks the progress callback first, so a cancel is

@@ -1,12 +1,13 @@
-//! The `dhyve` backend as the engine sees it: an identity, an empty capability row and a machine check. It runs
-//! nothing yet; `run` and `replay` say so.
+//! The `dhyve` backend as the engine sees it: its identity, what it can do, its settings and a machine check. A run is in
+//! `run`; replay and confirmation are in `confirm`.
 use crate::host::{HostConfig, SettingError, Timings};
 use crate::logs::Bounds;
 use crate::session::Session;
 use hairspring_core::bundle::Bundle;
-use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::backend::{Backend, Progress, ReplayOptions, RunRequest};
 use hairspring_engine::backend_info::{BackendLimits, BackendVersion, Capabilities};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+use hairspring_engine::confirm::{CheckResult, ConfirmRequest};
 use hairspring_engine::probe::ProbeReport;
 use hairspring_engine::report::{ReplayOutcome, RunOutcome};
 use hairspring_engine::EngineError;
@@ -17,6 +18,9 @@ pub const BACKEND_ID: &str = "dhyve";
 pub const DETERMINISM_CLASS: &str = "unproven";
 /// One virtual machine at a time is the only shape this backend is designed for.
 const MAX_PARALLELISM: u32 = 1;
+/// A confirmation prepares a machine once or more, which takes minutes, so it is given more time than on other backends.
+const DEFAULT_CONFIRM_SECS: u64 = 1_800;
+const MAX_CONFIRM_SECS: u64 = 7_200;
 
 /// The settings a backend runs with. `new()` reads them from the environment when a run starts.
 #[derive(Debug, Clone)]
@@ -100,12 +104,6 @@ fn settings_error(e: SettingError) -> EngineError {
     ))
 }
 
-fn not_built_yet(what: &str) -> EngineError {
-    EngineError::BackendUnavailable(format!(
-        "`{what}` is not available on the {BACKEND_ID} backend yet: it can check this machine and nothing more"
-    ))
-}
-
 impl Backend for DhyveBackend {
     fn id(&self) -> &'static str {
         BACKEND_ID
@@ -124,9 +122,14 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// Every flag is `false`: none is set before a stage of its own and its tests.
+    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false` until the feature is
+    /// there: seeds start from one saved state, but no caller can ask for a branch.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            replay: true,
+            confirm: true,
+            strict_verify: true,
+            multi_process: true,
             shared_start: true,
             ..Capabilities::default()
         }
@@ -136,6 +139,8 @@ impl Backend for DhyveBackend {
         BackendLimits {
             max_parallelism: Some(MAX_PARALLELISM),
             max_trial_seconds: Some(crate::run::MAX_TRIAL_SECS),
+            default_confirm_seconds: Some(DEFAULT_CONFIRM_SECS),
+            max_confirm_seconds: Some(MAX_CONFIRM_SECS),
         }
     }
 
@@ -154,21 +159,38 @@ impl Backend for DhyveBackend {
         crate::run::run_trials(&session, spec, req, budget, progress)
     }
 
-    fn replay(&self, _spec: &TargetSpec, _bundle: &Bundle) -> Result<ReplayOutcome, EngineError> {
-        Err(not_built_yet("replay"))
+    fn replay(&self, spec: &TargetSpec, bundle: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        self.replay_with(spec, bundle, ReplayOptions::default())
+    }
+
+    fn replay_with(
+        &self,
+        spec: &TargetSpec,
+        bundle: &Bundle,
+        options: ReplayOptions,
+    ) -> Result<ReplayOutcome, EngineError> {
+        self.replay_watched(spec, bundle, options, &mut |_| true)
+    }
+
+    fn replay_watched(
+        &self,
+        spec: &TargetSpec,
+        bundle: &Bundle,
+        options: ReplayOptions,
+        progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<ReplayOutcome, EngineError> {
+        crate::confirm::replay(&self.session()?, spec, bundle, options, progress)
     }
 
     fn confirm(
         &self,
-        _spec: &TargetSpec,
-        _control: Option<&TargetSpec>,
-        _bundle: &Bundle,
-        _req: &hairspring_engine::confirm::ConfirmRequest,
-        _progress: &mut dyn FnMut(Progress) -> bool,
-    ) -> Result<Vec<hairspring_engine::confirm::CheckResult>, EngineError> {
-        Err(EngineError::BackendUnavailable(format!(
-            "`confirm` is not available on the {BACKEND_ID} backend yet; to check a finding run its seed again (`--sweep --seeds N..N+1`), which starts from a fresh prepare unless HAIRSPRING_DHYVE_KEEP_SAVES is set"
-        )))
+        spec: &TargetSpec,
+        control: Option<&TargetSpec>,
+        bundle: &Bundle,
+        req: &ConfirmRequest,
+        progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<Vec<CheckResult>, EngineError> {
+        crate::confirm::confirm(&self.session()?, spec, control, bundle, req, progress)
     }
 
     fn probe(&self) -> ProbeReport {
@@ -203,18 +225,24 @@ mod tests {
     }
 
     #[test]
-    fn it_names_itself_and_claims_only_the_shared_start() {
+    fn it_names_itself_and_says_what_it_can_do() {
         let b = DhyveBackend::new();
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        let only_shared_start = Capabilities {
+        let can_do = Capabilities {
+            replay: true,
+            confirm: true,
+            strict_verify: true,
+            multi_process: true,
             shared_start: true,
             ..Capabilities::default()
         };
-        assert_eq!(info.capabilities, only_shared_start);
+        assert_eq!(info.capabilities, can_do);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
+        assert_eq!(info.limits.default_confirm_seconds, Some(1_800));
+        assert_eq!(info.limits.max_confirm_seconds, Some(7_200));
         assert_eq!(info.version.binary_sha256, None);
         assert_eq!(DETERMINISM_CLASS, "unproven");
     }
@@ -225,13 +253,6 @@ mod tests {
         assert!(b.supports(&process(Some("dhyve"))));
         assert!(!b.supports(&process(None)));
         assert!(!b.supports(&process(Some("hermit"))));
-    }
-
-    #[test]
-    fn replay_says_it_is_not_available_yet() {
-        let b = DhyveBackend::new();
-        let err = b.replay(&spec(), &Bundle::new(1, "b", vec![])).unwrap_err();
-        assert!(matches!(err, EngineError::BackendUnavailable(m) if m.contains("`replay`")));
     }
 
     #[test]
@@ -259,11 +280,10 @@ mod tests {
     }
 
     #[test]
-    fn it_states_only_that_the_trials_share_their_start() {
+    fn what_it_cannot_do_yet_is_false() {
         let c = DhyveBackend::new().capabilities();
-        assert!(c.shared_start);
-        assert!(!c.replay && !c.confirm && !c.shrink && !c.strict_verify);
-        assert!(!c.snapshot_branch && !c.fault_injection && !c.multi_process);
+        assert!(!c.shrink);
+        assert!(!c.snapshot_branch && !c.fault_injection);
     }
 
     #[test]
