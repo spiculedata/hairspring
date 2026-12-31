@@ -251,6 +251,42 @@ async fn a_body_that_arrives_in_time_reaches_the_handler() {
 }
 
 #[tokio::test]
+async fn a_body_that_nothing_needs_never_turns_the_answer_into_a_408() {
+    for (path, want) in [
+        ("/api/runs/run_0/cancel", StatusCode::NOT_FOUND),
+        ("/api/failures/fail_0/confirm", StatusCode::FORBIDDEN),
+    ] {
+        // Arrange: the body's own deadline passes before the answer stops waiting for it. A state for each route, because
+        // the rate limit of a test state is low.
+        let mut state = state_with(Duration::from_secs(60), tokens());
+        state.body_read_timeout = SHORT;
+        let req = |body| request("POST", path, "127.0.0.1", Some(RUN_TOKEN), body);
+
+        // Act
+        let without = send(&state, req(Body::empty())).await;
+        let stalled = send(&state, req(stalled_body())).await;
+
+        // Assert
+        assert_eq!(without.status(), want, "{path}");
+        assert!(!without.headers().contains_key(header::CONNECTION));
+        assert_eq!(stalled.status(), want, "{path}");
+        assert_eq!(stalled.headers()[header::CONNECTION], "close", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_token_is_refused_before_a_body_that_nothing_needs_is_read() {
+    let state = state_with(Duration::from_secs(60), tokens());
+    let read = Arc::new(AtomicUsize::new(0));
+    for path in ["/api/runs/run_0/cancel", "/api/failures/fail_0/confirm"] {
+        let body = counted_body(&read);
+        let res = send(&state, request("POST", path, "127.0.0.1", None, body)).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    assert_eq!(read.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn an_oversized_body_is_still_refused_with_413() {
     let state = state_with(Duration::from_secs(60), tokens());
     let big = Body::from(vec![b' '; crate::MAX_BODY_BYTES + 1]);
