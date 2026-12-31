@@ -1166,7 +1166,7 @@ fn an_answer_is_not_used_when_the_save_changed_or_the_console_is_cut() {
 }
 
 #[test]
-fn an_answer_of_a_machine_that_was_stopped_from_outside_is_not_used() {
+fn an_answer_of_a_machine_that_did_not_end_as_it_should_is_not_used() {
     let rig = rig("bp-ask-hang");
     std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
     let spec = spec(&rig);
@@ -1174,15 +1174,24 @@ fn an_answer_of_a_machine_that_was_stopped_from_outside_is_not_used() {
     request.ask = asked(What::Run(vec!["ls".into()]));
     std::fs::write(rig.fake.join("ask_answer"), "HS_ASK_END 0 0 0 0 0\n").unwrap();
     // The last word means something only to the machine with the request. Without one the same answer is good.
-    for (word, good) in [("", true), ("ask_hang", false), ("ask_killed", false)] {
+    let cut_off = "before there was a whole answer";
+    for (word, refused) in [
+        ("", None),
+        ("ask_hang", Some(cut_off)),
+        ("ask_killed", Some(cut_off)),
+        (
+            "ask_wrong_stop",
+            Some("did not stop at the count it was told to"),
+        ),
+    ] {
         rig.modes(&[&format!("user timeline {word}")]);
         let ask = RunRequest::new("demo", 0).with_branch(request.clone());
         let out = run(&rig, &spec, ask, 1);
         let answered = out.saved_point.as_ref().is_some_and(|p| p.answer.is_some());
-        assert_eq!(answered, good, "{word}: {:?}", out.error);
-        if !good {
+        assert_eq!(answered, refused.is_none(), "{word}: {:?}", out.error);
+        if let Some(why) = refused {
             let text = out.error.unwrap();
-            assert!(text.contains("before there was a whole answer"), "{text}");
+            assert!(text.contains(why), "{word}: {text}");
         }
         nothing_left(&rig);
     }

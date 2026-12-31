@@ -17,7 +17,8 @@
 //! not stop where it was told to).
 //!
 //! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
-//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed, or with `ask_killed` is ended by a signal.
+//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed, with `ask_killed` is ended by
+//! a signal, or with `ask_wrong_stop` says after its answer that it did not stop where it was told to.
 use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
 use super::scenario::Fake;
 use super::user;
@@ -280,7 +281,8 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
     }
     if !stopped {
         // Only the VM's end tells this run from a good one.
-        if vm.has("wrong_stop") {
+        let asked = vm.p.fwcfg.contains_key("ask") && vm.has("ask_wrong_stop");
+        if vm.has("wrong_stop") || asked {
             vm.det("WRONG_STOP target=1000 count=1007, exiting");
             return 6;
         }

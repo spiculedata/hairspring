@@ -39,6 +39,10 @@ pub(crate) fn answer(reached: &Reached, inputs: Inputs, ask: &Ask) -> Result<Ans
     let inputs = inputs.with_seed(seed).with_look(reached.next_look());
     let _files = RunFiles::before(&session, &reached.base, reached.first_run)?;
     let trial = session.restore_at(&reached.base, reached.first_run, 0, inputs, reached.limit)?;
+    // It ends by itself and with a status too, so this is said first.
+    if let Some(e) = &trial.wrong_stop {
+        return Err(e.clone().into());
+    }
     if trial.new_seeds != [seed.to_string()] {
         return Err(NoPoint::Because(NOT_TAKEN.into()));
     }
