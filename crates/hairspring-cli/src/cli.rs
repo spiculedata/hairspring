@@ -231,7 +231,7 @@ pub struct ShowArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Failing trials are put together by the property that failed, or else by their reason without its numbers. One that only ended with an exit code or a signal is told apart by its first error line that no passing trial printed. A group is not proof of one bug: two bugs can fail alike, and one bug can fail in two ways.\n\nExit codes:\n  0 shown, whether or not anything failed\n  2 error"
+    after_help = "Failing trials are put together by the property that failed, or else by their reason without its numbers. One that only ended with an exit code or a signal is told apart by an error line that was in none of the passing outputs read. Not every trial keeps its output; the answer says how many were read. A group is not proof of one bug: two bugs can fail alike, and one bug can fail in two ways.\n\nExit codes:\n  0 shown, whether or not anything failed\n  2 error"
 )]
 pub struct BugsArgs {
     /// A run id (run_...).

@@ -40,7 +40,10 @@ mod types;
 pub mod view;
 mod workers_view;
 
-pub use bugs::{BugGroup, BugLimits, BugLine, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS};
+pub use bugs::{
+    BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
+    MAX_GROUP_SIGNS,
+};
 pub use claim_view::ClaimView;
 pub use completion::{completion_of, RunCompletion};
 pub use confirm::ConfirmationReceipt;

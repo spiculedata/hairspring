@@ -15,11 +15,11 @@ pub fn run(ctx: &Ctx, args: &BugsArgs, out: &mut dyn Write) -> CmdResult<i32> {
     Ok(crate::EXIT_OK)
 }
 
-fn counted(n: u64, one: &str, many: &str) -> String {
+pub(super) fn counted(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn trials(n: u64) -> String {
+pub(super) fn trials(n: u64) -> String {
     counted(n, "trial", "trials")
 }
 
@@ -28,18 +28,7 @@ fn write_text(b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
     if !b.finished {
         writeln!(out, "  not finished: these are the trials stored so far")?;
     }
-    if b.groups.is_empty() {
-        writeln!(out, "  no trial failed ({} looked at)", trials(b.trials))?;
-    } else {
-        writeln!(
-            out,
-            "  {} in {} ({} looked at)",
-            counted(b.groups.len() as u64, "way of failing", "ways of failing"),
-            counted(b.failing.trials, "failing trial", "failing trials"),
-            trials(b.trials)
-        )?;
-        writeln!(out, "  {}", compared(&b.passing))?;
-    }
+    write_counts(b, out)?;
     if b.no_answer > 0 {
         writeln!(
             out,
@@ -47,42 +36,157 @@ fn write_text(b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
             trials(b.no_answer)
         )?;
     }
-    if !b.whole {
+    for text in b.limits.iter().map(|l| limit_text(l)) {
+        writeln!(out, "  a limit was reached: {text}")?;
+    }
+    write_groups(b.ways, &b.groups, &b.target, out)
+}
+
+fn write_counts(b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
+    if b.failing.trials > 0 {
         writeln!(
             out,
-            "  a limit was reached: not every trial or output was read, so a line may be called new wrongly"
+            "  {} in {} ({} looked at)",
+            counted(b.ways, "way of failing", "ways of failing"),
+            counted(b.failing.trials, "failing trial", "failing trials"),
+            trials(b.trials)
         )?;
+        return write_outputs(&b.passing, &b.failing, b.can_compare, out);
     }
-    for (i, g) in b.groups.iter().enumerate() {
-        writeln!(out)?;
-        write_group(i + 1, g, b, out)?;
+    if b.trials > 0 {
+        writeln!(out, "  no trial failed ({} looked at)", trials(b.trials))?;
+        if b.state == "failed" {
+            writeln!(
+                out,
+                "  but the run failed: see hairspring show {}",
+                b.run_id
+            )?;
+        }
+        return Ok(());
     }
-    if !b.groups.is_empty() {
+    writeln!(
+        out,
+        "  this run has stored no trials, so there is nothing to put together"
+    )?;
+    if b.failures_without_trials > 0 {
         writeln!(
             out,
-            "\nA group failed in the same way. That is not proof of one bug."
+            "  it has {}: see hairspring show {}",
+            counted(
+                b.failures_without_trials,
+                "stored failure",
+                "stored failures"
+            ),
+            b.run_id
         )?;
     }
     Ok(())
 }
 
-/// What a line called new was compared with.
-fn compared(passing: &OutputsRead) -> String {
-    if passing.outputs_read == 0 {
-        return "no passing trial kept its output, so no line can be called new".to_string();
+fn limit_text(limit: &str) -> &'static str {
+    match limit {
+        "trials" => "not every trial was looked at",
+        "passing_output" => {
+            "not all output of passing trials was read, so a line may be called new wrongly"
+        }
+        "failing_output" => {
+            "not all output of failing trials was read, so some cannot be told apart"
+        }
+        "passing_lines" => {
+            "passing trials printed too many different lines to compare with, so no line is called new"
+        }
+        "failing_lines" => {
+            "failing trials printed too many different lines; some were not looked at"
+        }
+        "properties" => "too many properties failed; some trials are only under their first",
+        "trials_not_sent" => "the run holds fewer trials than its worker judged",
+        _ => "something was not looked at",
     }
-    let cut = match passing.outputs_cut {
-        0 => String::new(),
-        n => format!(", {n} of them with a part missing"),
+}
+
+/// How much of what the trials printed was there to look at, and what a new line is compared with.
+pub(super) fn write_outputs(
+    passing: &OutputsRead,
+    failing: &OutputsRead,
+    can_compare: bool,
+    out: &mut dyn Write,
+) -> CmdResult<()> {
+    writeln!(out, "  {}", read_text("failing", failing))?;
+    writeln!(out, "  {}", read_text("passing", passing))?;
+    if !can_compare {
+        let why = match passing {
+            p if p.outputs_read == 0 => "no output of a passing trial could be read",
+            p if p.outputs_incomplete > 0 => "a passing trial lost output before it could be kept",
+            _ => "passing trials printed too many different lines",
+        };
+        writeln!(
+            out,
+            "  {why}, so no line is called new, and trials that only ended with the same exit code are not told apart"
+        )?;
+    }
+    Ok(())
+}
+
+fn read_text(kind: &str, o: &OutputsRead) -> String {
+    let parts: Vec<String> = [
+        (o.outputs_cut, "with a part missing"),
+        (o.not_kept, "not kept"),
+        (
+            o.over_allowance,
+            "not kept because the run had used up its room for output",
+        ),
+        (o.unreadable, "gone or not readable"),
+        (o.not_read, "not read here"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{n} {what}"))
+    .collect();
+    let rest = match parts.is_empty() {
+        true => String::new(),
+        false => format!(" ({})", parts.join(", ")),
     };
     format!(
-        "new lines: compared with the output of {} of {}{cut}",
-        passing.outputs_read,
-        counted(passing.trials, "passing trial", "passing trials")
+        "output read of {} of {}{rest}",
+        o.outputs_read,
+        counted(
+            o.trials,
+            &format!("{kind} trial"),
+            &format!("{kind} trials")
+        )
     )
 }
 
-fn write_group(number: usize, g: &BugGroup, b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
+/// The ways of failing, the largest if there are many, and what they are no proof of.
+pub(super) fn write_groups(
+    ways: u64,
+    groups: &[BugGroup],
+    target: &str,
+    out: &mut dyn Write,
+) -> CmdResult<()> {
+    if groups.is_empty() {
+        return Ok(());
+    }
+    for (i, g) in groups.iter().enumerate() {
+        writeln!(out)?;
+        write_group(i + 1, g, target, out)?;
+    }
+    writeln!(out)?;
+    if ways > groups.len() as u64 {
+        writeln!(
+            out,
+            "Shown are the {} ways of failing with the most trials, of {ways}.",
+            groups.len()
+        )?;
+    }
+    writeln!(
+        out,
+        "A group failed in the same way. That is not proof of one bug."
+    )?;
+    Ok(())
+}
+
+fn write_group(number: usize, g: &BugGroup, target: &str, out: &mut dyn Write) -> CmdResult<()> {
     let more = match g.trials.saturating_sub(g.seeds.len() as u64) {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -97,25 +201,37 @@ fn write_group(number: usize, g: &BugGroup, b: &RunBugs, out: &mut dyn Write) ->
     for failed in g.guest.failed.iter().filter(|f| **f != g.guest.example) {
         writeln!(out, "   {failed}")?;
     }
-    writeln!(out, "   for example: {}", g.guest.example)?;
-    if !g.guest.new_lines.is_empty() {
-        writeln!(out, "   lines that no passing trial printed:")?;
-        for line in &g.guest.new_lines {
-            writeln!(
-                out,
-                "     {} of {}: {}",
-                line.trials, g.outputs_read, line.text
-            )?;
-        }
+    let unnamed = g.failed_in_all.saturating_sub(g.guest.failed.len() as u64);
+    if unnamed > 0 {
+        writeln!(out, "   and {unnamed} more that failed in the same trials")?;
     }
-    if let Some(first) = g.seeds.first().and_then(|s| s.parse::<u64>().ok()) {
-        if let Some(end) = first.checked_add(1) {
-            writeln!(
-                out,
-                "   run the first again: hairspring test {} --sweep --seeds {first}..{end}",
-                b.target
-            )?;
-        }
+    writeln!(out, "   for example: {}", g.guest.example)?;
+    write_new_lines(g, out)?;
+    let first = g.seeds.first().and_then(|s| s.parse::<u64>().ok());
+    if let Some((first, end)) = first.and_then(|f| Some((f, f.checked_add(1)?))) {
+        writeln!(
+            out,
+            "   run the first again: hairspring test {target} --sweep --seeds {first}..{end}"
+        )?;
+    }
+    Ok(())
+}
+
+fn write_new_lines(g: &BugGroup, out: &mut dyn Write) -> CmdResult<()> {
+    if g.guest.new_lines.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "   printed by this many of its {} outputs, and by none of the passing outputs read:",
+        g.outputs_read
+    )?;
+    for line in &g.guest.new_lines {
+        writeln!(
+            out,
+            "     {}: {}  (trial {}, {} line {})",
+            line.trials, line.text, line.first_seq, line.stream, line.line
+        )?;
     }
     Ok(())
 }

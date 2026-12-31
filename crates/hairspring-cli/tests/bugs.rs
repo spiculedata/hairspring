@@ -58,7 +58,10 @@ fn five_failing_seeds_that_fail_alike_are_shown_once_with_the_command_that_repea
         s.contains("hairspring test lock-lease --sweep --seeds 7..8"),
         "{s}"
     );
-    assert!(s.contains("no passing trial kept its output"), "{s}");
+    assert!(
+        s.contains("no output of a passing trial could be read"),
+        "{s}"
+    );
     assert!(s.contains("not proof"), "{s}");
     let again = hairspring(&d, &["test", "lock-lease", "--sweep", "--seeds", "7..8"]);
     assert_eq!(
@@ -76,6 +79,22 @@ fn a_run_with_no_failure_says_so_and_does_not_say_there_are_no_bugs() {
     let s = out(&o);
     assert_eq!(o.status.code(), Some(0), "{s}");
     assert!(s.contains("no trial failed"), "{s}");
+}
+
+#[test]
+fn a_failed_run_that_stored_no_trials_is_not_called_one_with_no_failure() {
+    let d = scratch("search");
+    let o = hairspring(&d, &["test", "lock-lease", "--seed", "7"]);
+    assert_eq!(o.status.code(), Some(1));
+    let listed = out(&hairspring(&d, &["results"]));
+    let run = listed.split_whitespace().next().expect("a run").to_string();
+    let s = out(&hairspring(&d, &["bugs", &run]));
+    assert!(!s.contains("no trial failed"), "{s}");
+    assert!(s.contains("stored no trials"), "{s}");
+    assert!(
+        s.contains(&format!("1 stored failure: see hairspring show {run}")),
+        "{s}"
+    );
 }
 
 #[test]
