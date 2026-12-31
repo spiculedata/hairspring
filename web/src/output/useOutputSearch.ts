@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, request } from '../api';
+import { ApiError, request, unreadableAnswer } from '../api';
 import { addHits, addSeeds, countOf, type HitsSoFar, type SeedsSoFar } from './model';
 import { outputApiUrl, type OutputQuery } from './query';
 import { isHitsPage, isSeedsPage } from './types';
@@ -11,7 +11,6 @@ const MAX_REQUESTS = 40;
 /** How often a request the server was too busy for is made again, and the longest wait before one. */
 const BUSY_TRIES = 5;
 const MAX_WAIT_MS = 10_000;
-const BAD_SHAPE = 'the server sent an output search response in an unexpected shape';
 
 export interface OutputSearch {
   readonly seeds?: SeedsSoFar;
@@ -36,7 +35,7 @@ async function getPage<T>(url: string, isPage: (v: unknown) => v is T, signal: A
   for (let attempt = 1; ; attempt += 1) {
     try {
       const body = await request<unknown>(url, { signal });
-      if (!isPage(body)) throw new ApiError(502, BAD_SHAPE);
+      if (!isPage(body)) throw unreadableAnswer('the output');
       return body;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 429 || attempt >= BUSY_TRIES || signal.aborted) throw e;

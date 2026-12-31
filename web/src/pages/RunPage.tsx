@@ -18,6 +18,8 @@ import { SeedExplorer } from '../seeds/SeedExplorer';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
+import { WaysOfFailing } from '../ways/WaysOfFailing';
+import { STORED_FAILURES } from '../ways/waysWording';
 import { noFailuresText } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
 import { RUN_TABS, runTabFromSearch, runTabPath, type RunTabId } from './runTabs';
@@ -112,9 +114,15 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
         )}
         {tab === 'failures' && (
           <>
-            <h2>Failures</h2>
+            {failures.length === 0 && <h2>Failures</h2>}
             {failures.length === 0 && <p className="muted">{noFailuresText({ live, headline: properties.page?.headline })}</p>}
             <FirstFailingSeed runId={run.id} seed={firstFailingSeed} />
+            {(failures.length > 0 || run.state === 'failed') && (
+              <ErrorBoundary label="Ways of failing">
+                <WaysOfFailing runId={run.id} live={live} />
+              </ErrorBoundary>
+            )}
+            {failures.length > 0 && <h2>{STORED_FAILURES}</h2>}
             <ul>
               {failures.map((f) => (
                 <li key={f.id}>

@@ -1,4 +1,4 @@
-import { ApiError, request, requestText } from '../api';
+import { request, requestText, unreadableAnswer } from '../api';
 import { isTrialDetail, isTrialPage, type StreamName, type TrialDetailResponse, type TrialRow } from './types';
 
 const runBase = (runId: string): string => `/api/runs/${encodeURIComponent(runId)}`;
@@ -12,26 +12,25 @@ export const trialBySeedUrl = (runId: string, seed: string): string => `${runBas
 /** The first trial of a run that the server judged a violation. */
 export const firstViolationUrl = (runId: string): string => `${runBase(runId)}/trials?verdict=violation&limit=1`;
 
-const BAD_SHAPE = 'the server sent a trial response in an unexpected shape';
 
 export const trialApi = {
   detail: async (runId: string, seq: number, signal?: AbortSignal): Promise<TrialDetailResponse> => {
     const body = await request<unknown>(trialUrl(runId, seq), { signal });
-    if (!isTrialDetail(body)) throw new ApiError(502, BAD_SHAPE);
+    if (!isTrialDetail(body)) throw unreadableAnswer('the trial');
     return body;
   },
 
   /** The sequence number of the trial that ran `seed`, or undefined if the run has no such trial. */
   seqOfSeed: async (runId: string, seed: string, signal?: AbortSignal): Promise<number | undefined> => {
     const body = await request<unknown>(trialBySeedUrl(runId, seed), { signal });
-    if (!isTrialPage(body)) throw new ApiError(502, BAD_SHAPE);
+    if (!isTrialPage(body)) throw unreadableAnswer('the trial');
     return body.trials[0]?.seq;
   },
 
   /** The first violating trial of a run, or undefined if the run kept none. */
   firstViolation: async (runId: string, signal?: AbortSignal): Promise<TrialRow | undefined> => {
     const body = await request<unknown>(firstViolationUrl(runId), { signal });
-    if (!isTrialPage(body)) throw new ApiError(502, BAD_SHAPE);
+    if (!isTrialPage(body)) throw unreadableAnswer('the trial');
     return body.trials[0];
   },
 

@@ -16,6 +16,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * An answer this page cannot read. A server that was updated while the page was open is the usual reason, so it says what to
+ * do; `what` is in the reader's words.
+ */
+export const unreadableAnswer = (what: string): ApiError =>
+  new ApiError(502, `this page cannot read the server's answer about ${what}. Reload the page: the server may have been updated since it was opened. If that does not help, tell whoever runs the server`);
+
 const MAX_RETRY_AFTER_MS = 300_000;
 
 /** A `Retry-After` header (delta-seconds or an HTTP date) in milliseconds, capped; `undefined` if absent or invalid. */
@@ -155,12 +162,12 @@ export const api = {
   startConfirmation: (failureId: string) => request<{ accepted: boolean }>(failureConfirmUrl(failureId), { method: 'POST' }),
   properties: async (runId: string, query: PropertyQuery = {}, signal?: AbortSignal): Promise<PropertyPage> => {
     const body = await request<unknown>(propertiesUrl(runId, query), { signal });
-    if (!isPropertyPage(body)) throw new ApiError(502, 'the server sent a properties response in an unexpected shape');
+    if (!isPropertyPage(body)) throw unreadableAnswer('the properties');
     return body;
   },
   coverage: async (runId: string, signal?: AbortSignal): Promise<Coverage> => {
     const body = await request<unknown>(`/api/runs/${encodeURIComponent(runId)}/coverage`, { signal });
-    if (!isCoverage(body)) throw new ApiError(502, 'the server sent a coverage response in an unexpected shape');
+    if (!isCoverage(body)) throw unreadableAnswer('the coverage');
     return body;
   },
   me: async (): Promise<Me> => {
@@ -172,7 +179,7 @@ export const api = {
     } finally {
       clearTimeout(timer);
     }
-    if (!isMe(body)) throw new ApiError(502, 'the server sent a /api/me response in an unexpected shape');
+    if (!isMe(body)) throw unreadableAnswer('your access');
     return body;
   },
   /** `{ status, version }`, and `organisation` when the server has a name and this caller has a valid token. Read with `organisationName`. */

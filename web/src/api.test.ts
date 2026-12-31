@@ -139,7 +139,7 @@ describe('coverage', () => {
 
   it('refuses a body of the wrong shape as an error, not a crash', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...body, points: [{ seq: 'x' }] }), { status: 200 })));
-    await expect(api.coverage('run_1')).rejects.toThrow(/unexpected shape/);
+    await expect(api.coverage('run_1')).rejects.toThrow(/cannot read the server's answer/);
   });
 
   it('accepts only non-negative counts and a boolean downsampled flag', () => {

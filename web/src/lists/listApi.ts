@@ -1,4 +1,4 @@
-import { ApiError, request } from '../api';
+import { request, unreadableAnswer } from '../api';
 import type { FailureSummary, FindingStatus, Run, RunState } from '../types';
 import type { ListPage } from './listPaging';
 
@@ -44,7 +44,7 @@ function pageOf<T>(body: unknown, key: string, isItem: (v: unknown) => v is T, w
   const items = isObject(body) ? body[key] : undefined;
   const cursor = isObject(body) ? body.next_cursor : undefined;
   if (!Array.isArray(items) || !items.every(isItem) || (cursor !== undefined && typeof cursor !== 'string')) {
-    throw new ApiError(502, `the server sent the ${what} in an unexpected shape`);
+    throw unreadableAnswer(`the ${what}`);
   }
   return { items, nextCursor: cursor };
 }
