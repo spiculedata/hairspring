@@ -492,6 +492,16 @@ def a_read_only_run_without_a_folder_for_the_seed(a):
 
 
 @case
+def a_read_only_run_with_a_folder_for_the_seed(a):
+    # what the host tells the user to do when the folder is missing
+    look = "cat /run/hairspring/seed; ls /run; (echo 1 > /run/x) 2>/dev/null || echo kept"
+    r = boot(a, "run-readonly-folder", plan([], [service("check", sh(look), test=True, mounts=["bind 0 /run ro"])]), [a.image],
+             seed=77, binds=[Tree().file("x", "").dir("hairspring")])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["77", "hairspring", "x", "kept"], dict(r, out=c.of(0))
+
+
+@case
 def a_mount_on_etc_hides_no_names(a):
     # both services have the same volume on /etc, and each still has its own names; a file that the plan puts on /etc/hosts itself stays
     look = "cat /etc/hostname; tail -n 1 /etc/hosts; ping -c1 -W3 svc >/dev/null && echo found"
