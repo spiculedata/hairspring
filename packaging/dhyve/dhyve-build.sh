@@ -222,6 +222,6 @@ report libvmmapi.so.7 "$out/lib/libvmmapi.so.7"
 report libuvmem.so.1 "$out/lib/libuvmem.so.1"
 report vmm.ko "$out/bin/vmm.ko"
 if [ "$differences" -gt 0 ]; then
-  dh_say "note: $differences file(s) differ from our recorded build. This is reported, not an error: a different compiler, patch level or build path can change the bytes, and the build itself is not wrong. It does mean these files are not the build we tested, so do not load them as if they were. Your own hashes are in $out/build.manifest and are what the later steps use."
+  dh_say "note: $differences file(s) differ from our recorded build. This is reported, not an error: a different compiler, patch level or build path can change the bytes, and the build itself is not wrong. It does mean these files are not the build we recorded, so do not load them as if they were. Your own hashes are in $out/build.manifest and are what the later steps use."
 fi
 dh_say "done: $out"

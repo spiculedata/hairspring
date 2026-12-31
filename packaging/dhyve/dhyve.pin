@@ -138,11 +138,14 @@ AFTER 1 a3c7548c2c31442fa035eca131a16926f266a8ddc7787e223765a8863f9edf82 usr.sbi
 AFTER 1 3ac32c20009413383ddafde80278f4be3c9ebfa35f3b8cd5f07373bc86988e56 usr.sbin/bhyve/vmgenc.c
 AFTER 1 ff9c95cd4c6b6d0943bcfe7d813f9b659851019bb8021e6fbd6810ba62be9fa1 usr.sbin/bhyve/vtime.c
 AFTER 1 1eea5d108d84a044898cdba716c8c75a22e64f7075bd881e78390b03ade189f8 usr.sbin/bhyve/vtime.h
-# From the 15.2 rebuild that was tested (made as an ordinary user on a 15.2 machine, from the pinned source). A tester build may
-# differ; that is reported, never an error. All five have been installed, loaded and run in a short test on that machine. The
-# hash of libuvmem.so.1 is that of a second build from the same source: the same code as in the first build, not the same bytes.
-BUILT 2abebec91732e44096d9290b8c4ada21644675990468357b63dd6f7dac655818 bhyve
-BUILT 2fe4889729e7d33b0a74cacffa51be3186cbc873c405d254b5f91e61b7773f91 bhyvectl
-BUILT b82105e08fceeebe76cef67ca5b18ff08d19d595930ab2c124ec8f19d3721cae libvmmapi.so.7
-BUILT 5d0ae8099fb38fcb1acb63f5a8a8c1d7d51a4aed0a5fa37705dd2242dcc22b88 libuvmem.so.1
+# From two builds in a row on a 15.2 machine, made as an ordinary user from the pinned source in two folders, with a
+# dhyve-build.sh that takes the patched tree's headers; both gave the same five files. vmm.ko is the file recorded before,
+# which has been loaded and run in a short test on that machine. The other four have not been loaded or run as built. bhyve,
+# libvmmapi.so.7 and libuvmem.so.1 are the same as the files recorded before, which have, but for the checksum of the debug
+# file (.gnu_debuglink). bhyvectl has other code: see the changelog. A tester build may differ; that is reported, never an
+# error.
+BUILT bc7f074e1520235ddcc12620a11502fd26bdc54339584876378a2b22ded563f1 bhyve
+BUILT bfbc2ce8bb1c4f8d8722e8958666f3f700a0c06088a1040b984893c67218d109 bhyvectl
+BUILT 2851ac9fd2d244bc9e883ffe5e3367bc050ff760f85d168500803033de1f8c0f libvmmapi.so.7
+BUILT 2c228b9863c1096522c993e48cdaeebe7716cfe9b109d54540fde671e27b32cc libuvmem.so.1
 BUILT 7d7eba2b62ec178010639fdf5ea4cd3de1e36dd6b235ba1ad067df2fc1557e6e vmm.ko
