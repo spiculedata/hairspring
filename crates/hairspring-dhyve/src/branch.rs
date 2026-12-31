@@ -17,7 +17,7 @@ use crate::judge::Judged;
 use crate::layout::RunPaths;
 use crate::middle_stop::StopAt;
 use crate::prepare::Prepared;
-use crate::ready_errors::{holds, image_holds};
+use crate::ready_errors::image_has;
 use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
 use crate::session::Session;
@@ -65,7 +65,7 @@ impl From<InfraError> for NoPoint {
 
 /// Refuses, before any VM starts, a guest image whose launcher does not look at its seed again.
 pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
-    if image_holds(base, |bytes| holds(bytes, LAUNCHER_MARK))? {
+    if image_has(base, &[LAUNCHER_MARK])? {
         return Ok(());
     }
     Err(InfraError::new(InfraKind::Settings, OLD_IMAGE))

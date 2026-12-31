@@ -145,7 +145,10 @@ impl Backend for DhyveBackend {
     }
 
     fn supports(&self, kind: &TargetKind) -> bool {
-        matches!(kind, TargetKind::Process { .. }) && kind.backend_id() == BACKEND_ID
+        matches!(
+            kind,
+            TargetKind::Process { .. } | TargetKind::Compose { .. }
+        ) && kind.backend_id() == BACKEND_ID
     }
 
     fn takes_branches(&self) -> bool {

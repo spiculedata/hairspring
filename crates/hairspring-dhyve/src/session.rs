@@ -118,6 +118,8 @@ pub struct Session {
     pub(crate) user_guest: bool,
     /// Set for a program that is saved once it says `ready`: the seconds it has to say so.
     pub(crate) ready_timeout_secs: Option<u64>,
+    /// Set for a Compose project: what its console lines are judged and explained by.
+    pub(crate) project: Option<Arc<crate::compose_judge::Project>>,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
     /// What was said to the user about a VM that may be left, so a test can read it. It is also written to standard error.
@@ -149,6 +151,7 @@ impl Session {
             console_before: None,
             user_guest: false,
             ready_timeout_secs: None,
+            project: None,
             chain: crate::chain::ChainTimings::default(),
             warnings: Arc::new(Mutex::new(Vec::new())),
             notices: Arc::new(Mutex::new(Vec::new())),

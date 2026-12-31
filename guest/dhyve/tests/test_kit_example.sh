@@ -36,5 +36,13 @@ if grep -q 'ld-musl\|ld-linux' "$K/lost-update"; then bad "lost-update names a d
 [ ! -s "$T/sums" ] && ok "SHA256SUMS matches every file" || bad "SHA256SUMS: $(cat "$T/sums")"
 grep -q 'lost-update$' "$K/SHA256SUMS" && ok "SHA256SUMS lists lost-update" || bad "lost-update not in SHA256SUMS"
 
+# --compose: a second archive, and the guest kit stays as it is.
+[ ! -e "$T/a/compose-kit" ] && ok "no Compose kit without --compose" || bad "a Compose kit without --compose"
+sh "$HERE/build_kit.sh" --cc "$CC" --out "$T/c" --compose > "$T/c.out" 2>&1 && ok "kit builds with --compose" || { bad "--compose"; cat "$T/c.out"; }
+cmp -s "$T/a/hairspring-dhyve-guest-kit.tar.gz" "$T/c/hairspring-dhyve-guest-kit.tar.gz" && ok "the guest kit is the same with --compose" || bad "--compose changes the guest kit"
+got=$(tar -tf "$T/c/hairspring-dhyve-compose-kit.tar.gz" | tr '\n' ' ')
+[ "$got" = "MUSL-COPYRIGHT NOTICE SHA256SUMS hs-supervise " ] && ok "the Compose archive holds its four files" || bad "Compose archive members: $got"
+grep -q 'hs-supervise$' "$T/c/compose-kit/SHA256SUMS" && ok "its SHA256SUMS lists hs-supervise" || bad "hs-supervise not in SHA256SUMS"
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

@@ -380,8 +380,18 @@ fn a_failure_of_a_target_that_is_not_a_process_target_is_refused_in_fixed_words(
     };
     assert_eq!(
         text,
-        "only a failure of a process target can be confirmed, and this one is not"
+        "only a failure of a process or compose target can be confirmed, and this one is neither"
     );
+}
+
+#[test]
+fn a_failure_of_a_compose_project_can_be_confirmed() {
+    let (svc, _, _, failure) = failed_run();
+    let text = "[target.svc]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\n";
+    let registry = Arc::new(hairspring_engine::demos::default_registry());
+    let engine = Engine::new(registry, Config::parse(text).unwrap());
+
+    svc.check_confirmable(&engine, &failure).unwrap();
 }
 
 #[test]

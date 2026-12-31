@@ -5,6 +5,9 @@
 //! so an archive is streamed to its file.
 use std::io::{Read, Seek, SeekFrom, Write};
 
+#[path = "cpio_read.rs"]
+pub mod read;
+
 const MAGIC: &[u8; 6] = b"070701";
 const HEADER_LEN: usize = 110;
 const FIELD_LEN: usize = 8;
@@ -13,7 +16,7 @@ const ALIGN: u64 = 4;
 const TRAILER: &[u8] = b"TRAILER!!!";
 const COPY_BUFFER: usize = 64 * 1024;
 
-const S_IFMT: u32 = 0o170_000;
+pub const S_IFMT: u32 = 0o170_000;
 pub const S_IFDIR: u32 = 0o040_000;
 pub const S_IFREG: u32 = 0o100_000;
 pub const S_IFLNK: u32 = 0o120_000;
@@ -101,13 +104,14 @@ impl<W: Write> Writer<W> {
         meta: &Meta,
         size: u64,
         same_as: Option<u32>,
+        links: Option<u32>,
     ) -> std::io::Result<Placed> {
         let too_big =
             || std::io::Error::new(std::io::ErrorKind::InvalidInput, "an entry is too large");
         let size = u32::try_from(size).map_err(|_| too_big())?;
         let name_len = u32::try_from(name.len() + 1).map_err(|_| too_big())?;
         let is_dir = meta.mode & S_IFMT == S_IFDIR;
-        let nlink = if is_dir || same_as.is_some() { 2 } else { 1 };
+        let nlink = links.unwrap_or(if is_dir || same_as.is_some() { 2 } else { 1 });
         let inode = same_as.unwrap_or(self.next_inode);
         if same_as.is_none() {
             self.next_inode = self.next_inode.wrapping_add(1);
@@ -147,7 +151,7 @@ impl<W: Write> Writer<W> {
 
     /// As [`Writer::entry`], with an owner and a time.
     pub fn entry_as(&mut self, name: &[u8], meta: &Meta, data: &[u8]) -> std::io::Result<Placed> {
-        let placed = self.header(name, meta, data.len() as u64, None)?;
+        let placed = self.header(name, meta, data.len() as u64, None, None)?;
         self.put(data)?;
         self.pad()?;
         Ok(placed)
@@ -160,7 +164,18 @@ impl<W: Write> Writer<W> {
         meta: &Meta,
         first: &Placed,
     ) -> std::io::Result<Placed> {
-        self.header(name, meta, 0, Some(first.inode))
+        self.header(name, meta, 0, Some(first.inode), None)
+    }
+
+    /// As [`Writer::another_name`], for a file whose number of names is known already.
+    pub fn another_of(
+        &mut self,
+        name: &[u8],
+        meta: &Meta,
+        inode: u32,
+        links: u32,
+    ) -> std::io::Result<Placed> {
+        self.header(name, meta, 0, Some(inode), Some(links))
     }
 
     /// An entry whose `size` bytes are read from `source`. A source that holds fewer or more bytes than `size` is an error,
@@ -184,7 +199,19 @@ impl<W: Write> Writer<W> {
         size: u64,
         source: &mut dyn Read,
     ) -> std::io::Result<Placed> {
-        let placed = self.header(name, meta, size, None)?;
+        self.entry_with_links(name, meta, size, 1, source)
+    }
+
+    /// As [`Writer::entry_from_as`], for a file that has `links` names. The others follow with [`Writer::another_of`].
+    pub fn entry_with_links(
+        &mut self,
+        name: &[u8],
+        meta: &Meta,
+        size: u64,
+        links: u32,
+        source: &mut dyn Read,
+    ) -> std::io::Result<Placed> {
+        let placed = self.header(name, meta, size, None, Some(links))?;
         let mut left = size;
         let mut buffer = vec![0u8; COPY_BUFFER];
         while left > 0 {
