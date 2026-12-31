@@ -30,8 +30,8 @@ can look at everything, and starting a run needs the `run` role.
 
 *Overview (light theme). The organisation name beside "Hairspring" was set with `--organisation`. Simulation data.*
 
-**Needs attention** lists runs that failed or errored among the newest 20, each with its trace (see "The trace" below), and
-the newest stored failures. It never says that anything is fine: when both lists are empty it says which runs it looked at.
+**Needs attention** lists runs that failed or errored among the newest 20, each with its trace (see "The trace" below) or, for a run whose trials were not stored, a line that says so, and
+the newest stored failures. Its first sentence says how many of these runs are from the last 24 hours. It never says that anything is fine: when both lists are empty it says which runs it looked at.
 **Other recent runs** lists the newest runs that are not already above.
 
 ![The same Overview page in the dark theme.](images/ui/overview-dark.png)
@@ -83,7 +83,8 @@ The list refreshes by itself every few seconds, and **Load more** adds older row
 **The trace** under the title has one mark for each judged trial, in the order they were judged. A trial that did not fail is a
 short grey mark on the line. A failure is a tall red one, with a round head where there is room. A trial with no clear result
 stands in between. Press a mark to open its trial; the arrow keys, N and P move along the marks. The counts are in words under it. A run
-with no stored trials has no trace.
+with no stored trials has no trace. When there is no room for a mark for each trial, a mark stands for a group: a thin upright says that
+at least one trial of the group failed, and the wide part is as high as the share that failed.
 
 **Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
 judging order. Each is shown only when there is one.
@@ -122,19 +123,19 @@ often the failure happens or that it is fixed.*
 
 ### 5. What the confirmation ladder means
 
-![The failure page for pubsub-buggy: the Confirmation section shows Candidate as the current step, with Rerun repeated, Confirmed and Verified marked Not reached, and the text "No checks recorded. This failure has not been confirmed."](images/ui/failure-confirmation-light.png)
+![The failure page for pubsub-buggy: the shortest failing steps, then a Confirmation section that says the sim backend has no confirmation checks, then the bundle text.](images/ui/failure-confirmation-light.png)
 
-*The Confirmation section of a simulation failure: Candidate, with no checks. Simulation data.*
+*A simulation failure. The backend has no confirmation checks, so the page says that and draws no ladder. Simulation data.*
 
-The server works the ladder out from the checks stored for the failure: **Candidate** (no check has repeated it),
+Where the target's backend can confirm a failure, or checks are stored for it, the section shows a ladder. The server works it out from those checks: **Candidate** (no check has repeated it),
 **Rerun repeated** (same-seed reruns repeat it, no replay yet), **Confirmed** (the reruns and the replay of its bundle
 repeat it) and **Verified** (confirmed, and Hermit's strict verify agrees). No step says the failure is fixed. Two states are ends of the
 ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixed build still fails at this seed) and
 "Not reproducible" (a rerun or the replay did not repeat it on the environment it was recorded in). By default the page cannot start a confirmation: run `hairspring confirm <failure id>` for that. (A server started with
 `--max-confirmations N` adds a Run confirmation control for callers with the `run` role; it runs on the server, for up to
 120 seconds, and its checks are trusted; a confirmation whose every check is inconclusive still counts as finished and can move a confirmed failure back to candidate. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
-A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure stays a
-candidate and the page shows the command it would need. The checks table, which lists each recorded check, appears once a failure has checks. It was
+A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure
+cannot be confirmed and its page says so. The checks table, which lists each recorded check, appears once a failure has checks. It was
 not captured here because that needs Hermit.
 
 ![The failure page with the word Confirmation pressed: a box defines it as recorded checks that a failure repeats, with a Glossary link.](images/ui/failure-term-popover-light.png)

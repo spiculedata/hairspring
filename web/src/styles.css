@@ -118,6 +118,7 @@ button.linklike { background: none; color: var(--fg); border: 0; font-weight: in
 .badge-busy::before { animation: beat 1s ease-in-out infinite alternate; }
 @keyframes beat { from { opacity: 1; } to { opacity: .35; } }
 .badge-good::before { content: '✓' / ''; } .badge-bad::before { content: '✕' / ''; } .badge-busy::before { content: '●' / ''; } .badge-idle::before { content: '–' / ''; } .badge-gap::before { content: '△' / ''; }
+.lead { font-size: 1.05rem; margin: .25rem 0 0; }
 .muted { color: var(--muted); } .error { color: var(--bad); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; } .facts dt { color: var(--muted); } .facts dd { margin: 0; }
 /* The facts that name a run: one quiet row under its title, which wraps between facts and not inside an id. */
@@ -127,7 +128,10 @@ button.linklike { background: none; color: var(--fg); border: 0; font-weight: in
 .actions .row { display: contents; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; }
 pre { max-width: 100%; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-m); padding: .6rem .75rem; font-size: var(--text-xs); }
-.log { max-height: 18rem; } .state { margin: .25rem 0 .5rem 1.5rem; white-space: pre-wrap; }
+.log { max-height: 18rem; }
+/* A bundle's path is one long line. It wraps, so that nothing is cut off at the edge without a sign. */
+.log-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+ .state { margin: .25rem 0 .5rem 1.5rem; white-space: pre-wrap; }
 /* A step opens: the mark turns, and the button says so to assistive technology. */
 .timeline button::before { content: '▸' / ''; display: inline-block; width: 1.1em; color: var(--accent); }
 .timeline button[aria-expanded="true"]::before { content: '▾' / ''; }

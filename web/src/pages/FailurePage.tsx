@@ -66,7 +66,7 @@ export function FailurePage({ id }: { id: string }) {
       <FailureSteps steps={stepsToShow} />
       <FailureConfirmation failureId={id} refusal={refusals.confirm} />
       <h2>Bundle</h2>
-      <pre className="log" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>
+      <pre className="log log-wrap" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>
     </>
   );
 }
