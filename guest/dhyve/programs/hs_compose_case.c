@@ -3,6 +3,8 @@
  *                     prints `held <how many were held at some time> of <n> first <policy ever seen on process 1> looks <times it
  *                     looked>`
  *   spin <ms> [idle]  counts for that long, held back by itself with `idle`, and prints `spun <count>`
+ *   pace <file>       starts a process that does nothing, again and again, until the file is there; then prints
+ *                     `pace <the longest that one took, in ms, with the short sleep before it>`: how far the machine stood still
  *   crash             touches address 0: killed by signal 11, first process or not
  *   eat <MiB>         takes and touches that much memory, then sleeps for ever */
 #ifndef _GNU_SOURCE
@@ -15,6 +17,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -87,6 +90,31 @@ static int spin(int ms, int idle)
 	return 0;
 }
 
+static int pace(const char *stop)
+{
+	struct timespec nap = {0, 20000000};
+	long long worst = 0;
+
+	while (access(stop, F_OK) != 0) {
+		long long from = now_ms();
+		pid_t pid;
+		int status;
+
+		(void)nanosleep(&nap, NULL);
+		pid = fork();
+		if (pid == 0) {
+			(void)execl("/proc/self/exe", "hs-compose-case", "nothing", (char *)NULL);
+			_exit(1);
+		}
+		if (pid < 0 || waitpid(pid, &status, 0) != pid || status != 0)
+			return 1;
+		if (now_ms() - from > worst)
+			worst = now_ms() - from;
+	}
+	printf("pace %lld\n", worst);
+	return 0;
+}
+
 static int eat(size_t mib)
 {
 	size_t i;
@@ -112,6 +140,10 @@ int main(int argc, char **argv)
 		return watch(v, atoi(argv[3]));
 	if (argc >= 3 && strcmp(argv[1], "spin") == 0)
 		return spin(v, argc > 3);
+	if (argc == 3 && strcmp(argv[1], "pace") == 0)
+		return pace(argv[2]);
+	if (argc == 2 && strcmp(argv[1], "nothing") == 0)
+		return 0;
 	if (argc == 2 && strcmp(argv[1], "crash") == 0)
 		*(volatile int *)0 = 1;
 	if (argc == 3 && strcmp(argv[1], "eat") == 0)

@@ -216,7 +216,7 @@ def memory_kill_of_the_whole_guest(a):
         service("hog", sh("while [ ! -e /tmp/go ]; do sleep 1; done; exec /hs-compose-case eat 4000"), nets=[0], mounts=["volume v /tmp rw"]),
         service("web", sh(FOREVER)),
         service("check", sh("touch /shared/go; n=0; while [ $n -lt 8 ]; do n=$((n+1)); ping -c1 -W1 hog > /dev/null && n=0; sleep 1; done"), test=True, nets=[0], mounts=["volume v /shared rw"]),
-    ]), [a.image], memory="384M", timeout=400)
+    ]), [a.image], off="preempt", memory="384M", timeout=400)
     c = r["console"]
     return (ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 guest"] and c.our("HS_SVC_END") == ["HS_SVC_END 0 137"]
             and c.our(after=True)[-2] == "HS_OOM"), r
@@ -273,11 +273,15 @@ def frames_of_a_service_cannot_be_ours(a):
 
 # ---- many processes, and who the seed may hold back ----
 
+LOOKS = 50
+
+
 @case
 def many_processes_and_seeded_preemption(a):
     # three services with 24 busy processes in 24 sessions between them: over some time some of every service are held back, and the
-    # first process of a service with `init` never is. On a very busy computer the watchers hardly get to look (they say how often they
-    # did), so a run with few looks says nothing and is made again; a run with enough of them must show it.
+    # first process of a service with `init` never is. A watcher has to wait for its turn between the 24, so it looks a few times in a
+    # second and no more, and on a very busy computer hardly at all (it says how often): a run with too few looks says nothing and is
+    # made again; a run with enough of them must show it.
     seen = []
     for i in range(4):
         r = boot(a, "many%d" % i, plan([], [
@@ -288,10 +292,10 @@ def many_processes_and_seeded_preemption(a):
         c = r["console"]
         got = [(c.of(n) or ["none"])[0].split() for n in range(3)]
         seen.append([" ".join(g) for g in got])
-        if not ended(c, 0) or any(g[0] == "held" and (g[-1] == "0" or (int(g[-1]) >= 500 and int(g[1]) < 2)) for g in got):
+        if not ended(c, 0) or (got[1][0] == "held" and got[1][5] != "0") or any(g[0] == "held" and (int(g[-1]) >= LOOKS and int(g[1]) < 2) for g in got):
             return False, dict(r, out=seen)
-        if all(g[0] == "held" and int(g[-1]) >= 500 for g in got):
-            return got[1][5] == "0", dict(r, out=seen)  # `first 0`: the helper of `b` kept its ordinary policy
+        if all(g[0] == "held" and int(g[-1]) >= LOOKS for g in got):
+            return True, dict(r, out=seen)  # `first 0` above: the helper of `b` kept its ordinary policy
     return False, dict(r, out=seen)
 
 
@@ -425,31 +429,62 @@ def a_start_that_is_refused(a):
 
 # ---- the parts that faults will use (the kernel command line asks for them; the host never does) ----
 
+STILL_MS = 400  # a request below has 1000 ms
+
+
+def paced(text):
+    return sh("/hs-compose-case pace /tmp/done & " + text + "; touch /tmp/done; wait")
+
+
+def when_not_standing_still(a, name, look):
+    """The requests of these cases have a time limit in the guest's clock, and in QEMU two things use that time up. The seeded hold: its
+    busy loop is counted in branches, which QEMU carries out slowly, while the time between two of them is real time, so the hold takes
+    most of the guest's processor (measured here: the longest step of the test took about 950 ms with it, 50 to 180 ms without). These
+    cases are not about the hold and boot with off=preempt. And a busy computer: the guest's clock goes on while QEMU does not run. With
+    QEMU held for 1.6 s now and then, a request on a network that nobody had cut failed too. So the test service measures the longest
+    time in which it got nothing done. look(name) boots and returns whether all was right, the result and the lines of the test. A wrong
+    run counts, unless the guest stood still for long: then it is made again."""
+    seen = []
+    for i in range(4):
+        ok, r, out = look("%s%d" % (name, i))
+        pace = [int(l.split()[1]) for l in out if l.startswith("pace ")]
+        seen.append([ok, pace, out])
+        if ok or not pace or pace[0] <= STILL_MS:
+            break
+    return ok, dict(r, out=seen)
+
+
 @case
 def a_service_stopped_and_started_again(a):
     # its own changes and its volumes stay, its processes and its connections do not; it is an event, and no end
-    r = boot(a, "restart", plan(["n"], [
-        service("web", sh("echo start >> /count; echo starts=$(wc -l < /count) >&2; " + SERVE % "web"), nets=[0], health=OK80),
-        service("check", sh("for i in $(seq 12); do wget -T 1 -q -O- http://web/x 2>/dev/null || echo down; sleep 0.5; done"), test=True, nets=[0]),
-    ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:1500:3500")
-    c = r["console"]
-    out = c.of(1)
-    squeezed = [l for i, l in enumerate(out) if i == 0 or out[i - 1] != l]
-    return (ended(c, 0) and squeezed == ["I am web", "down", "I am web"] and c.of(0, "E") == ["starts=1", "starts=2"] and not c.our("HS_SVC_END")
-            and [e[2:4] for e in c.events()] == [("start", 1), ("stop", 0), ("start", 0)] and [e[0] for e in c.events()] == [1, 2, 3]), dict(r, out=out)
+    def look(name):
+        r = boot(a, name, plan(["n"], [
+            service("web", sh("echo start >> /count; echo starts=$(wc -l < /count) >&2; " + SERVE % "web"), nets=[0], health=OK80),
+            service("check", paced("for i in $(seq 12); do wget -T 1 -q -O- http://web/x 2>/dev/null || echo down; sleep 0.5; done"), test=True, nets=[0]),
+        ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:1500:3500", off="preempt")
+        c = r["console"]
+        out = c.of(1)
+        lines = [l for l in out if not l.startswith("pace ")]
+        squeezed = [l for i, l in enumerate(lines) if i == 0 or lines[i - 1] != l]
+        return (ended(c, 0) and squeezed == ["I am web", "down", "I am web"] and c.of(0, "E") == ["starts=1", "starts=2"] and not c.our("HS_SVC_END")
+                and [e[2:4] for e in c.events()] == [("start", 1), ("stop", 0), ("start", 0)] and [e[0] for e in c.events()] == [1, 2, 3]), r, out
+    return when_not_standing_still(a, "restart", look)
 
 
 @case
 def a_cable_down_and_up(a):
-    r = boot(a, "cut", plan(["n", "m"], [
-        web("web", nets=[0, 1]),
-        service("check", sh("for i in $(seq 14); do wget -T 1 -q -O- http://10.77.0.2/x 2>/dev/null || echo down; wget -T 1 -q -O- http://10.77.1.2/x || echo other-down; "
-                            "sleep 0.3; done"), test=True, nets=[0, 1]),
-    ]), [a.image], cmdline="HS_SUPERVISE_TEST=cut:0:0:1500:4500")
-    c = r["console"]
-    out = c.of(1)
-    return (ended(c, 0) and "down" in out and "other-down" not in out and out[0] == "I am web" and out[-2] == "I am web"
-            and [e[2:] for e in c.events()] == [("start", 1, "-"), ("cut", 0, "n"), ("heal", 0, "n")]), dict(r, out=out)
+    def look(name):
+        r = boot(a, name, plan(["n", "m"], [
+            web("web", nets=[0, 1]),
+            service("check", paced("for i in $(seq 14); do wget -T 1 -q -O- http://10.77.0.2/x 2>/dev/null || echo down; "
+                                   "wget -T 1 -q -O- http://10.77.1.2/x || echo other-down; sleep 0.3; done"), test=True, nets=[0, 1]),
+        ]), [a.image], cmdline="HS_SUPERVISE_TEST=cut:0:0:1500:4500", off="preempt")
+        c = r["console"]
+        out = c.of(1)
+        lines = [l for l in out if not l.startswith("pace ")]
+        return (ended(c, 0) and "down" in lines and "other-down" not in lines and lines[:1] == ["I am web"] and lines[-2:-1] == ["I am web"]
+                and [e[2:] for e in c.events()] == [("start", 1, "-"), ("cut", 0, "n"), ("heal", 0, "n")]), r, out
+    return when_not_standing_still(a, "cut", look)
 
 
 # ---- the example of the design with a real database ----
