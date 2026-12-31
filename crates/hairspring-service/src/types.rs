@@ -1,4 +1,5 @@
 use crate::RunCompletion;
+use hairspring_engine::branch::BranchRequest;
 use hairspring_engine::config::{
     Budget, CheckpointAt, TargetKind, DHYVE_BACKEND_ID, DHYVE_DEFAULT_BRANCH_LIMIT,
     DHYVE_DEFAULT_MEMORY_MIB,
@@ -30,6 +31,9 @@ pub(crate) struct JobPayload {
     /// then not named. It stays on the server: a remote worker is not told and need not know.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub range_named: bool,
+    /// Set for a run that starts from a point of an earlier run's trial (experimental).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchRequest>,
 }
 
 impl JobPayload {
@@ -65,6 +69,9 @@ pub struct DhyveSettings {
     /// Only with `checkpoint_at` = `ready`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_timeout_secs: Option<u64>,
+    /// Whether other seeds can be run from a point of a finished trial (experimental); absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_points: bool,
 }
 
 impl DhyveSettings {
@@ -84,6 +91,7 @@ impl DhyveSettings {
             checkpoint_at,
             ready_timeout_secs: (checkpoint_at == CheckpointAt::Ready)
                 .then(|| kind.ready_timeout_secs()),
+            branch_points: kind.branch_points(),
         })
     }
 }
@@ -190,6 +198,10 @@ pub struct LeasedJob {
     /// does not read it and runs a search; the server notices that from the trial rows it receives.
     #[serde(default)]
     pub mode: RunMode,
+    /// The point the run starts from, when it is a branch (experimental). A worker that does not know it runs plain seeds;
+    /// the server sees that its result has no receipt and does not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchRequest>,
 }
 
 /// Access level of a caller. Higher roles include every lower one.
