@@ -315,6 +315,44 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_point_that_is_not_in_its_form_is_not_kept() {
+        use hairspring_engine::branch::ReachedStep;
+        let good = SavedPoint {
+            input_id: "ab".repeat(32),
+            save_count: 9,
+            branch: Some(BranchReceipt {
+                run_id: "run_0123".into(),
+                trial: 0,
+                checked: true,
+                same_devices: true,
+                steps: vec![ReachedStep {
+                    seed: 1,
+                    branches: 5,
+                    behaviour: "b1".into(),
+                }],
+                line: Some("a\nb".into()),
+            }),
+            lines: vec![],
+        };
+        let kept = saved_point(&good).unwrap();
+        assert_eq!(kept.branch.unwrap().line.as_deref(), Some("a b"));
+        let without = |change: fn(&mut BranchReceipt)| {
+            let mut bad = good.clone();
+            change(bad.branch.as_mut().unwrap());
+            saved_point(&bad)
+        };
+        assert_eq!(without(|b| b.run_id = "run 1\u{202e}".into()), None);
+        assert_eq!(without(|b| b.run_id = String::new()), None);
+        assert_eq!(without(|b| b.steps.clear()), None);
+        assert_eq!(without(|b| b.steps[0].behaviour = "b 1".into()), None);
+        let short = SavedPoint {
+            input_id: "abab".into(),
+            ..good.clone()
+        };
+        assert_eq!(saved_point(&short), None);
+    }
+
+    #[test]
     fn long_text_is_cut_on_a_character_boundary_and_says_so() {
         // Multi-byte characters across the cut point must not be split.
         for long in [

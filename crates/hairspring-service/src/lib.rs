@@ -150,6 +150,19 @@ fn new_secret() -> Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The notes a run finished with, from its `finished` event. A run without any, or one stored before they were kept,
+/// has none; text that is not as expected is left out, never trusted.
+fn warnings_in(finished: &serde_json::Value) -> Vec<String> {
+    let listed = finished.get("warnings").and_then(|w| w.as_array());
+    listed
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .take(sanitize::MAX_WARNINGS)
+        .map(sanitize::public_text)
+        .collect()
+}
+
 fn summary(f: &FailureRecord) -> FailureSummary {
     FailureSummary {
         id: f.id.clone(),
@@ -321,7 +334,7 @@ impl Service {
                 run.state,
                 RunState::Passed | RunState::Inconclusive | RunState::Failed
             );
-        let warnings = self.stored_warnings(id)?;
+        let warnings = warnings_in(&self.finished_event(id)?);
         Ok(Some(RunDetail {
             run,
             failures,
@@ -454,6 +467,7 @@ impl Service {
             false => None,
         };
         let cuts = self.cut_rows(&run, inconclusive)?;
+        let finished = self.finished_event(run_id)?;
         let coverage = match rows_held {
             Some(_) => None,
             None => completion::seed_coverage(&run, trials, cuts),
@@ -480,30 +494,12 @@ impl Service {
                 coverage,
                 no_answer,
                 rows_held,
-                warnings: self.stored_warnings(run_id)?,
-                saved_point: self.stored_saved_point(run_id)?,
+                warnings: warnings_in(&finished),
+                saved_point: points::saved_point_in(&finished),
             }
             // The state stored now says this itself. It is worked out again for runs stored as passed before it did.
             .named_if(sweep::range_named_of(&run.config_json)),
         ))
-    }
-
-    /// The notes the run finished with, from its `finished` event. A run without any, or one stored before they were kept,
-    /// has none; text that is not as expected is left out, never trusted.
-    fn stored_warnings(&self, run_id: &str) -> Result<Vec<String>> {
-        let finished = self.said_by(run_id)?.finished;
-        Ok(finished
-            .as_ref()
-            .and_then(|value| value.get("warnings"))
-            .and_then(|w| w.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str())
-                    .take(sanitize::MAX_WARNINGS)
-                    .map(sanitize::public_text)
-                    .collect()
-            })
-            .unwrap_or_default())
     }
 
     pub fn events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>> {

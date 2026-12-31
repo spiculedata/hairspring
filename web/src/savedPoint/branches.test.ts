@@ -53,7 +53,7 @@ describe('the words', () => {
     expect(branchResult(branch())).toBe('10 seeds, no failure seen');
     expect(branchResult(branch({ violations: 2 }))).toBe('10 seeds, 2 failed');
     expect(branchResult(branch({ state: 'running', checked: null }))).toBe('running');
-    expect(branchResult(branch({ state: 'error', checked: false, trials: 0 }))).toBe('nothing was run from this point');
+    expect(branchResult(branch({ state: 'error', checked: false, trials: 0 }))).toBe('no result from this point');
   });
 
   it('name a point by its count once that is known', () => {

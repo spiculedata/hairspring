@@ -253,7 +253,10 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. Other backends do
+that was cancelled or ended in an error, may have nothing to draw. Every seed of a run starts from the run's one saved
+point. For a target with `branch_points = true` the section goes on with **Points inside a trial**: the branches that were started from the run's trials,
+each with its moment, its trial and its result, and a form to start one, which needs the `run` role. The page of a branch says which run and trial it comes from, and says that its seeds
+start from the chosen moment only when the worker repeated that trial and checked it. Other backends do
 not start their seeds from a shared saved point, and the page says so and draws nothing.
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial

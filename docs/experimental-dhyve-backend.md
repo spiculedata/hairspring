@@ -594,7 +594,8 @@ with all its branches has at most 1000 branch runs. A finding's bundle records `
 not available, as for every run of this backend. `hairspring gc` removes a run and its branches together or not at all.
 
 **Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
-wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed.
+wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed. A
+cancelled branch stores no record of the check, so it cannot be branched from again.
 
 **Disk.** The save at the point is about as big as the guest's memory. It is removed when the command ends, so a second branch from the
 same point repeats the trial again. If Hairspring itself is killed (`kill -9`, or the machine goes down), the save stays, up to 3 GiB, in

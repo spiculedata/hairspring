@@ -221,6 +221,10 @@ fn ingest_stores_trials_and_catalog_and_reads_them_back(s: &dyn Store) {
         .unwrap();
     assert_eq!(outcome, applied(2, 0));
     assert_eq!(s.count_trials(&r.id).unwrap(), 2);
+    let with = |id: &str, verdict| s.count_trials_with(id, verdict).unwrap();
+    assert_eq!(with(&r.id, TrialVerdict::Violation), 1);
+    assert_eq!(with(&r.id, TrialVerdict::Cut), 0);
+    assert_eq!(with("run_none", TrialVerdict::Violation), 0);
     assert_eq!(s.get_run(&r.id).unwrap().unwrap().catalog_size, 1);
     assert_eq!(s.get_catalog(&r.id).unwrap(), vec![row(0, "a.b", true)]);
     let back = s.get_trial(&r.id, 1).unwrap().unwrap();

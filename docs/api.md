@@ -435,7 +435,7 @@ stopped a queued or running run and `{"cancelled":false}` when the run had alrea
 the run is a branch itself), `branches` (newest first; `limit` 1 to 200, default 100) and `branch_count`, how many there are in all. A branch has `run_id`,
 `state`, `from_run`, `trial`, `trial_seed`, `level`, `at` (the point as it was asked for), `branches` (the point's count), `line` (the output line
 right before it; text of the program under test), `point` (a hash that is equal for the same point in any run), `checked` (whether the worker repeated the trial and
-found the stored result, output, branch count, registers and memory again; `null` until the run ends), `first_seed`, `seeds`, `trials`, `violations`, `error` and `created_at`. Seeds are strings.
+found the stored result, output, branch count, registers and memory again; `null` until the run ends, and for a cancelled one), `first_seed`, `seeds`, `trials`, `violations` (`null` unless `checked` is true), `error` and `created_at`. Seeds are strings.
 
 `POST` (role `run`) starts a branch and answers `201 Created` with the new run, queued:
 

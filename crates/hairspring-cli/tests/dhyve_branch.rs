@@ -117,6 +117,23 @@ fn the_command_says_when_the_devices_differ_and_when_the_repeat_is_another_trial
 }
 
 #[test]
+fn a_seed_that_fails_from_the_point_gives_the_exit_code_of_a_violation() {
+    let rig = rig("branch-violation", true);
+    let run = parent(&rig);
+    let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
+    std::fs::write(
+        rig.root.join("fake/modes"),
+        "user timeline\ntimeline exit_odd\n",
+    )
+    .unwrap();
+    // Trial 1 has seed 102, which passes; of the new seeds 501 fails.
+    let asked = ["--at", "5000", "--seeds", "2", "--first-seed", "500"];
+    let (code, said) = branch(&rig, &run, &asked);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("501"), "{said}");
+}
+
+#[test]
 fn what_cannot_be_branched_is_refused_with_the_reason() {
     let off = rig("branch-off", false);
     let run = parent(&off);
