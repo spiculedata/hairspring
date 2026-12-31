@@ -5,10 +5,12 @@ and nothing about whether a run repeats: there is no save and no restore, each s
 HS_READY.
 
   qemu_pack.py --base INITRD-COMPOSE.cpio --kernel VMLINUZ --qemu QEMU --tool DHYVE-USER-TOOL --pack FILE.hspack --scratch SCRATCH
-               [--memory-mib N] [--seeds 1,2] [--timeout SECS] [--want KIND,KIND]
+               [--memory-mib N] [--seeds 1,2] [--timeout SECS] [--want KIND,KIND] [--even-clock]
 
 --tool is `dhyve-user-tool`, built with the `driver` feature of hairspring-dhyve. One line for each seed: the seed, then what the tool
-said (`pass`, `violation <reason>`, ...). With --want, one kind for each seed; the exit status is 1 when one differs."""
+said (`pass`, `violation <reason>`, ...). With --want, one kind for each seed; the exit status is 1 when one differs.
+--even-clock: a nanosecond of the guest for each instruction, so that the time limits of a project (health checks, its own requests) don't
+run out only because QEMU is slow. --timeout is still the computer's time."""
 import argparse
 import os
 import re
@@ -32,6 +34,7 @@ def main():
     ap.add_argument("--seeds", default="1")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--want", default="")
+    ap.add_argument("--even-clock", action="store_true")
     a = ap.parse_args()
     seeds = [int(s) for s in a.seeds.split(",")]
     want = a.want.split(",") if a.want else [None] * len(seeds)
@@ -42,7 +45,7 @@ def main():
     subprocess.run([a.tool, "build-compose", a.base, initrd, a.pack, "--memory-mib", str(a.memory_mib)], check=True)
     wrong = 0
     for seed, kind in zip(seeds, want):
-        r = qemu_boot.run_qemu(a.qemu, a.kernel, a.scratch, f"seed-{seed}", initrd, seed=seed, timeout=a.timeout, memory=f"{a.memory_mib}M")
+        r = qemu_boot.run_qemu(a.qemu, a.kernel, a.scratch, f"seed-{seed}", initrd, seed=seed, timeout=a.timeout, memory=f"{a.memory_mib}M", icount="shift=0,sleep=off" if a.even_clock else None)
         log = os.path.join(a.scratch, f"seed-{seed}.log")
         with open(log, "w", encoding="latin-1", newline="") as f:
             f.write("\n".join(l for l in r["text"].split("\n") if not POWER_OFF.search(l)))
