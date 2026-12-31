@@ -15,7 +15,7 @@ use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hairspring_mcp::validate;
-use hairspring_service::{PropertyQuery, Role, SeedQuery, StripQuery, TrialQuery};
+use hairspring_service::{BugLimits, PropertyQuery, Role, SeedQuery, StripQuery, TrialQuery};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -189,6 +189,17 @@ pub async fn strip(
         limit: limit(&p)?,
     };
     json(blocking(move || s.svc.strip(&id, &q)).await?)
+}
+
+/// A run's failures by what failed (experimental). What one request reads is bounded by [`BugLimits`]; the answer says when
+/// that was not everything.
+pub async fn bugs(
+    State(s): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    read_run_id(&caller, &id)?;
+    json(blocking(move || s.svc.run_bugs(&id, BugLimits::default())).await?)
 }
 
 /// The stored confirmation checks of a failure, and where they leave it. A malformed id is a 404, like an unknown one.

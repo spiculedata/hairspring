@@ -69,6 +69,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
 | `GET /api/runs/{id}/coverage` | `read` | cumulative coverage over trials |
+| `GET /api/runs/{id}/bugs` | `read` | experimental: the run's failures, [each way of failing once](experimental-bugs.md) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
 | `GET /api/failures/{id}` | `read` | one failure: its steps and bundle |
