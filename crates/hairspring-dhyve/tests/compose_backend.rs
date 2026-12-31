@@ -568,3 +568,25 @@ fn a_finding_of_a_branch_of_a_project_is_not_replayed_or_confirmed() {
     assert!(said.contains("moment of an earlier trial"), "{said}");
     assert_eq!(shop.rig.start_words().len(), starts, "nothing was run");
 }
+
+#[test]
+fn a_projects_seed_from_the_point_is_run_once_more_after_a_wrong_stop() {
+    let (shop, request) = branching("cb-branch-again", PointAt::Branches(5000));
+    let good = "timeline exit_odd";
+    let mut starts = vec!["user timeline"];
+    starts.extend([good; 3]);
+    starts.extend(["timeline exit_odd wrong_stop", good]);
+    from_now(&shop, &starts);
+    let before = shop.rig.trials().len();
+    let out = branch(&shop, &request, 2);
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    use ReportedVerdict::{Pass, Violation};
+    assert_eq!(verdicts, [(200, Pass), (201, Violation)], "{:?}", out.error);
+    let seeds = &shop.rig.trials()[before + 3..];
+    assert_eq!(seeds.len(), 3, "{seeds:?}");
+    // From the save at the point, not from the one before the trial.
+    for (line, seed) in seeds.iter().zip([200, 200, 201]) {
+        let start = format!("seed={seed} from=400000 look=1 ");
+        assert!(line.starts_with(&start), "{line}");
+    }
+}
