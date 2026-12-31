@@ -20,7 +20,7 @@ const NOTHING_TO_COMPARE: &str =
     "not every rerun and replay gave the recorded failure, so there are no ends to compare";
 const DID_NOT_FAIL: &str = "the seed did not fail";
 const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
-const SAME_BUT_CWD: &str = "the control is the same program as the target with another `cwd`, so it is not a control; nothing was run for it";
+const SAME_BUT_CWD: &str = "the control is the same program as the target with another `cwd`, so it is not a control; nothing was run for it. If `cwd` decides which build runs, name that build by its full path in `command`";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 const NO_FINAL_STATE: &str = "the log of a VM did not end with its final state";
 const MACHINE: &str =

@@ -455,7 +455,8 @@ hash and holds neither the program nor the save.
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
 
 The control must have the target's environment variables, memory, branch limit, save point and `branch_points`; else it is not run. The same program under
-another name, or with only another `cwd`, is no control and is not run either; a fixed program may have another `cwd`. A control saved at `ready` that never took its seed is inconclusive. With
+another name, or with only another `cwd`, is no control and is not run either; a fixed program may have another `cwd`. If only `cwd` decides which
+build runs, name the build by its full path in `command`. A control saved at `ready` that never took its seed is inconclusive. With
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
