@@ -450,7 +450,8 @@ another name is no control and is not run either. A control saved at `ready` tha
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
-is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first.
+is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first,
+and the files of a save that was being written are removed.
 
 **When something is not as recorded.**
 
@@ -463,7 +464,7 @@ is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect a
   not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed."
 
 - *The seed fails, but with another kind, text or exit status:* this is neither the finding nor a fix. The result is inconclusive, names what
-  differs (`other_failure`) and exits with 3.
+  differs (`other_failure`) and exits with 3. That holds for a confirmation too, even when other runs of the seed did not fail.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
