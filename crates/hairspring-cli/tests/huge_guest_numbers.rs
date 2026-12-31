@@ -97,3 +97,25 @@ fn invisible_characters_in_the_violation_do_not_hide_the_finding() {
     assert_found("format", WORK, "a real bug \u{200b}\u{202e}here");
     assert_found("control", WORK, "a real bug \u{7}\u{1b}[31mhere");
 }
+
+#[test]
+fn counts_of_a_property_that_add_up_past_the_largest_do_not_hide_the_finding() {
+    let max = u64::MAX;
+    assert_finding(
+        "sums",
+        &format!(
+            r#"{{"v":1,"kind":"catalog","proc":"p1","id":"x","type":"sometimes","must_hit":true,"msg":"m"}}
+HAIRSPRING_EVENT {{"v":1,"kind":"assert","proc":"p1","id":"x","hits":{max},"trues":{max},"falses":0,"first_false":null,"first_true":null}}
+HAIRSPRING_EVENT {{"v":1,"kind":"assert","proc":"p1","id":"x","hits":1,"trues":0,"falses":1,"first_false":null,"first_true":null}}"#
+        ),
+    );
+}
+
+#[test]
+fn a_violation_that_starts_with_the_servers_own_words_does_not_hide_the_finding() {
+    assert_found(
+        "marker",
+        WORK,
+        "digest not stored: the run's digest allowance is used up. Worker's reason: a real bug",
+    );
+}

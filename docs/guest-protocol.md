@@ -253,7 +253,8 @@ Ids and process tags are 1 to 128 and 1 to 64 bytes of `[A-Za-z0-9._:/-]`; threa
 set plus `#`; messages are at most 512 bytes. At most 4096 ids per process, 256 `thread` lines per process, 64
 processes and 4 MiB of event lines per trial. Malformed, over-limit, duplicate and uncatalogued lines are dropped
 (duplicate asserts are summed) and counted; a trial with any of those, a conflict or a failed cross-check is marked
-degraded. `loc.line` and the trial's sum of `work.ops` are stored up to 2^63-1; a larger one is stored as that.
+degraded. `loc.line`, the trial's sum of `work.ops` and a property's `trues` and `falses` in a trial are
+stored up to 2^63-1 each; a larger one is stored as that, and `hits` is the sum of the stored two.
 
 The 4 MiB event budget (`max_event_bytes_per_trial` in the schema; 1 MiB before it was raised) applies to each
 transport separately (stdout, stderr and the events file), and within one transport it is shared by every process in the
