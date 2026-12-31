@@ -581,6 +581,7 @@ fn branching(name: &str, at: PointAt) -> (Shop, BranchRequest) {
             behaviour: trial.behaviour_hash.clone(),
         }],
         check_only: false,
+        ask: None,
     };
     (shop, request)
 }
