@@ -1,6 +1,7 @@
 //! Service layer: the single place that turns "start a run / lease a job /
 //! record an outcome / replay a bundle" into store and engine calls. The CLI,
 //! the REST server, remote workers and the MCP server all go through it.
+mod bugs;
 mod claim_view;
 pub mod claims;
 mod command_keys;
@@ -40,6 +41,10 @@ mod types;
 pub mod view;
 mod workers_view;
 
+pub use bugs::{
+    BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
+    MAX_GROUP_SIGNS,
+};
 pub use claim_view::ClaimView;
 pub use completion::{completion_of, RunCompletion};
 pub use confirm::ConfirmationReceipt;
