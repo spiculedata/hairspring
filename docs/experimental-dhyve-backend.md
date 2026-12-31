@@ -1006,7 +1006,8 @@ the next group starts when the last VM of a group has ended. The prepare still r
   names copies of guest memory (`state_mem.bin`) that an earlier run left under the state directory; delete them when no command is running.
 - **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp runs one seed at a time, and says so.
 
-To check a finding, unset the variable and run its seed alone.
+To check a finding, use `hairspring confirm` (see "Checking a finding again"). It runs the seed alone each time, whatever this
+variable says.
 
 ## Running without root
 
