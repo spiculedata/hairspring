@@ -1,9 +1,11 @@
 use crate::checks::{CheckRecord, ConfirmationOutcome, NewConfirmation};
 use crate::digest_allowance::DigestUse;
+use crate::experiments::{ExperimentRecord, NewExperiment};
 use crate::lineage::*;
 use crate::run_inputs::{NewRunInputs, RunInputsOutcome, RunInputsRecord};
 use crate::run_mode::mode_of_config;
 use crate::sqlite_checks as checks;
+use crate::sqlite_experiments;
 use crate::sqlite_explorer as explorer;
 use crate::sqlite_lineage as lineage;
 use crate::sqlite_read_pool::ReadPool;
@@ -690,6 +692,22 @@ impl Store for SqliteStore {
 
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>> {
         self.read(|c| sqlite_run_inputs::get(c, run_id))
+    }
+
+    fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {
+        sqlite_experiments::begin(&mut self.conn(), new, now)
+    }
+
+    fn end_experiment(&self, id: &str, end_json: &str, now: i64) -> Result<bool> {
+        sqlite_experiments::end(&self.conn(), id, end_json, now)
+    }
+
+    fn get_experiment(&self, id: &str) -> Result<Option<ExperimentRecord>> {
+        self.read(|c| sqlite_experiments::get(c, id))
+    }
+
+    fn list_experiments(&self, run_id: &str, limit: u32) -> Result<Vec<ExperimentRecord>> {
+        self.read(|c| sqlite_experiments::list(c, run_id, limit))
     }
 
     fn put_run_identity(&self, identity: &RunIdentity) -> Result<IdentityOutcome> {

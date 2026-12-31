@@ -7,6 +7,7 @@ mod client_addr;
 mod confirm_api;
 mod conn;
 mod error;
+mod experiment_api;
 mod limits;
 mod ndjson;
 mod organisation;
@@ -30,6 +31,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use confirm_api::Confirmations;
+use experiment_api::Experiments;
 use hairspring_engine::engine::Engine;
 use hairspring_mcp::{McpServer, ReplaySlots, DEFAULT_MAX_REPLAYS};
 use hairspring_service::Service;
@@ -105,6 +107,10 @@ pub struct ServerConfig {
     /// A confirmation runs target code on this server for up to two minutes, so one beyond the cap is refused with
     /// 429 and `Retry-After` rather than queued, and a failure has at most one at a time.
     pub max_confirmations: usize,
+    /// Experimental, off by default: callers with the admin role may run one command, or read one file out, in a copy of a stored
+    /// trial's machine (`POST /api/runs/{id}/experiments`). It needs tokens, and [`ServerConfig::embedded_workers`] above 0: nothing
+    /// of it is ever given to a remote worker.
+    pub allow_exec: bool,
     /// Shut down on Ctrl-C, and on Unix on SIGTERM (for the CLI).
     pub handle_ctrl_c: bool,
     /// The organisation's name, shown in the web UI's top bar when set. Plain text of at most
@@ -133,6 +139,7 @@ impl ServerConfig {
             max_connections: DEFAULT_MAX_CONNECTIONS,
             max_replays: DEFAULT_MAX_REPLAYS,
             max_confirmations: 0,
+            allow_exec: false,
             handle_ctrl_c: false,
             organisation: None,
             trusted_proxies: TrustedProxies::default(),
@@ -162,6 +169,9 @@ impl ServerConfig {
             return Err(invalid(
                 "the confirmation cap must be between 0 (off) and 4",
             ));
+        }
+        if self.allow_exec && self.auth.is_open() {
+            return Err(invalid(experiment_api::NEEDS_TOKENS));
         }
         if self.header_read_timeout.is_zero() || self.body_read_timeout.is_zero() {
             return Err(invalid("read timeouts must be longer than zero"));
@@ -195,6 +205,8 @@ pub struct AppState {
     pub replays: ReplaySlots,
     /// Confirmations started from the API: the cap, and which failures have one running.
     pub confirms: Confirmations,
+    /// Commands in copies of trials' machines: whether they are allowed, the one that runs and the answers kept.
+    pub experiments: Experiments,
     /// Searches of kept output running now.
     pub output_searches: Arc<output_api::SearchSlots>,
     /// Time allowed for reading a request body.
@@ -420,6 +432,14 @@ fn router(state: AppState) -> Router {
             "/api/runs/{id}/points",
             get(api::run_points).post(api::start_branch),
         )
+        .route(
+            "/api/runs/{id}/experiments",
+            get(experiment_api::list)
+                .post(experiment_api::start)
+                .layer(DefaultBodyLimit::max(experiment_api::MAX_BODY_BYTES)),
+        )
+        .route("/api/experiments/{id}", get(experiment_api::get))
+        .route("/api/experiments/{id}/file", get(experiment_api::file))
         .route("/api/runs/{id}/events", get(sse::events))
         .route("/api/runs/{id}/properties", get(read_api::properties))
         .route("/api/runs/{id}/properties/{idx}", get(read_api::property))
@@ -558,6 +578,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         caller_streams: Arc::new(CallerStreams::new(config.max_sse_streams_per_caller)),
         replays,
         confirms: Confirmations::new(config.max_confirmations),
+        experiments: Experiments::new(config.allow_exec, config.embedded_workers),
         output_searches: Arc::new(output_api::SearchSlots::default()),
         body_read_timeout: config.body_read_timeout,
         organisation: config.organisation_name()?,
@@ -657,6 +678,7 @@ mod tests {
             caller_streams: Arc::new(CallerStreams::new(1)),
             replays: ReplaySlots::new(1),
             confirms: Confirmations::new(0),
+            experiments: Experiments::new(false, 0),
             body_read_timeout: Duration::from_secs(5),
             organisation: None,
             trusted_proxies: Arc::new(TrustedProxies::default()),

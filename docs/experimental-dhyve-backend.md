@@ -725,7 +725,12 @@ the program's file system. On this side only the file you name is written, with 
 mode 0600: a line before it starts, with the whole command, and a line when it has ended, without the output. When the first line cannot be written, nothing
 is run. A command line can hold a password: it is in this file as you typed it. Nothing removes the file, `hairspring gc` neither.
 
-**Not there:** an HTTP route, an MCP tool, the web UI, and a choice of the service in a Docker Compose target.
+**On a server.** `hairspring serve --allow-exec` lets callers with the `admin` role do the same over HTTP; see [api.md](api.md#apirunsidexperiments).
+`HAIRSPRING_ALLOW_EXEC` does not turn it on. It needs tokens and workers of the server's own (`--workers` above 0): the work is done on the server's machine and
+is refused for a trial that a remote worker ran. There the record is in the results database, in a table of its own that no list, rate or report reads
+and that is made by the first use. It holds the whole command and the caller's label, and not the output. `hairspring gc` does not remove it.
+
+**Not there:** an MCP tool, the web UI, and a choice of the service in a Docker Compose target.
 
 It needs a guest image made with this version's `guest/dhyve/build_image.sh --branch-points`, for the run the trial belongs to as well. An older one is
 refused before a VM starts.

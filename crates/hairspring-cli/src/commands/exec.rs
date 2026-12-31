@@ -1,16 +1,16 @@
 //! `hairspring exec` and `hairspring copy`: one command, or one file read out, in a copy of a stored trial's machine at a chosen moment
-//! (experimental). Only here, and only with the switch in the environment: there is no HTTP route, no MCP tool and no job for it.
+//! (experimental), run by this process and only with the switch in the environment. The server has routes of its own for it; there is no MCP
+//! tool and no job.
 use super::branch::point;
 use super::exec_files::{check_target, log_path, write_target, Entry};
 use crate::cli::{CopyArgs, ExecArgs, PointArgs};
 use crate::ctx::{CmdResult, Ctx};
-use hairspring_core::environment::is_unsafe_display_char;
 use hairspring_engine::ask::{Answer, Ask, End, What, MAX_FILE_BYTES, MAX_TIME_MS};
 use hairspring_engine::backend::RunRequest;
-use hairspring_engine::report::RunStatus;
 use hairspring_hermit::interrupt;
+use hairspring_service::experiments::{describe_end, printable, read_outcome, why_not};
 use hairspring_store::sha256_hex;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::io::Write;
 
 const SWITCH: &str = "HAIRSPRING_ALLOW_EXEC";
@@ -146,22 +146,8 @@ fn answer(
         }
         !interrupt::requested()
     });
-    let answered = outcome.map_err(|e| e.to_string()).and_then(|o| {
-        let error = o.error.filter(|_| o.status == RunStatus::Error);
-        match (error, o.saved_point) {
-            (Some(why), _) => Err(why),
-            (None, Some(point)) => {
-                let branches = point
-                    .branch
-                    .and_then(|b| b.steps.last().map(|s| s.branches))
-                    .unwrap_or(0);
-                let answer = point.answer.ok_or("the backend gave no answer")?;
-                Ok((branches, answer))
-            }
-            (None, None) => Err("the backend gave no answer".into()),
-        }
-    });
-    if let Err(e) = entry.end(end_of(&answered)) {
+    let answered = read_outcome(outcome);
+    if let Err(e) = entry.end(describe_end(&answered)) {
         writeln!(
             err,
             "warning: how it ended could not be written to the log: {e}"
@@ -179,61 +165,6 @@ fn answer(
     Ok(answer)
 }
 
-/// How a use ended, for the log. What a command printed is not written there.
-fn end_of(answered: &Result<(u64, Answer), String>) -> Value {
-    match answered {
-        Err(why) => json!({"error": why}),
-        Ok((branches, answer)) => match &answer.end {
-            End::NotDone { step, errno } => {
-                json!({"branches": branches, "not_done": step, "errno": errno})
-            }
-            End::Done {
-                code,
-                signal,
-                bytes,
-                cut,
-                late,
-            } => json!({
-                "branches": branches,
-                "code": code,
-                "signal": signal,
-                "bytes": bytes,
-                "cut": cut,
-                "late": late,
-                "file_sha256": (!answer.file.is_empty()).then(|| sha256_hex(&answer.file)),
-            }),
-        },
-    }
-}
-
-/// In words, because the numbers are Linux's and this host's can be others.
-fn why_not(step: &str, errno: u32) -> String {
-    match (step, errno) {
-        ("exec", 2) => "there is no such program in the guest (a name without a slash is looked for in the PATH of the target's program, and nothing goes through a shell)".into(),
-        ("exec", 13) => "the program in the guest may not be run: it is not executable".into(),
-        ("open", 2) => "there is no such file in the guest at that moment".into(),
-        ("open", 40) => "the path leads through too many links, or out of the program's file system".into(),
-        ("type", 40) => "that is a link: name the file it points to".into(),
-        ("type", 21) => "that is a folder: one file is read at a time".into(),
-        ("type", _) => "that is not a regular file".into(),
-        ("size", _) => format!("the file is larger than {MAX_FILE_BYTES} bytes"),
-        ("time", _) => "the file could not be read in time".into(),
-        _ => format!("the guest could not do it: step `{step}`, Linux error {errno}"),
-    }
-}
-
-/// A line of the guest's, fit for a terminal: a tab is a space, and any other character that could change the display is `?`.
-fn printable(text: &[u8]) -> String {
-    String::from_utf8_lossy(text)
-        .chars()
-        .map(|c| match c {
-            '\t' => ' ',
-            c if is_unsafe_display_char(c) => '?',
-            c => c,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,12 +176,5 @@ mod tests {
             let why = check_switch(off).unwrap_err().to_string();
             assert!(why.contains("HAIRSPRING_ALLOW_EXEC=1"), "{off:?}: {why}");
         }
-    }
-
-    #[test]
-    fn a_line_cannot_change_the_terminal() {
-        let line = "a\tb \x1b]0;t\x07 \u{202e}x \u{e9}".as_bytes();
-        assert_eq!(printable(line), "a b ?]0;t? ?x \u{e9}");
-        assert_eq!(printable(b"\xff|  two"), "\u{fffd}|  two");
     }
 }

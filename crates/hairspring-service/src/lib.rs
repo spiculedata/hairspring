@@ -14,6 +14,7 @@ mod coverage_series;
 mod decide;
 mod digest_cap;
 mod error;
+pub mod experiments;
 mod ingest;
 mod jobs;
 mod list_pages;
@@ -46,6 +47,7 @@ pub use confirm::ConfirmationReceipt;
 pub use confirm_view::{CheckGuest, CheckView, FailureChecks, FindingSummary};
 pub use digest_cap::DIGEST_CAPPED_REASON;
 pub use error::ServiceError;
+pub use experiments::{BegunExperiment, ExperimentView, StartExperiment};
 pub use list_pages::{
     FailureListQuery, FailurePage, FailureScope, RunListQuery, RunPage, DEFAULT_LIST_PAGE,
     MAX_LIST_OFFSET, MAX_LIST_PAGE, STATUS_SCAN_CAP,

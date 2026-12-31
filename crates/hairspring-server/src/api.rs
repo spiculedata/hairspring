@@ -136,6 +136,10 @@ pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
     if can_confirm {
         body["confirm"] = crate::confirm_api::limits_for_me(&s.confirms);
     }
+    if s.experiments.enabled() && can(Role::Admin) {
+        body["can"]["exec"] = json!(true);
+        body["exec"] = crate::experiment_api::limits_for_me();
+    }
     if let Some(label) = &caller.label {
         body["label"] = json!(label);
     }

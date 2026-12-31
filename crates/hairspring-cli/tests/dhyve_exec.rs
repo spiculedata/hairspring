@@ -184,3 +184,223 @@ fn a_file_is_written_whole_to_the_one_place_that_was_named() {
     assert_eq!(code, Some(0), "{said}");
     assert_eq!(std::fs::read(&local).unwrap(), b"f");
 }
+
+const ADMIN: &str = "admin-token-0123456789abcdef";
+
+struct Server {
+    child: std::process::Child,
+    base: String,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn new(rig: &Rig) -> Server {
+        use std::io::BufRead;
+        let mut c = rig.command(&["serve", "--addr", "127.0.0.1:0", "--allow-exec"]);
+        c.env("HAIRSPRING_TOKENS", format!("{ADMIN}:admin Ops"));
+        // The switch of the local commands is not the server's.
+        c.env_remove("HAIRSPRING_ALLOW_EXEC");
+        c.stdout(std::process::Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut base = None;
+        while let Some(Ok(line)) = lines.next() {
+            if let Some(url) = line.split_whitespace().find(|w| w.starts_with("http://")) {
+                base = Some(url.to_string());
+            }
+            if line.contains("EXPERIMENTAL: any admin token") {
+                break;
+            }
+        }
+        std::thread::spawn(move || for _ in lines {});
+        let base = base.expect("it says where it listens");
+        Server { child, base }
+    }
+
+    fn call(&self, path: &str, body: Option<&str>) -> (u16, String) {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .build()
+            .into();
+        let (url, auth) = (format!("{}{path}", self.base), format!("Bearer {ADMIN}"));
+        let resp = match body {
+            None => agent.get(url).header("Authorization", auth).call(),
+            Some(b) => agent
+                .post(url)
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .send(b),
+        };
+        let mut resp = resp.unwrap();
+        let text = resp.body_mut().read_to_vec().unwrap();
+        let text = String::from_utf8_lossy(&text).into_owned();
+        (resp.status().as_u16(), text)
+    }
+
+    fn json(&self, path: &str, body: Option<&str>) -> serde_json::Value {
+        let (_, text) = self.call(path, body);
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}: {text}"))
+    }
+
+    /// Runs one to its end and gives what is shown of it.
+    fn experiment(&self, run: &str, body: serde_json::Value) -> serde_json::Value {
+        let started = self.json(
+            &format!("/api/runs/{run}/experiments"),
+            Some(&body.to_string()),
+        );
+        let id = started["experiment"]["id"].as_str();
+        let id = id.unwrap_or_else(|| panic!("{started}"));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let v = self.json(&format!("/api/experiments/{id}"), None);
+            if v["experiment"]["state"] != "running" {
+                return v;
+            }
+            assert!(std::time::Instant::now() < until, "{v}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+/// `text` without what differs between two runs with the same result: ids, hashes and times.
+fn masked(text: &str) -> String {
+    let word = |w: &str| {
+        let hex = w.len() >= 16 && w.chars().all(|c| c.is_ascii_hexdigit());
+        hex || w.starts_with("run_") || w.starts_with("fail_") || w.parse::<f64>().is_ok()
+    };
+    text.split_inclusive(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+        .map(|w| {
+            let end =
+                w.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.');
+            match word(end) {
+                true => format!("#{}", &w[end.len()..]),
+                false => w.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Everything here that shows results reads the same after an experiment as before it: each is compared by itself.
+#[test]
+fn an_experiment_on_the_server_is_in_no_rate_list_report_or_bundle() {
+    let (rig, _) = rig("exec-serve");
+    let modes = rig.root.join("fake/modes");
+    std::fs::write(modes, "user timeline\ntimeline exit_odd\n").unwrap();
+    // The first start of each use prepares; the others follow the second line. Of the seeds 101 to 104 two fail.
+    let first_start = || {
+        let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
+    };
+    let report = |format: &str| {
+        first_start();
+        let args = ["test", "t", "--sweep", "--seeds", "101..105", "--format"];
+        let o = rig
+            .command(&[&args[..], &[format]].concat())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        masked(&String::from_utf8(o.stdout).unwrap())
+    };
+    let formats = ["text", "json", "junit", "sarif"];
+    let reports: Vec<String> = formats.iter().map(|f| report(f)).collect();
+
+    let server = Server::new(&rig);
+    let newest = server.json("/api/runs", None);
+    let run = newest["runs"][0]["id"].as_str().unwrap().to_string();
+    let failures = server.json("/api/failures", None);
+    let failure = &failures["failures"][0];
+    let (fail, hash) = (
+        failure["id"].as_str().unwrap().to_string(),
+        failure["bundle_hash"].as_str().unwrap().to_string(),
+    );
+    let bundles = || {
+        let dir = std::fs::read_dir(rig.root.join(".hairspring/bundles")).unwrap();
+        let mut all: Vec<_> = dir.map(|e| e.unwrap().path()).collect();
+        all.sort();
+        let read = |p: &std::path::PathBuf| (p.clone(), std::fs::read(p).unwrap());
+        all.iter().map(read).collect::<Vec<_>>()
+    };
+    let shown = || {
+        let mut all = Vec::new();
+        for args in [
+            vec!["results"],
+            vec!["results", "--json"],
+            vec!["show", &run],
+            vec!["show", &run, "--json"],
+            vec!["show", &fail],
+            vec!["bundle", &fail],
+            vec!["search-output", &run, "careful"],
+            vec!["search-output", &run, "started", "--json"],
+        ] {
+            let o = rig.command(&args).output().unwrap();
+            assert_ne!(o.status.code(), Some(2), "{args:?}: {}", text(&o));
+            all.push((args.join(" "), text(&o)));
+        }
+        for path in [
+            "/api/runs".to_string(),
+            format!("/api/runs/{run}"),
+            format!("/api/runs/{run}/points"),
+            format!("/api/runs/{run}/properties"),
+            format!("/api/runs/{run}/trials"),
+            format!("/api/runs/{run}/trials/0"),
+            format!("/api/runs/{run}/strip"),
+            format!("/api/runs/{run}/coverage"),
+            format!("/api/runs/{run}/output/search?q=careful"),
+            "/api/failures".into(),
+            format!("/api/failures/{fail}"),
+            format!("/api/failures/{fail}/checks"),
+            format!("/api/bundles/{hash}"),
+            "/api/search?q=careful".into(),
+            "/api/targets".into(),
+        ] {
+            let (status, body) = server.call(&path, None);
+            assert_eq!(status, 200, "{path}: {body}");
+            all.push((path, body));
+        }
+        all
+    };
+    let (before, files) = (shown(), bundles());
+
+    // Trial 0 failed. The command prints and ends like a violation, which is nobody's finding.
+    let answer = "B HAIRSPRING_VIOLATION: careful\nHS_ASK_END 1 0 40 0 0\n";
+    std::fs::write(rig.root.join("fake/ask_answer"), answer).unwrap();
+    first_start();
+    let at = serde_json::json!({"trial": 0, "at": {"branches": 5000}, "command": ["ls"]});
+    let v = server.experiment(&run, at);
+    assert_eq!(v["experiment"]["end"]["code"], 1, "{v}");
+    assert_eq!(v["experiment"]["end"]["branches"], 5000, "{v}");
+    assert_eq!(
+        v["answer"]["lines"][0]["text"],
+        "HAIRSPRING_VIOLATION: careful"
+    );
+    let answer = "F PGI+\nHS_ASK_END 0 0 3 0 0\n";
+    std::fs::write(rig.root.join("fake/ask_answer"), answer).unwrap();
+    first_start();
+    let after = serde_json::json!({"after_line": {"text": "half way", "occurrence": 1}});
+    let v = server.experiment(
+        &run,
+        serde_json::json!({"trial": 0, "at": after, "copy": "/a.html"}),
+    );
+    let id = v["experiment"]["id"].as_str().unwrap();
+    assert_eq!(
+        server.call(&format!("/api/experiments/{id}/file"), None),
+        (200, "<b>".into())
+    );
+    let listed = server.json(&format!("/api/runs/{run}/experiments"), None);
+    assert_eq!(listed["experiments"].as_array().unwrap().len(), 2);
+    assert!(!rig.root.join(LOG).exists(), "the record is the server's");
+
+    for (was, is) in before.iter().zip(shown()) {
+        assert_eq!(was, &is, "{}", was.0);
+    }
+    assert!(files == bundles());
+    for (format, was) in formats.iter().zip(reports) {
+        assert_eq!(report(format), was, "{format}");
+    }
+}

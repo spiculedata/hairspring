@@ -35,6 +35,11 @@ pub struct ServeArgs {
     /// cap is refused with 429 and `Retry-After`, not queued; a failure has at most one at a time.
     #[arg(long, default_value_t = 0)]
     pub max_confirmations: usize,
+    /// Experimental: callers with the admin role may run one command, or read one file out, in a copy of a finished
+    /// trial's machine (`POST /api/runs/{id}/experiments`; dhyve targets with `branch_points = true`). The command is root
+    /// in that machine. Needs tokens and `--workers` above 0. Each request is recorded with who made it.
+    #[arg(long)]
+    pub allow_exec: bool,
     /// File with one `token:role` per line, optionally `token:role label` (alternative to the HAIRSPRING_TOKENS
     /// environment variable). A label is a readable name for log lines; it is set only here, not secret.
     #[arg(long)]
@@ -135,6 +140,7 @@ pub fn run(ctx: &Ctx, args: &ServeArgs, out: &mut dyn Write) -> CmdResult<i32> {
     config.max_connections = args.max_connections;
     config.max_replays = args.max_replays;
     config.max_confirmations = args.max_confirmations;
+    config.allow_exec = args.allow_exec;
     config.organisation = organisation_from(
         args.organisation.as_deref(),
         std::env::var(ORGANISATION_ENV).ok(),
@@ -162,6 +168,12 @@ pub fn run(ctx: &Ctx, args: &ServeArgs, out: &mut dyn Write) -> CmdResult<i32> {
             out,
             "hairspring: confirmation from the browser is on (up to {} at once): any run token can start one, and its checks are trusted",
             args.max_confirmations
+        )?;
+    }
+    if args.allow_exec {
+        writeln!(
+            out,
+            "hairspring: EXPERIMENTAL: any admin token can run commands in copies of finished trials' machines; each use is recorded in the results database"
         )?;
     }
     if !trusted.is_empty() {

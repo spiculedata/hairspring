@@ -63,6 +63,8 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `POST /api/runs/{id}/cancel` | `run` | cancel a queued or running run |
 | `GET /api/runs/{id}/points` | `read` | experimental: whether other seeds can be run from a moment of the run's trials, and the branches there are |
 | `POST /api/runs/{id}/points` | `run` | experimental: run other seeds from a moment of a trial |
+| `POST /api/runs/{id}/experiments` | `admin` | [experimental](#apirunsidexperiments): run one command, or read one file out, in a copy of a trial's machine; off unless the server was started with `--allow-exec` |
+| `GET /api/runs/{id}/experiments`, `GET /api/experiments/{id}`, `GET /api/experiments/{id}/file` | `admin` | experimental: the records of these, one with its answer, and the bytes of a file that was read out |
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
@@ -526,6 +528,39 @@ found the stored result, output, branch count, registers and memory again; `null
 
 A branch whose worker does not say that it repeated and checked the trial (one of an older version, say) ends as an error, and its seeds are
 not used as a result.
+
+## `/api/runs/{id}/experiments`
+
+**Experimental, not covered by the support matrix, no results published.** Only for targets of the dhyve backend with
+`branch_points = true`, and not tried on a real machine; see
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md#running-a-command-or-reading-a-file-at-a-chosen-moment-of-a-trial). An experiment is
+never a result: it is in no list of runs or failures, no rate, report or bundle, and the run it starts from does not change.
+
+Every route here needs the `admin` role. `POST` answers `403` with `"code":"exec_disabled"` unless the server was started with `hairspring serve --allow-exec`,
+which is refused without tokens. The commands are root in the copy of the machine, and a command line can hold a secret: it is stored as it was sent.
+
+`POST` takes `trial`, `at` (`{"branches": N}` or `{"after_line": {"text": "...", "occurrence": 1}}`, as for points) and one of
+
+- `command`: a list of the program and its arguments, at most 64 (no shell), with `time_ms` (guest time, 5000; at most 10000) and `output_kib` (64; at most 256);
+- `copy`: the absolute path of a regular file in the guest, of at most 1 MiB.
+
+An unknown field is a `400`, and a body over 64 KiB a `413`. The answer is `202` with `{"experiment": {...}}`; the work goes on, also when the client leaves.
+The request and who made it are recorded before anything starts, and nothing starts when that fails (`500`). One runs at a time:
+another gets `429` with `Retry-After`, and is not queued. A server without workers of its own answers `409` with `"code":"exec_remote"`, and a trial that a
+remote worker ran is a `400`.
+
+`GET /api/experiments/{id}` gives the record: `id`, `run_id`, `trial`, `who` (the token's label and key, never the token), `request`, `started_at`, `finished_at`,
+`experiment` (always `true`), `state` and `end`. `state` is `running`, `ended`, or `interrupted` when no end was recorded (the server was stopped, for example). `end` has
+`branches` and either `code`, `signal`, `bytes`, `cut`, `late` and `file_sha256`, or `not_done`, `errno` and `why`, or `error`. The code is the command's
+own and means nothing to Hairspring.
+
+Beside it, `answer` has the output as `lines` (`{"stream": "out" | "err", "text": "..."}`; characters that could change a display are `?`) and
+`file_bytes`; or `error` says why there is none. An answer is never stored: the last 8 are kept in the server's memory for 10 minutes. Treat it as what the guest said, and show it as text.
+
+`GET /api/experiments/{id}/file` gives the bytes of the file as a download (`application/octet-stream`), while the answer is kept; after that, `404`.
+
+`GET /api/runs/{id}/experiments` gives `{"enabled": ..., "experiments": [...]}`, the newest 100 records without answers. They can be read when the switch is off
+again, and after the run was removed. For an admin of a server with the switch on, `GET /api/me` has `can.exec` and the limits under `exec`.
 
 ## `GET /api/runs/{id}/events`
 
