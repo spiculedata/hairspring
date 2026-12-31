@@ -16,7 +16,7 @@
 use super::scenario::Fake;
 use hairspring_dhyve::image::archive_entries;
 
-const DATA_FILES: [&[u8]; 4] = [b"hs/argv", b"hs/env", b"hs/cwd", b"hs/ready"];
+const DATA_FILES: [&[u8]; 5] = [b"hs/argv", b"hs/env", b"hs/cwd", b"hs/ready", b"hs/branch"];
 
 /// Whether the image the stand-in was given asks for ready mode: its archive holds `hs/ready`, as the real guest's `init` looks
 /// for. `user_image.log` is what [`log_image`] wrote.

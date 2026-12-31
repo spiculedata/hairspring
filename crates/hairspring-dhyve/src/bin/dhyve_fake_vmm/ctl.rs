@@ -5,7 +5,7 @@
 //! does not exist, and otherwise writes the three checkpoint files; the `ctl` file can make it fail or write a file whose
 //! restored pointer cannot be decoded.
 use super::scenario::{environment_ok, Fake};
-use hairspring_dhyve::ckptmeta::synthetic;
+use hairspring_dhyve::ckptmeta::{synthetic, synthetic_with_area};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -172,7 +172,13 @@ fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
             .and_then(|l| l.parse().ok())
             .unwrap_or(FAKE_RIP2)
     });
-    let (memory, meta, kern) = files_for(rip2, mode.as_deref());
+    let (memory, mut meta, mut kern) = files_for(rip2, mode.as_deref());
+    // `cpu_entry=long`: the other form of the CPU entry (see `ckptmeta`).
+    if fake.setting("cpu_entry") == Some("long".into()) {
+        (meta, kern) = synthetic_with_area(rip2.unwrap_or(FAKE_RIP));
+    }
+    let of_guest = super::timeline::memory_of(fake, vm);
+    let memory = of_guest.as_deref().unwrap_or(memory);
     let slow = mode.as_deref() == Some("slow");
     if mode.as_deref() == Some("partial") {
         // The memory file is written and the command then does not return, so a kill finds a partial checkpoint.

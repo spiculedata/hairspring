@@ -37,7 +37,7 @@
 //! before the connect line is logged (`chain_early`; not checked against dhyve), and, in `ctl`, that the save of a
 //! restored VM completes and writes a second-generation checkpoint.
 use super::scenario::{environment_ok, Fake};
-use super::user;
+use super::{timeline, user};
 use hairspring_dhyve::ckptmeta::restored_rip;
 use hairspring_dhyve::middle_stop::StopRegs;
 use hairspring_dhyve::runlog::{connect_text, stop_text, stop_text_of};
@@ -101,12 +101,12 @@ extern "C" {
     fn raise(sig: i32) -> i32;
 }
 
-struct Parsed {
+pub(super) struct Parsed {
     options: BTreeMap<String, String>,
-    fwcfg: BTreeMap<String, String>,
-    restore: Option<String>,
+    pub(super) fwcfg: BTreeMap<String, String>,
+    pub(super) restore: Option<String>,
     core: String,
-    name: String,
+    pub(super) name: String,
 }
 
 fn parse(args: &[String]) -> Option<Parsed> {
@@ -141,22 +141,22 @@ fn parse(args: &[String]) -> Option<Parsed> {
 }
 
 /// The branch count the restore's `deterministic.max_branches` arms the fence at; the default when it is not given.
-fn fence_target(p: &Parsed) -> u64 {
+pub(super) fn fence_target(p: &Parsed) -> u64 {
     p.options
         .get("deterministic.max_branches")
         .and_then(|v| v.parse().ok())
         .unwrap_or(RESUME_BRANCH_TARGET)
 }
 
-struct Vm<'a> {
-    fake: &'a Fake,
-    words: Vec<String>,
-    p: Parsed,
+pub(super) struct Vm<'a> {
+    pub(super) fake: &'a Fake,
+    pub(super) words: Vec<String>,
+    pub(super) p: Parsed,
     counter: u32,
 }
 
 /// `key=N` as a 64-bit number, for the words whose value is a branch count.
-fn big_word_value(words: &[String], key: &str) -> Option<u64> {
+pub(super) fn big_word_value(words: &[String], key: &str) -> Option<u64> {
     words
         .iter()
         .find_map(|w| w.strip_prefix(&format!("{key}=")))
@@ -178,11 +178,11 @@ fn word_value(words: &[String], key: &str) -> Option<i32> {
 }
 
 impl Vm<'_> {
-    fn has(&self, word: &str) -> bool {
+    pub(super) fn has(&self, word: &str) -> bool {
         self.words.iter().any(|w| w == word)
     }
 
-    fn det(&mut self, text: &str) {
+    pub(super) fn det(&mut self, text: &str) {
         self.counter += 1;
         eprintln!("[det_counter={}] {text}", self.counter);
     }
@@ -197,7 +197,7 @@ impl Vm<'_> {
         self.p.options.get(key).map_or("", String::as_str)
     }
 
-    fn uart(&self) -> PathBuf {
+    pub(super) fn uart(&self) -> PathBuf {
         PathBuf::from(self.option("dhyve.director.uart_log"))
     }
 
@@ -285,13 +285,13 @@ fn connect(path: &str) -> Option<UnixStream> {
     None
 }
 
-fn recv(conn: &mut UnixStream) -> Option<Message> {
+pub(super) fn recv(conn: &mut UnixStream) -> Option<Message> {
     let mut buf = [0u8; SIZE];
     conn.read_exact(&mut buf).ok()?;
     Message::decode(&buf).ok()
 }
 
-fn send(conn: &mut UnixStream, m: &Message) {
+pub(super) fn send(conn: &mut UnixStream, m: &Message) {
     let _ = conn.write_all(&m.encode());
 }
 
@@ -336,7 +336,9 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         eprintln!("bad arguments");
         return 64;
     };
-    if VmName::parse(&p.name).is_none() || p.fwcfg.len() != 6 {
+    if VmName::parse(&p.name).is_none()
+        || p.fwcfg.len() != 6 + usize::from(p.fwcfg.contains_key("look"))
+    {
         eprintln!("bad name or input files");
         return 64;
     }
@@ -490,6 +492,9 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         ..MAKE_STOP
     };
     vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+    if vm.has("timeline") {
+        timeline::made(vm, stop.branch_count);
+    }
     if vm.has("not_held") {
         vm.det("VMEXIT reason=HLT");
     }
@@ -652,6 +657,9 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         );
         return recv(conn).map_or(4, |_| 0);
     }
+    if vm.has("timeline") {
+        return timeline::run(vm, conn, &stop);
+    }
     if vm.has("chain_early") {
         send(conn, &second_stop(&stop, vm));
         sleep(CHAIN_EARLY_GAP);
@@ -661,8 +669,7 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     } else if vm.has("other_line") {
         vm.det("VMEXIT reason=HLT");
     } else {
-        let sock = vm.option("dhyve.director.control").to_string();
-        vm.det(&connect_text(&sock));
+        connect_line(vm);
     }
     if vm.has("second_exit4") || vm.has("second_sigpipe") {
         return second_into_a_closed_socket(vm, conn, &stop);
@@ -673,6 +680,11 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     guest(vm, conn)
 }
 
+pub(super) fn connect_line(vm: &mut Vm) {
+    let sock = vm.option("dhyve.director.control").to_string();
+    vm.det(&connect_text(&sock));
+}
+
 /// The stop line of an event of either kind.
 fn stop_line(event: &Message) -> String {
     let kind = event.kind().unwrap_or(Kind::Ready);
@@ -680,7 +692,7 @@ fn stop_line(event: &Message) -> String {
 }
 
 /// The register file of a stop, in bhyve's layout (see `hairspring_dhyve::middle_stop::StopRegs`).
-fn write_regs(vm: &Vm) {
+pub(super) fn write_regs(vm: &Vm) {
     let get = |k: &str, d: u64| big_word_value(&vm.words, k).unwrap_or(d);
     let regs = StopRegs {
         rip: get("rip", 0x40_1000),
@@ -851,7 +863,7 @@ fn lineage_of(checkpoint: Option<&str>) -> Option<u64> {
         .as_u64()
 }
 
-fn seed_read(vm: &Vm) -> u64 {
+pub(super) fn seed_read(vm: &Vm) -> u64 {
     vm.p.fwcfg
         .get("seed")
         .and_then(|f| std::fs::read_to_string(f).ok())

@@ -4,6 +4,7 @@
 mod bhyve;
 mod ctl;
 mod scenario;
+mod timeline;
 mod user;
 
 fn main() {

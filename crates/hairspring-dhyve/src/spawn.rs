@@ -126,6 +126,15 @@ impl Spawner {
         }
     }
 
+    /// The same spawner with the directories a stop or a branch restores from (see `Commands::with_point_dir` and
+    /// `Commands::with_stop_base`).
+    pub fn with_point_dirs(self, point: Option<&Path>, base: Option<&Path>) -> Spawner {
+        Spawner {
+            commands: self.commands.with_point_dir(point).with_stop_base(base),
+            ..self
+        }
+    }
+
     /// The same spawner as crash-point slice `point`'s (after `with_checkpoint_dir`, which takes the point away).
     pub fn with_slice(self, point: u8) -> Spawner {
         Spawner {
