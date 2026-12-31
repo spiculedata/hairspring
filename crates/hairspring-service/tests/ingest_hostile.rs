@@ -300,8 +300,6 @@ fn a_kept_output_may_say_how_services_ended() {
 
 #[test]
 fn an_end_that_is_not_a_name_and_one_number_is_refused() {
-    let (svc, store, engine) = setup();
-    let job = lease(&svc, &engine, &local());
     let good = r#"{"name":"a","code":0}"#;
     let too_many = vec![good; MAX_ENDS + 1].join(",");
     for ends in [
@@ -321,7 +319,7 @@ fn an_end_that_is_not_a_name_and_one_number_is_refused() {
     ] {
         let mut report = one(1);
         report.output = Some(format!(r#"{{"stdout":"","stderr":"","ends":{ends}}}"#));
-        refused(&svc, &store, &job, &[report]);
+        refused(report);
     }
 }
 
