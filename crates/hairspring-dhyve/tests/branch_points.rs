@@ -456,8 +456,8 @@ fn a_repeat_that_ends_the_same_way_with_another_behaviour_refuses_the_branch() {
         let spec = spec(&rig);
         let (_, request) = parent(&rig, &spec);
         std::fs::write(rig.fake.join("timeline"), program).unwrap();
-        from_now(&rig, &["user timeline", words]);
         for check_only in [false, true] {
+            from_now(&rig, &["user timeline", words]);
             let starts = rig.start_words().len();
             let mut request = request.clone();
             request.check_only = check_only;
@@ -517,21 +517,24 @@ fn a_restore_that_fails_on_the_way_leaves_no_files_of_its_run() {
     let rig = rig("bp-norest");
     let spec = spec(&rig);
     let (_, request) = parent(&rig, &spec);
-    for starts in [
-        &["user timeline", "timeline no_connect"][..],
-        &[
-            "user timeline",
-            "timeline",
-            "timeline",
-            "timeline no_connect",
-        ],
-    ] {
-        from_now(&rig, starts);
+    for before in ["repeating the trial", "checking that the trial goes on"] {
+        // The save is changed under the run right before it is restored, so the restore ends before a VM starts.
+        let mut spoil = |p: Progress| {
+            if p.message.contains(before) {
+                for save in rig.left("kern") {
+                    let mut bytes = std::fs::read(&save).unwrap();
+                    bytes.push(0);
+                    std::fs::write(&save, bytes).unwrap();
+                }
+            }
+            true
+        };
         let asked = RunRequest::new("demo", 200).with_branch(request.clone());
-        error_of(&run(&rig, &spec, asked, 2));
+        let text = error_of(&run_saying(&rig, &spec, asked, 2, &mut spoil));
+        assert!(text.contains("checkpoint"), "{text}");
         nothing_left(&rig);
         let left = run_folders(&rig);
-        assert!(left.is_empty(), "{left:?}");
+        assert!(left.is_empty(), "{before}: {left:?}");
     }
 }
 

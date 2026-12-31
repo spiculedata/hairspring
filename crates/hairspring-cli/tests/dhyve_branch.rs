@@ -88,7 +88,7 @@ fn the_command_says_when_the_devices_differ_and_when_the_repeat_is_another_trial
     let starts = |words: &str| {
         let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
         std::fs::write(
-            rig.root.join("fake/bhyve"),
+            rig.root.join("fake/modes"),
             format!("user timeline\n{words}\n"),
         )
         .unwrap();
