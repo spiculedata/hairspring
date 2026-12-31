@@ -47,6 +47,8 @@ function eventsPhrase(basis: RateBasis, k: number): string {
   }
 }
 
+/** In place of the property table and its filters, when the run has no property at all. */
+export const NOTHING_REPORTED = 'No trial of this run reported a property. A program reports them through one of the guest SDKs.';
 export const UNRATED_TEXT = 'unrated (0 rated trials)';
 export const NOT_A_RATE_TEXT = 'not a rate (stopped at first failure)';
 const SEP = ' · ';

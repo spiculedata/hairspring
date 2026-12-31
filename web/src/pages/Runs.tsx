@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LoadFailed, Loading } from '../components/Notices';
 import { RunsTable } from '../components/RunsTable';
 import { UpdatedAt } from '../components/UpdatedAt';
@@ -22,13 +22,16 @@ const runId = (run: Run): string => run.id;
  * stays current; older pages are added by asking for them. A change of filters mounts this again (it is given the
  * filters as its key), which starts a new list.
  */
-function RunsList({ filters }: { filters: RunFilters }) {
+function RunsList({ filters, onNothing }: { filters: RunFilters; onNothing: (nothing: boolean) => void }) {
   const loadPage = useCallback(
     (cursor: string | undefined, signal: AbortSignal) => runsPage({ ...filters, cursor, limit: PAGE_SIZE }, signal),
     [filters],
   );
   const list = useListPages({ loadPage, id: runId, intervalMs: POLL_MS, rowsLeave: filters.state !== undefined });
   const rows = list.rows;
+  // With nothing stored there is nothing to filter, so the page leaves the filters out.
+  const nothing = rows?.length === 0 && !list.hasMore && !hasRunFilters(filters);
+  useEffect(() => onNothing(nothing), [nothing, onNothing]);
   return (
     <>
       {list.error && <LoadFailed what="runs" message={list.error} network={list.networkError} />}
@@ -55,12 +58,13 @@ function RunsList({ filters }: { filters: RunFilters }) {
 export function Runs() {
   // The address mirrors the filters, so a view can be shared or reloaded.
   const [filters, setFilters] = useAddressFilters<RunFilters>(runFiltersFromSearch, runFiltersToSearch);
+  const [nothing, setNothing] = useState(false);
   const search = runFiltersToSearch(filters);
   return (
     <>
       <h1>Runs</h1>
-      <RunFilterBar filters={filters} onChange={setFilters} />
-      <RunsList key={search} filters={filters} />
+      {!nothing && <RunFilterBar filters={filters} onChange={setFilters} />}
+      <RunsList key={search} filters={filters} onNothing={setNothing} />
     </>
   );
 }

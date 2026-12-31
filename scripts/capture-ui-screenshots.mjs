@@ -223,7 +223,7 @@ async function capturePages(browser, theme, ids) {
   await page.locator('form.start-run').getByLabel(/^Trials/).fill('5');
   await shot(page, `start-run-${t}`);
 
-  await go(page, `/runs/${ids.buggySweep}`, 'What this run shows');
+  await go(page, `/runs/${ids.buggySweep}?tab=properties`, 'No trial of this run reported a property');
   await shot(page, `run-properties-${t}`, {});
 
   await go(page, `/failures/${ids.failure}`, 'has no confirmation checks');

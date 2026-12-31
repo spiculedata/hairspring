@@ -19,7 +19,7 @@ import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
 import { noFailuresText } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
-import { RUN_TABS, runTabFromSearch, runTabPath, type RunTabId } from './runTabs';
+import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
 
 const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
@@ -38,7 +38,6 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
   const activity = useRunActivity(id, live);
   const strip = useStrip(id, live);
   const search = useSearch();
-  const tab = seeds ? 'seeds' : runTabFromSearch(search);
   useReportMissing(detail.notFound);
 
   if (detail.notFound) return <NotFound what="run" />;
@@ -46,6 +45,10 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
   if (!run) return <Loading what="run" title="Run" />;
 
   const failures = detail.data?.failures ?? [];
+  const first = firstRunTab({ failed: run.state === 'failed', page: properties.page });
+  const tab = seeds ? 'seeds' : runTabFromSearch(search, first);
+  // Which tab comes first is known once the properties have loaded. Until then nothing is shown that would jump away.
+  const undecided = run.state === 'failed' && !seeds && namedRunTab(search) === undefined && properties.page === undefined && properties.error === undefined;
   const firstFailingSeed = detail.data?.properties?.first_failing_seed;
   const firstFailing = strip.strip.codes.indexOf(FAILED_CODE);
   const cancel = async () => {
@@ -79,12 +82,12 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
           <RunPanel detail={detail.data} page={properties.page} />
         </ErrorBoundary>
       )}
-      <Tabs
+      {undecided ? <Loading what="what this run recorded" /> : <Tabs
         label="Run sections"
         idPrefix="run"
-        tabs={RUN_TABS.map((t) => (t.id === 'failures' ? { ...t, count: failures.length } : t))}
+        tabs={runTabsFrom(first).map((t) => (t.id === 'failures' ? { ...t, count: failures.length } : t))}
         selected={tab}
-        onSelect={(next: string) => navigate(runTabPath(run.id, next as RunTabId))}
+        onSelect={(next: string) => navigate(runTabPath(run.id, next as RunTabId, first))}
       >
         {tab === 'properties' && (
           <>
@@ -124,7 +127,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
             <ActivityLog lines={activity.lines} />
           </section>
         )}
-      </Tabs>
+      </Tabs>}
     </>
   );
 }

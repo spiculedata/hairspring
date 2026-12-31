@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { FailuresTable } from '../components/FailuresTable';
 import { Loading, LoadFailed } from '../components/Notices';
 import { UpdatedAt } from '../components/UpdatedAt';
@@ -22,7 +22,7 @@ const failureId = (failure: FailureSummary): string => failure.id;
  * The failures the filters let through, newest first. It shows only what `GET /api/failures` sends. The newest page is
  * loaded again every five seconds; older pages are added by asking for them. A change of filters mounts this again.
  */
-function FailuresList({ filters }: { filters: FailureFilters }) {
+function FailuresList({ filters, onNothing }: { filters: FailureFilters; onNothing: (nothing: boolean) => void }) {
   // The scope of the newest page: whether a property filter left older runs out.
   const [scope, setScope] = useState<FailureScope | undefined>(undefined);
   const loadPage = useCallback(
@@ -35,6 +35,9 @@ function FailuresList({ filters }: { filters: FailureFilters }) {
   );
   const list = useListPages({ loadPage, id: failureId, intervalMs: POLL_MS, rowsLeave: filters.status !== undefined });
   const rows = list.rows;
+  // With nothing stored there is nothing to filter, so the page leaves the filters out.
+  const nothing = rows?.length === 0 && !list.hasMore && !hasFailureFilters(filters);
+  useEffect(() => onNothing(nothing), [nothing, onNothing]);
   const filtered = hasFailureFilters(filters);
   return (
     <>
@@ -65,12 +68,13 @@ function FailuresList({ filters }: { filters: FailureFilters }) {
 export function FailuresPage() {
   // The address mirrors the filters, so a view can be shared or reloaded.
   const [filters, setFilters] = useAddressFilters<FailureFilters>(failureFiltersFromSearch, failureFiltersToSearch);
+  const [nothing, setNothing] = useState(false);
   const search = failureFiltersToSearch(filters);
   return (
     <>
       <h1>Failures</h1>
-      <FailureFilterBar filters={filters} onChange={setFilters} />
-      <FailuresList key={search} filters={filters} />
+      {!nothing && <FailureFilterBar filters={filters} onChange={setFilters} />}
+      <FailuresList key={search} filters={filters} onNothing={setNothing} />
     </>
   );
 }

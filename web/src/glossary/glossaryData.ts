@@ -61,7 +61,7 @@ export const GLOSSARY = {
   },
   'rated-trial': {
     term: 'Rated trial',
-    definition: 'A trial that counts toward a rate. For a sweep, one with a clear verdict: it failed or it did not. For a property, one that also sent a usable property report, so a run can have rated trials and no rated property.',
+    definition: 'A trial that sent a usable property report, so that it counts towards the rate of a property. The command line also uses the word for a trial of a sweep with a clear result: it failed or it did not.',
     wiki: 'Glossary: Rated trial',
   },
   replay: {

@@ -100,6 +100,7 @@ export function SeedExplorerView(props: SeedExplorerViewProps) {
   const { runId, context, firstFailingSeed, live, strip, filters, filterBar, onFilters, onOpen } = props;
   const judged = strip.strip.codes.length;
   const lastTrial = strip.strip.nextSeq > 0 ? strip.strip.nextSeq - 1 : undefined;
+  const hasSomethingToFilter = strip.loading || judged > 0 || props.trials.rows.length > 0 || Object.values(filters).some((v) => v !== undefined);
   const excluded = context === undefined ? undefined : excludedText(context.excluded);
   return (
     <>
@@ -113,7 +114,7 @@ export function SeedExplorerView(props: SeedExplorerViewProps) {
       </ErrorBoundary>
       <section aria-labelledby="trials-title">
         <h2 id="trials-title">Trials</h2>
-        <SeedFilterBar filters={filters} onChange={onFilters} {...filterBar} />
+        {hasSomethingToFilter && <SeedFilterBar filters={filters} onChange={onFilters} {...filterBar} />}
         <ErrorBoundary label="Trial table" onRetry={props.trials.reload}>
           <TrialsBody {...props} />
         </ErrorBoundary>
