@@ -474,6 +474,8 @@ and the files of a save that was being written are removed.
 
 - *The seed fails, but with another kind, text or exit status:* this is neither the finding nor a fix. The result is inconclusive, names what
   differs (`other_failure`) and exits with 3. That holds for a confirmation too, even when other runs of the seed did not fail.
+  A finished confirmation that saw this takes a `not_reproducible` finding back to `candidate`, because the seed still fails. It does not
+  lower a stronger finding.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a

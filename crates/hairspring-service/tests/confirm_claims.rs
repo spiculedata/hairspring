@@ -344,6 +344,9 @@ fn a_newer_stored_confirmation_moves_each_state_as_the_table_says() {
             "-" => CheckResult::new(kind, CheckStatus::Fail)
                 .with_counts(0, 1, 0)
                 .with_times(at, at),
+            "o" => CheckResult::new(kind, CheckStatus::Inconclusive)
+                .with_detail("other_failure", "exit 4, not exit 3")
+                .with_times(at, at),
             _ => CheckResult::new(kind, CheckStatus::Inconclusive).with_times(at, at),
         });
         checks.collect()
@@ -391,7 +394,7 @@ fn a_newer_stored_confirmation_moves_each_state_as_the_table_says() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 36 * 6);
+    assert_eq!(seen, 43 * 6);
 }
 
 /// Tries that change nothing fill a failure's room for checks many times over, and the finding still stands on its own.

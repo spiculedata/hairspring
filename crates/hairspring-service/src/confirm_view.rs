@@ -2,7 +2,8 @@
 //! `guest`, which is untrusted like every other text that starts outside this process.
 use crate::{Result, ServiceError};
 use hairspring_engine::confirm::{
-    answer_of, standing, CheckCounts, CheckKind, CheckResult, CheckStatus, FindingStatus,
+    answer_of, saw_another_failure, standing, CheckCounts, CheckKind, CheckResult, CheckStatus,
+    FindingStatus,
 };
 use hairspring_store::CheckRecord;
 use serde::{Deserialize, Serialize};
@@ -210,9 +211,18 @@ fn view(record: &CheckRecord) -> Result<CheckView> {
 }
 
 /// The newest confirmation in `records`, when inconclusive checks are why it changed nothing: all of them are, or some
-/// are and the finding does not come from it (`source`). One that did not finish is not named here.
-fn latest_without_answer(records: &[CheckRecord], source: Option<&String>) -> Option<String> {
+/// are and the finding does not come from it (`source`). One that did not finish is not named here, and nor is one that the
+/// finding comes from because it saw the seed fail in another way.
+fn latest_without_answer(
+    groups: &[Group],
+    records: &[CheckRecord],
+    source: Option<&String>,
+) -> Option<String> {
     let newest = &records.last()?.confirmation_id;
+    let saw_a_failure = |g: &Group| g.id == *newest && saw_another_failure(&g.results);
+    if source == Some(newest) && groups.iter().any(saw_a_failure) {
+        return None;
+    }
     let own = || records.iter().filter(|r| r.confirmation_id == *newest);
     let is = |r: &CheckRecord, status: CheckStatus| r.status == status.as_str();
     let all = own().all(|r| is(r, CheckStatus::Inconclusive));
@@ -230,8 +240,10 @@ pub(crate) fn deciding(records: &[CheckRecord]) -> Vec<String> {
 }
 
 pub(crate) fn failure_checks(failure_id: &str, records: &[CheckRecord]) -> Result<FailureChecks> {
-    let derived = derive(records)?;
-    let latest_without_answer = latest_without_answer(records, derived.confirmation_id.as_ref());
+    let groups = groups_of(records)?;
+    let derived = derive_from(&groups.iter().collect::<Vec<_>>());
+    let source = derived.confirmation_id.as_ref();
+    let latest_without_answer = latest_without_answer(&groups, records, source);
     Ok(FailureChecks {
         latest_without_answer,
         failure_id: failure_id.to_owned(),

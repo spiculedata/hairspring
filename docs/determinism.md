@@ -437,8 +437,9 @@ path.
 finished (nothing skipped), or, when none finished with an answer, the newest that got one before it was cut, with its
 skipped checks counting for nothing. A confirmation in which a check is `inconclusive` is passed over when its other checks show nothing
 against the finding so far and nothing beyond it. A rerun or a replay that missed, or a control that failed, always counts
-against a finding on the ladder. After `not_reproducible` only a rerun or a replay that shows the failure counts, and after
-`control_failed` only a miss or a control that passed. A confirmation that is passed over is stored and listed;
+against a finding on the ladder. After `not_reproducible` only a rerun or a replay that shows the failure counts, or
+one that saw the seed fail in another way (the dhyve backend tells the two apart; the finding is then `candidate`). After
+`control_failed` only a miss or a control that passed counts. A seed that fails in another way does not lower a stronger finding. A confirmation that is passed over is stored and listed;
 `hairspring confirm` then says that it changed nothing and shows its checks. The exit code comes from the checks of the
 confirmation just made and from nothing before it: 1 when they confirm or verify the failure, 0 when they say
 `not_reproducible`, else 3. It is also 3 when one of them gave no answer or did not run, for example a strict verify that
@@ -449,7 +450,7 @@ and the replay of that same confirmation (the same identity, unchanged).
 
 | State | When |
 |---|---|
-| `candidate` | no check has repeated the failure (also while the only results are inconclusive or skipped) |
+| `candidate` | no check has repeated the failure (also while the only results are inconclusive or skipped, or the seed failed in another way) |
 | `rerun_repeated` | the reruns repeat it; no replay of the bundle has yet. This is not "reproduced", and the claim wording never says so |
 | `confirmed` | and the replay does too |
 | `verified` | and the strict verify agrees |

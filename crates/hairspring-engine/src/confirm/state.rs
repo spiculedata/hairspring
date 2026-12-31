@@ -87,11 +87,7 @@ pub fn finding_status(checks: &[CheckResult]) -> FindingStatus {
     let strict = status_of(&latest, CheckKind::StrictVerify);
     let pass = Some(CheckStatus::Pass);
     if rerun == Some(CheckStatus::Fail) || replay == Some(CheckStatus::Fail) {
-        let failed_otherwise = [CheckKind::SameSeedRerun, CheckKind::BundleReplay]
-            .iter()
-            .filter_map(|k| latest.get(k.as_str()))
-            .any(|c| c.detail.contains_key(OTHER_FAILURE_KEY));
-        return if failed_otherwise {
+        return if saw_another_failure(checks) {
             FindingStatus::Candidate
         } else {
             FindingStatus::NotReproducible
@@ -152,10 +148,23 @@ fn any(checks: &[CheckResult], status: CheckStatus) -> bool {
     checks.iter().any(|c| c.status == status)
 }
 
-/// Whether any check of the confirmation says something about the failure. An inconclusive check does not, and a skipped
-/// one did not run.
+/// Whether the seed was seen to fail, but not as recorded. The check is inconclusive then: this is neither the finding
+/// nor a fix.
+pub fn saw_another_failure(checks: &[CheckResult]) -> bool {
+    let latest = latest(checks);
+    [CheckKind::SameSeedRerun, CheckKind::BundleReplay]
+        .iter()
+        .filter_map(|k| latest.get(k.as_str()))
+        .any(|c| {
+            matches!(c.status, CheckStatus::Inconclusive | CheckStatus::Fail)
+                && c.detail.contains_key(OTHER_FAILURE_KEY)
+        })
+}
+
+/// Whether any check of the confirmation says something about the seed. An inconclusive check does so only when it saw
+/// another failure, and a skipped one did not run.
 fn has_answer(checks: &[CheckResult]) -> bool {
-    any(checks, CheckStatus::Pass) || any(checks, CheckStatus::Fail)
+    any(checks, CheckStatus::Pass) || any(checks, CheckStatus::Fail) || saw_another_failure(checks)
 }
 
 /// What one confirmation shows taken alone, whatever came before it. `None` when a check of it gave no answer or did not
@@ -175,7 +184,10 @@ fn says_more(before: FindingStatus, checks: &[CheckResult]) -> bool {
     let failed = |kind| status_of(&latest, kind) == Some(CheckStatus::Fail);
     let missed = failed(SameSeedRerun) || failed(BundleReplay);
     match before {
-        FindingStatus::NotReproducible => passed(SameSeedRerun) || passed(BundleReplay),
+        // Another failure counts too: a seed that fails is not one to look away from.
+        FindingStatus::NotReproducible => {
+            passed(SameSeedRerun) || passed(BundleReplay) || saw_another_failure(checks)
+        }
         FindingStatus::ControlFailed => missed || passed(FixedControl),
         FindingStatus::Candidate
         | FindingStatus::RerunRepeated

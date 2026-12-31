@@ -1,5 +1,6 @@
 # What one newer, finished confirmation makes of a finding. Read by the tests of the engine and of the service.
-# rerun, replay, control: + the check passed, - it failed, ? it was inconclusive, . it was not asked for
+# rerun, replay, control: + the check passed, - it failed, ? it was inconclusive, . it was not asked for,
+# o it was inconclusive because the seed failed in another way than the recorded one
 # states: C candidate, R rerun_repeated, K confirmed, V verified, N not_reproducible, F control_failed
 # rerun replay control  after C R K V N F
   +     +      .       K K K K K K
@@ -38,3 +39,10 @@
   ?     +      ?       C R K V C F
   ?     -      ?       N N N N N N
   ?     ?      ?       C R K V N F
+  +     o      .       R R K V R F
+  -     o      .       C C C C C C
+  ?     o      .       C R K V C F
+  o     +      .       C R K V C F
+  o     -      .       C C C C C C
+  o     ?      .       C R K V C F
+  o     o      .       C R K V C F

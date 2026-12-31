@@ -528,6 +528,7 @@ fn a_newer_confirmation_moves_each_state_as_the_table_says() {
         let checks = asked.map(|(kind, mark)| match *mark {
             "+" => check(*kind, CheckStatus::Pass),
             "-" => check(*kind, CheckStatus::Fail),
+            "o" => failed_otherwise(*kind),
             _ => check(*kind, CheckStatus::Inconclusive),
         });
         checks.collect()
@@ -586,7 +587,7 @@ fn a_newer_confirmation_moves_each_state_as_the_table_says() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 36 * 6);
+    assert_eq!(seen, 43 * 6);
 }
 
 /// The two states that need the reruns and the replay never come from a try that lacks one of them.
@@ -693,8 +694,13 @@ fn checks_that_ran_nothing_never_read_as_passes_whatever_their_status_says() {
 }
 
 /// The marks of one confirmation: rerun, replay, control and strict verify. `+` passed, `-` failed, `?` inconclusive,
-/// `s` skipped (the confirmation was cut), `.` not asked for.
+/// `o` inconclusive because the seed failed in another way, `s` skipped (the confirmation was cut), `.` not asked for.
 type Marks = [char; 4];
+
+/// What a check stores when the seed failed, but not as recorded.
+fn failed_otherwise(kind: CheckKind) -> CheckResult {
+    check(kind, CheckStatus::Inconclusive).with_detail("other_failure", "exit 4, not exit 3")
+}
 
 fn of_marks(marks: &Marks) -> Vec<CheckResult> {
     let kinds = [
@@ -708,6 +714,7 @@ fn of_marks(marks: &Marks) -> Vec<CheckResult> {
         '+' => check(kind, CheckStatus::Pass),
         '-' => check(kind, CheckStatus::Fail),
         '?' => check(kind, CheckStatus::Inconclusive),
+        'o' => failed_otherwise(kind),
         _ => skipped(kind),
     });
     checks.collect()
@@ -718,12 +725,13 @@ fn is_cut(m: &Marks) -> bool {
 }
 
 fn is_answered(m: &Marks) -> bool {
-    m.contains(&'+') || m.contains(&'-')
+    m.contains(&'+') || m.contains(&'-') || m.contains(&'o')
 }
 
 /// What one confirmation shows taken alone, as docs/determinism.md says it.
 fn shown_alone([rerun, replay, control, strict]: Marks) -> FindingStatus {
     match (rerun, replay) {
+        ('-', 'o') | ('o', '-') => FindingStatus::Candidate,
         ('-', _) | (_, '-') => FindingStatus::NotReproducible,
         ('+', _) if control == '-' => FindingStatus::ControlFailed,
         ('+', '+') if strict == '+' => FindingStatus::Verified,
@@ -766,13 +774,14 @@ fn finding_in_words(history: &[Marks]) -> FindingStatus {
         return before;
     }
     // Every check that ran gave an answer: it decides.
-    if !newest.contains(&'?') {
+    if !newest.contains(&'?') && !newest.contains(&'o') {
         return shown_alone(*newest);
     }
     // Some gave none: only an answer that speaks against the finding, or goes beyond it, changes it.
     let missed = rerun == '-' || replay == '-';
     let changes = match before {
-        FindingStatus::NotReproducible => rerun == '+' || replay == '+',
+        // The seed fails: as recorded, or in another way.
+        FindingStatus::NotReproducible => "+o".contains(rerun) || "+o".contains(replay),
         FindingStatus::ControlFailed => missed || control == '+',
         _ => {
             missed
@@ -796,7 +805,7 @@ fn check_history(history: &[Marks]) {
     // when one that finished with an answer came before it.
     let (newest, earlier) = history.split_last().unwrap();
     let finished = |m: &Marks| !is_cut(m) && is_answered(m);
-    let is_partial = is_cut(newest) || newest.contains(&'?');
+    let is_partial = is_cut(newest) || newest.contains(&'?') || newest.contains(&'o');
     if is_partial && !newest.contains(&'-') && earlier.iter().any(finished) {
         let before = standing(&sets[..earlier.len()]).status;
         if height(before).is_some() {
@@ -830,14 +839,15 @@ fn no_history_of_four_confirmations_breaks_the_rule() {
         "-+..", "+-..", "++-.", // finished and against
         "????", "?+..", "+?..", "++?.", "++.?", "?+-.", "-?..",
         "+?+.", // an answer is missing
-        "+s..", "++s.", "++.s", "s+..", "ssss", "-s..", "++-s", "?s..", "+?s.", // cut
+        "oo..", "o...", "?o..", "+o..", "-o..", // the seed failed in another way
+        "os..", "+s..", "++s.", "++.s", "s+..", "ssss", "-s..", "++-s", "?s..", "+?s.", // cut
     ];
     let sorts = sorts.map(|s| <Marks>::try_from(s.chars().collect::<Vec<_>>()).unwrap());
     let mut seen = 0;
     every_history(&sorts, 4, &mut Vec::new(), &mut seen);
     assert_eq!(
         seen,
-        25 + 25_usize.pow(2) + 25_usize.pow(3) + 25_usize.pow(4)
+        31 + 31_usize.pow(2) + 31_usize.pow(3) + 31_usize.pow(4)
     );
 }
 
@@ -845,14 +855,15 @@ fn no_history_of_four_confirmations_breaks_the_rule() {
 #[test]
 fn no_pair_of_confirmations_breaks_the_rule() {
     let mut all = Vec::new();
-    for n in 0..5_usize.pow(4) {
-        let mark = |place: u32| ['+', '-', '?', 's', '.'][n / 5_usize.pow(place) % 5];
+    for n in 0..6_usize.pow(4) {
+        let mark = |place: u32| ['+', '-', '?', 's', '.', 'o'][n / 6_usize.pow(place) % 6];
         all.push([mark(0), mark(1), mark(2), mark(3)]);
     }
-    all.retain(|m| *m != ['.'; 4]);
+    // Only a rerun and a replay compare how the seed failed.
+    all.retain(|m| *m != ['.'; 4] && m[2] != 'o' && m[3] != 'o');
     let mut seen = 0;
     every_history(&all, 2, &mut Vec::new(), &mut seen);
-    assert_eq!(seen, 624 + 624 * 624);
+    assert_eq!(seen, 899 + 899 * 899);
 }
 
 /// The finding of a cut confirmation that a finished one was passed over for stands as firmly as that one's own would.
@@ -864,6 +875,38 @@ fn a_cut_confirmation_does_not_lower_a_finding_that_a_passed_over_one_left() {
         let s = standing(&[cut.clone(), passed_over.clone(), of_marks(&newer)]);
         assert_eq!(s.status, FindingStatus::Confirmed, "{newer:?}");
     }
+}
+
+/// A seed that fails in another way is not one to look away from: a finding of not_reproducible goes to candidate and stays
+/// there when a later try gives no answer. A stronger finding is not lowered by it, and one that was cut lifts nothing.
+#[test]
+fn a_seed_that_failed_in_another_way_lifts_not_reproducible_and_lowers_nothing() {
+    let marks = |s: &str| <Marks>::try_from(s.chars().collect::<Vec<_>>()).unwrap();
+    let found = |history: &[&str]| {
+        let sets: Vec<_> = history.iter().map(|s| of_marks(&marks(s))).collect();
+        standing(&sets)
+    };
+    for other in ["oo..", "o...", "?o..", "o?.."] {
+        let s = found(&["-...", other]);
+        assert_eq!(
+            (s.status, s.confirmation),
+            (FindingStatus::Candidate, Some(1)),
+            "{other}"
+        );
+        let later = found(&["-...", other, "????"]);
+        assert_eq!(later, s, "{other}");
+        for (stronger, status) in [
+            ("+...", FindingStatus::RerunRepeated),
+            ("++..", FindingStatus::Confirmed),
+            ("++.+", FindingStatus::Verified),
+            ("++-.", FindingStatus::ControlFailed),
+        ] {
+            let s = found(&[stronger, other]);
+            assert_eq!((s.status, s.confirmation), (status, Some(0)), "{other}");
+        }
+    }
+    let cut = found(&["-...", "os.."]);
+    assert_eq!(cut.status, FindingStatus::NotReproducible);
 }
 
 /// What a confirmation shows alone is known only when every check of it gave an answer.
@@ -878,7 +921,9 @@ fn a_confirmation_has_an_answer_of_its_own_only_when_every_check_gave_one() {
     assert_eq!(answer("++.+"), Some(FindingStatus::Verified));
     assert_eq!(answer("--.."), Some(FindingStatus::NotReproducible));
     assert_eq!(answer("++-."), Some(FindingStatus::ControlFailed));
-    for lacking in ["++.?", "++?.", "++.s", "-?..", "????", "...."] {
+    for lacking in [
+        "++.?", "++?.", "++.s", "-?..", "oo..", "-o..", "????", "....",
+    ] {
         assert_eq!(answer(lacking), None, "{lacking}");
     }
 }

@@ -121,7 +121,9 @@
 
 - A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
   other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
-  Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before.
+  Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,
+  and so does a seed that failed in another way than recorded: it takes a "not reproducible" failure back to candidate. It no longer lowers
+  a stronger finding.
   The try is still stored and listed: the failure page, `hairspring confirm` and `hairspring show` say that the latest confirmation
   changed nothing, and `GET /api/failures/{id}/checks` and the MCP tool `get_failure_checks` name it in the new field
   `latest_without_answer`. Findings are worked out when they are read, so
