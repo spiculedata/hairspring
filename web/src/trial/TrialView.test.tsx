@@ -152,7 +152,7 @@ describe('TrialView schedule', () => {
 
 describe('TrialView detail that was not kept', () => {
   it('says so, and shows no lanes, processes or witness', () => {
-    const d = detail({ trial: trialRow({ kept: 'none', has_detail: false, has_output: false }), guest: { detail: null, schedule: null }, output_streams: [] });
+    const d = detail({ trial: trialRow({ verdict: 'pass', kept: 'none', has_detail: false, has_output: false }), guest: { detail: null, schedule: null }, output_streams: [] });
     const t = text(view({ detail: d, tails: {} }));
     expect(t).toContain('The properties, threads and processes of this trial were not kept.');
     expect(t).not.toContain('Threads');
@@ -165,6 +165,8 @@ describe('TrialView detail that was not kept', () => {
     expect(html).not.toContain('note caveat');
     expect(html.indexOf('sent no property report')).toBeGreaterThan(html.indexOf('id="timeline-title"'));
     expect(text(html)).not.toContain('No detail');
+    expect(text(missing({ kept: 'none' }))).toContain('no properties, threads or processes on record');
+    expect(text(missing({ kept: 'none' }))).not.toContain('kept for failing');
     expect(text(missing({ kept: 'dropped_cap' }))).toContain('had used up its space');
   });
 

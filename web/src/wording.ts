@@ -262,10 +262,12 @@ export const NOT_REPLAYED_NOTE =
   'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the failure page re-runs a stored bundle and reports only whether that bundle still fails.';
 
 /** What a trial page without a detail record cannot show, and why. */
-export function missingDetailText(t: { report_missing: boolean; kept: string }): string {
+export function missingDetailText(t: { report_missing: boolean; kept: string; verdict: string }): string {
   if (t.report_missing) return 'The program sent no property report in this trial, so there are no properties, threads or processes to show.';
   const lead = 'The properties, threads and processes of this trial were not kept';
   if (t.kept === 'dropped_cap') return `${lead}: the run had used up its space.`;
+  // Said of a failed trial, the rule would contradict the page: a backend with no property reports keeps none for it either.
+  if (t.verdict === 'violation') return 'There are no properties, threads or processes on record for this trial.';
   return `${lead}. They are kept for failing, degraded, early and sampled trials.`;
 }
 export const LABEL_LEAD = 'No label was declared for this run.';
