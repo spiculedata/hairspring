@@ -2,6 +2,7 @@
 //!
 //! The wire form is JSON. Seeds travel as decimal strings (a scheduling seed can exceed 2^53, which JSON consumers
 //! cannot represent as a number), and the binary digest as lowercase hex.
+use hairspring_props::valid::is_invisible;
 use hairspring_props::{CatalogUpdate, DigestFlags, TrialDigest};
 use serde::{Deserialize, Serialize};
 
@@ -63,17 +64,38 @@ pub struct TrialReport {
     pub output: Option<String>,
 }
 
+/// The largest counter a record may carry: the store's integers are signed. A larger one is refused with its whole batch, so
+/// a number that comes from the guest goes through [`counter`] first.
+pub const MAX_COUNTER: u64 = i64::MAX as u64;
+
+/// `n`, or [`MAX_COUNTER`] when it is larger.
+pub fn counter(n: u64) -> u64 {
+    n.min(MAX_COUNTER)
+}
+
 /// Longest reason kept for a trial, in characters.
 pub const MAX_REASON_CHARS: usize = 500;
 
-/// One line of at most [`MAX_REASON_CHARS`] characters: control characters become spaces, runs of spaces collapse.
-pub fn one_line(text: &str) -> String {
+/// The text with each control and invisible character as a space, and runs of spaces collapsed. The text may be the
+/// guest's, and a server refuses a reason with such a character, and the whole batch with it.
+fn spaced(text: &str) -> String {
     let spaced: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || is_invisible(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
-    let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.chars().take(MAX_REASON_CHARS).collect()
+    spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One line of at most [`MAX_REASON_CHARS`] characters: control and invisible characters become spaces, runs of spaces
+/// collapse.
+pub fn one_line(text: &str) -> String {
+    spaced(text).chars().take(MAX_REASON_CHARS).collect()
 }
 
 /// Ends a text that [`one_line_marked`] cut, so a reader can tell it is not the whole text.
@@ -82,11 +104,7 @@ pub const CUT_MARK: &str = "...";
 /// [`one_line`], except that a text over [`MAX_REASON_CHARS`] is cut on a character boundary and ends in [`CUT_MARK`],
 /// within the limit, instead of just stopping.
 pub fn one_line_marked(text: &str) -> String {
-    let spaced: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = spaced(text);
     if collapsed.chars().count() <= MAX_REASON_CHARS {
         return collapsed;
     }
@@ -274,6 +292,13 @@ mod tests {
     #[test]
     fn a_reason_is_one_line_and_bounded() {
         assert_eq!(one_line("a\n\tb   c"), "a b c");
+        for f in [one_line, one_line_marked] {
+            assert_eq!(
+                f("a\u{200b}b\u{202e}c\u{7}"),
+                "a b c",
+                "a server refuses these"
+            );
+        }
         assert_eq!(one_line(&"x".repeat(900)).chars().count(), MAX_REASON_CHARS);
     }
 
