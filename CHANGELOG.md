@@ -25,7 +25,8 @@
   `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
   an earlier version can be replayed too. A seed that fails in another way than recorded is
   neither: the command says so and exits with 3. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
-  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
+  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. A control that is the same program with only another
+  `cwd` is not run. See "Checking a finding again" in
   `docs/experimental-dhyve-backend.md`.
 - Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
   what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
@@ -38,6 +39,13 @@
   do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points` and a VM module that this version can use to save
   at a chosen moment; none is released yet, and without one the command is refused with an error that says so. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
   setting nothing changes: images, input ids and results stay as they are.
+- Experimental, off unless `HAIRSPRING_ALLOW_EXEC=1` is set: `hairspring exec RUN --trial N --at COUNT -- COMMAND` runs one command in a copy of a finished
+  trial's machine at a chosen moment, and `hairspring copy` reads one file out of it (dhyve targets with `branch_points = true`). The answer is
+  marked as an experiment and stored nowhere; each use is written to `exec.log`. Not yet shown on a real machine and not covered by the support
+  matrix; see `docs/experimental-dhyve-backend.md`. A guest image for branch points must be built again; other images do not change.
+- Experimental, off by default: `hairspring serve --allow-exec` gives callers with the `admin` role the same over HTTP (`/api/runs/{id}/experiments`). It needs
+  tokens and the server's own workers. Each use is recorded with who made it before it starts, in a table of its own that no list or report reads. It never goes
+  beside a dhyve run of the server's workers. See `docs/api.md`.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
   See `docs/web-ui.md`.
@@ -84,6 +92,9 @@
   ids and their results are unchanged. The files go into the machine's image without compression; when
   `memory_mib` is too small for them, the error names one that would do. A finding can be
   replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
+- `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
+  what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
+  `docs/api.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -145,6 +156,20 @@
 
 ### Changed
 
+- A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
+  other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
+  Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,
+  and so does a seed that failed in another way than recorded: it takes a "not reproducible" failure back to candidate. It no longer lowers
+  a stronger finding.
+  The try is still stored and listed: the failure page, `hairspring confirm` and `hairspring show` say that the latest confirmation
+  changed nothing, and `GET /api/failures/{id}/checks` and the MCP tool `get_failure_checks` name it in the new field
+  `latest_without_answer`. Findings are worked out when they are read, so
+  a failure that an earlier version showed as candidate for this reason shows its earlier state again. When a failure holds the most
+  checks it can, confirmations without an answer are dropped first and the ones that its finding rests on last.
+- `hairspring confirm` takes its exit code from the checks of the confirmation it has just made, not from what earlier ones found. It
+  exits 3 when a check that was asked for gave no answer or did not run. Before, it exited 1 when the reruns and the replay repeated the
+  failure and `--strict-verify` or `--control` gave no answer, and 0 when one of the reruns and the replay missed and the other gave no answer.
+  A confirmation that ran out of time exited with the code of the earlier finding.
 - A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
   nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
   (experimental) now says that a target may have several processes.

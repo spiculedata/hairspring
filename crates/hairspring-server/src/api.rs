@@ -138,6 +138,10 @@ pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
     if can_confirm {
         body["confirm"] = crate::confirm_api::limits_for_me(&s.confirms);
     }
+    if s.experiments.enabled() && can(Role::Admin) {
+        body["can"]["exec"] = json!(true);
+        body["exec"] = crate::experiment_api::limits_for_me();
+    }
     if let Some(label) = &caller.label {
         body["label"] = json!(label);
     }
@@ -150,7 +154,9 @@ pub async fn targets(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     caller.need(Role::Read)?;
-    let value = json!({ "targets": s.svc.list_targets(&s.engine) });
+    // It reads the pack of a target that starts several services.
+    let targets = blocking(move || Ok(s.svc.list_targets(&s.engine))).await?;
+    let value = json!({ "targets": targets });
     list_response(&headers, value, "targets")
 }
 

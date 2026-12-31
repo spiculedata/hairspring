@@ -5,6 +5,7 @@ mod common;
 use common::{quick, tiny_bounds, user_spec, Rig};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::DhyveBackend;
+use hairspring_engine::ask::{Ask, What};
 use hairspring_engine::backend::{Backend, Progress, ReplayOptions, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
@@ -90,6 +91,7 @@ fn parent(rig: &Rig, spec: &TargetSpec) -> (RunOutcome, BranchRequest) {
             behaviour: trial.behaviour_hash.clone(),
         }],
         check_only: false,
+        ask: None,
     };
     (out, request)
 }
@@ -1022,4 +1024,188 @@ fn a_trial_that_ran_beside_others_can_be_branched_from_and_the_seeds_of_the_bran
         ]
     );
     nothing_left(&rig);
+}
+
+const ASK_IMAGE: &[u8] = b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH HS_ASK_END end";
+
+fn asked(what: What) -> Option<Ask> {
+    Some(Ask {
+        what,
+        time_ms: 5000,
+        limit: 4096,
+    })
+}
+
+#[test]
+fn a_command_runs_once_from_the_checked_point_and_is_no_trial() {
+    let rig = rig("bp-ask");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into(), "/a b".into()]));
+    std::fs::write(
+        rig.fake.join("ask_answer"),
+        "A one\nB two\nHS_ASK_END 3 0 8 0 0\n",
+    )
+    .unwrap();
+    let starts = rig.start_words().len();
+    let ask = RunRequest::new("demo", 0).with_branch(request.clone());
+    // The seed of the trial is among the seeds of this request: none is run, so that is no reason to refuse.
+    let out = run(&rig, &spec, ask, 200);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!((out.trials, out.trial_log.len()), (0, 0));
+    assert!(out.failure.is_none() && out.sweep.is_none());
+    assert_eq!(
+        rig.start_words().len(),
+        starts + 5,
+        "a prepare, the repeat, the stop, the run on from it and the command"
+    );
+    let point = out.saved_point.unwrap();
+    assert!(point.answers(&request));
+    let answer = point.answer.unwrap();
+    let texts: Vec<_> = answer.lines.iter().map(|l| l.text.as_slice()).collect();
+    assert_eq!(texts, [b"one", b"two"]);
+    let wanted = "hs-ask 1\nrun\narg ls\narg /a%20b\ntime 5000\noutput 4096\nend\n";
+    let got = std::fs::read_to_string(rig.fake.join("asks.log")).unwrap();
+    assert_eq!(got.trim_end(), wanted.trim_end(), "one machine got it");
+    let last = rig.trials().pop().unwrap();
+    assert!(
+        last.contains("seed=102") && last.contains("look=1"),
+        "{last}"
+    );
+    nothing_left(&rig);
+    assert!(run_folders(&rig).is_empty(), "{:?}", run_folders(&rig));
+}
+
+#[test]
+fn a_command_without_a_usable_answer_is_an_error() {
+    let rig = rig("bp-ask-bad");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Copy("/a".into()));
+    for (says, part) in [
+        ("F Zg==\n", "before there was a whole answer"),
+        (
+            "F Zg==\nHS_ASK_END 0 0 2 0 0\n",
+            "1 bytes of the file arrived",
+        ),
+        (
+            "HS_BRANCH 9\nHS_ASK_END 0 0 0 0 0\n",
+            "did not say that it saw",
+        ),
+    ] {
+        std::fs::write(rig.fake.join("ask_answer"), says).unwrap();
+        let ask = RunRequest::new("demo", 0).with_branch(request.clone());
+        let out = run(&rig, &spec, ask, 1);
+        assert_eq!(out.status, RunStatus::Error);
+        let text = out.error.unwrap();
+        assert!(text.contains(part), "{text}");
+        assert!(out.saved_point.unwrap().answer.is_none());
+        nothing_left(&rig);
+    }
+    // The checks come first: when the repeat is another trial, the command is not run.
+    let asks = std::fs::read(rig.fake.join("asks.log")).unwrap();
+    std::fs::write(
+        rig.fake.join("timeline"),
+        PROGRAM.replace("O late", "O  ate"),
+    )
+    .unwrap();
+    let ask = RunRequest::new("demo", 0).with_branch(request);
+    let text = error_of(&run(&rig, &spec, ask, 1));
+    assert!(text.starts_with("the command was not run: "), "{text}");
+    assert_eq!(std::fs::read(rig.fake.join("asks.log")).unwrap(), asks);
+}
+
+#[test]
+fn an_answer_is_not_used_when_the_save_changed_or_the_console_is_cut() {
+    let rig = rig("bp-ask-guards");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into()]));
+    let good = "A one\nHS_ASK_END 0 0 4 0 0\n";
+    let put = |says: &str| std::fs::write(rig.fake.join("ask_answer"), says).unwrap();
+    let ask = || RunRequest::new("demo", 0).with_branch(request.clone());
+
+    // The save the run started from, not the one at the point: the machine of the command starts, and its answer is good.
+    put(good);
+    let first = std::cell::RefCell::new(Vec::new());
+    let mut spoil = |p: Progress| {
+        if p.message.contains("repeating the trial") {
+            *first.borrow_mut() = rig.left("kern");
+        }
+        if p.message.contains("running the command") {
+            assert!(!first.borrow().is_empty());
+            for save in first.borrow().iter() {
+                let mut bytes = std::fs::read(save).unwrap();
+                bytes.push(0);
+                std::fs::write(save, bytes).unwrap();
+            }
+        }
+        true
+    };
+    let out = run_saying(&rig, &spec, ask(), 1, &mut spoil);
+    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("changed while the command ran"), "{text}");
+
+    // What is past the limit of the log could be a second end.
+    // One line, or the run log could reach its own limit first.
+    let more = "x".repeat(tiny_bounds().uart_log_bytes as usize);
+    put(&format!("{good}O {more}\n"));
+    let out = run(&rig, &spec, ask(), 1);
+    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("before there was a whole answer"), "{text}");
+    let asks = std::fs::read_to_string(rig.fake.join("asks.log")).unwrap();
+    assert_eq!(asks.matches("hs-ask 1").count(), 2, "both machines ran");
+    nothing_left(&rig);
+}
+
+#[test]
+fn an_answer_of_a_machine_that_did_not_end_as_it_should_is_not_used() {
+    let rig = rig("bp-ask-hang");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into()]));
+    std::fs::write(rig.fake.join("ask_answer"), "HS_ASK_END 0 0 0 0 0\n").unwrap();
+    // The last word means something only to the machine with the request. Without one the same answer is good.
+    let cut_off = "before there was a whole answer";
+    for (word, refused) in [
+        ("", None),
+        ("ask_hang", Some(cut_off)),
+        ("ask_killed", Some(cut_off)),
+        (
+            "ask_wrong_stop",
+            Some("did not stop at the count it was told to"),
+        ),
+    ] {
+        rig.modes(&[&format!("user timeline {word}")]);
+        let ask = RunRequest::new("demo", 0).with_branch(request.clone());
+        let out = run(&rig, &spec, ask, 1);
+        let answered = out.saved_point.as_ref().is_some_and(|p| p.answer.is_some());
+        assert_eq!(answered, refused.is_none(), "{word}: {:?}", out.error);
+        if let Some(why) = refused {
+            let text = out.error.unwrap();
+            assert!(text.contains(why), "{word}: {text}");
+        }
+        nothing_left(&rig);
+    }
+}
+
+#[test]
+fn an_image_that_knows_no_commands_is_refused_before_any_vm_starts() {
+    let rig = rig("bp-ask-old");
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into()]));
+    let starts = rig.start_words().len();
+    let ask = RunRequest::new("demo", 0).with_branch(request);
+    let text = error_of(&run(&rig, &spec, ask, 1));
+    assert!(text.contains("cannot run a command"), "{text}");
+    assert_eq!(rig.start_words().len(), starts);
 }

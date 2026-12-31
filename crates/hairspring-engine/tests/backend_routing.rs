@@ -525,6 +525,7 @@ fn a_branch_is_never_given_to_a_backend_that_would_run_its_seeds_from_the_usual_
             behaviour: None,
         }],
         check_only: false,
+        ask: None,
     };
     let dhyve = format!("{PROCESS}backend = \"dhyve\"\nrootfs = \"r\"\nbranch_points = true\n");
     for (config, id) in [(PROCESS, "hermit"), (dhyve.as_str(), "dhyve")] {

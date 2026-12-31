@@ -8,6 +8,7 @@
 use crate::types::{JobPayload, StartRun};
 use crate::{sanitize, Result, Service, ServiceError, MAX_EVENTS};
 use hairspring_core::point::{saved_point_hash, saved_run_identity, SavedStep, SAVED_RUN_SCHEME};
+use hairspring_engine::ask::Ask;
 use hairspring_engine::branch::{
     BranchRequest, BranchStep, PointAt, SavedPoint, MAX_BRANCH_LEVELS, MAX_BRANCH_RUNS,
 };
@@ -377,6 +378,7 @@ impl Service {
                 save_count: point.save_count,
                 steps: vec![new],
                 check_only: false,
+                ask: None,
             });
         };
         let point = Some(point)
@@ -404,6 +406,7 @@ impl Service {
             save_count: point.save_count,
             steps,
             check_only: false,
+            ask: None,
         })
     }
 
@@ -694,6 +697,51 @@ impl Service {
         run_id: &str,
         trial: u64,
     ) -> Result<(RunRecord, BranchRequest)> {
+        // The point is not used: no save is made.
+        let at = PointAt::Branches(1);
+        let (parent, _, request) = self.request_at(engine, run_id, trial, &at)?;
+        let request = BranchRequest {
+            check_only: true,
+            ..request
+        };
+        request.check(0, 1).map_err(invalid)?;
+        Ok((parent, request))
+    }
+
+    /// A request to do `ask` once at the point `at` of a stored trial, which is given too. The caller runs it on an engine itself: it
+    /// is no run, and nothing is queued or stored.
+    pub fn point_ask_request(
+        &self,
+        engine: &Engine,
+        run_id: &str,
+        trial: u64,
+        at: &PointAt,
+        ask: Ask,
+    ) -> Result<(RunRecord, TrialRecord, BranchRequest)> {
+        // A reason of its own, not that of a branch: whether such a run can be branched from says nothing of this. Its guest does not
+        // know such a request, so the trial would be repeated for nothing.
+        if let Some(run) = self.store.get_run(run_id)? {
+            let spec = engine.config().targets.get(&run.target);
+            if spec.is_some_and(|s| matches!(s.kind, TargetKind::Compose { .. })) {
+                return Err(ServiceError::InvalidRequest(NOT_IN_COMPOSE.into()));
+            }
+        }
+        let (parent, trial, request) = self.request_at(engine, run_id, trial, at)?;
+        let request = BranchRequest {
+            ask: Some(ask),
+            ..request
+        };
+        request.check(0, 1).map_err(invalid)?;
+        Ok((parent, trial, request))
+    }
+
+    fn request_at(
+        &self,
+        engine: &Engine,
+        run_id: &str,
+        trial: u64,
+        at: &PointAt,
+    ) -> Result<(RunRecord, TrialRecord, BranchRequest)> {
         let parent = self
             .store
             .get_run(run_id)?
@@ -706,24 +754,23 @@ impl Service {
             .store
             .get_trial(&parent.id, trial)?
             .ok_or_else(|| ServiceError::NotFound(format!("trial {trial}")))?;
-        // The point is not used: no save is made.
-        let at = PointAt::Branches(1);
-        let request = BranchRequest {
-            check_only: true,
-            ..self.branch_request(&parent, origin.as_ref(), &trial, &at)?
-        };
-        request.check(0, 1).map_err(invalid)?;
-        Ok((parent, request))
+        let request = self.branch_request(&parent, origin.as_ref(), &trial, at)?;
+        Ok((parent, trial, request))
     }
 }
+
+pub(crate) fn is_dhyve(kind: &TargetKind) -> bool {
+    kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
+}
+
+const NOT_IN_COMPOSE: &str =
+    "running a command in a Compose project, or copying a file out of one, is not supported yet; nothing was started";
 
 /// Why a target without `branch_points` can't be branched from. Only one that takes the setting is told that it lacks it.
 fn no_branch_points_because(kind: Option<&TargetKind>) -> &'static str {
     match kind {
         Some(TargetKind::Compose { .. }) => "a Compose project cannot be branched from yet",
-        Some(kind) if kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID => {
-            "the target does not have `branch_points = true`"
-        }
+        Some(kind) if is_dhyve(kind) => "the target does not have `branch_points = true`",
         _ => "only a target of the dhyve backend with `branch_points = true` can be branched from",
     }
 }
@@ -783,6 +830,7 @@ mod tests {
                 save_count: 9,
                 branch: Some(receipt),
                 lines: vec![],
+                answer: None,
             }),
             ..RunOutcome::passed(0, 1, 5)
         };

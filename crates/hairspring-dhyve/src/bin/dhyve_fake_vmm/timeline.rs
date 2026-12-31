@@ -16,6 +16,10 @@
 //! `wrong_branch_line`, `two_branch_lines` and `wrong_stop` (a run to its end is as it should be, but the VM then says that it did
 //! not stop where it was told to). `hold_seed=N` makes seed N wait for as long as the file `hold` is there, so that a test can
 //! look at a run that goes on.
+//!
+//! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
+//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed, with `ask_killed` is ended by
+//! a signal, or with `ask_wrong_stop` says after its answer that it did not stop where it was told to.
 use super::bhyve::{
     big_word_value, connect_line, fence_target, recv, send, word_value, write_regs, Vm,
 };
@@ -118,8 +122,24 @@ fn hash(parts: &[&str]) -> u64 {
     })
 }
 
+/// What a machine with a request writes, from `from` on.
+fn asked(vm: &Vm, guest: &Guest, from: u64, ask: &str) -> (Vec<(u64, String)>, u64, i32) {
+    let request = std::fs::read_to_string(ask).unwrap_or_default();
+    vm.fake.append("asks.log", request.trim_end_matches(' '));
+    let mut at = from + BRANCH_AT;
+    let mut lines = vec![(at, format!("HS_BRANCH {}", guest.seed_at(from)))];
+    for line in vm.fake.read("ask_answer").lines() {
+        at += line.len() as u64 + 1;
+        lines.push((at, line.to_string()));
+    }
+    (lines, at + 1, 0)
+}
+
 /// Everything the guest writes, each line with the count its last byte is written at, and the count and code of its exit.
-fn script(vm: &Vm, guest: &Guest) -> (Vec<(u64, String)>, u64, i32) {
+fn script(vm: &Vm, guest: &Guest, from: u64) -> (Vec<(u64, String)>, u64, i32) {
+    if let Some(ask) = vm.p.fwcfg.get("ask") {
+        return asked(vm, guest, from, ask);
+    }
     let mut lines = vec![(guest.origin + JOB_AT, JOB_LINE.to_string())];
     for (at, seed) in guest.seeds.iter().skip(1) {
         if vm.has("no_branch_line") {
@@ -212,7 +232,7 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
-    let (lines, end, code) = script(vm, &guest);
+    let (lines, end, code) = script(vm, &guest, from);
     let end = end + u64::from(middle && vm.has("drift_end")) * 5;
     let fence = fence_target(&vm.p);
     let mut clock = Clock {
@@ -239,6 +259,13 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
             vm.det(&format!("det_uart: TX \"{shown}\""));
         }
     }
+    if vm.p.fwcfg.contains_key("ask") && vm.has("ask_hang") {
+        return vm.idle_until_destroyed();
+    }
+    if vm.p.fwcfg.contains_key("ask") && vm.has("ask_killed") {
+        // A signal ends it, as when the host has no memory left: there is no exit status.
+        std::process::abort();
+    }
     let stopped = fence < end;
     clock.to(vm, if stopped { fence } else { end });
     if stopped {
@@ -262,7 +289,8 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
     }
     if !stopped {
         // Only the VM's end tells this run from a good one.
-        if vm.has("wrong_stop") {
+        let asked = vm.p.fwcfg.contains_key("ask") && vm.has("ask_wrong_stop");
+        if vm.has("wrong_stop") || asked {
             vm.det("WRONG_STOP target=1000 count=1007, exiting");
             return 6;
         }

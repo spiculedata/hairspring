@@ -620,6 +620,19 @@ fn swept(rig: &Rig) -> (PathBuf, String) {
     (rig.bundles().remove(0), run_id.to_string())
 }
 
+/// The module's file, the CPU and the release can be read, so the host is wholly known, and a miss is a miss.
+fn host_is_known(rig: &Rig) {
+    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
+    std::fs::write(
+        rig.root.join("fake/ctl"),
+        format!("kld_path={}\n", rig.root.join("vmm.ko").display()),
+    )
+    .unwrap();
+    for (name, value) in [("hw.model", "A CPU"), ("kern.osrelease", "15.2")] {
+        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
+    }
+}
+
 /// The next starts of the stand-in play `modes`, counted from the first.
 fn from_now(rig: &Rig, modes: &[&str]) {
     let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
@@ -652,16 +665,7 @@ fn a_replay_that_shows_nothing_exits_3_and_a_real_miss_exits_0() {
     assert_eq!(o.status.code(), Some(3), "{}", text(&o));
     assert!(text(&o).contains("inconclusive: "), "{}", text(&o));
     assert!(text(&o).contains("gave no answer"), "{}", text(&o));
-    // The module's file is known, so the host is wholly known, and a miss is a miss.
-    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
-    std::fs::write(
-        rig.root.join("fake/ctl"),
-        format!("kld_path={}\n", rig.root.join("vmm.ko").display()),
-    )
-    .unwrap();
-    for (name, value) in [("hw.model", "A CPU"), ("kern.osrelease", "15.2")] {
-        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
-    }
+    host_is_known(&rig);
     from_now(&rig, &["user exit_odd"]);
     let _ = std::fs::remove_dir_all(rig.root.join(".hairspring"));
     let (bundle, _) = swept(&rig);
@@ -757,6 +761,47 @@ fn a_seed_that_fails_in_another_way_exits_3_and_is_not_said_to_be_fixed() {
             assert!(!said.contains(wrong), "{said}");
         }
     }
+}
+
+/// Also after a confirmation that found it: the finding stays, and the exit code is that of this try.
+#[test]
+fn a_seed_that_fails_in_another_way_after_it_was_confirmed_exits_3_and_leaves_the_finding() {
+    let rig = Rig::new("other-later", &["user exit_odd"], 20);
+    let (_, run_id) = swept(&rig);
+    let confirm = || rig.command(&["confirm", &run_id]).output().unwrap();
+    let first = confirm();
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first));
+    from_now(&rig, &["user", "user exit=4"]);
+    let o = confirm();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{said}");
+    assert!(said.contains("another failure: "), "{said}");
+    assert!(said.contains("this confirmation changed nothing"), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+}
+
+/// After one that did not fail at all, it is worth a look again: the finding goes to candidate. The exit code stays 3.
+#[test]
+fn a_seed_that_fails_in_another_way_after_it_was_not_reproducible_makes_it_a_candidate() {
+    let rig = Rig::new("other-after-miss", &["user exit_odd"], 20);
+    host_is_known(&rig);
+    let (_, run_id) = swept(&rig);
+    let confirm = || rig.command(&["confirm", &run_id]).output().unwrap();
+    from_now(&rig, &["user"]);
+    let first = confirm();
+    let said = text(&first);
+    assert_eq!(first.status.code(), Some(0), "{said}");
+    assert!(said.contains("finding: not_reproducible"), "{said}");
+    from_now(&rig, &["user", "user exit=4"]);
+    let o = confirm();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{said}");
+    assert!(said.contains("another failure: "), "{said}");
+    assert!(said.contains("finding: candidate"), "{said}");
+    assert!(!said.contains("changed nothing"), "{said}");
+    let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
+    assert!(shown.contains("candidate"), "{shown}");
+    assert!(!shown.contains("changed nothing"), "{shown}");
 }
 
 /// The service refuses a failed check that counts no failure, and then nothing of the confirmation was stored.

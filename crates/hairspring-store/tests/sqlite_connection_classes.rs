@@ -10,16 +10,18 @@ const SQLITE_JOBS: &str = include_str!("../src/sqlite_jobs.rs");
 /// The `Store` methods that use the writer, each for a reason.
 const ON_THE_WRITER: &[&str] = &[
     // Writes, or reads and writes in one transaction.
-    "add_confirmation",
+    "add_confirmation_keeping",
     "add_event",
     "add_failure",
     "add_tree_branch",
     "add_tree_node",
+    "begin_experiment",
     "cancel_run",
     "cancel_run_with_event",
     "complete_job",
     "create_run",
     "create_tree",
+    "end_experiment",
     "enqueue_job",
     "fail_expired_jobs",
     "fail_job",

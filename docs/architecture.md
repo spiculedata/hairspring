@@ -528,7 +528,7 @@ and rows, so migrating rewrites no existing row). A failure with no row has neve
   that belong to the identity, and text cut to size with control characters removed. An impossible result is refused whole.
 - A failure's state is derived from its checks at read time (`candidate`, `rerun_repeated`, `confirmed`, `verified`,
   `not_reproducible`, `control_failed`); nothing stores it, so it cannot drift from the checks. It is derived from one
-  confirmation (the newest that finished), never from checks of different confirmations. The run's claim uses it, from
+  confirmation (the newest that finished and was not passed over), never from checks of different confirmations. The run's claim uses it, from
   the confirmations of trusted runners only: a failure counts as reproduced for the claim gate only when that state is
   confirmed or verified.
 
@@ -555,13 +555,16 @@ between checks through the progress callback, with the rest stored as skipped; C
 flag first, before the server waits for the work in progress. `Service::confirm_failure`, which every path calls (the server, `hairspring confirm` by failure id or run id, and `test --confirm`),
 decodes the stored bundle first and refuses a failure whose bundle names a different target than the failure (or cannot be read), because the engine
 reruns the bundle's target; `check_confirmable` shares the check so the server answers 400 before taking a slot, and
-`clean_failure` refuses to store such a failure from a worker. An all-inconclusive confirmation is a finished
-one and replaces the finding from the earlier one (a confirmed failure can return to candidate); a test pins this.
+`clean_failure` refuses to store such a failure from a worker. A confirmation with inconclusive
+checks is passed over when its other checks show nothing new (`standing` in the engine's `confirm/state.rs`, for every
+backend and both stores); `latest_without_answer` in the served checks names it while it is the newest. When a failure
+reaches the cap on stored checks, confirmations without any answer are dropped first and the ones that the finding and the
+claim rest on last.
 A run that ends with the caller's stop is not a result about the program. The progress callback's answer after each run
 says whether the stop came; if it did, a rerun that missed, a replay that did not reproduce, or a control that
 died of SIGHUP, SIGINT or SIGTERM is not judged: its whole check is stored skipped ("cancelled"), the way
 `hairspring confirm` stores the check Ctrl-C interrupted, so the confirmation is unfinished and the finding stays
-where the newest finished confirmation put it. A run that ended by one of those signals, or a replay that did not
+where the earlier confirmations put it. A run that ended by one of those signals, or a replay that did not
 reproduce, waits up to half a second (`STOP_GRACE` in `confirm/pace.rs`) for the stop to be heard, because a service
 manager's signals to the server and to Hermit can arrive a little apart; a stop heard later than that is not noticed
 and the run is judged as it always was. A run that matched is kept as evidence whatever the stop did. The strict
@@ -1278,8 +1281,9 @@ so a long replay or an event stream is not cut off by it.
 Two routes need nothing from their body: `POST /api/runs/{id}/cancel` and `POST /api/failures/{id}/confirm`. After the
 token check they do their work, then read and throw away what the client still sends, up to 2 MiB and for at most 3
 seconds, and only then answer. A body that is larger, or does not end in that time, changes nothing about the answer
-except that it says `Connection: close`. Without this the server would close the connection as soon as it had answered,
-and a client whose body came a moment after the head could lose the answer.
+except that it says `Connection: close`; a client that goes on sending can still lose it. Without this the server would
+close the connection as soon as it had answered, and a client whose body came a moment after the head could lose the
+answer.
 
 Any other request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
 open-mode checks, the rate limit and the token check. So a request that is refused by any of those, or sent to a route

@@ -63,11 +63,13 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `POST /api/runs/{id}/cancel` | `run` | cancel a queued or running run |
 | `GET /api/runs/{id}/points` | `read` | experimental: whether other seeds can be run from a moment of the run's trials, and the branches there are |
 | `POST /api/runs/{id}/points` | `run` | experimental: run other seeds from a moment of a trial |
+| `POST /api/runs/{id}/experiments` | `admin` | [experimental](#apirunsidexperiments): run one command, or read one file out, in a copy of a trial's machine; off unless the server was started with `--allow-exec` |
+| `GET /api/runs/{id}/experiments`, `GET /api/experiments/{id}`, `GET /api/experiments/{id}/file` | `admin` | experimental: the records of these, one with its answer, and the bytes of a file that was read out |
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`); `refused` is true for a trial whose record broke a rule, of which only the number, seed, verdict and reason were kept |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | [one trial](#get-apirunsidtrialsseq); `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
@@ -132,8 +134,33 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
   `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
   names a path on the host.
+- `services` is there only for a target that starts several services in one machine (`kind = "compose"`, experimental): each with its
+  `name`, the `networks` it is on and the services it starts `after`, each of those with `until` (`started`, `healthy`, or `completed`: ended
+  with 0). The one with `"test":true` is the test, which starts when all others are ready. For the project in
+  [experimental-compose.md](experimental-compose.md):
+
+  ```json
+  "services":[{"after":[],"name":"db","networks":["default"]},{"after":[{"service":"db","until":"healthy"}],"name":"web","networks":["default"]},{"after":[{"service":"web","until":"healthy"}],"name":"check","networks":["default"],"test":true}]
+  ```
+
+  They come from the plan in the pack, read for each answer; the pack's other files are not read, so this is no check of the pack. No
+  image, command, variable or path is listed. `services` is left out when this server cannot tell: it has no backend for the target, or cannot
+  read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
 
 The MCP `list_targets` tool returns the same fields.
+
+## `GET /api/runs/{id}/trials/{seq}`
+
+Role `read`. One trial: its row in `trial`, and what was kept of the program in `guest`, which is untrusted text: `detail` (the property
+record) and `schedule` (the scheduler's summary), each `null` when none was kept. For a target that starts several services
+(experimental) `guest` can also hold `ends`, how services ended before the machine stopped:
+
+```json
+"ends":[{"code":0,"name":"migrate"},{"name":"db","signal":9}]
+```
+
+Each has a `name`, and a `code` or a `signal`. A service that is not listed had not ended, and an empty list says that of all of them. `ends` is left
+out when it is not known, or when the trial kept no output.
 
 ## `GET /api/me`
 
@@ -186,7 +213,7 @@ it.
 - **It runs on the server's own engine, never on a remote worker.** The server needs the failure's target in its own
   `hairspring.toml`, and only `process` and `compose` targets can be confirmed, so on a server that cannot run them (no Hermit, a
   host that is not Linux on x86-64) a confirmation is stored with every check `inconclusive` and says Hermit could not
-  be started, exactly as `hairspring confirm` does there; it does not hang. A confirmation whose every check is inconclusive (for example because Hermit could not be started) still counts as finished. A failure's finding is read from the newest finished confirmation, so such a confirmation replaces the finding from the one before it and can move a confirmed failure back to candidate. The earlier checks stay stored and listed.
+  be started, exactly as `hairspring confirm` does there; it does not hang. A failure's finding is read from the newest finished confirmation. One in which a check is `inconclusive` is passed over when its other checks show nothing against the finding so far and nothing beyond it: it is stored and listed, and the finding stays as it was. See [determinism.md](determinism.md) for each state.
 - **Its checks are trusted.** The server is the runner, as for its own workers, so what a confirmation stores can
   move a failure's state, and a claim, in either direction. Any `run` token can start one while the setting is on.
 - **At most one at a time per failure, and at most N at once.** A second request for a failure that already has
@@ -213,7 +240,10 @@ A real reply, for an accepted request:
 {"accepted":true}
 ```
 
-with status `202`. Read the result from `GET /api/failures/{id}/checks`.
+with status `202`. Read the result from `GET /api/failures/{id}/checks`. In that answer `finding` is the state,
+`confirmation_id` the confirmation it comes from, and `latest_without_answer` the id of the newest confirmation when it
+changed nothing because checks of it were inconclusive, else `null`. When it is set, the last try showed nothing new, whatever
+`finding` says.
 
 | Status | When | Message or note |
 |---|---|---|
@@ -528,6 +558,54 @@ found the stored result, output, branch count, registers and memory again; `null
 
 A branch whose worker does not say that it repeated and checked the trial (one of an older version, say) ends as an error, and its seeds are
 not used as a result.
+
+## `/api/runs/{id}/experiments`
+
+**Experimental, not covered by the support matrix, no results published.** Only for targets of the dhyve backend with
+`branch_points = true`, and not tried on a real machine; see
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md#running-a-command-or-reading-a-file-at-a-chosen-moment-of-a-trial). An experiment is
+never a result: it is in no list of runs or failures, no rate, report or bundle, and the run it starts from does not change.
+
+Every route here needs the `admin` role. `POST` answers `403` with `"code":"exec_disabled"` unless the server was started with `hairspring serve --allow-exec`,
+which is refused without tokens. The commands are root in the copy of the machine. Every admin can read the records, and the kept answers and files, of
+what the other admins asked for.
+
+**Put no password in a command.** The command line is stored in the results database as it was typed, every admin can read it there, and it stays after `hairspring gc`,
+also when the run itself was removed.
+
+`POST` takes `trial`, `at` (`{"branches": N}` or `{"after_line": {"text": "...", "occurrence": 1}}`, as for points) and one of
+
+- `command`: a list of the program and its arguments, at most 64 (no shell), with `time_ms` (guest time, 5000; at most 10000) and `output_kib` (64; at most 256);
+- `copy`: the absolute path of a regular file in the guest, of at most 1 MiB.
+
+An unknown field is a `400`, and a body over 64 KiB a `413`. The answer is `202` with `{"experiment": {...}}`; the work goes on, also when the client leaves.
+The request and who made it are recorded before anything starts, and nothing starts when that fails (`500`). One runs at a time:
+another gets `429` with `Retry-After`, and is not queued. There is no limit on the whole time and no way to cancel: the trial is repeated first, which can take
+many minutes, and stopping the server is the only way to end it early.
+
+An experiment never goes beside a dhyve run of the server's own workers. While such a run is going, or a cancelled one is still being ended (it already reads `cancelled`), or any dhyve run waits in the queue, `POST` answers `409` with
+`"code":"exec_host_busy"` and nothing is recorded. The queue is that of the results database: when several servers share one, a run that waits for another
+server or for a remote worker blocks an experiment here too. While an experiment runs, a worker that takes such a run waits with it (it shows as `running`).
+A run that still waits when the server is stopped is not started and goes back to the queue; this counts as one of the three times a run is taken up. It still reads
+`running`, and so does not count as waiting: after a restart an experiment may start before it, and the run then waits. A run of another
+backend waits only when no worker is left for it. This covers the workers and experiments of this one server only. A replay or a confirmation, another server or a
+`hairspring` command on the same machine still share the backend's lock with them: whichever waits too long for it ends with an error, and a sweep ends early and says so.
+
+A server without workers of its own answers `409` with `"code":"exec_remote"`, and a trial that a
+remote worker ran is a `400`.
+
+`GET /api/experiments/{id}` gives the record: `id`, `run_id`, `trial`, `who` (the token's label and key, never the token), `request`, `started_at`, `finished_at`,
+`experiment` (always `true`), `state` and `end`. `state` is `running`, `ended`, or `interrupted` when no end was recorded (the server was stopped, for example). `end` has
+`branches` and either `code`, `signal`, `bytes`, `cut`, `late` and `file_sha256`, or `not_done`, `errno` and `why`, or `error`. The code is the command's
+own and means nothing to Hairspring.
+
+Beside it, `answer` has the output as `lines` (`{"stream": "out" | "err", "text": "..."}`; characters that could change a display are `?`) and
+`file_bytes`; or `error` says why there is none. An answer is never stored: the last 8 are kept in the server's memory for 10 minutes. Treat it as what the guest said, and show it as text.
+
+`GET /api/experiments/{id}/file` gives the bytes of the file as a download (`application/octet-stream`), while the answer is kept; after that, `404`.
+
+`GET /api/runs/{id}/experiments` gives `{"enabled": ..., "experiments": [...]}`, the newest 100 records without answers. They can be read when the switch is off
+again, and after the run was removed. For an admin of a server with the switch on and workers of its own, `GET /api/me` has `can.exec` and the limits under `exec`.
 
 ## `GET /api/runs/{id}/events`
 

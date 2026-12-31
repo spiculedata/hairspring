@@ -1,6 +1,7 @@
 //! Hairspring engine: ties the core algorithms to named targets, configuration,
 //! pluggable backends and reports. Everything above this crate (CLI, server,
 //! MCP) talks to [`engine::Engine`].
+pub mod ask;
 pub mod backend;
 pub mod backend_info;
 pub mod branch;

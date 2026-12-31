@@ -434,14 +434,12 @@ fn a_missing_hermit_gives_an_answer_and_does_not_hang() {
     assert!(checks.checks[0].guest.detail["inconclusive"].contains("Hermit could not be started"));
 }
 
+/// A server that has lost its Hermit cannot say anything about a failure, so trying there does not take a finding back.
 #[test]
-fn a_later_confirmation_whose_every_check_is_inconclusive_moves_a_confirmed_failure_back_to_candidate(
-) {
-    // This pins what the ladder does today, so that changing it is a decision and not an accident: the finding is read
-    // from the newest confirmation that finished, and a confirmation whose checks are all inconclusive (here, Hermit
-    // cannot be started) finished, so it replaces an earlier decisive one. The earlier checks stay stored and listed.
+fn a_later_confirmation_whose_every_check_is_inconclusive_leaves_a_confirmed_failure_confirmed() {
     let (svc, engine, _, failure) = failed_run();
-    assert_eq!(confirm(&svc, &engine, &failure).finding, "confirmed");
+    let first = confirm(&svc, &engine, &failure);
+    assert_eq!(first.finding, "confirmed");
     let host = scratch("host-no-hermit");
     put(&host, "etc/ld.so.cache", "cache-one");
     let no_hermit = engine_with_bin(&host, FAILING_GUEST, PathBuf::from("/nonexistent/hermit"));
@@ -455,28 +453,24 @@ fn a_later_confirmation_whose_every_check_is_inconclusive_moves_a_confirmed_fail
         )
         .unwrap();
 
-    assert_eq!(after.finding, "candidate");
-    assert!(
-        after.checks.iter().any(|c| c.status == "pass"),
-        "the earlier checks are still stored"
-    );
-    assert!(after.checks.iter().any(|c| c.status == "inconclusive"));
-    // Every check of the newest confirmation is inconclusive: that is what replaced the earlier, decisive one.
+    assert_eq!(after.finding, "confirmed");
+    assert_eq!(after.confirmation_id, first.confirmation_id);
+    assert_eq!(after.environment_pinned, first.environment_pinned);
+    // The try is stored and listed, and named as the latest one, without an answer.
     let newest = after.checks.last().expect("checks").confirmation_id.clone();
-    let of_newest: Vec<_> = after
-        .checks
-        .iter()
-        .filter(|c| c.confirmation_id == newest)
-        .collect();
-    assert!(!of_newest.is_empty());
-    assert!(
-        of_newest.iter().all(|c| c.status == "inconclusive"),
-        "{of_newest:?}"
-    );
-    assert_eq!(
-        svc.failure_checks(&failure).unwrap().unwrap().finding,
-        "candidate"
-    );
+    assert_ne!(Some(&newest), first.confirmation_id.as_ref());
+    let mut of_newest = after.checks.iter().filter(|c| c.confirmation_id == newest);
+    assert!(of_newest.all(|c| c.status == "inconclusive"));
+    let served = |c: &hairspring_service::FailureChecks| serde_json::to_value(c).unwrap();
+    assert_eq!(served(&after)["latest_without_answer"], newest);
+    assert!(served(&first)["latest_without_answer"].is_null());
+    assert_eq!(svc.failure_checks(&failure).unwrap().unwrap(), after);
+
+    // A later answer is the latest one again.
+    let again = confirm(&svc, &engine, &failure);
+    assert_eq!(again.finding, "confirmed");
+    assert!(served(&again)["latest_without_answer"].is_null());
+    assert_ne!(again.confirmation_id, first.confirmation_id);
 }
 
 /// A Hermit that runs the guest directly and counts its starts in a file named `count`. Once a file named `cut_at`

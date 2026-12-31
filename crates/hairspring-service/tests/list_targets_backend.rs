@@ -1,7 +1,7 @@
 //! The target listing names each target's backend, and a run records the same name.
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
-use hairspring_engine::backend_info::BackendLimits;
+use hairspring_engine::backend_info::{BackendLimits, TargetService, WaitUntil, WaitsFor};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::erased::Registry;
@@ -135,4 +135,64 @@ fn a_target_lists_how_long_a_confirmation_takes_only_when_its_backend_states_it(
             stated.is_some()
         );
     }
+}
+
+/// A backend that knows the services of a Compose target, and must not run anything.
+struct KnowsServices;
+
+impl Backend for KnowsServices {
+    fn id(&self) -> &'static str {
+        "dhyve"
+    }
+    fn supports(&self, kind: &TargetKind) -> bool {
+        kind.backend_id() == "dhyve"
+    }
+    fn services(&self, spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        matches!(spec.kind, TargetKind::Compose { .. }).then(|| {
+            vec![TargetService {
+                name: "web".into(),
+                test: false,
+                networks: vec!["back".into()],
+                after: vec![WaitsFor {
+                    service: "db".into(),
+                    until: WaitUntil::Healthy,
+                }],
+            }]
+        })
+    }
+    fn run(
+        &self,
+        _: &TargetSpec,
+        _: &RunRequest,
+        _: Budget,
+        _: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        unreachable!("a listing runs nothing")
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        unreachable!("a listing runs nothing")
+    }
+}
+
+#[test]
+fn a_target_lists_its_services_when_its_backend_is_here_and_knows_them() {
+    let config = format!(
+        "{DHYVE}[target.shop]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/private-root/shop.hspack\"\n"
+    );
+    let engine = || Engine::new(Arc::new(Registry::new()), Config::parse(&config).unwrap());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let svc = Service::new(store);
+    let listed = |engine: &Engine| serde_json::to_value(svc.list_targets(engine)).unwrap();
+    let of = |listed: &serde_json::Value, name: &str| {
+        let all = listed.as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap().clone()
+    };
+    let here = listed(&engine().with_backend(Arc::new(KnowsServices)));
+    assert_eq!(
+        of(&here, "shop")["services"],
+        serde_json::json!([{"name": "web", "networks": ["back"], "after": [{"service": "db", "until": "healthy"}]}])
+    );
+    assert!(of(&here, "vm").get("services").is_none());
+    assert!(!here.to_string().contains("private-root"));
+    assert!(of(&listed(&engine()), "shop").get("services").is_none());
 }
