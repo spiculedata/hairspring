@@ -6,6 +6,7 @@ import { api, ApiError } from '../api';
 import { resetMeForTests } from '../meStore';
 import { seedsApi } from '../seeds/api';
 import { seedRow, stripPage } from '../seeds/fixtures';
+import { branchFormPath } from '../router';
 import type { Target } from '../types';
 import { branchesApi, type RunPoints } from './branches';
 import { branch, points } from './branchFixtures';
@@ -95,6 +96,15 @@ describe('RunPointsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start the branch' }));
     await waitFor(() => expect(start).toHaveBeenCalledWith('run_1', { trial: 7, at: { after_line: { text: 'job done', occurrence: 1 } }, seeds: 10 }));
     expect(await screen.findByText('waiting for a worker')).toBeTruthy();
+  });
+
+  it('opens the form for the trial the reader comes from', async () => {
+    window.history.replaceState({}, '', branchFormPath('run_1', 41));
+    answer(points([]));
+    mount();
+    expect((await screen.findByLabelText<HTMLInputElement>(/Trial number/)).value).toBe('41');
+    expect(screen.getByText('Run other seeds from another moment').closest('details')?.open).toBe(true);
+    window.history.replaceState({}, '', '/');
   });
 
   it('puts the cursor in the first field that is wrong and shows what the server refused', async () => {

@@ -1,0 +1,133 @@
+/** From the events of a trial to what is drawn: lanes, gaps and quiet times. No words and no React. */
+import type { FaultPlan, TrialEvent, TrialEvents } from './types';
+
+export type FaultStep = 'begins' | 'ends' | 'skipped';
+
+/** What the event says about the planned fault it names. */
+export function stepOf(e: TrialEvent): FaultStep | undefined {
+  if (e.fault === undefined) return undefined;
+  if (e.detail?.startsWith('off:')) return 'ends';
+  return e.detail?.startsWith('skip:') ? 'skipped' : 'begins';
+}
+
+/** A fault as it was carried out. */
+export interface FaultSpan {
+  readonly number: number;
+  /** From the plan, or the word of its first event. */
+  readonly kind: string;
+  readonly service: string;
+  readonly network?: string;
+  readonly from: number;
+  /** Undefined while no event says that it ended. */
+  readonly to?: number;
+}
+
+/** From when on a service had ended by itself, and until it was started again. */
+export interface Away {
+  readonly from: number;
+  readonly to?: number;
+}
+
+export interface Lane {
+  readonly service: string;
+  readonly faults: readonly FaultSpan[];
+  readonly away: readonly Away[];
+}
+
+export interface Timeline {
+  readonly lanes: readonly Lane[];
+  /** The time of the last event, up to which anything is known. */
+  readonly last: number;
+  /** Where the drawing ends. */
+  readonly end: number;
+  readonly quiet: readonly Away[];
+  readonly carriedOut: number;
+  /** The plan's size; undefined when no plan was kept. */
+  readonly planned?: number;
+}
+
+function spansOf(events: readonly TrialEvent[], plan: FaultPlan | undefined): FaultSpan[] {
+  const kinds = new Map(plan?.planned.map((f) => [f.number, f.kind]));
+  const spans = new Map<number, FaultSpan>();
+  for (const e of events) {
+    const step = stepOf(e);
+    if (e.fault === undefined || e.service === undefined) continue;
+    const held = spans.get(e.fault);
+    if (step === 'begins' && held === undefined) {
+      spans.set(e.fault, { number: e.fault, kind: kinds.get(e.fault) ?? e.kind, service: e.service, network: e.network, from: e.at_ns });
+    }
+    if (step === 'ends' && held !== undefined && held.to === undefined) spans.set(e.fault, { ...held, to: e.at_ns });
+  }
+  return [...spans.values()];
+}
+
+/** The times between an event that `opens` and the next that `closes`. */
+function between(events: readonly TrialEvent[], opens: (e: TrialEvent) => boolean, closes: (e: TrialEvent) => boolean): Away[] {
+  const found: Away[] = [];
+  let from: number | undefined;
+  for (const e of events) {
+    if (from === undefined && opens(e)) from = e.at_ns;
+    else if (from !== undefined && closes(e)) {
+      found.push({ from, to: e.at_ns });
+      from = undefined;
+    }
+  }
+  return from === undefined ? found : [...found, { from }];
+}
+
+/** The test service is the one whose start is the first event, so it comes first; then the services with output of their own, then any other. */
+function servicesOf(events: readonly TrialEvent[], plan: FaultPlan | undefined, known: readonly string[]): string[] {
+  const [first] = events;
+  const test = first?.kind === 'start' && first.service !== undefined ? [first.service] : [];
+  const named = events.flatMap((e) => (e.service === undefined ? [] : [e.service]));
+  return [...new Set([...test, ...known, ...named, ...(plan?.planned.map((f) => f.service) ?? [])])];
+}
+
+export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, known: readonly string[]): Timeline {
+  const { list } = events;
+  const last = list.reduce((most, e) => Math.max(most, e.at_ns), 0);
+  const spans = spansOf(list, plan);
+  const lanes = servicesOf(list, plan, known).map((service) => {
+    const own = list.filter((e) => e.service === service);
+    return {
+      service,
+      faults: spans.filter((s) => s.service === service),
+      away: between(own, (e) => e.kind === 'end', (e) => e.kind === 'start'),
+    };
+  });
+  return {
+    lanes,
+    last,
+    end: Math.max(last, 1),
+    quiet: between(list, (e) => e.kind === 'quiet' || e.kind === 'over', (e) => e.kind === 'go'),
+    carriedOut: spans.length,
+    planned: plan?.planned.length,
+  };
+}
+
+/** The faults that no event ends, and the time from the end of the last one to the last event. */
+export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; readonly since?: number } {
+  const all = t.lanes.flatMap((l) => l.faults);
+  const ended = all.flatMap((f) => (f.to === undefined ? [] : [f.to]));
+  return { active: all.filter((f) => f.to === undefined), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
+}
+
+const NS_PER_S = 1e9;
+const MAX_TICKS = 8;
+
+/** Round steps along the axis, in nanoseconds: at most eight after the zero. */
+export function ticksOf(end: number): number[] {
+  const rough = end / MAX_TICKS;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((n) => n * power).find((s) => s >= rough) ?? 10 * power;
+  return Array.from({ length: Math.floor(end / step) + 1 }, (_, i) => i * step);
+}
+
+export const percent = (ns: number, end: number): number => (Math.min(Math.max(ns, 0), end) / end) * 100;
+
+/** Seconds with as many digits as `step` needs, or three. */
+export function seconds(ns: number, digits = 3): string {
+  return `${(ns / NS_PER_S).toFixed(digits)} s`;
+}
+
+export const tickDigits = (step: number): number => Math.min(6, Math.max(0, -Math.floor(Math.log10(step / NS_PER_S) + 1e-9)));

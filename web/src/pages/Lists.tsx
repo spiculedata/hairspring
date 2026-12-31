@@ -4,7 +4,7 @@ import { Link } from '../components/Layout';
 import { LoadFailed } from '../components/Notices';
 import { ScrollRegion } from '../components/ScrollRegion';
 import { UpdatedAt } from '../components/UpdatedAt';
-import { startPath } from '../router';
+import { startPath, targetPath } from '../router';
 import { usePolling } from '../usePolling';
 
 const TABLE_MAX_HEIGHT = 640;
@@ -26,7 +26,7 @@ export function Targets() {
             {(t.data ?? []).map((x) => (
               <tr key={x.name}>
                 <td className="target-name">
-                  <strong>{x.name}</strong>
+                  <strong><Link to={targetPath(x.name)}>{x.name}</Link></strong>
                   <div><Link to={startPath(x.name)}>Start a run<span className="sr-only">{` of ${x.name}`}</span></Link></div>
                 </td>
                 <td>{x.kind}</td>

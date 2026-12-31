@@ -4,6 +4,8 @@ export interface NavItem {
   readonly label: string;
 }
 
+const TIMELINE: NavItem = { id: 'timeline-title', label: 'What happened' };
+
 const NEEDS_DETAIL: readonly NavItem[] = [
   { id: 'witness-title', label: 'Witness' },
   { id: 'threads-title', label: 'Threads' },
@@ -17,7 +19,7 @@ const ALWAYS: readonly NavItem[] = [
   { id: 'about-title', label: 'About this page' },
 ];
 
-/** The sections of the page in the order they appear; the four that need kept detail are left out when none was kept. */
-export function navItems(hasDetail: boolean): readonly NavItem[] {
-  return hasDetail ? [...NEEDS_DETAIL, ...ALWAYS] : ALWAYS;
+/** The sections of the page in the order they appear; the four that need kept detail are left out when none was kept, and the first when nothing happened to a service. */
+export function navItems(hasDetail: boolean, hasTimeline = false): readonly NavItem[] {
+  return [...(hasTimeline ? [TIMELINE] : []), ...(hasDetail ? NEEDS_DETAIL : []), ...ALWAYS];
 }

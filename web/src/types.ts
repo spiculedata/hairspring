@@ -42,6 +42,10 @@ export interface Target {
   capabilities?: Capabilities | null;
   /** How long one confirmation started here may take, when the backend states its own; else `/api/me` says it. */
   confirm_wall_secs?: number;
+  /** The kinds of fault its runs can put between its services. Absent means none. */
+  faults?: readonly string[];
+  /** Its runs start several services in one machine. Absent means no. */
+  services?: boolean;
   /** Only for a `dhyve` target. */
   dhyve?: DhyveSettings;
 }

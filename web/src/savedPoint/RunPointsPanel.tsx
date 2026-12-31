@@ -2,6 +2,7 @@ import { useSharesStart } from '../abilities';
 import { LoadFailed } from '../components/Notices';
 import { startAccess } from '../me';
 import { useMe } from '../meStore';
+import { trialFromHash, useHash } from '../router';
 import { usePolling } from '../usePolling';
 import { BranchList, BranchPlace } from './BranchList';
 import { branchesApi, isGoingOn, type RunPoints } from './branches';
@@ -17,15 +18,16 @@ const settled = (live: boolean, p: RunPoints): boolean => !live && !p.branches.s
 
 function Branches({ points, start }: { points: RunPoints; start: React.ComponentProps<typeof StartBranchForm>['start'] }) {
   const access = startAccess(useMe());
+  const trial = trialFromHash(useHash());
   return (
     <section className="branches" aria-labelledby="branches-title">
       <h2 id="branches-title">{w.BRANCHES_TITLE}</h2>
       <p>{w.BRANCHES_LEAD}</p>
       <BranchList branches={points.branches} total={points.branch_count} />
       {points.available && (
-        <details>
+        <details key={trial} open={trial !== undefined}>
           <summary>{w.FORM_SUMMARY}</summary>
-          <StartBranchForm start={start} access={access} />
+          <StartBranchForm start={start} access={access} trial={trial} />
         </details>
       )}
     </section>

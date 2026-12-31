@@ -24,6 +24,8 @@ function heading(route: Route): string {
       return `Failure ${route.id}`;
     case 'targets':
       return 'Targets';
+    case 'target':
+      return `Target ${route.target}`;
     case 'workers':
       return 'Workers';
     case 'glossary':

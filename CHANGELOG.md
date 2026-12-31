@@ -8,6 +8,9 @@
 
 ### Added
 
+- Experimental, off by default: the web UI shows the ways a run failed, once each, in its **Failures** tab; the points inside a trial by the
+  output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
+  its seed again without the faults; and a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
 - Experimental, off by default: a finding of the dhyve backend can be replayed (`hairspring replay`) and confirmed (`hairspring confirm`, with
   `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
   an earlier version can be replayed too. A seed that fails in another way than recorded is

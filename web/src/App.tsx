@@ -17,6 +17,7 @@ import { MissingPageContext } from './PageStatus';
 import { pageTitle } from './pageTitle';
 import { matchRoute, usePath } from './router';
 import { useOrganisation } from './shell/useOrganisation';
+import { TargetPage } from './pages/TargetPage';
 import { SeedPage, TrialPage } from './trial/TrialPage';
 import { useDocumentTitle } from './useDocumentTitle';
 
@@ -64,6 +65,7 @@ export function App() {
           (validTrial ? <TrialPage runId={route.id} seq={Number(route.seq)} /> : <NotFound what="page" />)}
         {route.name === 'seed' && <SeedPage runId={route.id} seed={route.seed} />}
         {route.name === 'targets' && <Targets />}
+        {route.name === 'target' && <TargetPage name={route.target} />}
         {route.name === 'workers' && <WorkersPage />}
         {route.name === 'glossary' && <GlossaryPage />}
         {route.name === 'compare' && <ComparePage />}

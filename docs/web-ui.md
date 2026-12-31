@@ -274,7 +274,7 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. The section is shown only
+that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run; points inside its trials are described [below](#ways-of-failing-points-faults-and-services). The section is shown only
 when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
@@ -287,6 +287,31 @@ page's event stream (`/api/runs/{id}/events`) stays open for as long as the page
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
 tab is hidden. When the server ends the stream while the run is still going (it does after ten minutes) the page opens it again
 after the last event it read, less often while nothing new comes, and stops when an event says that the run is over.
+
+## Ways of failing, points, faults and services
+
+Experimental, not covered by the support matrix, no results published. Each part is shown only when the server says that the target or its backend can do it,
+or when the run holds the data; otherwise it is not there.
+
+**Ways of failing** is at the top of a failed run's **Failures** tab. Trials that failed in the same way are listed once: what failed, how many trials, their
+seeds, a link to the first one, the lines that no passing trial printed (with a link to the place in the output) and the command that runs the first seed again. A group is not
+proof of one bug, and the page says so. When no output of a passing trial was kept, no line can be called new, and the page says that once. Trials with no clear result
+are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
+
+**A replay without an answer.** A replay can end with **No answer**: it ran and shows nothing about the failure, for the reason that is given. It can
+also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
+
+**Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
+output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. When the repeat of the
+trial could not be shown to be the same run, nothing was run from there, and the page says so.
+
+**What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
+slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. The sentence above it says how many of the planned faults were
+carried out, and whether one was still going on at the last event. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
+**Run again without the faults** starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
+
+**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a target with several services it
+also lists them as one stored trial of the newest run left them: the faults each had and how it ended, or that this is not known.
 
 ## Searching a run's output
 
