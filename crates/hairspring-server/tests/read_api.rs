@@ -180,6 +180,8 @@ fn every_read_endpoint_needs_a_token_and_the_read_role_is_enough() {
         format!("/api/runs/{run}/trials/1/output/stdout"),
         format!("/api/runs/{run}/coverage"),
         format!("/api/runs/{run}/strip"),
+        format!("/api/runs/{run}/output/search?q=red"),
+        format!("/api/runs/{run}/output/seeds?q=red"),
     ] {
         assert_eq!(get(addr, None, &path).status, 401, "{path}");
         assert_eq!(
@@ -202,7 +204,14 @@ fn ids_are_validated_before_anything_is_looked_up() {
         "..%2f..",
         "run_0123456789abcdef0",
     ] {
-        for tail in ["properties", "trials", "coverage", "strip"] {
+        for tail in [
+            "properties",
+            "trials",
+            "coverage",
+            "strip",
+            "output/search?q=a",
+            "output/seeds?q=a",
+        ] {
             let r = get(addr, Some(READ), &format!("/api/runs/{bad}/{tail}"));
             assert_eq!(r.status, 404, "{bad}/{tail}");
         }
@@ -558,4 +567,91 @@ fn the_read_endpoints_sit_behind_the_rate_limiter() {
         .collect();
     assert_eq!(&statuses[..3], &[200, 200, 200]);
     assert!(statuses[3..].iter().all(|s| *s == 429), "{statuses:?}");
+}
+
+#[test]
+fn an_output_search_answers_with_fenced_harmless_text_and_what_it_could_not_read() {
+    let (server, run) = boot();
+    let r = get(
+        server.addr(),
+        Some(READ),
+        &format!("/api/runs/{run}/output/search?q=ONERROR&ignore_case=true"),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let v = r.json();
+    let hit = &v["hits"][0];
+    assert_eq!(
+        (hit["seq"].as_u64(), hit["seed"].as_str()),
+        (Some(1), Some("11"))
+    );
+    assert_eq!(hit["guest"]["matched"], "onerror");
+    assert_eq!(
+        hit["path"],
+        format!("/runs/{run}/trials/1?stream=stdout&line=1")
+    );
+    assert_eq!(v["read"]["searched"], 1);
+    assert_eq!(v["read"]["not_kept"], 2);
+    assert_eq!(v["run"]["finished"], true);
+    assert!(!r.body.contains("\\u001b"), "no raw escape character");
+    let mut places = Vec::new();
+    strings_containing(&v, "<img", "", &mut places);
+    assert!(!places.is_empty() && places.iter().all(|p| p.contains(".guest")));
+
+    let r = get(
+        server.addr(),
+        Some(READ),
+        &format!("/api/runs/{run}/output/seeds?q=nowhere"),
+    );
+    let said: Vec<_> = r.json()["trials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(said, ["unknown", "absent", "unknown"]);
+}
+
+#[test]
+fn an_output_search_refuses_what_it_cannot_use_and_never_repeats_it() {
+    let (server, run) = boot();
+    for (query, name) in [
+        ("", "q"),
+        ("q=", "q"),
+        ("q=%1b%5b31mzzz", "q"),
+        ("q=a&stream=..%2f..%2fetc%2fpasswd", "stream"),
+        ("q=a&verdict=zzz", "verdict"),
+        ("q=a&cursor=zzz", "cursor"),
+        ("q=a&limit=zzz", "limit"),
+        ("q=a&context=9", "context"),
+    ] {
+        for end in ["search", "seeds"] {
+            let r = get(
+                server.addr(),
+                Some(READ),
+                &format!("/api/runs/{run}/output/{end}?{query}"),
+            );
+            assert_eq!(r.status, 400, "{end}?{query}");
+            assert_eq!(r.json()["error"], format!("`{name}` is not valid"));
+        }
+    }
+}
+
+#[test]
+fn the_output_of_a_service_is_asked_for_by_a_small_number() {
+    let (server, run) = boot();
+    let path = format!("/api/runs/{run}/trials/1/output/stdout");
+    let plain = get(server.addr(), Some(READ), &path);
+    let zero = get(server.addr(), Some(READ), &format!("{path}?service=0"));
+    assert_eq!((plain.status, zero.status), (200, 200));
+    assert_eq!(plain.body, zero.body);
+    let none = get(server.addr(), Some(READ), &format!("{path}?service=1"));
+    assert_eq!(none.status, 404, "the trial has one program");
+    for bad in ["33", "-1", "+1", "001", "db", "..%2f1", ""] {
+        let r = get(server.addr(), Some(READ), &format!("{path}?service={bad}"));
+        assert_eq!(r.status, 400, "{bad}");
+        assert_eq!(r.json()["error"], "`service` is not valid");
+    }
 }

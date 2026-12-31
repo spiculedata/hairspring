@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TailState } from './OutputTail';
 import { OutputViewer } from './OutputViewer';
 import type { StreamName } from './types';
@@ -79,6 +79,38 @@ describe('OutputViewer', () => {
     fireEvent.keyDown(stdout, { key: 'End' });
     expect(stderr.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(stderr);
+  });
+
+  it('opens at the line it is given: that stream, the line marked and scrolled to, and the keyboard on the box', () => {
+    const scrolled = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scrolled);
+    const both: typeof tails = { ...tails, stderr: { status: 'ready', text: 'one\ntwo\nthree\n' } };
+    render(
+      <OutputViewer streams={['stdout', 'stderr']} tails={both} omittedBytes={{ stdout: 0, stderr: 0 }} target={{ stream: 'stderr', line: 2 }} onDownload={() => undefined} />,
+    );
+    expect(screen.getByRole('tab', { name: 'stderr' }).getAttribute('aria-selected')).toBe('true');
+    const marked = document.querySelectorAll('[aria-current="location"]');
+    expect([...marked].map((m) => m.textContent)).toEqual(['2two\n']);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('stderr tail');
+    vi.restoreAllMocks();
+  });
+
+  it('shows the line it was opened at whole, however long, and cuts the others', () => {
+    const text = `${'a'.repeat(3000)}needle\n${'b'.repeat(3000)}other\n`;
+    render(<OutputViewer streams={['stdout']} tails={{ stdout: { status: 'ready', text } }} omittedBytes={{ stdout: 0, stderr: 0 }} target={{ stream: 'stdout', line: 1 }} onDownload={() => undefined} />);
+    expect(document.querySelector('[aria-current="location"]')?.textContent).toContain('needle');
+    expect(screen.getByRole('tabpanel').textContent).not.toContain('other');
+  });
+
+  it('says when the output has no such line', () => {
+    render(<OutputViewer streams={['stdout']} tails={tails} omittedBytes={{ stdout: 0, stderr: 0 }} target={{ stream: 'stdout', line: 99 }} onDownload={() => undefined} />);
+    expect(screen.getByRole('alert').textContent).toBe('The kept output of this stream has no line 99.');
+  });
+
+  it('claims no order between the streams', () => {
+    mount();
+    expect(screen.getAllByText(/no time order between stdout and stderr/).length).toBeGreaterThan(0);
   });
 
   it('does not hide a panel with both the hidden attribute and an inline style', () => {
