@@ -1247,7 +1247,13 @@ again after each response on a kept-alive connection. So a connection that sends
 idle between requests is closed after 10 seconds. It does not run while a handler works or a response is being sent,
 so a long replay or an event stream is not cut off by it.
 
-A request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
+Two routes need nothing from their body: `POST /api/runs/{id}/cancel` and `POST /api/failures/{id}/confirm`. After the
+token check they do their work, then read and throw away what the client still sends, up to 2 MiB and for at most 3
+seconds, and only then answer. A body that is larger, or does not end in that time, changes nothing about the answer
+except that it says `Connection: close`. Without this the connection would be closed unannounced, and a client whose
+body came a moment after the head could lose the answer or its next request.
+
+Any other request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
 open-mode checks, the rate limit and the token check. So a request that is refused by any of those, or sent to a route
 that takes no body (`/api/health`, the web UI), never has its body read; a client that sends `Expect: 100-continue`
 with a missing or wrong token gets `401` rather than `100 Continue`. The body deadline is a wrapper around the

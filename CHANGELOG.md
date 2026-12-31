@@ -72,6 +72,10 @@
 
 ### Fixed
 
+- The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
+  request's body comes a moment after its head. The work was done, but the client could lose the answer or its next request. The
+  server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
+  `docs/architecture.md`.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.
