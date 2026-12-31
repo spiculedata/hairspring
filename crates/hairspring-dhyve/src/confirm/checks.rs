@@ -20,6 +20,7 @@ const NOTHING_TO_COMPARE: &str =
     "not every rerun and replay gave the recorded failure, so there are no ends to compare";
 const DID_NOT_FAIL: &str = "the seed did not fail";
 const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
+const SAME_BUT_CWD: &str = "the control is the same program as the target with another `cwd`, so it is not a control; nothing was run for it. If `cwd` decides which build runs, name that build by its full path in `command`";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 const NO_FINAL_STATE: &str = "the log of a VM did not end with its final state";
 const MACHINE: &str =
@@ -353,6 +354,21 @@ impl<'c> Checks<'c> {
         if same_program(&input, &self.case.input) {
             return Ok(named(self.inconclusive(kind, started, SAME_PROGRAM)));
         }
+        // The image holds `cwd`, so the control's is built once more with the target's to see whether that is all that differs.
+        if let Some(moved) = with_cwd_of(self.case.spec, spec) {
+            match machine_for(self.base, &moved, pace) {
+                Ok(moved) => {
+                    let moved = input_now(&moved.session, moved.ready);
+                    if same_program(&moved, &self.case.input) {
+                        return Ok(named(self.inconclusive(kind, started, SAME_BUT_CWD)));
+                    }
+                }
+                Err(NotOpened::Stopped(stop)) => return Err(stop),
+                Err(NotOpened::Refused(e)) => {
+                    return Ok(named(self.inconclusive(kind, started, e.to_string())))
+                }
+            }
+        }
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
             Ok(start) => start,
             Err(why) => return Ok(named(self.inconclusive(kind, started, why))),
@@ -522,6 +538,19 @@ fn same_program(a: &InputId, b: &InputId) -> bool {
     a.id == b.id || image(a).is_some_and(|sha| image(b) == Some(sha))
 }
 
+/// The control with the target's `cwd`, if it has another.
+fn with_cwd_of(target: &TargetSpec, control: &TargetSpec) -> Option<TargetSpec> {
+    let TargetKind::Process { cwd: theirs, .. } = &target.kind else {
+        return None;
+    };
+    let mut moved = control.clone();
+    match &mut moved.kind {
+        TargetKind::Process { cwd, .. } if cwd != theirs => cwd.clone_from(theirs),
+        _ => return None,
+    }
+    Some(moved)
+}
+
 /// A setting of the machine or of the guest that the control does not share with the target, by name.
 fn other_setting(target: &TargetSpec, control: &TargetSpec) -> Option<&'static str> {
     if target.kind.name() != control.kind.name() {
@@ -552,12 +581,13 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
             backend: _,
             // The program, which is what a fixed build changes.
             command: _,
-            cwd: _,
             rootfs: _,
+            // A fixed build may live in another directory. The same program with only another one is refused by `Checks::control`.
+            cwd: _,
             // A time that is used up is no answer, never a pass.
             trial_timeout_secs: _,
             ready_timeout_secs: _,
-            // Not used by this backend; a config that sets one for it is refused.
+            // Not used by this backend; a config that gives one any other value than its default is refused.
             hermit_args: _,
             scheduler: _,
             hang_is_violation: _,

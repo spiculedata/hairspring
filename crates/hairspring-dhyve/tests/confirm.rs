@@ -1068,6 +1068,47 @@ fn a_control_that_is_the_same_program_is_no_control_and_starts_nothing() {
     assert_eq!((prepares(&rig), starts(&rig)), (1, 5));
 }
 
+/// `spec` started in another directory than the target.
+fn moved(mut spec: TargetSpec) -> TargetSpec {
+    spec.name = "fixed".into();
+    if let TargetKind::Process { cwd, .. } = &mut spec.kind {
+        *cwd = Some("/elsewhere".into());
+    }
+    spec
+}
+
+#[test]
+fn a_control_that_differs_only_in_its_directory_is_the_same_program_and_starts_nothing() {
+    let rig = known("cf-same-cwd");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    // Were it run as the control, it would pass.
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
+    let same = moved(spec.clone());
+    let checks = confirm_on(&backend(&rig), &spec, Some(&same), &bundle, with_control()).unwrap();
+    let control = of(&checks, CheckKind::FixedControl);
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    let why = said(control);
+    assert!(
+        why.contains("the same program") && why.contains("full path in `command`"),
+        "{why}"
+    );
+    assert_eq!((prepares(&rig), starts(&rig)), (1, 5));
+}
+
+#[test]
+fn a_fixed_program_in_another_directory_is_run_as_the_control() {
+    let rig = known("cf-fixed-cwd");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
+    let fixed = moved(fixed(&rig));
+    let checks = confirm_on(&backend(&rig), &spec, Some(&fixed), &bundle, with_control()).unwrap();
+    let control = of(&checks, CheckKind::FixedControl);
+    assert_eq!(control.status, CheckStatus::Pass, "{control:?}");
+    assert_eq!((prepares(&rig), starts(&rig)), (2, 9));
+}
+
 #[test]
 fn a_control_with_a_fixed_session_name_is_refused_before_anything_starts() {
     let rig = known("cf-stamp");
