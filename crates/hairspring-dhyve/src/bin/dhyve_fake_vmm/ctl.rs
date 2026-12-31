@@ -123,7 +123,9 @@ fn files_for(rip2: Option<u64>, mode: Option<&str>) -> (&'static [u8], String, V
     };
     let (plain_meta, plain_kern) = synthetic(FAKE_RIP);
     match mode {
-        Some("memory_differs") if !restored => return (MEMORY_DIFFERS, plain_meta, plain_kern),
+        Some("memory_differs") if rip2.is_none() => {
+            return (MEMORY_DIFFERS, plain_meta, plain_kern)
+        }
         Some("undecodable") => return (MEMORY, "{}".to_string(), vec![0u8; 8]),
         Some("old_module") => return (MEMORY, plain_meta.replace("1155", "1139"), plain_kern),
         Some("same_as_c1") => return (MEMORY, plain_meta, plain_kern),

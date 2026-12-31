@@ -162,13 +162,13 @@ pub(crate) fn damaged(bundle: &Bundle) -> Option<String> {
         .iter()
         .chain(&STATE)
         .chain(&[EXIT_CODE, SIGNAL])
-        .any(|n| has(n))
+        .any(&has)
     {
         return None;
     }
     let mut wrong: Vec<&str> = ALWAYS.into_iter().filter(|n| !has(n)).collect();
     // The devices are known without a console, and then they are alone.
-    if STATE[..4].iter().any(|n| has(n)) {
+    if STATE[..4].iter().any(&has) {
         wrong.extend(STATE.into_iter().filter(|n| !has(n)));
     }
     let number = |name: &str| get(name).is_none_or(|v| v.parse::<u64>().is_ok());
