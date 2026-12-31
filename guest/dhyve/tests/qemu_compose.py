@@ -811,10 +811,11 @@ def a_cut_outlasts_a_restart(a):
 
 @case
 def not_healthy_after_a_restart(a):
-    # it is said, with the check's last words, and the test goes on
+    # it is said, with the check's last words, and the test goes on. What counts is the check's answer, not how soon it comes: with a
+    # limit of 1 s it was cut off once on a busy computer.
     r = boot(a, "unhealthy-again", plan([], [
-        service("svc", sh("echo x >> /count; " + FOREVER), health=(1000, 2, 0, sh("n=$(wc -l < /count); echo start $n; test $n = 1"))),
-        service("check", sh("sleep 12; echo done"), test=True),
+        service("svc", sh("echo x >> /count; " + FOREVER), health=(10000, 2, 0, sh("n=$(wc -l < /count); echo start $n; test $n = 1"))),
+        service("check", sh("sleep 30; echo done"), test=True),
     ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:500:1000")
     c = r["console"]
     return (ended(c, 0) and c.of(1) == ["done"] and c.of(0, "H") == ["start 2"]
