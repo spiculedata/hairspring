@@ -302,3 +302,27 @@ impl HermitBackend {
         (c, None)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trial_log::with_note;
+    use hairspring_engine::triage::reason_without_note;
+
+    #[test]
+    fn every_note_a_sweep_writes_is_known_to_the_grouping_of_failures() {
+        let c = Confirmation {
+            reproduced: 1,
+            inconclusive: 1,
+            first_error: None,
+        };
+        for note in [
+            confirmation_note(&c, 3),
+            not_confirmed_note(),
+            OUT_OF_BUDGET_NOTE.to_string(),
+            CANCELLED_NOTE.to_string(),
+        ] {
+            assert_eq!(reason_without_note(&with_note("boom", &note)), "boom");
+        }
+    }
+}

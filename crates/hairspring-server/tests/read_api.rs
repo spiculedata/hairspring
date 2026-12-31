@@ -180,6 +180,7 @@ fn every_read_endpoint_needs_a_token_and_the_read_role_is_enough() {
         format!("/api/runs/{run}/trials/1/output/stdout"),
         format!("/api/runs/{run}/coverage"),
         format!("/api/runs/{run}/strip"),
+        format!("/api/runs/{run}/bugs"),
         format!("/api/runs/{run}/output/search?q=red"),
         format!("/api/runs/{run}/output/seeds?q=red"),
     ] {
@@ -323,6 +324,7 @@ fn guest_text_is_under_a_guest_object_on_every_endpoint() {
         format!("/api/runs/{run}/properties/0?seeds=failing"),
         format!("/api/runs/{run}/trials"),
         format!("/api/runs/{run}/trials/1"),
+        format!("/api/runs/{run}/bugs"),
     ] {
         let r = get(server.addr(), Some(READ), &path);
         assert_eq!(r.status, 200, "{path}");
@@ -567,6 +569,21 @@ fn the_read_endpoints_sit_behind_the_rate_limiter() {
         .collect();
     assert_eq!(&statuses[..3], &[200, 200, 200]);
     assert!(statuses[3..].iter().all(|s| *s == 429), "{statuses:?}");
+}
+
+#[test]
+fn the_failures_of_a_run_are_served_by_what_failed_and_an_unknown_run_is_a_404() {
+    let (server, run) = boot();
+    let v = get(server.addr(), Some(READ), &format!("/api/runs/{run}/bugs")).json();
+    assert_eq!(v["groups"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["groups"][0]["seeds"][0], "11");
+    assert_eq!((&v["trials"], &v["whole"]), (&3.into(), &true.into()));
+    let unknown = get(
+        server.addr(),
+        Some(READ),
+        "/api/runs/run_0000000000000000/bugs",
+    );
+    assert_eq!(unknown.status, 404);
 }
 
 #[test]
