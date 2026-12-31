@@ -83,6 +83,16 @@ class Endings(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("failed: eventually `exit 4`", out)
 
+    def test_a_check_that_hangs_is_a_failure_when_the_wait_is_over(self):
+        began = time.monotonic()
+        code, out, _ = run("--for", "100ms", "--wait", "700ms", "--parallel", "true", "--eventually", "sleep 50")
+        self.assertEqual(code, 1, out)
+        self.assertIn("failed: eventually `sleep 50` had not ended when --wait was over", out)
+        self.assertLess(time.monotonic() - began, 20)
+        with tempfile.TemporaryDirectory() as d:  # the first try is quick and the second one hangs
+            code, out, _ = run("--for", "50ms", "--wait", "900ms", "--eventually", "[ -f n ] && sleep 50; touch n; exit 1", cwd=d)
+            self.assertEqual((code, out.count("start eventually")), (1, 2), out)
+
     def test_finally_lets_the_commands_finish_and_asks_once(self):
         with tempfile.TemporaryDirectory() as d:
             code, out, _ = run("--for", "100ms", "--width", "1", "--parallel", "sleep 0.5; echo done > f", "--finally",

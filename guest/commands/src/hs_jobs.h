@@ -41,7 +41,7 @@ void hs_jobs_wait(hs_jobs *j, int64_t until_ns);
 /* Whether hs-run itself was told to stop. */
 int hs_jobs_told_to_stop(void);
 unsigned hs_jobs_running(const hs_jobs *j);
-/* Kills all that still runs and waits for it. */
+/* Kills all that still runs and waits for it. A command that had ended by itself is noted as that. */
 void hs_jobs_kill(hs_jobs *j);
 /* How a command ended, for people: `exit code 3`, `signal 11`. */
 const char *hs_ending(int status, char *text, size_t len);

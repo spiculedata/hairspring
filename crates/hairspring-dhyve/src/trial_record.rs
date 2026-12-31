@@ -3,6 +3,8 @@
 //!
 //! Whether a trial counts in the run's property rates is the engine's answer (`trials_count_in_rates`). While the answer is no,
 //! the trial's digest is the excluded one and has no ids, as before, and its properties are in its kept detail only.
+use crate::compose_judge::Project;
+use crate::compose_log::{ComposeLog, ServiceLog};
 use crate::frames::decode;
 use crate::judge::{props_of_lines, Judged};
 use crate::serial::Serial;
@@ -10,7 +12,7 @@ use crate::user_judge::{has_stray_line, marks_of};
 use crate::BACKEND_ID;
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_engine::claim_standing::trials_count_in_rates;
-use hairspring_engine::kept_output::{keeps_detail, output_json, Printed};
+use hairspring_engine::kept_output::{keeps_detail, output_json_with_ends, End, Printed};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::sweep::{MAX_DIGEST_BYTES_IN_MEMORY, MAX_KEPT_BYTES_IN_MEMORY};
 use hairspring_engine::trial_log::{counter, ReportedVerdict, TrialReport};
@@ -26,6 +28,8 @@ pub(crate) struct Evidence<'a> {
     pub serial: Option<&'a Serial>,
     /// The program's output is in frames (a target with a `rootfs`). Without, the whole console is what there is.
     pub framed: bool,
+    /// What runs in the guest, when it is a Compose project.
+    pub project: Option<&'a Project>,
 }
 
 /// The lines as one stream of text, without the event lines: they are the trial's properties.
@@ -37,10 +41,8 @@ fn stream(lines: &[Vec<u8>]) -> Vec<u8> {
         .collect()
 }
 
-/// What the program printed and reported. When several services run in the guest, this is where theirs are told apart
-/// ([`output_json`] takes a list of them).
-struct Read {
-    props: TrialProps,
+/// What one program printed.
+struct Streams {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     /// Some output was or may have been lost: the guest kept no more, the console was too long, a part could not be read back,
@@ -49,38 +51,135 @@ struct Read {
     incomplete: bool,
 }
 
-fn read(serial: &Serial, judged: &Judged, framed: bool) -> Read {
+impl Streams {
+    fn printed(&self) -> Printed<'_> {
+        Printed {
+            stdout: &self.stdout,
+            stderr: &self.stderr,
+            incomplete: self.incomplete,
+        }
+    }
+}
+
+/// What a trial printed and reported.
+struct Read<'a> {
+    /// Of the program under test; in a Compose project that is the test service.
+    props: TrialProps,
+    main: Streams,
+    /// The other services of a Compose project, by name.
+    services: Vec<(&'a str, Streams)>,
+    /// How the services of a Compose project ended; None when that is not known for all of them.
+    ends: Option<Vec<(&'a str, End)>>,
+}
+
+fn read<'a>(serial: &Serial, evidence: &Evidence<'a>) -> Read<'a> {
+    let judged = evidence.judged;
     let cut_short = serial.truncated || (judged.exit_code.is_none() && judged.signal.is_none());
-    if !framed {
+    if let Some(project) = evidence.project {
+        return read_services(serial, judged, project, cut_short);
+    }
+    if !evidence.framed {
         return Read {
             props: props_of_lines(&serial.lines),
-            stdout: stream(&serial.lines),
-            stderr: Vec::new(),
-            incomplete: cut_short,
+            main: Streams {
+                stdout: stream(&serial.lines),
+                stderr: Vec::new(),
+                incomplete: cut_short,
+            },
+            services: Vec::new(),
+            ends: None,
         };
     }
     let decoded = decode(&serial.lines);
     Read {
         props: props_of_lines(&decoded.ordered),
-        stdout: stream(&decoded.stdout),
-        stderr: stream(&decoded.stderr),
-        incomplete: cut_short
-            || marks_of(&serial.lines).cut
-            || decoded.malformed > 0
-            || has_stray_line(&serial.lines, true),
+        main: Streams {
+            stdout: stream(&decoded.stdout),
+            stderr: stream(&decoded.stderr),
+            incomplete: cut_short
+                || marks_of(&serial.lines).cut
+                || decoded.malformed > 0
+                || has_stray_line(&serial.lines, true),
+        },
+        services: Vec::new(),
+        ends: None,
     }
 }
 
-/// SHA-256 of what the program printed, each stream with its length before it.
-pub(crate) fn output_sha256(serial: &Serial, framed: bool) -> String {
-    let (stdout, stderr) = if framed {
-        let decoded = decode(&serial.lines);
-        (stream(&decoded.stdout), stream(&decoded.stderr))
-    } else {
-        (stream(&serial.lines), Vec::new())
+/// How each service ended, in the plan's order. A console with a part missing may lack an end, so then nothing is said. Nor is
+/// it when there is an exit line that the judge did not believe: the test's end is what `judged` says and nothing else.
+fn ends<'a>(
+    serial: &Serial,
+    judged: &Judged,
+    log: &ComposeLog,
+    project: &'a Project,
+) -> Option<Vec<(&'a str, End)>> {
+    let is_whole = !serial.truncated && log.malformed == 0 && !log.has_stray && !log.has_event_gap;
+    let of_test = (judged.signal.map(End::Signal)).or(judged.exit_code.map(End::Code));
+    if !is_whole || !log.has_job || (serial.exit.is_some() && of_test.is_none()) {
+        return None;
+    }
+    let end = |n: usize| {
+        if n == project.test {
+            return of_test;
+        }
+        // One that others wait for had ended with 0 before the save, or there would be no save.
+        let before_the_save = project.is_job[n].then_some(0);
+        log.services[n].end.or(before_the_save).map(End::Code)
     };
-    let mut bytes = Vec::with_capacity(stdout.len() + stderr.len() + 16);
-    for stream in [&stdout, &stderr] {
+    let names = project.names.iter().enumerate();
+    let ends: Vec<_> = names
+        .filter_map(|(n, name)| Some((name.as_str(), end(n)?)))
+        .collect();
+    // No program ends with a larger number, and a record that has one is refused with all that is sent beside it.
+    let is_real = |(_, end): &(&str, End)| match end {
+        End::Code(number) | End::Signal(number) => (0..=255).contains(number),
+    };
+    ends.iter().all(is_real).then_some(ends)
+}
+
+fn read_services<'a>(
+    serial: &Serial,
+    judged: &Judged,
+    project: &'a Project,
+    cut_short: bool,
+) -> Read<'a> {
+    let log = ComposeLog::of_trial(&serial.lines, project.names.len());
+    let streams = |service: &ServiceLog| Streams {
+        stdout: stream(&service.stdout),
+        stderr: stream(&service.stderr),
+        // A frame that cannot be read back does not say for certain whose it was.
+        incomplete: cut_short || service.cut || log.malformed > 0 || log.has_stray,
+    };
+    let others = project.names.iter().zip(&log.services).enumerate();
+    Read {
+        props: props_of_lines(&log.services[project.test].output),
+        main: streams(&log.services[project.test]),
+        services: others
+            .filter(|(n, _)| *n != project.test)
+            .map(|(_, (name, service))| (name.as_str(), streams(service)))
+            .collect(),
+        ends: ends(serial, judged, &log, project),
+    }
+}
+
+/// SHA-256 of what the program printed, each stream with its length before it. Of a Compose project it is every service's output, in
+/// the plan's order.
+pub(crate) fn output_sha256(serial: &Serial, framed: bool, project: Option<&Project>) -> String {
+    let streams = if let Some(project) = project {
+        let log = ComposeLog::of_trial(&serial.lines, project.names.len());
+        let services = log.services.iter();
+        services
+            .flat_map(|s| [stream(&s.stdout), stream(&s.stderr)])
+            .collect()
+    } else if framed {
+        let decoded = decode(&serial.lines);
+        vec![stream(&decoded.stdout), stream(&decoded.stderr)]
+    } else {
+        vec![stream(&serial.lines), Vec::new()]
+    };
+    let mut bytes = Vec::with_capacity(streams.iter().map(|s| s.len() + 8).sum());
+    for stream in &streams {
         bytes.extend_from_slice(&(stream.len() as u64).to_le_bytes());
         bytes.extend_from_slice(stream);
     }
@@ -134,7 +233,7 @@ impl Records {
         let Some(serial) = evidence.serial else {
             return bare;
         };
-        let read = read(serial, evidence.judged, evidence.framed);
+        let read = read(serial, evidence);
         let counted = self.counted(
             TrialReport {
                 work_ops: counter(read.props.total_work()),
@@ -145,18 +244,17 @@ impl Records {
         if !keeps_detail(seq, seed, verdict, read.props.is_degraded()) {
             return counted;
         }
+        let others = read.services.iter();
+        let others: Vec<(&str, Printed)> = others.map(|(n, s)| (*n, s.printed())).collect();
         self.bounded(TrialReport {
             detail: Some(&read.props)
                 .filter(|p| has_events(p))
                 .and_then(TrialRecord::encode)
                 .and_then(|b| String::from_utf8(b).ok()),
-            output: Some(output_json(
-                Printed {
-                    stdout: &read.stdout,
-                    stderr: &read.stderr,
-                    incomplete: read.incomplete,
-                },
-                &[],
+            output: Some(output_json_with_ends(
+                read.main.printed(),
+                &others,
+                read.ends.as_deref(),
             )),
             ..counted
         })

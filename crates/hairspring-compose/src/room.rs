@@ -4,8 +4,8 @@ use hairspring_engine::config::DHYVE_MAX_MEMORY_MIB;
 
 const PAGE: u64 = 4096;
 const MIB: u64 = 1024 * 1024;
-/// The most that the names of all files may take in this command's own memory.
-const MAX_NAMES: u64 = 64 * MIB;
+/// They are in this command's own memory.
+const MAX_NAMES: u64 = hairspring_pack::MAX_ALL_NAMES_BYTES;
 
 /// What was counted: whole pages, because that is what the guest gives a file, and names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -53,16 +53,18 @@ impl Room {
     }
 }
 
-/// The least `memory_mib` for the files: when they compress to nothing, and when they do not compress at all. None: too large.
-pub(crate) fn memory(count: Count) -> (Option<u32>, Option<u32>) {
-    let with = |archive_bytes| {
-        TreeLimits::memory_that_fits(Load {
-            tree_bytes: count.bytes,
-            entries: count.entries,
-            archive_bytes,
-        })
-    };
-    (with(0), with(count.bytes))
+/// What an entry takes in the archive besides its name and content: the header, and the folder of ours that it is put in.
+const ENTRY_BYTES: u64 = 160;
+
+/// The least `memory_mib` that a run would take for the files. In the guest the archive that they are unpacked from is in memory
+/// beside them, and it is not compressed. `volumes` are copies that the guest makes, so they are not in the archive. None: too large.
+pub(crate) fn memory(files: &Room, volumes: Count) -> Option<u32> {
+    let Count { bytes, entries } = files.count;
+    TreeLimits::memory_that_fits(Load {
+        tree_bytes: bytes + volumes.bytes,
+        entries: entries + volumes.entries,
+        archive_bytes: bytes + files.names + entries * ENTRY_BYTES,
+    })
 }
 
 #[cfg(test)]
@@ -97,11 +99,21 @@ mod tests {
 
     #[test]
     fn the_memory_is_the_least_that_a_run_would_take() {
-        let count = |mib| Count {
-            bytes: mib * MIB,
-            entries: 10,
+        let room = |mib: u64| Room {
+            count: Count {
+                bytes: mib * MIB,
+                entries: 10,
+            },
+            names: 100,
         };
-        assert_eq!(memory(count(96)), (Some(256), Some(320)));
-        assert_eq!(memory(count(1505)), (None, None));
+        let none = Count::default();
+        assert_eq!(memory(&room(60), none), Some(256));
+        assert_eq!(memory(&room(96), none), Some(320), "the archive counts");
+        let copied = Count {
+            bytes: 96 * MIB,
+            entries: 0,
+        };
+        assert_eq!(memory(&room(60), copied), Some(384), "a copy counts once");
+        assert_eq!(memory(&room(1505), none), None);
     }
 }

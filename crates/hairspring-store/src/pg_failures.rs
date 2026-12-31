@@ -1,6 +1,8 @@
 //! Storing the failures of a run, on PostgreSQL: as they are found, and with the job's result.
 use crate::new_id;
-use crate::types::{KeepOutcome, NewFailure, Result, RunState};
+use crate::types::{
+    dropped_payload, KeepOutcome, NewFailure, Result, RunState, FAILING_TRIAL_DROPPED,
+};
 use postgres::{Client, Transaction};
 
 /// Inserts a failure unless the run already holds one with the same bundle and message. Says whether it did. The caller
@@ -55,4 +57,21 @@ pub(crate) fn keep(
         true => KeepOutcome::Kept,
         false => KeepOutcome::AlreadyKept,
     })
+}
+
+/// Notes, as an event of the run, that rows about to be removed hold a violation: a failure that was seen is not forgotten
+/// with the row that shows it. Called before a later attempt's first rows replace an earlier attempt's.
+pub(crate) fn note_dropped(tx: &mut Transaction, run_id: &str, now: i64) -> Result<()> {
+    let first = tx.query_opt(
+        "SELECT seed, seq, reason FROM trials WHERE run_id=$1 AND verdict='violation' ORDER BY seq LIMIT 1",
+        &[&run_id],
+    )?;
+    if let Some(row) = first {
+        let payload = dropped_payload(row.get(0), row.get(1), row.get(2));
+        tx.execute(
+            "INSERT INTO events(run_id,ts,kind,payload_json) VALUES ($1,$2,$3,$4)",
+            &[&run_id, &now, &FAILING_TRIAL_DROPPED, &payload],
+        )?;
+    }
+    Ok(())
 }

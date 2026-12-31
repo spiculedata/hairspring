@@ -127,6 +127,27 @@ static void add_tasks_of(pid_t pid)
 	closedir(d);
 }
 
+#ifdef HS_PREEMPT_SKIP /* only the Compose supervisor (hs_supervise.c): the ordinary launcher is built without it */
+static const pid_t *g_skip;
+static size_t g_nskip;
+
+void hs_preempt_skip(const pid_t *pids, size_t n)
+{
+	g_skip = pids;
+	g_nskip = n;
+}
+
+static int skipped(pid_t pid)
+{
+	size_t i;
+
+	for (i = 0; i < g_nskip; i++)
+		if (g_skip[i] == pid)
+			return 1;
+	return 0;
+}
+#endif
+
 static int scan(void)
 {
 	DIR *d = opendir("/proc");
@@ -145,6 +166,10 @@ static int scan(void)
 		pid = (pid_t)strtol(e->d_name, NULL, 10);
 		if (pid <= 2 || pid == self)
 			continue;
+#ifdef HS_PREEMPT_SKIP
+		if (skipped(pid))
+			continue;
+#endif
 		if (read_ppid(pid, &ppid) != 0 || ppid == 2)
 			continue; /* gone, or a kernel thread */
 		add_tasks_of(pid);

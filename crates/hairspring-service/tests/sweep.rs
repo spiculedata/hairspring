@@ -1192,20 +1192,30 @@ fn a_search_that_rated_nothing_is_an_error_that_says_run() {
     );
 }
 
-#[test]
-fn rows_an_earlier_attempt_left_do_not_decide_a_later_one() {
+/// The state of a run whose first attempt stored rows with these verdicts and was interrupted, and whose second sends no rows
+/// and says it passed.
+fn passed_after_an_attempt_that_left(verdicts: &[ReportedVerdict]) -> RunState {
     let (svc, store, job) = sweep_job(3);
-    svc.ingest_trials(&job.job_id, WORKER, &rows(&[Pass, Violation, Pass]))
+    svc.ingest_trials(&job.job_id, WORKER, &rows(verdicts))
         .unwrap();
     svc.fail(&job.job_id, WORKER, "interrupted").unwrap();
     let again = svc.lease(WORKER).unwrap().expect("requeued");
-    // The second attempt sends no rows and says it passed.
     svc.complete(&again.job_id, WORKER, &RunOutcome::passed(3, 3, 5))
         .unwrap();
+    store.get_run(&job.run_id).unwrap().unwrap().state
+}
+
+#[test]
+fn of_the_rows_an_earlier_attempt_left_only_a_violation_decides_a_later_one() {
     assert_eq!(
-        store.get_run(&job.run_id).unwrap().unwrap().state,
+        passed_after_an_attempt_that_left(&[Pass, Violation, Pass]),
+        RunState::Failed,
+        "a failure that was seen is not forgotten"
+    );
+    assert_eq!(
+        passed_after_an_attempt_that_left(&[Pass, Inconclusive, Pass]),
         RunState::Passed,
-        "the first attempt's violation row is not this attempt's"
+        "a trial without an answer was run again"
     );
 }
 

@@ -61,6 +61,8 @@ struct Place {
     before: u64,
     /// The scan reached the end of what the run has stored.
     at_end: bool,
+    /// The highest seed with a row that its run's own limit did not cut short.
+    last_seed: Option<u64>,
 }
 
 /// The failures of one or more runs, grouped as they come in. Each stored trial is read once.
@@ -110,6 +112,9 @@ impl BugWatch {
         let mut failed_idx: Vec<Vec<u32>> = Vec::new();
         let after = self.place.last_seq;
         let end = svc.scan_trials(run_id, after, |t| {
+            if t.verdict != TrialVerdict::Cut {
+                self.place.last_seed = self.place.last_seed.max(Some(t.seed));
+            }
             match t.verdict {
                 TrialVerdict::Pass => self.add_passing(svc, t)?,
                 TrialVerdict::Violation => {
@@ -197,6 +202,16 @@ impl BugWatch {
     /// Of [`BugWatch::no_answer`], those the run's own limit cut short: their seeds did not run.
     pub fn cut(&self) -> u64 {
         self.cut
+    }
+
+    /// The highest seed that ran in the run followed now.
+    pub fn last_seed(&self) -> Option<u64> {
+        self.place.last_seed
+    }
+
+    /// Whether the last call of [`BugWatch::follow`] read all the run had stored, and did not stop because of its time limit.
+    pub fn at_end(&self) -> bool {
+        self.place.at_end
     }
 
     pub fn passing(&self) -> &OutputsRead {

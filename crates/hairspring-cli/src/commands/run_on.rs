@@ -55,10 +55,13 @@ struct Search<'a> {
     /// When something failed in a new way for the last time.
     last_new: Option<Instant>,
     said: Instant,
+    /// Runs that failed although none of their trials did: an attempt found a failure and crashed, and the next one passed.
+    failed_unseen: Vec<String>,
 }
 
 pub fn run(
     ctx: &Ctx,
+    engine: &Engine,
     args: &TestArgs,
     names: &[String],
     time: Duration,
@@ -68,7 +71,7 @@ pub fn run(
     let [name] = names else {
         return Err("--for runs one target; name it".into());
     };
-    let targets = &ctx.engine.config().targets;
+    let targets = &engine.config().targets;
     let spec = targets
         .get(name)
         .ok_or_else(|| format!("unknown target `{name}`"))?;
@@ -78,7 +81,7 @@ pub fn run(
     let svc = ctx.service()?;
     let mut search = Search {
         svc: &svc,
-        engine: ctx.engine.clone().with_wall_cap_secs(LOCAL_WALL_SECS_CAP),
+        engine: engine.clone().with_wall_cap_secs(LOCAL_WALL_SECS_CAP),
         spec,
         args,
         started: Instant::now(),
@@ -91,6 +94,7 @@ pub fn run(
         ways: 0,
         last_new: None,
         said: Instant::now(),
+        failed_unseen: Vec::new(),
     };
     let first = args.seed.unwrap_or_else(random_seed);
     writeln!(
@@ -175,7 +179,12 @@ impl Search<'_> {
                     false => End::Broken,
                 });
             }
-            next += ran;
+            // Trials run side by side, so a seed that was cut short can lie below one that ran. It is left out: no seed runs twice.
+            next = match self.watch.last_seed().map(|s| s.checked_add(1)) {
+                Some(Some(seed)) => seed,
+                Some(None) => return Ok(End::SeedsUsedUp),
+                None => next + ran,
+            };
         }
     }
 
@@ -186,6 +195,7 @@ impl Search<'_> {
         budget: Budget,
         out: &mut dyn Write,
     ) -> CmdResult<(RunState, bool)> {
+        let failed_before = self.watch.failing().trials;
         let start = StartRun {
             target: self.spec.name.clone(),
             seed: Some(seed),
@@ -210,11 +220,18 @@ impl Search<'_> {
         watched?;
         let detail = detail.map_err(|_| "the sweep crashed")??;
         self.look(&run, out)?;
+        // One look reads for a limited time. The run has ended, so this comes to an end.
+        while !self.watch.at_end() {
+            self.look(&run, out)?;
+        }
         if let Some(outcome) = self.svc.outcome(&run)? {
             write_failure_bundles(&self.args.bundle_dir, &self.spec.name, &outcome)?;
             if let (RunState::Error, Some(e)) = (detail.run.state, &outcome.error) {
                 writeln!(out, "  run {run} ended with an error: {e}")?;
             }
+        }
+        if detail.run.state == RunState::Failed && self.watch.failing().trials == failed_before {
+            self.failed_unseen.push(run);
         }
         Ok((detail.run.state, self.enough()))
     }
@@ -320,6 +337,12 @@ impl Search<'_> {
                 out,
             )?;
         }
+        for run in &self.failed_unseen {
+            writeln!(
+                out,
+                "  run {run} failed, and none of its trials did: see hairspring show {run}"
+            )?;
+        }
         let undecided = self.watch.no_answer() - self.watch.cut();
         if undecided > 0 {
             writeln!(
@@ -335,7 +358,7 @@ impl Search<'_> {
         let rated = self.watch.passing().trials + self.watch.failing().trials;
         Ok(match end {
             End::Interrupted | End::Cancelled => crate::EXIT_INTERRUPTED,
-            _ if !groups.is_empty() => crate::EXIT_VIOLATION,
+            _ if !groups.is_empty() || !self.failed_unseen.is_empty() => crate::EXIT_VIOLATION,
             End::Broken => crate::EXIT_ERROR,
             _ if rated == 0 => crate::EXIT_ERROR,
             _ if undecided > 0 => crate::EXIT_INCONCLUSIVE,
@@ -352,5 +375,119 @@ mod tests {
     fn a_length_shows_its_two_largest_units() {
         let shown = [0, 59, 60, 3725, 28_800, 90_061].map(|s| length(Duration::from_secs(s)));
         assert_eq!(shown, ["0s", "59s", "1m", "1h 2m", "8h", "1d 1h"]);
+    }
+}
+
+#[cfg(test)]
+mod earlier_attempt {
+    use super::*;
+    use hairspring_core::bundle::Bundle;
+    use hairspring_engine::backend::{Backend, Progress, RunRequest};
+    use hairspring_engine::config::Config;
+    use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome};
+    use hairspring_engine::sweep::{assemble, SweepEnd};
+    use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+    use hairspring_engine::EngineError;
+    use std::sync::Arc;
+
+    /// Its first attempt finds a failure and crashes; every later one passes.
+    struct Once(AtomicBool);
+
+    impl Backend for Once {
+        fn id(&self) -> &'static str {
+            "wasm"
+        }
+        fn supports(&self, kind: &TargetKind) -> bool {
+            matches!(kind, TargetKind::Wasm { .. })
+        }
+        fn run(
+            &self,
+            _: &TargetSpec,
+            req: &RunRequest,
+            _: Budget,
+            _: &mut dyn FnMut(Progress) -> bool,
+        ) -> Result<RunOutcome, EngineError> {
+            if !self.0.swap(true, Ordering::SeqCst) {
+                req.judged_finding(&FailureReport {
+                    target: "t".into(),
+                    backend: "wasm".into(),
+                    message: "bad".into(),
+                    original_len: 0,
+                    shrunk_len: 0,
+                    steps: Vec::new(),
+                    bundle: Bundle::new(req.seed, "test", Vec::new())
+                        .with_target("t")
+                        .with_backend("wasm")
+                        .encode(),
+                });
+                panic!("a crash asked for by a test");
+            }
+            let rows = (0..3)
+                .map(|n| TrialReport::without_events(n, req.seed + n, ReportedVerdict::Pass, "", 1))
+                .collect();
+            std::thread::sleep(Duration::from_millis(1200));
+            Ok(assemble(SweepEnd {
+                steps_executed: 3,
+                rows,
+                failure: None,
+                elapsed_ms: 1,
+            }))
+        }
+        fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+            Err(EngineError::Replay("unsupported".into()))
+        }
+    }
+
+    #[derive(clap::Parser)]
+    struct Line {
+        #[command(flatten)]
+        test: TestArgs,
+    }
+
+    #[test]
+    fn a_run_that_failed_in_an_earlier_attempt_counts() {
+        let dir = std::env::temp_dir().join(format!("hs-for-earlier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Arc::new(hairspring_engine::demos::default_registry());
+        let config = Config::parse("[target.t]\nkind = \"wasm\"\nmodule = \"x.wasm\"\n")
+            .unwrap()
+            .with_registry_defaults(&registry);
+        let engine =
+            Engine::new(registry, config).with_backend(Arc::new(Once(AtomicBool::new(false))));
+        let ctx = Ctx {
+            engine: engine.clone(),
+            db: dir.join("db"),
+        };
+        let bundles = dir.join("bundles").display().to_string();
+        let line = <Line as clap::Parser>::parse_from([
+            "x",
+            "t",
+            "--sweep",
+            "--for",
+            "1s",
+            "--seed",
+            "5",
+            "--bundle-dir",
+            &bundles,
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(
+            &ctx,
+            &engine,
+            &line.test,
+            &["t".to_string()],
+            Duration::from_secs(1),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            code,
+            crate::EXIT_VIOLATION,
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
     }
 }

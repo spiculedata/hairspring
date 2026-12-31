@@ -27,35 +27,43 @@ fn text(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
 }
 
+/// The step budget ends each run after two whole trials. How long those take depends on how busy the computer is.
+fn pass_for(name: &str, time: &str) -> (Output, Vec<u64>) {
+    let args = [
+        "test",
+        "pubsub-atomic",
+        "--sweep",
+        "--for",
+        time,
+        "--seed",
+        "5",
+    ];
+    let o = hairspring(
+        &scratch(name),
+        &[&args[..], &["--budget-steps", "250000"]].concat(),
+    );
+    let firsts = text(&o)
+        .lines()
+        .filter_map(|l| l.split_once(", seeds from ")?.1.parse().ok())
+        .collect();
+    (o, firsts)
+}
+
 #[test]
 fn it_goes_on_with_new_seeds_in_further_runs_until_the_time_is_spent() {
-    let d = scratch("time");
-    // The step budget ends each run after two whole trials, long before the time is spent.
-    let o = hairspring(
-        &d,
-        &[
-            "test",
-            "pubsub-atomic",
-            "--sweep",
-            "--for",
-            "3s",
-            "--seed",
-            "5",
-            "--budget-steps",
-            "250000",
-        ],
-    );
+    // A longer time when a busy computer fits only one run into a short one.
+    let (o, firsts) = ["3s", "20s", "90s"]
+        .iter()
+        .map(|time| pass_for("time", time))
+        .find(|(_, firsts)| firsts.len() > 1)
+        .expect("a second run within 90 seconds");
     let s = text(&o);
     assert_eq!(o.status.code(), Some(0), "{s}");
     assert!(
         s.contains("the time is spent") && s.contains("no trial failed"),
         "{s}"
     );
-    let firsts: Vec<u64> = s
-        .lines()
-        .filter_map(|l| l.split_once(", seeds from ")?.1.parse().ok())
-        .collect();
-    assert!(firsts.len() > 1 && firsts[0] == 5, "{s}");
+    assert_eq!(firsts[0], 5, "{s}");
     assert!(
         firsts.windows(2).all(|w| w[0] < w[1]),
         "no seed runs twice: {firsts:?}"

@@ -101,10 +101,18 @@ impl JudgedBuffer {
 
     /// Waits for something to keep and takes all of it, in order. A failing trial or a finding is given at once. Passing
     /// trials are given when `gap` has gone by since `last`, so that quick trials are kept in batches. `None` when the run
-    /// has ended and nothing is left, or after [`JudgedBuffer::give_up`].
-    pub fn next(&self, last: Instant, gap: Duration) -> Option<Vec<Judged>> {
+    /// has ended and nothing is left, or after [`JudgedBuffer::give_up`]. With `again`, it also returns after that long with
+    /// nothing, for a caller that still holds what it could not keep.
+    pub fn next(
+        &self,
+        last: Instant,
+        gap: Duration,
+        again: Option<Duration>,
+    ) -> Option<Vec<Judged>> {
+        let began = Instant::now();
         let mut q = self.lock();
         loop {
+            let left = again.map(|a| a.saturating_sub(began.elapsed()));
             if q.given_up || (q.closed && q.items.is_empty()) {
                 return None;
             }
@@ -113,9 +121,13 @@ impl JudgedBuffer {
                 q.urgent = false;
                 return Some(std::mem::take(&mut q.items));
             }
-            q = match q.items.is_empty() {
-                true => self.changed.wait(q).unwrap_or_else(|e| e.into_inner()),
-                false => {
+            if left.is_some_and(|l| l.is_zero()) {
+                return Some(Vec::new());
+            }
+            let wait = (!q.items.is_empty()).then_some(wait);
+            q = match wait.into_iter().chain(left).min() {
+                None => self.changed.wait(q).unwrap_or_else(|e| e.into_inner()),
+                Some(wait) => {
                     self.changed
                         .wait_timeout(q, wait)
                         .unwrap_or_else(|e| e.into_inner())
@@ -137,7 +149,7 @@ pub fn checked<E: std::fmt::Debug>(
     buffer.close();
     let (mut rows, mut bundles) = (Vec::new(), Vec::new());
     for item in buffer
-        .next(Instant::now(), Duration::ZERO)
+        .next(Instant::now(), Duration::ZERO, None)
         .into_iter()
         .flatten()
     {
@@ -187,7 +199,7 @@ mod tests {
         let (buffer, sink) = pair();
         sink.trial(&row(0, ReportedVerdict::Pass));
         sink.trial(&row(1, ReportedVerdict::Violation));
-        assert_eq!(seqs(buffer.next(Instant::now(), LONG)), [0, 1]);
+        assert_eq!(seqs(buffer.next(Instant::now(), LONG, None)), [0, 1]);
     }
 
     #[test]
@@ -196,7 +208,7 @@ mod tests {
         let (last, gap) = (Instant::now(), Duration::from_millis(60));
         sink.trial(&row(0, ReportedVerdict::Pass));
         sink.trial(&row(1, ReportedVerdict::Pass));
-        assert_eq!(seqs(buffer.next(last, gap)), [0, 1]);
+        assert_eq!(seqs(buffer.next(last, gap, None)), [0, 1]);
         assert!(last.elapsed() >= gap);
     }
 
@@ -205,8 +217,8 @@ mod tests {
         let (buffer, sink) = pair();
         sink.trial(&row(0, ReportedVerdict::Pass));
         buffer.close();
-        assert_eq!(seqs(buffer.next(Instant::now(), LONG)), [0]);
-        assert!(buffer.next(Instant::now(), LONG).is_none());
+        assert_eq!(seqs(buffer.next(Instant::now(), LONG, None)), [0]);
+        assert!(buffer.next(Instant::now(), LONG, None).is_none());
     }
 
     #[test]
@@ -214,8 +226,8 @@ mod tests {
         let (buffer, sink) = pair();
         std::thread::scope(|s| {
             let taker = s.spawn(|| {
-                let first = seqs(buffer.next(Instant::now(), LONG));
-                (first, buffer.next(Instant::now(), LONG).is_none())
+                let first = seqs(buffer.next(Instant::now(), LONG, None));
+                (first, buffer.next(Instant::now(), LONG, None).is_none())
             });
             sink.trial(&row(4, ReportedVerdict::Violation));
             while !buffer.lock().items.is_empty() {
@@ -227,12 +239,24 @@ mod tests {
     }
 
     #[test]
+    fn a_taker_that_still_holds_something_is_not_kept_waiting() {
+        let (buffer, sink) = pair();
+        let (began, again) = (Instant::now(), Some(Duration::from_millis(40)));
+        assert_eq!(seqs(buffer.next(Instant::now(), LONG, again)), [0; 0]);
+        sink.trial(&row(0, ReportedVerdict::Pass));
+        assert_eq!(seqs(buffer.next(Instant::now(), LONG, again)), [0; 0]);
+        assert!(began.elapsed() >= Duration::from_millis(80));
+        buffer.close();
+        assert_eq!(seqs(buffer.next(Instant::now(), LONG, again)), [0]);
+    }
+
+    #[test]
     fn nothing_is_held_after_giving_up() {
         let (buffer, sink) = pair();
         sink.trial(&row(0, ReportedVerdict::Pass));
         buffer.give_up();
         sink.trial(&row(1, ReportedVerdict::Violation));
         assert!(buffer.lock().items.is_empty());
-        assert!(buffer.next(Instant::now(), LONG).is_none());
+        assert!(buffer.next(Instant::now(), LONG, None).is_none());
     }
 }

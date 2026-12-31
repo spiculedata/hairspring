@@ -52,8 +52,8 @@
 - Experimental: `hairspring test TARGET --sweep --for 8h` goes on over new seeds until the time is spent and shows each new way of
   failing when it is found; `--stop-after N` ends it after N of them. See `docs/experimental-bugs.md`.
 - Experimental: `hs-run` and `hs-choose` (`guest/commands`), two small static programs for x86-64 Linux. `hs-run` runs the test commands you already have in an
-  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed. Tried in plain Docker
-  only. See `docs/experimental-commands.md`.
+  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed.
+  No results are published. See `docs/experimental-commands.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
@@ -76,7 +76,14 @@
   `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password.
   `hairspring compose pack` copies a project's images, files and settings into one file. It builds, pulls and starts nothing, and
   removes the containers it creates to read the images. That file holds the values of variables and secrets, so use test passwords
-  only. Nothing can run it yet. Not covered by the support matrix; see `docs/experimental-compose.md`.
+  only. Not covered by the support matrix; see `docs/experimental-compose.md`.
+- Experimental: a target of `kind = "compose"` runs such a file on the dhyve backend, with all services in one machine. It is saved
+  once they are ready, and each seed starts the test service from there. A test that fails and a service that ends are findings,
+  with the end and the last output of each service in the bundle. It needs a guest image of its own, named by
+  `HAIRSPRING_DHYVE_COMPOSE_INITRD`. This version has not been tested on a real machine. Other targets, their input
+  ids and their results are unchanged. The files go into the machine's image without compression; when
+  `memory_mib` is too small for them, the error names one that would do. A finding can be
+  replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -98,6 +105,10 @@
 
 ### Fixed
 
+- The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
+  request's body comes a moment after its head. The work was done, but the client could lose the answer. The
+  server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
+  `docs/architecture.md`.
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
@@ -139,7 +150,9 @@
   (experimental) now says that a target may have several processes.
 - Trials, and the failures of a run on this machine, are stored as they are judged, on every backend, instead of when the run ends. A run that is
   cancelled from the web page or the API, or that crashes, keeps what it had judged, and its trials can be read while it goes on. A finished
-  run holds the same rows as before. The bundle of a failure found by a remote worker still arrives with the run's result.
+  run holds the same rows as before. A run that is started again after a crash and then fails nothing is stored as failed if its first attempt had found a failure. The bundle of a failure found by a remote worker still arrives with the run's result.
+- A run that crashed after it had seen a failure, and passes when it is tried again, now ends as failed instead of passed. If only the failing
+  trial was stored, and no failure record, a new `failing_trial_dropped` event of the run names its seed, trial and reason.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the

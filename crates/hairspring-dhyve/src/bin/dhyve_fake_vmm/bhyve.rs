@@ -176,7 +176,7 @@ fn word_text<'a>(words: &'a [String], key: &str) -> Option<&'a str> {
         .find_map(|w| w.strip_prefix(&format!("{key}=")))
 }
 
-fn word_value(words: &[String], key: &str) -> Option<i32> {
+pub(super) fn word_value(words: &[String], key: &str) -> Option<i32> {
     words
         .iter()
         .find_map(|w| w.strip_prefix(&format!("{key}=")))
@@ -1001,7 +1001,11 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         let code = word_value(&vm.words, "exit").unwrap_or(by_seed);
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
         // Ready mode: the launcher says, just before the exit report, whether it handed the seed to a process that had the pipe open.
-        if user_guest && user::is_ready_image(vm.fake) && !vm.has("no_seed_read_line") {
+        if user_guest
+            && user::is_ready_image(vm.fake)
+            && !user::is_compose_image(vm.fake)
+            && !vm.has("no_seed_read_line")
+        {
             let read = word_value(&vm.words, "seed_read").unwrap_or(1);
             vm.uart_line(&format!("HS_SEED_READ {read}"));
         }

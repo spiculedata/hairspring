@@ -266,12 +266,15 @@ Stored run mode).
   first confirmed), and each failure that will be in its result (`hairspring_engine::judged`). A thread beside the run
   stores them: a failing trial at once, passing trials together at most about 100 ms later (a remote worker sends them
   about once a second). The run never waits for the store. It does share the computer
-  with it: on a busy laptop, with a third of the trials failing, 10,000 trials that did nothing took about 0.1 ms each longer with SQLite and
-  1.5 ms with PostgreSQL in a container; with trials of 20 ms there was no difference. When the run ends, only the rows not stored yet are added,
-  so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
+  with it: storing early costs one more write for each trial, and that write costs more with PostgreSQL than with SQLite.
+  When the run ends, only the rows not stored yet are added, so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
   refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
   later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
-  stored twice. A run that is killed loses at most what was judged in the last moment. A remote worker sends the bundle
+  stored twice. If the last attempt fails nothing, the run is stored as failed all the same, and its error says that the failure is an earlier attempt's. The same holds
+  when only the failing trial's row was stored and not its failure: before that row is dropped, a `failing_trial_dropped` event of the run notes the
+  seed, the trial and its reason, and a passing retry does not make the run pass. What the
+  store fails to take is handed to it again four times a second (by a remote worker once a second). A run that is killed loses at most what was judged in the last moment, and
+  what the store had not taken by then; so does a cancelled one. A remote worker sends the bundle
   of a failure with the run's result, so for a remote run that is cancelled the failing trial is kept, with its seed and reason, and the bundle is not.
 - **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout, `cut` for a trial the
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
@@ -296,7 +299,7 @@ Stored run mode).
   runs, and remote workers do not run them). A sweep that sees one property fail has no extra report, except
   that a property failing after a first failure that named none gets its own. The server refuses further failures
   unless the run is a sweep with a first failure, with strictly rising seeds and at most 1.5 MiB of bundles in all.
-- **Simulation sweeps are not confirmed.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` targets can be confirmed.
+- **Simulation sweeps are not confirmed.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` and `compose` targets can be confirmed.
 - **Not rated.** The rate is violations out of passes and violations. Timeouts, unusable trials and infrastructure
   failures (labelled "failed in the host") are listed apart, are never in a denominator and are never described as
   passes. A host failure is an `infra` row and the sweep goes on, but three in a row end it as an error (the host is
@@ -340,8 +343,8 @@ Stored run mode).
   dhyve search is `inconclusive` too, with `no_answer` in its outcome in place of the sweep summary. Simulation and
   WebAssembly searches have no such outcome: a wasm trial cut by the run's wall clock is the run's own limit, and fuel
   exhaustion is a violation.
-  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (rows
-  an earlier attempt left are not read). Any violation row makes the run `failed`, with no failure record, so its text
+  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (of the
+  rows an earlier attempt left it reads only whether one is a violation). Any violation row makes the run `failed`, with no failure record, so its text
   says "a trial was a violation, but the worker sent no failure record" and names the lowest violating seed and its
   trial (the row's reason is the guest's text, so it stays on the trial). A run in which every row it holds is
   unrated is an `error`, unless rows are missing (fewer held than the worker reported), when it is `inconclusive`; a
@@ -541,7 +544,8 @@ A confirmation can also be started from the API: `POST /api/failures/{id}/confir
 `hairspring serve --max-confirmations N` is above 0 (at most 4), and it runs the same pipeline on the server's own
 engine, never queued to a worker, with the CLI defaults (3 reruns, 120 seconds) and nothing chosen by the caller but
 the failure. The handler checks, in order, the role, whether the setting is on, the id, that the failure's target is
-a configured `process` target (`Service::check_confirmable`, fixed refusal text that does not repeat the target),
+a configured `process` target, or a `compose` target of the experimental
+[dhyve backend](experimental-dhyve-backend.md), which is off by default and not covered by the support matrix (`Service::check_confirmable`, fixed refusal text that does not repeat the target),
 then that this failure has no confirmation running (`409`) and that a slot is free (`429`, `Retry-After: 30`); it then
 answers `202` and the work goes on on the blocking pool, holding its slot until it ends. Slots are separate from the
 replay slots. Results go through `Service::confirm_failure`, the call the CLI makes, so they are recorded by this
@@ -1271,7 +1275,13 @@ again after each response on a kept-alive connection. So a connection that sends
 idle between requests is closed after 10 seconds. It does not run while a handler works or a response is being sent,
 so a long replay or an event stream is not cut off by it.
 
-A request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
+Two routes need nothing from their body: `POST /api/runs/{id}/cancel` and `POST /api/failures/{id}/confirm`. After the
+token check they do their work, then read and throw away what the client still sends, up to 2 MiB and for at most 3
+seconds, and only then answer. A body that is larger, or does not end in that time, changes nothing about the answer
+except that it says `Connection: close`. Without this the server would close the connection as soon as it had answered,
+and a client whose body came a moment after the head could lose the answer.
+
+Any other request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
 open-mode checks, the rate limit and the token check. So a request that is refused by any of those, or sent to a route
 that takes no body (`/api/health`, the web UI), never has its body read; a client that sends `Expect: 100-continue`
 with a missing or wrong token gets `401` rather than `100 Continue`. The body deadline is a wrapper around the

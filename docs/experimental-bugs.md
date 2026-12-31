@@ -91,6 +91,9 @@ shared first, each with the first trial and the place where it was printed. Trea
 
 Trials are stored as they are judged, so the command can be used while a run goes on, and after a run that was cancelled or crashed.
 
+A run whose first attempt found a failure and crashed is started again on most backends, and that attempt may fail no trial. The run has then failed all the same: the failure is kept,
+`hairspring show` says that it comes from an earlier attempt, and `hairspring bugs` has no failing trial to show for it.
+
 ## Going on for a set time
 
 `--for` makes a sweep go on over new seeds until the time is spent, and shows each new way of failing when it is found:
@@ -122,12 +125,14 @@ Bundles are in .hairspring/bundles.
 ```
 
 - The time has a unit: `90s`, `30m`, `8h` or `2d`, at most `30d`. It takes one target.
-- One stored run holds at most 10,000 trials, so a long search is several runs that follow each other, with no seed run twice. Each can be
+- One stored run holds at most 10,000 trials, so a long search is several runs that follow each other, with no seed run twice. If a run's own time limit cuts a seed short while later ones finish, that seed is left out. Each can be
   read with `hairspring show` and `hairspring bugs`; the summary at the end covers them all.
 - Every minute a line says how many trials ran, how many ways of failing there are, and how long ago the last new one was found. A search
   that finds nothing new for a long time may need another test more than it needs more time.
 - `--stop-after N` ends it once N different ways of failing were found. The run it was in is then stored as cancelled.
+- A finding's bundle is written to `.hairspring/bundles` when it is judged, so a search that is killed leaves it there.
 - Ctrl-C ends it, keeps everything judged and prints the summary.
+- Every failing trial takes about 1 KB of memory until the end. That matters only for quick trials that nearly all fail, for hours: give those `--stop-after`.
 - Each run starts its target afresh, and the time a backend needs before the first trial of a run (a prepare on `dhyve`) is not cut short, so the command can take longer than the time given.
 - It exits 1 if anything failed, 0 if nothing did, 3 if nothing failed and some trials gave no answer, 2 on an error and 130 on Ctrl-C or when its run was cancelled.
 

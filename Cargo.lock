@@ -860,6 +860,7 @@ name = "hairspring-pack"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -915,6 +916,7 @@ dependencies = [
  "hairspring-hermit",
  "hairspring-props",
  "hairspring-store",
+ "rusqlite",
  "serde",
  "serde_json",
 ]
