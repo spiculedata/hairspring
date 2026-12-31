@@ -1,12 +1,13 @@
 //! Running from a chosen moment of an earlier trial (experimental; targets with `branch_points = true`).
 //!
-//! For each stop on the way the trial is run three times: to its end, which must give the result that is stored for it; up to
+//! For each stop on the way the trial is run three times: to its end, which must give what is stored for it; up to
 //! the point, where the machine is saved; and from that save to its end with the same seed. The last two together must be the
 //! first one: the same console output to the byte, the same branch count at the end, the same registers and the same memory.
 //! Only then are other seeds run from the save. A trial that cannot be repeated is said to be so and nothing is run from it.
 //!
 //! A program's launcher reads its seed when the program is started. With `branch_points` it looks again while the program runs,
 //! takes a seed that is new and says so with `HS_BRANCH <seed>`. A seed run from the point counts only if exactly that was said.
+use crate::behaviour;
 use crate::ckptmeta::has_register_area;
 use crate::error::{InfraError, InfraKind};
 use crate::frames;
@@ -145,6 +146,8 @@ pub(crate) struct Saves(#[allow(dead_code)] RemoveDirs);
 struct Whole {
     console: Vec<u8>,
     timeline: Timeline,
+    /// The record a stored trial has too; empty for a part of one.
+    behaviour: String,
 }
 
 /// How a trial of the run is judged, given by the run so that a repeat is judged as the trial was.
@@ -193,9 +196,10 @@ impl Walk<'_> {
             // The repeat, the stop and the run on from it all have the number the trial itself had, so that they equal it.
             let inputs = self.inputs.with_seed(step.seed).with_look(i as u64);
             self.go("repeating the trial")?;
+            let files = RunFiles::before(&level, &base, run)?;
             let trial = level.restore_stop_trial(&base, run, inputs, limit)?;
             run += 1;
-            let files = RunFiles::of(&trial.run);
+            files.drop_memory();
             let whole = self.repeat_of(&level, &trial, step, i > 0)?;
             let start = base.record.keys.branch_count;
             let console = Console::of(&whole, i > 0)?;
@@ -214,33 +218,33 @@ impl Walk<'_> {
             };
             dirs.0
                 .extend(level.layout.stop_checkpoint_dir(&base.stamp, slot));
-            let name = VmName::new(&base.stamp, run)
-                .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
-            let paths = level.layout.run_paths(&base.stamp, &name);
-            let stop_files = RunFiles::of(&paths);
+            let stop_files = RunFiles::before(&level, &base, run)?;
             run += 1;
             let stop = level.stop_slice(&base, inputs, at).map_err(|e| {
                 NoPoint::Because(format!("the machine could not be saved at the point: {e}"))
             })?;
-            let part = console_of(&level, &paths)?;
+            let part = console_of(&level, &stop_files.0)?;
             drop(stop_files);
             let next = stop.as_base(&base);
             if next.record.keys.branch_count != at.target {
                 return because("the machine did not stop at the count that was asked for");
             }
             self.go("checking that the trial goes on from the save as it did before")?;
+            let control_files = RunFiles::before(&level, &next, run)?;
             let control = level.restore_stop_trial(&next, run, inputs, limit)?;
             run += 1;
-            let control_files = RunFiles::of(&control.run);
+            control_files.drop_memory();
             let after = Whole {
                 console: console_of(&level, &control.run)?,
                 timeline: timeline_of(&control.run)?,
+                behaviour: String::new(),
             };
             same_devices &= compare(&whole, &part, &after, at.target).map_err(NoPoint::Because)?;
             drop((files, control_files));
             steps.push(ReachedStep {
                 seed: step.seed,
                 branches,
+                behaviour: whole.behaviour,
             });
             before.extend_from_slice(&part);
             base = next;
@@ -293,9 +297,24 @@ impl Walk<'_> {
                 in_brackets(&now.reason),
             ));
         }
+        let console = console_of(session, &trial.run)?;
+        let timeline = timeline_of(&trial.run)?;
+        let Some(now) = trial.behaviour.clone() else {
+            return because(format!(
+                "{NO_END}, so it cannot be compared with the stored one"
+            ));
+        };
+        let stored = step.behaviour.as_deref().unwrap_or("");
+        if let Some(what) = behaviour::difference(stored, &now) {
+            return because(format!(
+                "the repeat of seed {} is not the stored trial, although it ended with the same result; what differs: {what}",
+                step.seed
+            ));
+        }
         Ok(Whole {
-            console: console_of(session, &trial.run)?,
-            timeline: timeline_of(&trial.run)?,
+            console,
+            timeline,
+            behaviour: now,
         })
     }
 }
@@ -347,20 +366,26 @@ fn stops_session(session: &Session, first: &Prepared) -> Session {
     stops
 }
 
-/// The files of one run of the checks: removed when they have been read, and the memory file, which is as large as the guest's
-/// memory, first of all.
-struct RunFiles(PathBuf);
+/// The files of one run of the checks: removed when they have been read, and also when the run fails, so it is made before the
+/// run starts.
+struct RunFiles(RunPaths);
 
 impl RunFiles {
-    fn of(run: &RunPaths) -> RunFiles {
-        let _ = std::fs::remove_file(&run.state_mem);
-        RunFiles(run.dir.clone())
+    fn before(session: &Session, base: &Prepared, run: u32) -> Result<RunFiles, InfraError> {
+        let name = VmName::new(&base.stamp, run)
+            .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
+        Ok(RunFiles(session.layout.run_paths(&base.stamp, &name)))
+    }
+
+    /// The memory file is as large as the guest's memory and is not read, so it goes first.
+    fn drop_memory(&self) {
+        let _ = std::fs::remove_file(&self.0.state_mem);
     }
 }
 
 impl Drop for RunFiles {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0.dir);
     }
 }
 
@@ -375,7 +400,7 @@ fn console_of(session: &Session, run: &RunPaths) -> Result<Vec<u8>, NoPoint> {
     }
 }
 
-fn timeline_of(run: &RunPaths) -> Result<Timeline, NoPoint> {
+pub(crate) fn timeline_of(run: &RunPaths) -> Result<Timeline, NoPoint> {
     let file =
         open_regular(&run.run_log).map_err(|e| InfraError::io("read the machine's log", &e))?;
     timeline::read(
@@ -389,6 +414,7 @@ fn timeline_of(run: &RunPaths) -> Result<Timeline, NoPoint> {
     })
 }
 
+const NO_END: &str = "the trial did not come to an end of its own (its time ran out)";
 const NOT_THE_SAME: &str = "the trial did not go on from the save as it did without the stop";
 
 /// Whether `part` and then `after` are together `whole`. `Ok(false)`: they are, but for the state of the devices.
@@ -405,7 +431,9 @@ fn compare(whole: &Whole, part: &[u8], after: &Whole, target: u64) -> Result<boo
     }
     let hash = |t: &Timeline, name: &str| t.hashes.get(name).cloned();
     if hash(&whole.timeline, "final_mem").is_none() {
-        return Err("the trial did not come to an end of its own (its time ran out), so there is nothing to compare a second run of it with".into());
+        return Err(format!(
+            "{NO_END}, so there is nothing to compare a second run of it with"
+        ));
     }
     for (name, what) in [("final_regs", "registers"), ("final_mem", "memory")] {
         let (a, b) = (hash(&whole.timeline, name), hash(&after.timeline, name));
@@ -561,6 +589,7 @@ mod tests {
             ("final_devices", "3"),
         ];
         Whole {
+            behaviour: String::new(),
             console: console.as_bytes().to_vec(),
             timeline: Timeline {
                 start: 100,

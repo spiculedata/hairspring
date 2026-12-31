@@ -35,6 +35,9 @@ pub struct TrialRun {
     /// The seeds this VM's guest said it took anew, one for each `HS_BRANCH` line it wrote (see `branch`). Those lines are not
     /// in `serial`. Always empty for a run that does not start from a chosen moment.
     pub(crate) new_seeds: Vec<String>,
+    /// For a target with branch points, what the run is held against when it is repeated (see [`crate::behaviour`]). Read from
+    /// the whole logs, before they are cut. `None` when they do not tell it.
+    pub(crate) behaviour: Option<String>,
     /// A control stop was logged after the connect line: the VM stopped again after it was resumed. The kind says which
     /// stop it was.
     pub stop_after_resume: Option<StopLine>,
@@ -228,6 +231,16 @@ impl Session {
         let read = serial::read_bytes(&c.run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten();
+        let behaviour = match &read {
+            Some((own, false)) if c.inputs.look.is_some() => {
+                let before = self.console_before.as_ref().map_or(&[][..], |b| b);
+                let console = [before, own.as_slice()].concat();
+                crate::branch::timeline_of(&c.run)
+                    .ok()
+                    .and_then(|t| crate::behaviour::record(&console, &t))
+            }
+            _ => None,
+        };
         let (serial, new_seeds) = match (read, &self.console_before) {
             (Some((own, cut)), Some(before)) => {
                 let (serial, seeds) = crate::branch::joined(before, &own, cut);
@@ -267,6 +280,7 @@ impl Session {
             vm_exit: c.vm_exit,
             serial,
             new_seeds,
+            behaviour,
             stop_after_resume,
             log_end,
             run_log_len,

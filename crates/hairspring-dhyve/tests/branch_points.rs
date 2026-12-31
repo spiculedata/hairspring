@@ -79,11 +79,13 @@ fn parent(rig: &Rig, spec: &TargetSpec) -> (RunOutcome, BranchRequest) {
         trial: 1,
         run_seed: 101,
         input_id: out.saved_point.as_ref().unwrap().input_id.clone(),
+        save_count: out.saved_point.as_ref().unwrap().save_count,
         steps: vec![BranchStep {
             seed: PARENT_SEED,
             at: PointAt::Branches(5000),
             verdict: trial.verdict,
             reason: trial.reason.clone(),
+            behaviour: trial.behaviour_hash.clone(),
         }],
         check_only: false,
     };
@@ -111,6 +113,15 @@ fn error_of(out: &RunOutcome) -> String {
         "a refused branch has no receipt"
     );
     out.error.clone().unwrap()
+}
+
+/// The folders of single runs that are still there, by name.
+fn run_folders(rig: &Rig) -> Vec<String> {
+    let entries = |dir: std::path::PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries(rig.host.state_dir.join("runs"))
+        .flat_map(|stamp| entries(stamp.path()))
+        .map(|e| e.path().display().to_string())
+        .collect()
 }
 
 fn nothing_left(rig: &Rig) {
@@ -291,6 +302,7 @@ fn a_branch_of_a_branch_goes_through_both_points() {
         at: after_line("late 201"),
         verdict: one.trial_log[1].verdict,
         reason: one.trial_log[1].reason.clone(),
+        behaviour: one.trial_log[1].behaviour_hash.clone(),
     });
     let before = rig.trials().len();
     let out = run(
@@ -398,7 +410,129 @@ fn devices_that_differ_are_said_and_do_not_refuse_the_branch() {
         1,
     );
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
-    assert!(!out.saved_point.unwrap().branch.unwrap().same_devices);
+    assert!(
+        !out.saved_point
+            .as_ref()
+            .unwrap()
+            .branch
+            .as_ref()
+            .unwrap()
+            .same_devices
+    );
+    assert!(
+        out.warnings.iter().any(|w| w.contains("devices")),
+        "{:?}",
+        out.warnings
+    );
+}
+
+/// The repeat is checked against what the first run stored, not only against its own second half.
+#[test]
+fn a_repeat_that_ends_the_same_way_with_another_behaviour_refuses_the_branch() {
+    let other_line = PROGRAM.replace("O late {seed}", "O  ate {seed}");
+    let other_end = PROGRAM.replace("20000 exit", "20001 exit");
+    for (name, program, words, says) in [
+        ("bp-rout", other_line.as_str(), "timeline", "output"),
+        (
+            "bp-rend",
+            other_end.as_str(),
+            "timeline",
+            "branch count at the end",
+        ),
+        (
+            "bp-rreg",
+            PROGRAM,
+            "timeline first_drift_regs",
+            "registers at the end",
+        ),
+        (
+            "bp-rmem",
+            PROGRAM,
+            "timeline first_drift_mem",
+            "memory at the end",
+        ),
+    ] {
+        let rig = rig(name);
+        let spec = spec(&rig);
+        let (_, request) = parent(&rig, &spec);
+        std::fs::write(rig.fake.join("timeline"), program).unwrap();
+        from_now(&rig, &["user timeline", words]);
+        for check_only in [false, true] {
+            let starts = rig.start_words().len();
+            let mut request = request.clone();
+            request.check_only = check_only;
+            let asked = RunRequest::new("demo", 200).with_branch(request);
+            let text = error_of(&run(&rig, &spec, asked, 2));
+            assert!(text.contains("is not the stored trial"), "{name}: {text}");
+            assert!(text.contains(says), "{name}: {text}");
+            assert_eq!(
+                rig.start_words().len(),
+                starts + 2,
+                "{name}: a prepare and the repeat"
+            );
+        }
+        nothing_left(&rig);
+    }
+}
+
+#[test]
+fn a_save_at_another_count_is_refused_before_the_trial_is_repeated() {
+    let rig = rig("bp-count");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    from_now(&rig, &["user timeline count=395007", "timeline"]);
+    let starts = rig.start_words().len();
+    let asked = RunRequest::new("demo", 200).with_branch(request);
+    let text = error_of(&run(&rig, &spec, asked, 2));
+    assert!(text.contains("395000 then, 395007 now"), "{text}");
+    assert_eq!(rig.start_words().len(), starts + 1, "only the prepare");
+}
+
+#[test]
+fn only_a_target_with_branch_points_stores_how_its_trials_behaved() {
+    let rig = rig("bp-record");
+    let mut spec = spec(&rig);
+    let stored = |spec: &TargetSpec| {
+        let out = run(&rig, spec, RunRequest::new("demo", 101), 2);
+        out.trial_log
+            .into_iter()
+            .map(|t| t.behaviour_hash)
+            .collect::<Vec<_>>()
+    };
+    let on = stored(&spec);
+    assert!(
+        on.iter().all(|h| h.as_ref().is_some_and(|h| h.len() == 64)),
+        "{on:?}"
+    );
+    assert_ne!(on[0], on[1]);
+    assert_eq!(on, stored(&spec));
+    if let TargetKind::Process { branch_points, .. } = &mut spec.kind {
+        *branch_points = false;
+    }
+    assert_eq!(stored(&spec), [None, None]);
+}
+
+#[test]
+fn a_restore_that_fails_on_the_way_leaves_no_files_of_its_run() {
+    let rig = rig("bp-norest");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    for starts in [
+        &["user timeline", "timeline no_connect"][..],
+        &[
+            "user timeline",
+            "timeline",
+            "timeline",
+            "timeline no_connect",
+        ],
+    ] {
+        from_now(&rig, starts);
+        let asked = RunRequest::new("demo", 200).with_branch(request.clone());
+        error_of(&run(&rig, &spec, asked, 2));
+        nothing_left(&rig);
+        let left = run_folders(&rig);
+        assert!(left.is_empty(), "{left:?}");
+    }
 }
 
 #[test]

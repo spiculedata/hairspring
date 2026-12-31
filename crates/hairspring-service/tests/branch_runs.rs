@@ -26,6 +26,10 @@ enum Plays {
     KnowsNoBranches,
     /// Says that the repeated trial was another one.
     Differs,
+    /// Stores no record of how its trials behaved.
+    KeepsNoRecord,
+    /// Started its trials from a save at another count.
+    OtherSave,
 }
 
 struct Machine(Plays);
@@ -47,6 +51,7 @@ fn receipt(req: &RunRequest) -> Option<BranchReceipt> {
             .map(|s| ReachedStep {
                 seed: s.seed,
                 branches: reached(&s.at),
+                behaviour: s.behaviour.clone().unwrap_or_default(),
             })
             .collect(),
         line: Some("ready\u{202e} now".into()),
@@ -79,13 +84,16 @@ impl Backend for Machine {
         if self.0 == Plays::Differs && req.branch.is_some() {
             return Ok(RunOutcome::error("trial 1 did not run the same way again"));
         }
-        let trial = |i| TrialReport::without_events(i, req.seed + i, ReportedVerdict::Pass, "", 1);
+        let trial = |i| TrialReport {
+            behaviour_hash: (self.0 != Plays::KeepsNoRecord).then(|| format!("b{}", req.seed + i)),
+            ..TrialReport::without_events(i, req.seed + i, ReportedVerdict::Pass, "", 1)
+        };
         let says = spec.kind.branch_points() && self.0 != Plays::KnowsNoBranches;
         Ok(RunOutcome {
             trial_log: (0..budget.max_trials).map(trial).collect(),
             saved_point: says.then(|| SavedPoint {
                 input_id: ID.into(),
-                save_count: 395_000,
+                save_count: 395_000 + u64::from(self.0 == Plays::OtherSave),
                 branch: receipt(req),
                 lines: vec![],
             }),
@@ -226,7 +234,15 @@ fn a_branch_of_a_branch_carries_both_stops_and_a_third_level_is_refused() {
     let config: serde_json::Value = serde_json::from_str(&two.config_json).unwrap();
     let asked = &config["branch"];
     assert_eq!(asked["run_seed"], "100", "the seed of the run at the root");
-    assert_eq!(asked["input_id"], ID);
+    assert_eq!(
+        (&asked["input_id"], &asked["save_count"]),
+        (&ID.into(), &395_000.into())
+    );
+    assert_eq!(
+        asked["steps"][0]["behaviour"], "b102",
+        "what the trials stored"
+    );
+    assert_eq!(asked["steps"][1]["behaviour"], "b504");
     assert_eq!(asked["steps"][0]["at"]["branches"], LINE_AT, "{asked}");
     assert_eq!(asked["steps"][0]["seed"], "102");
     assert_eq!(asked["steps"][1]["seed"], "504");
@@ -265,6 +281,36 @@ fn a_result_without_the_receipt_is_not_used() {
         .error
         .unwrap()
         .contains("did not run the same way again"));
+}
+
+#[test]
+fn a_run_without_the_record_of_its_trials_or_of_its_save_is_refused_with_what_to_do() {
+    let (svc, store, _) = setup();
+    for (plays, part) in [
+        (Plays::KeepsNoRecord, "no record of its output"),
+        (Plays::KnowsNoBranches, "did not record its input"),
+    ] {
+        let engine = engine_that(plays, true);
+        let from = parent(&svc, &engine);
+        let runs = store.list_runs(100).unwrap().len();
+        let err = svc.start_branch(&engine, &from.id, &ask(1, after(1)), "test");
+        let text = err.unwrap_err().to_string();
+        assert!(
+            text.contains(part) && text.contains("Run it again"),
+            "{text}"
+        );
+        assert!(svc.point_lines_request(&engine, &from.id, 1).is_err());
+        assert_eq!(store.list_runs(100).unwrap().len(), runs);
+    }
+}
+
+#[test]
+fn a_result_from_a_save_at_another_count_is_not_used() {
+    let (svc, _, _) = setup();
+    let from = parent(&svc, &engine_that(Plays::Right, true));
+    let other = engine_that(Plays::OtherSave, true);
+    let run = branch(&svc, &other, &from.id, &ask(1, PointAt::Branches(5000)));
+    assert_eq!(run.state, RunState::Error);
 }
 
 #[test]

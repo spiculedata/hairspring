@@ -31,13 +31,10 @@ fn serve() -> (RunningServer, String) {
     let worker = Service::local_worker_id();
     let job = svc.lease(&worker).unwrap().unwrap();
     let outcome = RunOutcome {
-        trial_log: vec![TrialReport::without_events(
-            0,
-            7,
-            ReportedVerdict::Pass,
-            "",
-            1,
-        )],
+        trial_log: vec![TrialReport {
+            behaviour_hash: Some("b7".into()),
+            ..TrialReport::without_events(0, 7, ReportedVerdict::Pass, "", 1)
+        }],
         saved_point: Some(SavedPoint {
             input_id: ID.into(),
             save_count: 9,

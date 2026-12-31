@@ -413,14 +413,19 @@ fn run_prepared(
         ..outcome
     };
     // Beside the result, whatever it is: a finding stays a finding, and the warning says what a pass would not have shown.
-    match seeds.warning() {
-        Some(text) => {
-            session.warn(text.clone());
-            outcome.with_warnings(vec![text])
-        }
-        None => outcome,
+    let branch = outcome.saved_point.as_ref().and_then(|p| p.branch.as_ref());
+    let devices = branch.filter(|b| !b.same_devices).map(|_| OTHER_DEVICES);
+    let new = seeds.warning().into_iter().chain(devices.map(String::from));
+    let mut warnings = outcome.warnings.clone();
+    for text in new {
+        session.warn(text.clone());
+        warnings.push(text);
     }
+    outcome.with_warnings(warnings)
 }
+
+/// Said beside the result of a branch whose check found it so.
+const OTHER_DEVICES: &str = "the machine's devices were not in the same state at the end when the trial went on from the save at the point. Its output, branch count, registers and memory were the same, so the seeds were run";
 
 /// Said once at the start of a run saved at `ready`: what every seed has in common.
 const READY_ONCE_NOTE: &str = "checkpoint_at = \"ready\": the program's start-up runs once and is the same for every seed; each seed starts after it said `ready`.";
@@ -620,6 +625,17 @@ fn run_loop(
                 started,
             );
         }
+        // A point is a count from the save: from a save at another count it would be another moment.
+        let save_count = prepared.record.keys.branch_count;
+        if request.save_count != save_count {
+            return tally.errored(
+                format!(
+                    "the machine was made ready at another branch count than for the run to branch from ({} then, {save_count} now), so the point would be another moment",
+                    request.save_count
+                ),
+                started,
+            );
+        }
         let mut say = |message: &str| {
             progress(Progress {
                 steps: 0,
@@ -762,13 +778,10 @@ fn run_loop(
         }
         let (kind, reason) = reported(&judged.verdict);
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
-        tally.log.push(TrialReport::without_events(
-            tally.trials,
-            seed,
-            kind,
-            &reason,
-            elapsed_ms,
-        ));
+        tally.log.push(TrialReport {
+            behaviour_hash: trial.behaviour.clone(),
+            ..TrialReport::without_events(tally.trials, seed, kind, &reason, elapsed_ms)
+        });
         tally.trials += 1;
         let streak_ends = streak.ends_sweep(kind);
         match &judged.verdict {

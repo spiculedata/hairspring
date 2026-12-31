@@ -571,26 +571,35 @@ You can give the number (`--at`), or name an output line of the trial (`--after-
 one line holds the text): the point is then right after that line, and the number is worked out while the trial is repeated.
 A trial that ended before the point is refused.
 
-**What is checked.** Before any new seed runs, the trial is run three times: to its end, which must give the stored result; up to the
-point, where the machine is saved; and from that save to its end with the same seed. The last two together must give the same output to the
-byte, the same branch count, the same registers and the same memory as the first. If anything differs, the command says what, and nothing is
-run from the point. The input id must be that of the first run too: another program, image, module, processor or core is
-refused. So a branch costs about three trials, and a prepare when no save is kept, before its first seed.
+**What is checked.** Before any new seed runs, the trial is run three times: to its end; up to the
+point, where the machine is saved; and from that save to its end with the same seed. The first must have the stored trial's result, output,
+branch count at the end, registers and memory. For that, a run of such a target stores with each trial its branch count and hashes of the
+rest; a trial without them (its time ran out, or it printed more than is read) cannot be branched from. The last two together must give the
+same output to the byte, the same branch count, the same registers and the same memory as the first. If anything differs, the command says
+what, and nothing is run from the point. The state of the devices is compared too: when only that differs, the seeds run and the run carries a
+warning. The input id must be that of the first run too, and the save must be at the same branch count: another program, image, module,
+processor or core is refused. So a branch costs about three trials, and a prepare when no save is kept, before its first seed.
 
 **What a new seed changes.** About every 10 ms of guest time the guest's launcher looks at a number the host gave the machine
 (the fw_cfg file `opt/hs/look`, only for these targets). When it is not the number the save was made with, it reads the seed again,
 starts its random stream from it, stirs the kernel's random generator with it and plans the next thread switches from it. It
 says so with the line `HS_BRANCH <seed>`; a trial without that line, or with another seed in it, does not count. A seed the program has already read
 (from `HAIRSPRING_SEED` or `/dev/hs/seed`) does not change, nor do the choices the program makes from it. In ready mode, a program that
-has not read `/dev/hs/seed` yet gets the new seed.
+has not read `/dev/hs/seed` yet gets the new seed. A program that ends within about 10 ms of guest time after the point ends before the launcher
+looks, so those seeds are errors.
 
 **What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
 branch's trial can be branched from again, once: two levels at most. One command runs at most 1000 seeds, and a run
 with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; replay and confirm are
 not available, as for every run of this backend. `hairspring gc` removes a run and its branches together or not at all.
 
+**Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
+wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed.
+
 **Disk.** The save at the point is about as big as the guest's memory. It is removed when the command ends, so a second branch from the
-same point repeats the trial again.
+same point repeats the trial again. If Hairspring itself is killed (`kill -9`, or the machine goes down), the save stays, up to 3 GiB, in
+the state folder as `ckpt-s1/<stamp>` or `ckpt-s2/<stamp>`, beside the ordinary `ckpt/<stamp>`, and nothing removes it later: delete those folders by
+hand when no run is going on.
 
 **What it needs.**
 

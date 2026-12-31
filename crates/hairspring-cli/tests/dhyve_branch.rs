@@ -82,6 +82,41 @@ fn a_branch_is_run_stored_and_shown_and_leaves_no_save_behind() {
 }
 
 #[test]
+fn the_command_says_when_the_devices_differ_and_when_the_repeat_is_another_trial() {
+    let rig = rig("branch-differs", true);
+    let run = parent(&rig);
+    let starts = |words: &str| {
+        let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
+        std::fs::write(
+            rig.root.join("fake/bhyve"),
+            format!("user timeline\n{words}\n"),
+        )
+        .unwrap();
+    };
+    let asked = ["--at", "5000", "--seeds", "2", "--first-seed", "500"];
+    starts("timeline drift_devices");
+    let (code, said) = branch(&rig, &run, &asked);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("devices were not in the same state"),
+        "{said}"
+    );
+    let child = said.split("as run_").nth(1).unwrap();
+    let child = format!("run_{}", child.split_whitespace().next().unwrap());
+    let shown = text(&rig.command(&["show", &child]).output().unwrap());
+    assert!(
+        shown.contains("devices were not in the same state"),
+        "{shown}"
+    );
+    let other = PROGRAM.replace("O late", "O  ate");
+    std::fs::write(rig.root.join("fake/timeline"), other).unwrap();
+    starts("timeline");
+    let (code, said) = branch(&rig, &run, &asked);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("is not the stored trial"), "{said}");
+}
+
+#[test]
 fn what_cannot_be_branched_is_refused_with_the_reason() {
     let off = rig("branch-off", false);
     let run = parent(&off);

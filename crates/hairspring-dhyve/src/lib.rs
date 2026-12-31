@@ -12,6 +12,7 @@ mod assess;
 #[cfg(test)]
 mod assess_tests;
 mod backend;
+mod behaviour;
 mod bounded;
 mod branch;
 pub mod chain;
