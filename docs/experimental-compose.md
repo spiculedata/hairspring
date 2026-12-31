@@ -116,7 +116,8 @@ container is never started. It removes only containers that carry its own mark, 
   on a port below 1024.
 - A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
   be able to write to them.
-- Secrets and configs belong to root with mode 0444, unless `mode` says otherwise. One can be up to 1 MiB.
+- Secrets and configs belong to root with mode 0444, unless `uid`, `gid` or `mode` say otherwise. (Docker Compose itself ignores these
+  three for a secret that comes from a file.) One can be up to 1 MiB.
 
 **How the settings become one**
 
@@ -126,11 +127,12 @@ container is never started. It removes only containers that carry its own mark, 
   for the test.
 - A service without a health check counts as ready as soon as it has started, with a notice.
 - A volume starts with what the image has at that place, as with Docker.
-- `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused.
+- `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
+  `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
 - Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`.
 
 **The most there can be:** 32 services, 16 networks, 4096 arguments and variables in all, 512 mounts, secrets and configs in all,
-64 groups for a user, and files that fit in 3072 MiB of memory.
+64 groups for a user, 64 `extra_hosts` for a service, and files that fit in 3072 MiB of memory.
 
 ## The keys
 
@@ -140,7 +142,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | Key of a service | Answer | More |
 |---|---|---|
 | `image`, `command`, `entrypoint`, `working_dir`, `user`, `hostname`, `init`, `read_only` | taken | |
-| `tmpfs` | taken | its size and mode have no effect yet, with a notice |
+| `tmpfs` | taken | with `size` (in bytes, or with k, m, g or t) and `mode`. Any other option has no effect, with a notice |
 | `build` | no effect | run `docker compose build` first; its result will be used |
 | `environment`, `env_file` | taken | A variable used in the file that has no value is an error. Names passed on without a value (`- TOKEN`) are left out, with a notice that counts them. So is an `env_file` with `required: false` that doesn't exist. An `env_file` outside the project folder is read, with a notice that names it |
 | `depends_on` | taken | with `service_started`, `service_healthy` or `service_completed_successfully`. `restart: true` has no effect. `required: false` is refused |
@@ -150,8 +152,8 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `networks` | taken: one or several, with `aliases` | Chosen addresses are refused |
 | `network_mode` | `none` is taken | anything else is refused |
 | `container_name`, `profiles` | taken | |
-| `extra_hosts` | no effect yet | a service knows only the names of other services, and can't reach outside |
-| `secrets`, `configs` | taken | from an ordinary file or a variable with a value. **The file may be outside the project folder**, unlike a mount: you get a notice with its path. A missing file, a socket or a variable without a value is refused. `uid` and `gid` have no effect |
+| `extra_hosts` | taken | with a plain address. The name `host-gateway` leads nowhere, with a notice |
+| `secrets`, `configs` | taken | from an ordinary file or a variable with a value. **The file may be outside the project folder**, unlike a mount: you get a notice with its path. A missing file, a socket or a variable without a value is refused. `uid` and `gid` must be numbers |
 | `scale`, `deploy` | 1 copy is taken, more are refused | limits under `deploy.resources.limits` have no effect; anything else in `deploy` is refused |
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |

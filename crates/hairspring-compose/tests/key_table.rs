@@ -237,29 +237,26 @@ fn an_unset_variable_that_is_passed_on_is_counted_and_nothing_of_it_is_shown() {
 }
 
 #[test]
-fn extra_names_and_the_docker_host_lead_nowhere_and_say_so() {
-    for hosts in [
-        json!(["other=10.0.0.1"]),
-        json!(["host.docker.internal=host-gateway"]),
-    ] {
-        assert_notice("extra_hosts", hosts, "extra_hosts");
-    }
+fn extra_names_are_taken_and_one_for_the_docker_host_leads_nowhere() {
+    assert_taken("extra_hosts", json!(["other=10.0.0.1", "six=fe80::2"]));
+    let gateway = json!(["host.docker.internal=host-gateway"]);
+    assert_notice("extra_hosts", gateway, "extra_hosts");
+    assert_refused("extra_hosts", json!(["other=elsewhere"]), "extra_hosts");
 }
 
 #[test]
-fn settings_that_the_guest_cannot_keep_yet_say_so() {
-    assert_notice("tmpfs", json!(["/run:size=64m,mode=1777", "/a"]), "tmpfs");
+fn the_size_and_mode_of_a_folder_in_memory_are_taken() {
+    assert_taken("tmpfs", json!(["/run:size=64m,mode=1777", "/a"]));
+    assert_notice("tmpfs", json!(["/run:uid=5"]), "tmpfs");
     assert_refused("tmpfs", json!("/run"), "tmpfs");
-    assert_notice(
-        "volumes",
-        json!([{"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10"}}]),
-        "volumes.tmpfs.size",
-    );
-    assert_notice(
-        "secrets",
-        json!([{"source": "s", "target": "/run/secrets/s", "uid": "5"}]),
-        "secrets.uid",
-    );
+}
+
+#[test]
+fn the_owner_of_a_secret_is_a_number() {
+    let owned =
+        |uid: &str| json!([{"source": "s", "target": "/run/secrets/s", "uid": uid, "gid": "5"}]);
+    assert_taken("secrets", owned("103"));
+    assert_refused("secrets", owned("app"), "secrets.uid");
 }
 
 #[test]
@@ -364,7 +361,7 @@ fn volumes_are_taken_and_unknown_kinds_are_refused() {
         json!([
             {"type": "volume", "source": "d", "target": "/d", "volume": {}},
             {"type": "volume", "target": "/anon", "read_only": true},
-            {"type": "tmpfs", "target": "/t", "tmpfs": {}}
+            {"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10", "mode": 511}}
         ]),
     );
     assert_refused(

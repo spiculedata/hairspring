@@ -20,12 +20,7 @@ const MOUNT: &Table = &[
     ("tmpfs", Look(|w, at, v| w.object(at, v, TMPFS))),
 ];
 const BIND: &Table = &[("create_host_path", Taken)];
-const TMPFS: &Table = &[
-    ("size", Notice(NO_TMPFS_OPTIONS)),
-    ("mode", Notice(NO_TMPFS_OPTIONS)),
-];
-pub(crate) const NO_TMPFS_OPTIONS: &str =
-    "has options that have no effect yet: the folder takes what the guest's memory allows";
+const TMPFS: &Table = &[("size", Taken), ("mode", Taken)];
 
 pub(crate) fn answer(walk: &mut Walk, at: &At, value: &Value) {
     let Some(mounts) = value.as_array() else {

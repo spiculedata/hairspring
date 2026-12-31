@@ -1,9 +1,12 @@
 //! The table: what each key is answered with. A key that is not here is refused. `docs/experimental-compose.md` shows the
 //! same table to users; change both together.
 use crate::mounts;
+use crate::services::id;
+use crate::tmpfs::short;
 use crate::walk::Answer::{self, Look, Notice, OtherTool, Refused, Taken};
 use crate::walk::{At, Table, Walk, UNKNOWN_FORM};
 use serde_json::Value;
+use std::net::IpAddr;
 
 const NO_OUTSIDE: &str =
     "has no effect: nothing outside can connect. Services reach each other without it";
@@ -139,12 +142,10 @@ const FILE_OR_VARIABLE: &Table = &[
 const FILE_USE: &Table = &[
     ("source", Taken),
     ("target", Taken),
-    ("uid", Notice(ROOTS_FILE)),
-    ("gid", Notice(ROOTS_FILE)),
+    ("uid", Look(number)),
+    ("gid", Look(number)),
     ("mode", Taken),
 ];
-
-const ROOTS_FILE: &str = "has no effect: the file belongs to root, and every user can read it unless `mode` says otherwise";
 
 const DEPENDS_ON: &Table = &[
     ("condition", Look(condition)),
@@ -279,22 +280,35 @@ fn environment(walk: &mut Walk, at: &At, value: &Value) {
     }
 }
 
-/// The names lead nowhere: nothing outside can be reached, and the guest is given only the names of services.
+/// `NAME=ADDRESS`, as Docker prints them. A name for this computer itself leads nowhere, because nothing outside can be reached.
 fn extra_hosts(walk: &mut Walk, at: &At, value: &Value) {
-    if !value.is_array() {
+    let Some(items) = value.as_array() else {
         return walk.refuse(at, UNKNOWN_FORM);
+    };
+    for item in items {
+        match item.as_str().and_then(|text| text.split_once('=')) {
+            Some((name, "host-gateway")) => {
+                let why = format!("has {name} for this computer, which leads nowhere: a service cannot reach outside");
+                walk.notice(at, &why);
+            }
+            Some((_, address)) if address.parse::<IpAddr>().is_ok() => {}
+            _ => walk.refuse(at, "a name needs a plain address"),
+        }
     }
-    walk.notice(at, "has no effect yet: a service knows only the names of other services, and cannot reach outside");
 }
 
 fn tmpfs(walk: &mut Walk, at: &At, value: &Value) {
     let Some(items) = value.as_array() else {
         return walk.refuse(at, UNKNOWN_FORM);
     };
-    if items
-        .iter()
-        .any(|v| v.as_str().is_some_and(|s| s.contains(':')))
-    {
-        walk.notice(at, mounts::NO_TMPFS_OPTIONS);
+    let has_more = |v: &Value| v.as_str().is_some_and(|entry| short(entry).has_more);
+    if items.iter().any(has_more) {
+        walk.notice(at, "has options that have no effect: only `mode`, and `size` in bytes or with k, m, g or t, are kept");
+    }
+}
+
+fn number(walk: &mut Walk, at: &At, value: &Value) {
+    if id(value).is_none() {
+        walk.refuse(at, "only a number can be taken here");
     }
 }

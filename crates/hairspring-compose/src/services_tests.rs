@@ -249,12 +249,9 @@ fn the_places_of_a_service_are_checked_together() {
     )
     .unwrap_err();
     assert!(!said.contains("hunter2"), "{said}");
-    assert_eq!(
-        test_with("tmpfs", json!(["/run:size=1m", "/a"]))
-            .unwrap()
-            .tmpfs,
-        ["/a", "/run"]
-    );
+    let service = test_with("tmpfs", json!(["/run:size=1m", "/a"])).unwrap();
+    let paths: Vec<&str> = service.tmpfs.iter().map(|t| t.path.as_str()).collect();
+    assert_eq!(paths, ["/a", "/run"]);
 }
 
 #[test]
@@ -300,4 +297,37 @@ fn a_project_over_the_limits_of_the_guest_is_refused_before_anything_is_exported
     let networks: Map<String, Value> = (0..17).map(|i| (format!("n{i}"), Value::Null)).collect();
     let said = test_with("networks", Value::Object(networks)).unwrap_err();
     assert!(said.contains("16 is the most"), "{said}");
+}
+
+#[test]
+fn nothing_that_is_written_for_a_folder_in_memory_a_secret_or_a_name_is_dropped() {
+    let service = json!({
+        "tmpfs": ["/run:size=1k,mode=700"],
+        "volumes": [{"type": "tmpfs", "target": "/a", "tmpfs": {"size": "5"}}],
+        "secrets": [{"source": "s", "uid": "103", "gid": "5"}],
+        "extra_hosts": ["old=10.0.0.1", "gw=host-gateway"]
+    });
+    let more = json!({"secrets": {"s": {"file": "/s"}}});
+    let built = built_with(json!({"check": service}), more, with_command()).unwrap();
+    let text = built.plan.to_text().unwrap();
+    for line in [
+        "host old 10.0.0.1",
+        "tmpfs /a 5 -",
+        "tmpfs /run 1024 0700",
+        "file 0 /run/secrets/s 0444 103 5",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
+    assert!(!text.contains("gw"));
+}
+
+#[test]
+fn the_seed_that_the_test_has_for_docker_is_replaced_and_no_other_service_may_have_one() {
+    let seeded = json!({"environment": {"HAIRSPRING_SEED": "1", "A": "b"}});
+    let built_ = built(json!({"check": seeded})).unwrap();
+    assert!(built_.notices[0].contains("HAIRSPRING_SEED is not packed"));
+    let env = &built_.plan.services[0].env;
+    assert!(env.contains(&"A=b".to_string()));
+    assert!(!env.iter().any(|v| v.contains("SEED")), "{env:?}");
+    assert!(built(json!({"check": {}, "web": seeded})).is_err());
 }

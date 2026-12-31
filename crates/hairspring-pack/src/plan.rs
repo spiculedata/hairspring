@@ -1,6 +1,7 @@
 //! `plan.txt`: what the guest starts, and how. ASCII lines of a key and its values, because the guest has no JSON reader.
 //! The lines of a service come in the order in which they are written here.
 use std::fmt::Write;
+use std::net::IpAddr;
 
 pub const NAME: &str = "plan.txt";
 const FIRST_LINE: &str = "hs-plan 1";
@@ -16,6 +17,8 @@ pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
 pub const MAX_MOUNTS: usize = 512;
 /// Groups of one service.
 pub const MAX_GROUPS: usize = 64;
+/// Names for addresses of one service (`extra_hosts`).
+pub const MAX_HOSTS: usize = 64;
 /// The longest name of a service, or name that it has on a network.
 pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_PATH_BYTES: usize = 4095;
@@ -61,6 +64,23 @@ pub struct File {
     pub index: usize,
     pub path: String,
     pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// A folder in memory. Without a size or mode it has the kernel's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tmpfs {
+    pub path: String,
+    pub bytes: Option<u64>,
+    pub mode: Option<u32>,
+}
+
+/// A name of a service's own for an address (`extra_hosts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Host {
+    pub name: String,
+    pub address: IpAddr,
 }
 
 /// The names that a service has on one network, its own first.
@@ -84,10 +104,11 @@ pub struct Service {
     pub groups: Vec<u32>,
     pub hostname: String,
     pub nets: Vec<Net>,
+    pub hosts: Vec<Host>,
     pub volumes: Vec<Mount>,
     pub binds: Vec<Mount>,
     pub files: Vec<File>,
-    pub tmpfs: Vec<String>,
+    pub tmpfs: Vec<Tmpfs>,
     pub read_only: bool,
     pub init: bool,
     pub health: Option<Health>,
@@ -164,13 +185,23 @@ impl Service {
         for net in &self.nets {
             out.push(format!("net {} {}", net.network, joined(&net.names)));
         }
+        for host in &self.hosts {
+            out.push(format!("host {} {}", encode(&host.name), host.address));
+        }
         mounts(&mut out, "volume", &self.volumes);
         mounts(&mut out, "bind", &self.binds);
         for file in &self.files {
             let path = encode(&file.path);
-            out.push(format!("file {} {path} {:04o}", file.index, file.mode));
+            let (index, mode) = (file.index, file.mode);
+            let (uid, gid) = (file.uid, file.gid);
+            out.push(format!("file {index} {path} {mode:04o} {uid} {gid}"));
         }
-        words(&mut out, "tmpfs", &self.tmpfs);
+        for tmpfs in &self.tmpfs {
+            let path = encode(&tmpfs.path);
+            let bytes = tmpfs.bytes.map_or("-".into(), |b| b.to_string());
+            let mode = tmpfs.mode.map_or("-".into(), |m| format!("{m:04o}"));
+            out.push(format!("tmpfs {path} {bytes} {mode}"));
+        }
         if self.read_only {
             out.push("readonly".into());
         }
@@ -204,7 +235,9 @@ impl Service {
     fn paths(&self) -> impl Iterator<Item = &String> {
         let mounted = self.volumes.iter().chain(&self.binds).map(|m| &m.path);
         let files = self.files.iter().map(|f| &f.path);
-        mounted.chain(files).chain(&self.tmpfs)
+        mounted
+            .chain(files)
+            .chain(self.tmpfs.iter().map(|t| &t.path))
     }
 
     fn check(&self) -> Result<(), String> {
@@ -249,7 +282,8 @@ impl Service {
                 "its host name must have 1 to {MAX_HOSTNAME_BYTES} letters, digits, `.`, `_` and `-`. Set another `hostname`"
             ));
         }
-        let names = self.nets.iter().flat_map(|n| &n.names);
+        let hosts = self.hosts.iter().map(|h| &h.name);
+        let names = self.nets.iter().flat_map(|n| &n.names).chain(hosts);
         if !names
             .chain([&self.name])
             .all(|n| is_name(n, MAX_NAME_BYTES))
@@ -262,17 +296,23 @@ impl Service {
     }
 
     fn check_numbers(&self) -> Result<(), String> {
+        if self.hosts.len() > MAX_HOSTS {
+            return Err(format!(
+                "it has over {MAX_HOSTS} `extra_hosts`, the most there can be"
+            ));
+        }
         if self.groups.len() > MAX_GROUPS {
             return Err(format!(
                 "its user is in over {MAX_GROUPS} groups, the most there can be"
             ));
         }
-        if self
+        let of_files = self.files.iter().flat_map(|f| [&f.uid, &f.gid]);
+        let mut ids = self
             .groups
             .iter()
             .chain([&self.uid, &self.gid])
-            .any(|id| *id > MAX_NUMBER)
-        {
+            .chain(of_files);
+        if ids.any(|id| *id > MAX_NUMBER) {
             return Err(format!(
                 "its user or a group has a number over {MAX_NUMBER}"
             ));

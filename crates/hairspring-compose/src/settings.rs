@@ -7,7 +7,8 @@ const FORM: &str = "is not written in a form this command knows";
 /// What Docker gives a program that has no PATH of its own.
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /// Set in the guest by Hairspring itself.
-const OURS: [&str; 2] = ["HAIRSPRING_SEED", "HAIRSPRING_PROC"];
+pub(crate) const SEED: &str = "HAIRSPRING_SEED";
+const OURS: [&str; 2] = [SEED, "HAIRSPRING_PROC"];
 const TIMEOUT_NS: u64 = 30_000_000_000;
 const RETRIES: u64 = 3;
 const NS_IN_MS: u64 = 1_000_000;

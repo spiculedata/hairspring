@@ -24,6 +24,7 @@ mod services;
 mod settings;
 #[cfg(test)]
 mod test_tar;
+mod tmpfs;
 mod trouble;
 mod user;
 mod walk;

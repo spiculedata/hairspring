@@ -1,11 +1,12 @@
 //! Makes the plan of the guest from a project whose keys were all answered, and lists what has to be copied for it. Every
 //! service is checked before an image is exported. Users are looked up later, because that needs the files of the images.
-use crate::image::Image;
+use crate::image::{Config, Image};
 use crate::mounts;
 use crate::order;
 use crate::places::{self, Places};
 use crate::settings;
-use hairspring_pack::plan::{File, Mount, Net, Plan, Role, Service, Until};
+use crate::tmpfs;
+use hairspring_pack::plan::{File, Host, Mount, Net, Plan, Role, Service, Tmpfs, Until};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -136,13 +137,25 @@ impl<'a> Builder<'a> {
                     mounted.volumes.push(at(self.volumes.len() - 1));
                 }
                 (Some("bind"), _) => mounted.binds.push(at(self.bind(mount)?)),
-                (Some("tmpfs"), _) => mounted.tmpfs.push(path.clone()),
+                (Some("tmpfs"), _) => {
+                    let (bytes, mode) = tmpfs::long(&mount["tmpfs"])
+                        .ok_or_else(|| format!("`volumes.tmpfs` {FORM}"))?;
+                    mounted.tmpfs.push(Tmpfs {
+                        path: path.clone(),
+                        bytes,
+                        mode,
+                    });
+                }
                 _ => return Err(format!("`volumes` {FORM}")),
             }
         }
         for entry in settings::texts(service, "tmpfs")?.unwrap_or_default() {
-            let path = entry.split(':').next().unwrap_or_default();
-            mounted.tmpfs.push(places.take(path)?);
+            let written = tmpfs::short(&entry);
+            mounted.tmpfs.push(Tmpfs {
+                path: places.take(written.path)?,
+                bytes: written.bytes,
+                mode: written.mode,
+            });
         }
         Ok(mounted)
     }
@@ -178,7 +191,13 @@ impl<'a> Builder<'a> {
                 } else {
                     places.take(&format!("{folder}/{target}"))?
                 };
+                let owner = |key: &str| match &used[key] {
+                    Value::Null => Ok(0),
+                    value => id(value).ok_or_else(|| format!("`{kind}.{key}` {FORM}")),
+                };
                 files.push(File {
+                    uid: owner("uid")?,
+                    gid: owner("gid")?,
                     index: place(&mut self.files, source),
                     path,
                     mode: file_mode(&used["mode"])
@@ -212,6 +231,26 @@ impl<'a> Builder<'a> {
         Ok(after)
     }
 
+    /// The variables of a service. A seed that the test has is a stand-in for the one a run gives it, so that the same file works
+    /// with Docker alone.
+    fn environment(
+        &mut self,
+        name: &str,
+        service: &Value,
+        image: &Config,
+        hostname: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut service = service.clone();
+        let own = service["environment"].as_object_mut();
+        if name == self.test && own.is_some_and(|own| own.remove(settings::SEED).is_some()) {
+            self.notices.push(format!(
+                "service {name}: its {} is not packed: each run gives it the seed",
+                settings::SEED
+            ));
+        }
+        settings::environment(&service, image, hostname)
+    }
+
     fn build(&mut self, name: &str, image: &Image, number: usize) -> Result<Service, String> {
         let service = self.service(name);
         let config = &image.config;
@@ -231,14 +270,14 @@ impl<'a> Builder<'a> {
         } = mounted;
         volumes.sort_by(|a, b| a.path.cmp(&b.path));
         binds.sort_by(|a, b| a.path.cmp(&b.path));
-        tmpfs.sort();
+        tmpfs.sort_by(|a, b| a.path.cmp(&b.path));
         let cwd = text(service, "working_dir")?.unwrap_or(&config.working_dir);
         Ok(Service {
             name: name.to_string(),
             role: if is_test { Role::Test } else { Role::Service },
             image: number,
             args: settings::command(service, config)?,
-            env: settings::environment(service, config, &hostname)?,
+            env: self.environment(name, service, config, &hostname)?,
             cwd: if cwd.is_empty() {
                 "/".into()
             } else {
@@ -250,6 +289,7 @@ impl<'a> Builder<'a> {
             groups: Vec::new(),
             hostname,
             nets: self.nets(name, service)?,
+            hosts: hosts(service)?,
             volumes,
             binds,
             files,
@@ -271,7 +311,33 @@ impl<'a> Builder<'a> {
 struct Mounted {
     volumes: Vec<Mount>,
     binds: Vec<Mount>,
-    tmpfs: Vec<String>,
+    tmpfs: Vec<Tmpfs>,
+}
+
+/// The number of a user or group.
+pub(crate) fn id(value: &Value) -> Option<u32> {
+    match value {
+        Value::String(digits) => digits.parse().ok(),
+        _ => value.as_u64()?.try_into().ok(),
+    }
+}
+
+/// The names of `extra_hosts`. One for the computer that Docker runs on has a notice from the check, and is left out.
+fn hosts(service: &Value) -> Result<Vec<Host>, String> {
+    let mut hosts = Vec::new();
+    for entry in settings::texts(service, "extra_hosts")?.unwrap_or_default() {
+        match entry.split_once('=') {
+            Some((_, "host-gateway")) => {}
+            Some((name, address)) => hosts.push(Host {
+                name: name.to_string(),
+                address: address
+                    .parse()
+                    .map_err(|_| format!("`extra_hosts` {FORM}"))?,
+            }),
+            None => return Err(format!("`extra_hosts` {FORM}")),
+        }
+    }
+    Ok(hosts)
 }
 
 /// `"0440"`, which is how Docker prints it. No mode is the usual one.
