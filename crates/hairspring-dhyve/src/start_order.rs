@@ -1,7 +1,6 @@
 //! Whether a machine that was started from power-on had been set up before its guest began. The VM program logs that it is connected to its
 //! director near the end of its set-up, so that line must come before the first exit of the guest. When the guest was
-//! first, it may have read tables that were not written yet, and then its start differs from every other. A restore has no such
-//! order: its guest was set up long before.
+//! first, the start is not used. A restore has no such order: its guest was set up long before.
 use crate::runlog::{connect_text, parse_det};
 use crate::safe_open::open_regular;
 use std::io::{BufRead, BufReader};

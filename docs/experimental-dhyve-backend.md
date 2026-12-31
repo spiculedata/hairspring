@@ -415,6 +415,9 @@ and its bundle are kept, and the checkpoint is removed:
   out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
   minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
 
+*"The machine did not stop at the count it was told to; this trial gives no answer."* A seed with this error is run once more by itself, if
+the run still has time; if it still gives no answer, the run says so and the seed counts neither as a pass nor as a failure (it is under `infra`).
+
 *A program that may be missing a library.* If the program exits 127 and everything it printed is one line in the shape of
 the dynamic loader's message (glibc's `NAME: error while loading shared libraries: LIB: ...`, or musl's `Error loading
 shared library LIB: ... (needed by ...)`), the seed is reported as an error, not a finding. The message says the program
