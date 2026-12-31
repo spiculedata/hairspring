@@ -70,6 +70,9 @@ export function execAccess(state: MeState): ExecLimits | undefined {
   return isExecLimits(state.me.exec) ? state.me.exec : undefined;
 }
 
+/** An admin of a server that starts no experiment. The records of those made before can still be read. */
+export const experimentsAreOff = (state: MeState): boolean => state.status === 'ready' && state.me.can.admin && state.me.can.exec !== true;
+
 /** Whether an action is offered, and the one line that says why not. */
 export interface Access {
   readonly canStart: boolean;

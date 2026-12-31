@@ -319,7 +319,7 @@ is taken to have come after the end of the trial; when events were lost, or none
 That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
 
 **Experiments**, on a trial's page, runs one command, or reads one file, in a copy of the trial's machine at a moment you choose. It is there only for a caller
-with the `admin` role, and only when the server says that it has experiments switched on; they are off by default. The stored trial and its verdict do not change. An experiment
+with the `admin` role, and only when the server says that it has experiments switched on; they are off by default. Where they are off, an admin sees those made with the trial before, to read only, and what switches them on; when there are none, there is no section. The stored trial and its verdict do not change. An experiment
 is a record of its own: who asked, when, for what and how it ended. It is not a run, a trial or a failure, and is in no count and no rate, so it has a colour and a label of its own
 and an exit code is told without a judgement.
 

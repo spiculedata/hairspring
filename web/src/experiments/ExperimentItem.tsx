@@ -19,7 +19,7 @@ function Moment({ experiment }: { experiment: Experiment }) {
   if ('branches' in at) return <>{place}</>;
   return (
     <>
-      {AFTER_LINE} <GuestText text={at.after_line.text} />
+      {AFTER_LINE} “<GuestText text={at.after_line.text} />”
       {place !== undefined && ` (${place})`}
     </>
   );
@@ -42,7 +42,7 @@ function End({ experiment }: { experiment: Experiment }) {
   if (experiment.end === null) return <>{w.INTERRUPTED}</>;
   const end = endOf(experiment.end);
   if (end.kind === 'unknown') return <>{w.UNKNOWN_END}</>;
-  if (end.kind !== 'done') return <>{end.kind === 'error' ? w.NO_ANSWER : w.NOT_DONE} <GuestText text={end.why} /></>;
+  if (end.kind !== 'done') return <>{end.kind === 'error' ? w.ENDED_IN_ERROR : w.NOT_DONE} <GuestText text={end.why} /></>;
   if (!('copy' in experiment.request)) return <>{w.commandEnd(end)}</>;
   return (
     <>

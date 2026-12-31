@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import axe from 'axe-core';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, unreadableAnswer } from '../api';
 import { CH } from '../guest/chars';
@@ -45,10 +45,11 @@ afterEach(() => {
 });
 
 describe('who sees the experiments of a trial', () => {
-  const open = async (me: Me | Error) => {
+  const off = admin({ can: { read: true, run: true, admin: true }, exec: undefined });
+  const open = async (me: Me | Error, experiments: Experiment[] = []) => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (/\/trials\/\d+$/.test(String(url)) ? new Response(JSON.stringify(detail())) : new Response('{"error":"not found"}', { status: 404 }))));
     const asked = me instanceof Error ? vi.spyOn(api, 'me').mockRejectedValue(me) : vi.spyOn(api, 'me').mockResolvedValue(me);
-    const list = listed([]);
+    const list = listed(experiments, me === off ? false : undefined);
     render(<TrialPage runId="run_0123" seq={16} />);
     await screen.findByRole('heading', { name: 'Output' });
     await waitFor(() => expect(asked).toHaveBeenCalled());
@@ -62,15 +63,50 @@ describe('who sees the experiments of a trial', () => {
   });
 
   it.each<[string, Me | Error]>([
-    ['an admin of a server with them off', admin({ can: { read: true, run: true, admin: true }, exec: undefined })],
     ['a caller who may run', admin({ role: 'run', can: { read: true, run: true, admin: false }, exec: undefined })],
     ['an answer with limits that cannot be read', admin({ exec: { ...LIMITS, max_time_ms: 0 } })],
     ['a server that does not say who the caller is', new Error('gone')],
   ])('shows nothing to %s, and asks nothing', async (_who, me) => {
-    const list = await open(me);
+    const list = await open(me, [record()]);
     await Promise.resolve();
     expect(screen.queryByText('Experiments')).toBeNull();
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('shows an admin the earlier ones where they are switched off, to read only, and says what switches them on', async () => {
+    const points = vi.spyOn(branchesApi, 'points');
+    await open(off, [record(), record({ id: 'exp_2', trial: 3 })]);
+    const title = await screen.findByRole('heading', { level: 2, name: 'Experiments' });
+    const section = title.closest('section') as HTMLElement;
+    expect(within(section).getAllByRole('listitem').filter((li) => li.className === 'experiment')).toHaveLength(1);
+    expect(section.textContent).toContain('Exit code 7');
+    expect(section.textContent).toContain('New experiments are off on this server');
+    expect(section.textContent).toContain('hairspring serve --allow-exec');
+    expect(section.querySelector('form, details, input')).toBeNull();
+    expect(within(section).queryByRole('button', { name: 'Start the experiment' })).toBeNull();
+    expect(screen.getAllByText('Experiments')).toHaveLength(2);
+    expect(points).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Experiment[]]>([
+    ['there are none', []],
+    ['all are of other trials', [record({ trial: 3 })]],
+  ])('keeps the section and its navigation item away where they are off and %s', async (_why, experiments) => {
+    const list = await open(off, experiments);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('Experiments')).toBeNull();
+  });
+
+  it('says nothing where they are off and the list cannot be had, as from an older server', async () => {
+    const list = await open(off);
+    cleanup();
+    list.mockRejectedValue(new ApiError(404, 'not found'));
+    render(<TrialPage runId="run_0123" seq={16} />);
+    await screen.findByRole('heading', { name: 'Output' });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('Experiments')).toBeNull();
+    expect(screen.queryByText(/not found/)).toBeNull();
   });
 });
 
@@ -136,7 +172,8 @@ describe('ExperimentsPanel', () => {
     await screen.findByRole('group', { name: 'Output of the command' });
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toContain('Not done: <img');
-    expect(container.textContent).toContain('It gave no answer: <img');
+    expect(container.textContent).toContain('Ended with an error: <img');
+    expect(container.textContent).toContain('Right after the line “<img');
     expect(container.textContent).not.toContain(CH.ESC);
     expect(container.textContent?.split('<img src=x').length).toBe(9);
   });
@@ -282,7 +319,7 @@ describe('ExperimentsPanel', () => {
   it('offers no form when the server starts none now', async () => {
     listed([], false);
     mount();
-    expect(await screen.findByText(/This server starts no experiment now/)).toBeTruthy();
+    expect(await screen.findByText(/New experiments are off on this server/)).toBeTruthy();
     expect(screen.queryByText('Run a command or read a file')).toBeNull();
   });
 
