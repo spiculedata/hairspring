@@ -11,11 +11,13 @@
  *   HS_SVC <n> <name>                         a service starts (the test service: after the save)
  *   O<n> text, E<n> text, O<n>+, E<n>+        its output, framed as hs_frame.h says with its number after the letter
  *   HS_SVC_CHECK <n> <code>                   a health check of it ended with another code than the one before (124: it took too long)
+ *                                             (HS_EVENT also has: healthy <n> -, unhealthy <n> <code>, after a start in the trial)
+ *   HS_SVC_WAIT <n>                           before the save, once a minute: the start still waits for this one
  *   HS_SVC_END <n> <code>                     a service ended by itself (128 + signal when killed); never the test service, never one
  *                                             that the supervisor stopped
  *   HS_SVC_OOM <n> guest|limit                a process of it was killed for memory: the whole guest's, or its own limit
  *   HS_CUT <n>                                the output of service n is cut from here on
- *   HS_EVENT <seq> <vtime_ns> <kind> <n> <detail>    after the save: start, end, stop
+ *   HS_EVENT <seq> <vtime_ns> <kind> <n, or n/network> <detail>    after the save: start, end, stop, cut, heal
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
  *   HS_OOM, HS_EXIT <code> <signal>           as in hs-launch; HS_EXIT is the test service's and comes last */
 #ifndef _GNU_SOURCE
@@ -67,8 +69,11 @@
 #define TICK_NS (100 * MS)     /* the longest sleep of the loop */
 #define DRAIN_TICKS 20         /* quiet ticks after the kill before a pipe that is still open is given up on */
 #define PUMP_READS 64          /* reads of one pipe in one go: all that a full pipe holds */
+#define PIPE_ROUNDS 5          /* of those, at an end: more than the largest pipe a service can make (1 MiB) */
+#define WAIT_SAID_NS (60000 * MS)
 #define HEALTH_KEEP 2048       /* the end of a health check's output, shown when the service never becomes healthy */
 #define HEALTH_TIMED_OUT 124
+#define HEALTH_NOT_STARTED 125
 
 enum { DO_HEALTH = 1, DO_HEALTH_LIMIT, DO_PREEMPT, DO_STOP, DO_START, DO_CUT, DO_HEAL };
 
@@ -103,6 +108,7 @@ static sigset_t g_mask;      /* the mask the supervisor was started with; the pr
 static int g_own_pids = -1;  /* the supervisor's own process namespace */
 static pid_t g_skip[HS_PLAN_SERVICES];
 static int g_trial;          /* after the restore */
+static unsigned char g_cut[HS_PLAN_SERVICES][HS_PLAN_NETWORKS]; /* cables that are down on purpose, whether there is one now or not */
 static unsigned long long g_seq;
 static int g_vmstat = -1;
 static long long g_oom_before;
@@ -122,14 +128,30 @@ static void set_state(int n, hs_state st)
 	g_state[n] = st;
 }
 
-static void event(const char *kind, int n, const char *detail)
+static void event_about(const char *kind, const char *target, const char *detail)
 {
 	char line[128];
 
 	if (!g_trial)
 		return;
-	(void)snprintf(line, sizeof(line), "HS_EVENT %llu %lld %s %d %s", ++g_seq, now_ns(), kind, n, detail);
+	(void)snprintf(line, sizeof(line), "HS_EVENT %llu %lld %s %s %s", ++g_seq, now_ns(), kind, target, detail);
 	say(line);
+}
+
+static void event(const char *kind, int n, const char *detail)
+{
+	char target[16];
+
+	(void)snprintf(target, sizeof(target), "%d", n);
+	event_about(kind, target, detail);
+}
+
+static void event_link(const char *kind, int n, int network, const char *detail)
+{
+	char target[32];
+
+	(void)snprintf(target, sizeof(target), "%d/%d", n, network);
+	event_about(kind, target, detail);
 }
 
 /* ---- files ---- */
@@ -403,7 +425,10 @@ static void finish_output(service *s)
 
 	for (i = 0; i < 2; i++) {
 		if (s->fd[i] >= 0) {
-			read_output(s, i);
+			int k;
+
+			for (k = 0; k < PIPE_ROUNDS && s->fd[i] >= 0; k++)
+				read_output(s, i);
 			if (s->fd[i] >= 0)
 				(void)close(s->fd[i]);
 			s->fd[i] = -1;
@@ -442,11 +467,16 @@ static void look_at_memory(int n)
 	g_svc[n].memory = now;
 }
 
-/* Something was killed because the whole guest was short of memory. */
+/* Something was killed because the whole guest was short of memory. The kernel's count has every kill in it, so those for a service's
+ * own limit are looked up first. */
 static int guest_was_short(void)
 {
 	long long now = hs_read_oom(g_vmstat);
+	int n;
 
+	if (g_oom_before >= 0 && now > g_oom_before)
+		for (n = 0; n < g_plan.nservices; n++)
+			look_at_memory(n);
 	return g_oom_before >= 0 && now - g_oom_before > g_limit_kills;
 }
 
@@ -527,10 +557,37 @@ static int make_cables(int n, pid_t pid)
 {
 	int i;
 
-	for (i = 0; i < g_plan.services[n].nnets; i++)
-		if (hs_net_cable(g_plan.services[n].nets[i].network, n, i, pid) != 0)
+	for (i = 0; i < g_plan.services[n].nnets; i++) {
+		int network = g_plan.services[n].nets[i].network;
+
+		if (hs_net_cable(network, n, i, pid) != 0)
 			return -1;
+	}
 	return 0;
+}
+
+/* Cuts what is to be cut in a box that is set up and whose program has not started: by then the service's end of the cable is up. */
+static int cut_again(int n)
+{
+	int i;
+
+	for (i = 0; i < g_plan.services[n].nnets; i++) {
+		int network = g_plan.services[n].nets[i].network;
+
+		if (g_cut[n][network] && hs_net_cable_set(network, n, 0) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+/* Cuts or heals the cable of service n on a network. It holds until the other is asked for: a service that is not running has no
+ * cable, and gets the state with its next one. */
+static int set_cable(int n, int network, int up)
+{
+	g_cut[n][network] = !up;
+	if (g_svc[n].pid == 0 || hs_net_cable_set(network, n, up) == 0 || errno == ENODEV /* it has just ended, not yet collected */)
+		return 0;
+	return -1;
 }
 
 /* Makes the box of service n and its first process, which then waits for start_program. Used for the first start and for any later
@@ -556,6 +613,17 @@ static int set_up_box(int n, hs_word *w)
 			(void)snprintf(w->stage, sizeof(w->stage), "cgroup");
 			w->err = errno;
 			return -1;
+		}
+		if (g_plan.services[n].memory != 0) {
+			char bytes[24];
+
+			(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/memory.max", n);
+			(void)snprintf(bytes, sizeof(bytes), "%llu", g_plan.services[n].memory);
+			if (write_word(path, bytes) != 0) {
+				(void)snprintf(w->stage, sizeof(w->stage), "memory");
+				w->err = errno;
+				return -1;
+			}
 		}
 		if (hs_box_prepare(&g_plan, n, w) != 0)
 			return -1;
@@ -606,6 +674,11 @@ static int set_up_box(int n, hs_word *w)
 	}
 	if (w->stage[0] != '\0')
 		return -1;
+	if (cut_again(n) != 0) {
+		(void)snprintf(w->stage, sizeof(w->stage), "cable");
+		w->err = errno;
+		return -1;
+	}
 	for (i = 0; i < g_plan.services[n].nmounts; i++)
 		if (g_plan.services[n].mounts[i].kind == HS_MOUNT_VOLUME)
 			g_volume_used[g_plan.services[n].mounts[i].source] = 1;
@@ -644,6 +717,17 @@ static int start_program(int n, const char *seed, hs_word *w)
 	return 0;
 }
 
+static void end_check(service *s);
+
+/* No health check of service n is running or will be. One that was still running goes with the service. */
+static void drop_checks(int n)
+{
+	hs_agenda_drop(&g_agenda, DO_HEALTH, n);
+	hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
+	if (g_svc[n].check != 0)
+		end_check(&g_svc[n]);
+}
+
 /* Stops a service whatever it is doing. This is ours, so it is an event and not an end. What it wrote is shown. */
 static int stop_service(int n)
 {
@@ -660,6 +744,7 @@ static int stop_service(int n)
 		if (errno != EINTR)
 			return -1;
 	s->pid = 0;
+	drop_checks(n);
 	set_state(n, HS_WAITING);
 	finish_output(s);
 	never_pick_helpers();
@@ -669,6 +754,18 @@ static int stop_service(int n)
 
 /* ---- health checks ---- */
 
+/* 1 when a process of ours has ended and is not collected yet. */
+static int has_ended(pid_t pid)
+{
+	siginfo_t si;
+
+	memset(&si, 0, sizeof(si));
+	return waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT) == 0 && si.si_pid == pid;
+}
+
+static int check_result(int n, int code);
+
+/* 0, -1 with errno set, or the status to leave with. */
 static int start_check(int n)
 {
 	service *s = &g_svc[n];
@@ -680,7 +777,9 @@ static int start_check(int n)
 
 	(void)snprintf(path, sizeof(path), "/proc/%d/ns/pid", (int)s->pid);
 	theirs = open(path, O_RDONLY | O_CLOEXEC);
-	if (theirs < 0 || pipe2(p, O_CLOEXEC) != 0)
+	if (theirs < 0)
+		return has_ended(s->pid) ? 0 : -1; /* collected in a moment */
+	if (pipe2(p, O_CLOEXEC) != 0)
 		return -1;
 	memset(&b, 0, sizeof(b));
 	b.plan = &g_plan;
@@ -702,9 +801,9 @@ static int start_check(int n)
 	s->nsaid = 0;
 	s->check_late = 0;
 	s->check_ns = now_ns();
-	if (pid < 0) { /* the service's first process has just gone: its end is reported in a moment */
+	if (pid < 0) {
 		(void)close(p[0]);
-		return 0;
+		return has_ended(s->pid) ? 0 : check_result(n, HEALTH_NOT_STARTED); /* no room for another process: a failed check */
 	}
 	s->check = pid;
 	s->check_fd = p[0];
@@ -726,13 +825,21 @@ static void end_check(service *s)
 static int check_ended(int n, int status)
 {
 	service *s = &g_svc[n];
+
+	hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
+	end_check(s);
+	return check_result(n, s->check_late ? HEALTH_TIMED_OUT : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status));
+}
+
+/* What follows from the code of a check. 0, or the status to leave with. */
+static int check_result(int n, int code)
+{
+	service *s = &g_svc[n];
 	const hs_service *cfg = &g_plan.services[n];
 	int before = s->last_check;
 	int verdict;
 
-	hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
-	end_check(s);
-	s->last_check = s->check_late ? HEALTH_TIMED_OUT : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+	s->last_check = code;
 	if (s->last_check != before) { /* so that a start that never ends can be explained from the console */
 		char line[48];
 
@@ -744,16 +851,26 @@ static int check_ended(int n, int status)
 	verdict = hs_health_result(cfg, &s->failures, (s->check_ns - s->started_ns) / MS, s->last_check);
 	if (verdict > 0) {
 		set_state(n, HS_HEALTHY); /* once is enough: the checks stop, so that none is running when the machine is saved */
+		event("healthy", n, "-");
 		return 0;
 	}
 	if (verdict < 0) {
 		hs_lines said;
 
-		kill_all();
-		hs_share_init(&g_share, g_plan.nservices, g_plan.test); /* these last words are shown even if the service was cut */
+		if (!g_trial) {
+			kill_all();
+			hs_share_init(&g_share, g_plan.nservices, g_plan.test); /* these last words are shown even if the service was cut */
+		}
 		hs_lines_init(&said, 'H', emit, s);
 		hs_lines_feed(&said, (const unsigned char *)s->said, s->nsaid);
 		hs_lines_finish(&said);
+		if (g_trial) { /* started again during the trial: the test goes on, and no more checks */
+			char code[16];
+
+			(void)snprintf(code, sizeof(code), "%d", s->last_check);
+			event("unhealthy", n, code);
+			return 0;
+		}
 		return stop_run_for(n, "unhealthy", "service-unhealthy", s->last_check);
 	}
 	return hs_agenda_add(&g_agenda, now_ns() + HEALTH_EVERY_NS, DO_HEALTH, n) != 0 ? stop_run("agenda", 0) : 0;
@@ -769,11 +886,7 @@ static int service_ended(int n, int status)
 	char text[48];
 
 	s->pid = 0;
-	if (s->check != 0) { /* it went with the service's process namespace */
-		hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
-		end_check(s);
-	}
-	hs_agenda_drop(&g_agenda, DO_HEALTH, n);
+	drop_checks(n);
 	finish_output(s);
 	never_pick_helpers();
 	look_at_memory(n);
@@ -888,6 +1001,24 @@ static int start_or_fail(int n)
 	return 0;
 }
 
+/* A step of the health checks. 0, or the status to leave with. */
+static int health_step(const hs_item *it)
+{
+	service *s = &g_svc[it->arg];
+
+	if (it->kind == DO_HEALTH && s->pid != 0) {
+		int rc = start_check(it->arg);
+
+		return rc < 0 ? stop_run_for(it->arg, "check", "service-setup", errno) : rc;
+	}
+	if (it->kind == DO_HEALTH_LIMIT && s->check != 0) {
+		s->check_late = 1;
+		(void)kill(-s->check, SIGKILL);
+		(void)kill(s->check, SIGKILL); /* it may not have its session yet */
+	}
+	return 0;
+}
+
 /* The time until the next item, but never longer than a tick. */
 static long long next_wait(void)
 {
@@ -909,9 +1040,26 @@ static int settled(void)
 	return 1;
 }
 
+/* Once a minute: which services the start still waits for, so that whoever gives up on it can name them. */
+static void say_who_waits(long long *next)
+{
+	char line[32];
+	int n;
+
+	if (now_ns() < *next)
+		return;
+	*next += WAIT_SAID_NS;
+	for (n = 0; n < g_plan.nservices; n++)
+		if (g_state[n] == HS_RUNNING && (g_plan.services[n].has_health || hs_is_job(&g_plan, n))) {
+			(void)snprintf(line, sizeof(line), "HS_SVC_WAIT %d", n);
+			say(line);
+		}
+}
+
 /* Starts the services in their order and waits until all are up. */
 static int bring_up(void)
 {
+	long long next_words = now_ns() + WAIT_SAID_NS;
 	int unused = 0;
 	int status = 0;
 
@@ -928,24 +1076,16 @@ static int bring_up(void)
 				return rc;
 		}
 		(void)pump(next_wait());
+		say_who_waits(&next_words);
 		rc = reap(&unused, &status);
 		if (rc != 0)
 			return rc;
-		if (guest_was_short()) {
-			for (n = 0; n < g_plan.nservices; n++)
-				look_at_memory(n);
+		if (guest_was_short())
 			return stop_run("oom-before-ready", 0);
-		}
 		while (hs_agenda_take(&g_agenda, now_ns(), &it)) {
-			service *s = &g_svc[it.arg];
-
-			if (it.kind == DO_HEALTH && s->pid != 0 && start_check(it.arg) != 0)
-				return stop_run_for(it.arg, "check", "service-setup", errno);
-			if (it.kind == DO_HEALTH_LIMIT && s->check != 0) {
-				s->check_late = 1;
-				(void)kill(-s->check, SIGKILL);
-				(void)kill(s->check, SIGKILL); /* it may not have its session yet */
-			}
+			rc = health_step(&it);
+			if (rc != 0)
+				return rc;
 		}
 	}
 	return 0;
@@ -981,32 +1121,50 @@ static int reach_ready(void)
 /* ---- the trial ---- */
 
 /* TEST ONLY, from the kernel command line, which the host never sets: HS_SUPERVISE_TEST=restart:<service>:<ms>:<ms> stops a service
- * and starts it again at those moments after the save; cut:<service>:<network>:<ms>:<ms> takes a cable down and up. It keeps the
- * parts that faults will use in working order. */
-static int g_cut_network;
+ * and starts it again at those moments after the save; cut:<service>:<network>:<ms>:<ms> takes a cable down and up; several are
+ * joined with `+`. It keeps the parts that faults will use in working order. */
+#define CABLE(n, network) ((n) + (network) * HS_PLAN_SERVICES) /* the argument of DO_CUT and DO_HEAL */
+
+static int on_network(int n, int network)
+{
+	int i;
+
+	for (i = 0; i < g_plan.services[n].nnets; i++)
+		if (g_plan.services[n].nets[i].network == network)
+			return 1;
+	return 0;
+}
 
 static int plan_test_steps(void)
 {
 	const char *text = getenv("HS_SUPERVISE_TEST");
 	long long now = now_ns();
 	int n;
+	int net;
 	int from;
 	int to;
+	int rc = 0;
 
-	if (text == NULL)
-		return 0;
-	if (sscanf(text, "restart:%d:%d:%d", &n, &from, &to) == 3 && n >= 0 && n < g_plan.nservices && n != g_plan.test)
-		return hs_agenda_add(&g_agenda, now + from * MS, DO_STOP, n) | hs_agenda_add(&g_agenda, now + to * MS, DO_START, n);
-	if (sscanf(text, "cut:%d:%d:%d:%d", &n, &g_cut_network, &from, &to) == 4 && n >= 0 && n < g_plan.nservices)
-		return hs_agenda_add(&g_agenda, now + from * MS, DO_CUT, n) | hs_agenda_add(&g_agenda, now + to * MS, DO_HEAL, n);
-	return -1;
+	for (; text != NULL && rc == 0; text = strchr(text, '+') != NULL ? strchr(text, '+') + 1 : NULL) {
+		if (sscanf(text, "restart:%d:%d:%d", &n, &from, &to) == 3 && n >= 0 && n < g_plan.nservices && n != g_plan.test)
+			rc = hs_agenda_add(&g_agenda, now + from * MS, DO_STOP, n) | hs_agenda_add(&g_agenda, now + to * MS, DO_START, n);
+		else if (sscanf(text, "cut:%d:%d:%d:%d", &n, &net, &from, &to) == 4 && n >= 0 && n < g_plan.nservices && on_network(n, net))
+			rc = hs_agenda_add(&g_agenda, now + from * MS, DO_CUT, CABLE(n, net)) |
+			     hs_agenda_add(&g_agenda, now + to * MS, DO_HEAL, CABLE(n, net));
+		else
+			rc = -1;
+	}
+	return rc;
 }
 
 static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 {
-	hs_word w;
+	int status;
 
 	switch (it->kind) {
+	case DO_HEALTH:
+	case DO_HEALTH_LIMIT:
+		return health_step(it);
 	case DO_PREEMPT:
 		hs_burn(pt->burn_branches);
 		if (hs_preempt_point(pt) != 0)
@@ -1014,17 +1172,23 @@ static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 		hs_plan_point(rng, pt);
 		return hs_agenda_add(&g_agenda, now_ns() + (long long)pt->interval_ns, DO_PREEMPT, 0) != 0 ? stop_run("agenda", 0) : 0;
 	case DO_STOP:
+		/* One that has just ended by itself did not end because of us. */
+		if (g_svc[it->arg].pid != 0 && waitpid(g_svc[it->arg].pid, &status, WNOHANG) == g_svc[it->arg].pid)
+			return service_ended(it->arg, status);
 		return stop_service(it->arg) != 0 ? stop_run_for(it->arg, "stop", "service-stop", errno) : 0;
 	case DO_START:
-		if (set_up_box(it->arg, &w) != 0 || start_program(it->arg, "", &w) != 0)
-			return stop_run_for(it->arg, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
-		return 0;
+		return g_svc[it->arg].pid != 0 ? 0 : start_or_fail(it->arg); /* its cut cables stay cut, and its checks begin again */
 	case DO_CUT:
 	case DO_HEAL:
-		if (hs_net_cable_set(g_cut_network, it->arg, it->kind == DO_HEAL) != 0)
-			return stop_run_for(it->arg, "cable", "service-setup", errno);
-		event(it->kind == DO_CUT ? "cut" : "heal", it->arg, g_plan.networks[g_cut_network]);
+	{
+		int n = it->arg % HS_PLAN_SERVICES;
+		int net = it->arg / HS_PLAN_SERVICES;
+
+		if (set_cable(n, net, it->kind == DO_HEAL) != 0)
+			return stop_run_for(n, "cable", "service-setup", errno);
+		event_link(it->kind == DO_CUT ? "cut" : "heal", n, net, "-");
 		return 0;
+	}
 	default:
 		return 0;
 	}
@@ -1046,8 +1210,6 @@ static int trial(unsigned off)
 	int rc;
 
 	g_trial = 1;
-	g_oom_before = hs_read_oom(g_vmstat);
-	g_limit_kills = 0;
 	rc = after_restore(off, &rng, seed);
 	if (rc != 0) {
 		(void)kill(-1, SIGKILL);
