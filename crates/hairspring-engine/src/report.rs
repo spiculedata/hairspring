@@ -114,6 +114,10 @@ pub struct RunOutcome {
     /// status. Absent in older stored runs, and left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// For a target with `branch_points`: the save the seeds started from, and for a branch run what was repeated and
+    /// checked before them. Left out for every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_point: Option<crate::branch::SavedPoint>,
 }
 
 /// The trial rows the server holds for a run, and the number of trials its worker reported.
@@ -367,6 +371,7 @@ impl RunOutcome {
             no_answer: None,
             rows_held: None,
             warnings: Vec::new(),
+            saved_point: None,
         }
     }
     pub fn failed(
@@ -397,6 +402,7 @@ impl RunOutcome {
             no_answer: None,
             rows_held: None,
             warnings: Vec::new(),
+            saved_point: None,
         }
     }
     pub fn error(message: impl Into<String>) -> Self {
@@ -423,6 +429,7 @@ impl RunOutcome {
             no_answer: None,
             rows_held: None,
             warnings: Vec::new(),
+            saved_point: None,
         }
     }
 }

@@ -61,6 +61,8 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `POST /api/runs` | `run` | start a search or a sweep |
 | `GET /api/runs/{id}` | `read` | one run, with its failures |
 | `POST /api/runs/{id}/cancel` | `run` | cancel a queued or running run |
+| `GET /api/runs/{id}/points` | `read` | experimental: whether other seeds can be run from a moment of the run's trials, and the branches there are |
+| `POST /api/runs/{id}/points` | `run` | experimental: run other seeds from a moment of a trial |
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
@@ -500,6 +502,30 @@ Poll `GET /api/runs/{id}` (or follow the events) until `state` is `passed`, `inc
 is not valid is a 400, for example `{"error":"invalid request body: ... missing field `target` ..."}` or
 `{"error":"unknown target `nope`"}`. `POST /api/runs/{id}/cancel` (also `run`) answers `{"cancelled":true}` when it
 stopped a queued or running run and `{"cancelled":false}` when the run had already ended.
+
+## `/api/runs/{id}/points`
+
+**Experimental, not covered by the support matrix, no results published.** Only for targets of the dhyve backend with
+`branch_points = true`; see [experimental-dhyve-backend.md](experimental-dhyve-backend.md#running-other-seeds-from-a-chosen-moment-of-a-trial).
+
+`GET` (role `read`) answers with `available` (and `why_not`, a sentence, when it is false), `input_id`, `save_count`, `branch_of` (set when
+the run is a branch itself), `branches` (newest first; `limit` 1 to 200, default 100) and `branch_count`, how many there are in all. A branch has `run_id`,
+`state`, `from_run`, `trial`, `trial_seed`, `level`, `at` (the point as it was asked for), `branches` (the point's count), `line` (the output line
+right before it; text of the program under test), `point` (a hash that is equal for the same point in any run), `checked` (whether the worker repeated the trial and
+found the stored result, output, branch count, registers and memory again; `null` until the run ends, and for a cancelled one), `first_seed`, `seeds`, `trials`, `violations` (`null` unless `checked` is true), `error` and `created_at`. Seeds are strings.
+
+`POST` (role `run`) starts a branch and answers `201 Created` with the new run, queued:
+
+| Field | Meaning |
+|---|---|
+| `trial` | required: the trial's number in the run |
+| `at` | required: `{"branches": 2500000000}`, or `{"after_line": {"text": "job 40 done", "occurrence": 1}}` |
+| `seeds` | required: how many seeds to run, 1 to 1000 |
+| `first_seed` | optional: the first of them, as a string; without it the server picks one |
+| `wall_secs` | optional: the time limit, held to the server's maximum |
+
+A branch whose worker does not say that it repeated and checked the trial (one of an older version, say) ends as an error, and its seeds are
+not used as a result.
 
 ## `GET /api/runs/{id}/events`
 

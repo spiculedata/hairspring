@@ -61,15 +61,19 @@ enum Abort {
 const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was not run again, because this backend takes minutes to set up; the trials and findings judged before the crash are kept";
 
 fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
-    serde_json::json!({
+    let mut payload = serde_json::json!({
         "state": state.as_str(),
         "inconclusive": outcome.map_or(0, |o| o.inconclusive),
         "distinct_schedules": outcome.map_or(0, |o| o.distinct_schedules),
         "work": outcome.map_or(0, |o| o.work),
         // Notes that stand beside the result; read back by `Service::outcome`. Older runs have none.
         "warnings": outcome.map_or_else(Vec::new, |o| o.warnings.clone()),
-    })
-    .to_string()
+    });
+    // Only a target with `branch_points` has one, so the event of any other run is as it always was.
+    if let Some(point) = outcome.and_then(|o| o.saved_point.as_ref()) {
+        payload["saved_point"] = serde_json::to_value(point).unwrap_or_default();
+    }
+    payload.to_string()
 }
 
 /// What a finished job's verdict needs to know of the seeds its caller named, or `None` when the rule does not apply.
@@ -156,6 +160,7 @@ impl Service {
                 seed: payload.seed,
                 budget: payload.budget,
                 mode: payload.mode,
+                branch: payload.branch,
             }));
         }
     }
@@ -254,6 +259,7 @@ impl Service {
         let payload = serde_json::from_str::<JobPayload>(&job.payload_json).ok();
         let budget = payload.as_ref().and_then(|p| p.budget);
         let mode = payload.as_ref().map_or(RunMode::Search, |p| p.mode);
+        let clean = crate::points::gate(payload.as_ref().and_then(|p| p.branch.as_ref()), clean);
         sanitize::check_more_failures(&clean, mode.is_sweep())?;
         let handed_over = self.ingest_local_log(job_id, worker_id, outcome)?;
         // An outcome whose first rows were stored while the run went on says itself how many there are in all.
@@ -519,7 +525,7 @@ impl Service {
             .remove(run_id);
     }
 
-    fn finalise_run_as_error(&self, run_id: &str, reason: &str) -> Result<()> {
+    pub(crate) fn finalise_run_as_error(&self, run_id: &str, reason: &str) -> Result<()> {
         let now = now_ms();
         let payload = finished_payload(RunState::Error, None);
         let event = NewEvent {
@@ -602,6 +608,7 @@ impl Service {
             mode: job.mode,
             finding_sink: None,
             judged_sink: Some(JudgedSink::new(&judged)),
+            branch: job.branch.clone(),
         };
         let abort = Cell::new(Abort::None);
         let done = AtomicBool::new(false);

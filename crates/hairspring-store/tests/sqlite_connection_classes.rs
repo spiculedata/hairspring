@@ -125,6 +125,8 @@ fn every_store_method_that_only_reads_uses_a_read_connection() {
         "list_failure_checks",
         "list_checks_of_failures",
         "list_events",
+        "last_event_payload",
+        "count_trials_with",
         "retention_scan",
     ] {
         assert!(

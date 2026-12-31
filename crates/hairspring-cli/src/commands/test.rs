@@ -61,11 +61,11 @@ pub(super) fn write_failure_bundles(
 }
 
 /// The bundles written as findings were judged: path and text, in the order they came.
-type Kept = Arc<Mutex<Vec<(PathBuf, String)>>>;
+pub(super) type Kept = Arc<Mutex<Vec<(PathBuf, String)>>>;
 
 /// A sink that writes each finding's bundle to `dir` the moment a backend judges it, and notes it in `kept`. A finding that
 /// cannot be written is said at once on stderr and returned as the reason, which ends the run.
-fn bundle_sink(dir: &Path, kept: &Kept) -> FindingSink {
+pub(super) fn bundle_sink(dir: &Path, kept: &Kept) -> FindingSink {
     let (dir, kept) = (dir.to_path_buf(), Arc::clone(kept));
     FindingSink::new(move |f| {
         let written = write_bundle(&dir, &f.target, &f.bundle).map_err(|e| {
@@ -82,7 +82,7 @@ fn bundle_sink(dir: &Path, kept: &Kept) -> FindingSink {
 
 /// Says where the bundles written during the run are, for those the outcome did not already name (all of them when the run
 /// ended early and its outcome holds none).
-fn note_kept_bundles(
+pub(super) fn note_kept_bundles(
     replayable: bool,
     kept: &Kept,
     named: &[PathBuf],
@@ -190,8 +190,7 @@ fn refuse_confirm_without_backend_support(
     Ok(())
 }
 
-/// A target on a backend whose prepare takes minutes is not started when its findings could not be written: the check
-/// creates the bundle directory and a file in it, and removes the file.
+/// A target on a backend whose prepare takes minutes is not started when its findings could not be written.
 fn refuse_unwritable_bundle_dir(ctx: &Ctx, args: &TestArgs, names: &[String]) -> CmdResult<()> {
     let slow = names.iter().any(|name| {
         ctx.engine
@@ -204,7 +203,11 @@ fn refuse_unwritable_bundle_dir(ctx: &Ctx, args: &TestArgs, names: &[String]) ->
     if !slow {
         return Ok(());
     }
-    let dir = &args.bundle_dir;
+    check_bundle_dir(&args.bundle_dir)
+}
+
+/// Creates the bundle directory and a file in it, and removes the file.
+pub(super) fn check_bundle_dir(dir: &Path) -> CmdResult<()> {
     let check = dir.join(format!(".write-check-{}", std::process::id()));
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&check, b""))

@@ -548,6 +548,18 @@ impl Store for SqliteStore {
         })
     }
 
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT payload_json FROM events WHERE run_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                    params![run_id, kind],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+    }
+
     fn ingest_trials(
         &self,
         job_id: &str,
@@ -561,6 +573,16 @@ impl Store for SqliteStore {
 
     fn count_trials(&self, run_id: &str) -> Result<u64> {
         self.read(|c| trials::count_trials(c, run_id))
+    }
+
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM trials WHERE run_id=? AND verdict=?",
+                params![run_id, verdict.as_str()],
+                |r| r.get::<_, i64>(0),
+            )? as u64)
+        })
     }
 
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
@@ -766,6 +788,10 @@ impl Store for SqliteStore {
 
     fn find_tree_branch(&self, tree_id: &str, command_hash: &str) -> Result<Option<BranchRecord>> {
         self.read(|c| lineage::find_branch(c, tree_id, command_hash))
+    }
+
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>> {
+        self.read(|c| lineage::list_branches(c, tree_id, limit))
     }
 
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()> {

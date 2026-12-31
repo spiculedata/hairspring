@@ -48,21 +48,28 @@ function Line({ runId, line }: { runId: string; line: PointLine }) {
   );
 }
 
+/** Other words for the point itself, for a run whose seeds do not start from the ordinary one. */
+export interface PointRoot {
+  readonly name?: string;
+  readonly detail?: string;
+  readonly caption?: string;
+}
+
 /** The drawing of a run that has results. Only here are the trials asked for, and only to name the lines by seed. */
-function PointTree({ runId, live, codes }: { runId: string; live: boolean; codes: string }) {
+function PointTree({ runId, live, codes, root }: { runId: string; live: boolean; codes: string; root: PointRoot | undefined }) {
   // Without the rows the lines are named by trial, so a failure to load them is not worth an alert.
   const { rows } = useSeedTrials(runId, NO_FILTERS, live);
   const lines = useMemo(() => linesOf(codes, new Map(rows.map((r) => [r.seq, r.seed]))), [codes, rows]);
   const grouped = codes.length > MAX_SINGLE_LINES;
   return (
     <>
-      <p>{w.POINT_CAPTION}</p>
+      <p>{root?.caption ?? w.POINT_CAPTION}</p>
       {grouped && <p className="muted">{lines.some((l) => l.kind === 'seed') ? `${w.POINT_GROUPED} ${w.POINT_FIRST_FAILURES}` : w.POINT_GROUPED}</p>}
       <div className="point-graph">
         <p className="point-root">
           <span className="point-dot" aria-hidden="true" />
           <span>
-            <strong>{w.POINT_NAME}</strong> <span className="muted">{w.POINT_DETAIL}</span>
+            <strong>{root?.name ?? w.POINT_NAME}</strong> <span className="muted">{root?.detail ?? w.POINT_DETAIL}</span>
           </span>
         </p>
         {/* The role is stated because Safari drops it from a list that is drawn without markers. */}
@@ -79,7 +86,7 @@ function PointTree({ runId, live, codes }: { runId: string; live: boolean; codes
 }
 
 /** Loads the run's results. Its own component, so a backend with no saved point sends no request. */
-function PointGraph({ runId, live }: { runId: string; live: boolean }) {
+function PointGraph({ runId, live, root }: { runId: string; live: boolean; root: PointRoot | undefined }) {
   const { strip, loading, error } = useStrip(runId, live);
   if (strip.codes.length === 0) {
     if (error !== undefined) return <LoadFailed what="the run's seeds" message={error} />;
@@ -89,19 +96,19 @@ function PointGraph({ runId, live }: { runId: string; live: boolean }) {
   return (
     <>
       {error !== undefined && <LoadFailed what="the newest seeds" message={error} />}
-      <PointTree runId={runId} live={live} codes={strip.codes} />
+      <PointTree runId={runId} live={live} codes={strip.codes} root={root} />
       {strip.truncated && <p className="muted">{w.pointTruncated(strip.codes.length)}</p>}
     </>
   );
 }
 
 /** The run page's picture of what its seeds start from: one saved point and a line for each seed, or why there is none. */
-export function SavedPointPanel({ runId, backend, live }: { runId: string; backend: string; live: boolean }) {
+export function SavedPointPanel({ runId, backend, live, root }: { runId: string; backend: string; live: boolean; root?: PointRoot }) {
   return (
     <section className="saved-point" aria-labelledby="saved-point-title">
       <h2 id="saved-point-title">{w.POINT_TITLE}</h2>
       {hasSharedPoint(backend) ? (
-        <PointGraph runId={runId} live={live} />
+        <PointGraph runId={runId} live={live} root={root} />
       ) : (
         <p className="muted">{w.noTree(backend)}</p>
       )}

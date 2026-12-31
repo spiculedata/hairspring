@@ -634,6 +634,14 @@ impl Store for PgStore {
             .collect())
     }
 
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>> {
+        let row = self.client()?.query_opt(
+            "SELECT payload_json FROM events WHERE run_id=$1 AND kind=$2 ORDER BY id DESC LIMIT 1",
+            &[&run_id, &kind],
+        )?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
     fn ingest_trials(
         &self,
         job_id: &str,
@@ -653,6 +661,14 @@ impl Store for PgStore {
 
     fn count_trials(&self, run_id: &str) -> Result<u64> {
         trials::count_trials(&mut *self.client()?, run_id)
+    }
+
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64> {
+        let row = self.client()?.query_one(
+            "SELECT COUNT(*) FROM trials WHERE run_id=$1 AND verdict=$2",
+            &[&run_id, &verdict.as_str()],
+        )?;
+        Ok(row.get::<_, i64>(0) as u64)
     }
 
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
@@ -861,6 +877,10 @@ impl Store for PgStore {
 
     fn find_tree_branch(&self, tree_id: &str, command_hash: &str) -> Result<Option<BranchRecord>> {
         lineage::find_branch(&mut *self.client()?, tree_id, command_hash)
+    }
+
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>> {
+        lineage::list_branches(&mut *self.client()?, tree_id, limit)
     }
 
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()> {
