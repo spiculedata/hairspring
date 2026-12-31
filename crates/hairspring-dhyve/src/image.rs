@@ -344,6 +344,48 @@ mod tests {
         );
     }
 
+    /// The image of a tree with files of several sizes, a link, an empty file and an empty directory. A change of these bytes
+    /// changes every input id.
+    #[test]
+    fn the_bytes_of_an_image_are_pinned() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = scratch("pinned");
+        std::fs::write(dir.join("base"), b"seven!!").unwrap();
+        let mixed: Vec<u8> = noise(700_001)
+            .chunks(10_000)
+            .flat_map(|c| [c.to_vec(), b"some text that comes again. ".repeat(400)].concat())
+            .collect();
+        std::fs::create_dir_all(dir.join("root/empty")).unwrap();
+        symlink("mixed", dir.join("root/link")).unwrap();
+        let data = [
+            ("mixed", mixed),
+            ("noise", noise(3_000_000)),
+            ("none", Vec::new()),
+            ("one", vec![1]),
+            ("block", vec![9; 64 * 1024]),
+        ];
+        tree_of(&dir, &data);
+        for (name, mode) in [
+            ("mixed", 0o755),
+            ("noise", 0o644),
+            ("none", 0o600),
+            ("one", 0o644),
+            ("block", 0o644),
+            ("empty", 0o755),
+            (".", 0o755),
+        ] {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir.join("root").join(name), mode).unwrap();
+        }
+        let tree = walk(&dir.join("root")).unwrap();
+        build_image(&dir.join("base"), &dir.join("img"), &files(), &tree, 256).unwrap();
+        let sha = hairspring_core::environment::sha256_file(&dir.join("img")).unwrap();
+        assert_eq!(
+            sha,
+            "504b66296d1ba95d088460ab3682e5443a6ca53387b14a0a159c2ea963d5cfd4"
+        );
+    }
+
     #[test]
     fn the_archive_is_compressed_and_its_size_is_what_the_image_holds_after_the_base() {
         let dir = scratch("packed");

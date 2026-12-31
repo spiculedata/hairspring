@@ -15,7 +15,7 @@ use hairspring_engine::EngineError;
 pub const BACKEND_ID: &str = "dhyve";
 /// What this backend says about its own determinism. Runs may happen; nothing about them is a claim.
 pub const DETERMINISM_CLASS: &str = "unproven";
-/// One virtual machine at a time is the only shape this backend is designed for.
+/// What a target may say in `parallelism`. Several seeds at once is a setting of the host (`HAIRSPRING_DHYVE_SEEDS_AT_ONCE`).
 const MAX_PARALLELISM: u32 = 1;
 
 /// The settings a backend runs with. `new()` reads them from the environment when a run starts.

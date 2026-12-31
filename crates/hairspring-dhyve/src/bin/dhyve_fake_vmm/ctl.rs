@@ -95,6 +95,11 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
                 return 1;
             }
         }
+        // The `destroy-fails` file: the end of the name of a VM that no destroy removes.
+        let kept = fake.read("destroy-fails");
+        if !kept.trim().is_empty() && vm.ends_with(kept.trim()) {
+            return 1;
+        }
         return if fake.setting("destroy") == Some("fail".into()) || !fake.unregister(vm) {
             1
         } else {

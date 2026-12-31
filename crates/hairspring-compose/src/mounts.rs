@@ -1,5 +1,6 @@
 //! The `volumes` of a service, and the files of secrets and configs. Only the named path itself is looked at, not what is
 //! in a folder.
+use crate::near::near;
 use crate::walk::Answer::{Look, Notice, Taken};
 use crate::walk::{At, Table, Walk, UNKNOWN_FORM};
 use serde_json::Value;
@@ -62,8 +63,9 @@ fn bind(walk: &mut Walk, at: &At, mount: &Value) {
     }
     match std::fs::metadata(source) {
         Ok(found) if found.is_file() || found.is_dir() => {
+            let shown = near(&walk.project_dir, Path::new(source));
             let why = format!(
-                "uses {source}, which is copied: what a service writes there does not come back"
+                "uses {shown}, which is copied: what a service writes there does not come back"
             );
             walk.notice(at, &why);
         }
@@ -72,8 +74,9 @@ fn bind(walk: &mut Walk, at: &At, mount: &Value) {
             walk.refuse(at, &format!("{source} cannot be reached: {}", reason(&e)));
         }
         Err(_) if mount["bind"]["create_host_path"] == true => {
+            let shown = near(&walk.project_dir, Path::new(source));
             let why = format!(
-                "has {source}, which does not exist: the service starts with an empty folder there"
+                "has {shown}, which does not exist: the service starts with an empty folder there"
             );
             walk.notice(at, &why);
         }
@@ -96,7 +99,8 @@ pub(crate) fn secret_file(walk: &mut Walk, at: &At, value: &Value) {
         return walk.refuse(at, &why);
     }
     if !resolve(Path::new(file)).is_some_and(|p| p.starts_with(&walk.project_dir)) {
-        let why = format!("uses {file}, which is outside the project folder");
+        let shown = near(&walk.project_dir, Path::new(file));
+        let why = format!("uses {shown}, which is outside the project folder");
         walk.notice(at, &why);
     }
 }

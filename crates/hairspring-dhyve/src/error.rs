@@ -16,6 +16,8 @@ pub enum InfraKind {
     StoppedAgain,
     LogBound,
     LowSpace,
+    LowMemory,
+    OtherVms,
     SerialMissing,
     NoExitStatus,
     /// The console log holds an exit report, and the VM did not end as that report says.
@@ -55,6 +57,8 @@ impl InfraKind {
             InfraKind::StoppedAgain => "the VM stopped again after it was resumed",
             InfraKind::LogBound => "log size bound reached",
             InfraKind::LowSpace => "not enough free space for the logs",
+            InfraKind::LowMemory => "not enough free memory for the VMs",
+            InfraKind::OtherVms => "another VM is on this host",
             InfraKind::SerialMissing => "the serial log is missing or empty",
             InfraKind::NoExitStatus => "the VM ended without reporting an exit status",
             InfraKind::ExitReportMismatch => {
@@ -125,7 +129,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 32] = [
+    const ALL: [InfraKind; 34] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -137,6 +141,8 @@ mod tests {
         InfraKind::StoppedAgain,
         InfraKind::LogBound,
         InfraKind::LowSpace,
+        InfraKind::LowMemory,
+        InfraKind::OtherVms,
         InfraKind::SerialMissing,
         InfraKind::NoExitStatus,
         InfraKind::ExitReportMismatch,

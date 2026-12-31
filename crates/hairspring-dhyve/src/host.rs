@@ -30,6 +30,10 @@ pub const ENV_CORE: &str = "HAIRSPRING_DHYVE_CORE";
 pub const ENV_KEEP_SAVES: &str = "HAIRSPRING_DHYVE_KEEP_SAVES";
 /// A save is as big as the guest's memory, so a mistyped number must not fill the disk.
 pub const MAX_KEEP_SAVES: u32 = 16;
+/// How many seeds run at once, 1 to [`MAX_SEEDS_AT_ONCE`]. Not set: one.
+pub const ENV_SEEDS_AT_ONCE: &str = "HAIRSPRING_DHYVE_SEEDS_AT_ONCE";
+/// One VM for each core that a VM may be given: two guests never share a core, and core 0 is left to the host.
+pub const MAX_SEEDS_AT_ONCE: u32 = ALLOWED_CORES.len() as u32;
 pub const ENV_PIN_BHYVE: &str = "HAIRSPRING_DHYVE_PIN_BHYVE";
 pub const ENV_PIN_BHYVECTL: &str = "HAIRSPRING_DHYVE_PIN_BHYVECTL";
 pub const ENV_PIN_LIB: &str = "HAIRSPRING_DHYVE_PIN_LIB";
@@ -92,6 +96,8 @@ pub struct HostConfig {
     pub shape: VmShape,
     /// How many saves are kept for later runs of the same input; 0, the default, keeps none.
     pub keep_saves: u32,
+    /// How many seeds run at once; 1, the default, is one after another.
+    pub seeds_at_once: u32,
 }
 
 /// A required setting that is missing.
@@ -161,7 +167,15 @@ impl HostConfig {
             require_regular_files: true,
             shape: VmShape::default(),
             keep_saves: 0,
+            seeds_at_once: 1,
         }
+    }
+
+    /// The cores of the VMs that run at once, in the order of their seeds: this host's own core first, so that a seed that runs
+    /// alone has the core it has without the setting, then the others that a VM may be given.
+    pub(crate) fn cores(&self) -> impl Iterator<Item = u32> + '_ {
+        let others = ALLOWED_CORES.into_iter().filter(|c| *c != self.core);
+        std::iter::once(self.core).chain(others)
     }
 
     /// The same settings for a VM of `shape`.
@@ -228,6 +242,13 @@ impl HostConfig {
                 .ok()
                 .filter(|n| *n <= MAX_KEEP_SAVES)
                 .ok_or(MissingSetting(ENV_KEEP_SAVES))?;
+        }
+        if let Some(seeds) = text(ENV_SEEDS_AT_ONCE) {
+            host.seeds_at_once = seeds
+                .parse()
+                .ok()
+                .filter(|n| (1..=MAX_SEEDS_AT_ONCE).contains(n))
+                .ok_or(MissingSetting(ENV_SEEDS_AT_ONCE))?;
         }
         host.pins = Pins {
             bhyve: text(ENV_PIN_BHYVE),
@@ -445,6 +466,35 @@ mod tests {
         assert!(fast.connect_wait < std.connect_wait);
         assert!(fast.trial_cap < std.trial_cap);
         assert_eq!(std.connect_wait, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn seeds_run_one_at_a_time_unless_two_or_three_are_asked_for() {
+        let with = |value: Option<&str>| {
+            let mut all = ALL.to_vec();
+            all.extend(value.map(|v| (ENV_SEEDS_AT_ONCE, v)));
+            HostConfig::from_lookup(lookup_of(&all)).map(|h| h.seeds_at_once)
+        };
+        assert_eq!(with(None), Ok(1));
+        for (text, n) in [("1", 1), ("2", 2), ("3", 3)] {
+            assert_eq!(with(Some(text)), Ok(n));
+        }
+        for bad in ["0", "4", "-1", "all"] {
+            assert_eq!(
+                with(Some(bad)),
+                Err(MissingSetting(ENV_SEEDS_AT_ONCE).into()),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cores_of_a_group_start_with_the_hosts_own_and_never_hold_core_0_or_one_twice() {
+        let mut host = HostConfig::from_lookup(lookup_of(&ALL)).unwrap();
+        for (own, cores) in [(1, [1, 2, 3]), (2, [2, 1, 3]), (3, [3, 1, 2])] {
+            host.core = own;
+            assert_eq!(host.cores().collect::<Vec<_>>(), cores);
+        }
     }
 
     #[test]

@@ -46,7 +46,6 @@ pub(crate) struct Walk {
     pub(crate) project_dir: PathBuf,
     /// Those of the variables named by secrets and configs that have a value.
     pub(crate) variables: BTreeSet<String>,
-    networks: BTreeSet<String>,
     other_tools: bool,
     notices: Lines,
     refusals: Lines,
@@ -61,10 +60,6 @@ impl Walk {
     pub(crate) fn refuse(&mut self, at: &At, why: &str) {
         let text = format!("`{}` is not supported: {why}", at.path);
         self.refusals.add(at.service, text);
-    }
-
-    pub(crate) fn uses_network(&mut self, name: &str) {
-        self.networks.insert(name.to_string());
     }
 
     /// Answers every key of `value`, which is at `at`, from `table`.
@@ -90,23 +85,6 @@ impl Walk {
             Some(Answer::Look(look)) => look(self, at, value),
             None => self.refuse(at, "this command has no rule for it"),
         }
-    }
-
-    fn several_networks(&mut self) {
-        if self.networks.len() < 2 {
-            return;
-        }
-        let names: Vec<&str> = self.networks.iter().map(String::as_str).collect();
-        let why = format!(
-            "the services use {} networks ({}). Hairspring cannot keep several networks apart, and joining them would hide a separation you asked for",
-            names.len(),
-            names.join(", ")
-        );
-        let at = At {
-            service: None,
-            path: "networks".into(),
-        };
-        self.refuse(&at, &why);
     }
 }
 
@@ -149,7 +127,6 @@ pub fn check(
             .canonicalize()
             .unwrap_or_else(|_| project_dir.to_path_buf()),
         variables: variables.clone(),
-        networks: BTreeSet::new(),
         other_tools: false,
         notices: Lines::default(),
         refusals: Lines::default(),
@@ -166,7 +143,6 @@ pub fn check(
         };
         walk.object(&at, service, keys::SERVICE);
     }
-    walk.several_networks();
     if walk.other_tools {
         let text = "`develop` and `x-...` keys are for other tools and are not used";
         walk.notices.add(None, text.into());

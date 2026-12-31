@@ -72,6 +72,9 @@ pub struct Context {
     pub build: String,
     pub cpu_model: Option<String>,
     pub os_release: Option<String>,
+    /// SHA-256 of the guest image, when it was read back from its file a moment ago; `None` reads it here. An image can be more
+    /// than a gigabyte.
+    pub image_sha256: Option<String>,
 }
 
 fn file_part(path: &Path) -> String {
@@ -194,7 +197,13 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
 /// it the parts and the id are those of every earlier build.
 pub fn compute_with(host: &HostConfig, context: &Context, ready: bool) -> InputId {
     let mut parts: Vec<(&'static str, String)> = vec![
-        ("image_sha256", file_part(&host.initrd)),
+        (
+            "image_sha256",
+            context
+                .image_sha256
+                .clone()
+                .unwrap_or_else(|| file_part(&host.initrd)),
+        ),
         ("kernel_sha256", file_part(&host.kernel)),
         ("bhyve_sha256", file_part(&host.bhyve)),
         ("bhyvectl_sha256", file_part(&host.bhyvectl)),
@@ -271,6 +280,7 @@ pub(crate) fn gather_context(session: &Session) -> Context {
         build: session.build.clone(),
         cpu_model: spawner.sysctl_line("hw.model"),
         os_release: spawner.sysctl_line("kern.osrelease"),
+        image_sha256: None,
     }
 }
 
@@ -383,6 +393,7 @@ mod tests {
             build: "abc1234 2026-12-28".into(),
             cpu_model: Some("Some CPU".into()),
             os_release: Some("15.0-RELEASE".into()),
+            image_sha256: None,
         }
     }
 
@@ -407,6 +418,19 @@ mod tests {
         assert!(bundle_checkpoint_at(&odd)
             .unwrap_err()
             .contains("does not know"));
+    }
+
+    #[test]
+    fn an_image_hash_from_a_moment_ago_gives_the_id_that_reading_the_image_gives() {
+        let (host, _dir) = host("image-hash");
+        let read = compute(&host, &context());
+        let given = |sha: String| Context {
+            image_sha256: Some(sha),
+            ..context()
+        };
+        let sha = sha256_file(&host.initrd).unwrap();
+        assert_eq!(compute(&host, &given(sha)), read);
+        assert_ne!(compute(&host, &given("another".into())).id, read.id);
     }
 
     #[test]
