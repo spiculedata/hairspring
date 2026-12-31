@@ -230,6 +230,7 @@ impl Backend for Described {
         BackendLimits {
             max_parallelism: Some(3),
             max_trial_seconds: Some(5),
+            ..BackendLimits::default()
         }
     }
     fn supports(&self, kind: &TargetKind) -> bool {
@@ -428,4 +429,79 @@ fn a_bundle_that_names_no_backend_is_said_to_be_possibly_older() {
     let said = out.warnings.join(" ");
     assert!(!out.ran, "{said}");
     assert!(said.contains("records no backend"), "{said}");
+}
+
+/// Answers a confirmation with the wall budget it was given.
+struct Budgeted {
+    limits: BackendLimits,
+}
+
+impl Backend for Budgeted {
+    fn id(&self) -> &'static str {
+        "hermit"
+    }
+    fn limits(&self) -> BackendLimits {
+        self.limits
+    }
+    fn supports(&self, kind: &TargetKind) -> bool {
+        matches!(kind, TargetKind::Process { .. })
+    }
+    fn run(
+        &self,
+        _: &TargetSpec,
+        _: &RunRequest,
+        _: Budget,
+        _: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        unreachable!("not used")
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        unreachable!("not used")
+    }
+    fn confirm(
+        &self,
+        _: &TargetSpec,
+        _: Option<&TargetSpec>,
+        _: &Bundle,
+        req: &ConfirmRequest,
+        _: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<Vec<CheckResult>, EngineError> {
+        Err(EngineError::Backend(format!("{}s", req.wall().as_secs())))
+    }
+}
+
+#[test]
+fn a_confirmation_is_held_to_the_limits_of_the_targets_own_backend() {
+    let ask = |limits, wall_secs| {
+        let e = Engine::new(Arc::new(Registry::new()), Config::parse(PROCESS).unwrap())
+            .with_backend(Arc::new(Budgeted { limits }));
+        let bundle = Bundle::new(1, "b", Vec::new())
+            .with_target("p")
+            .with_backend("hermit");
+        let req = ConfirmRequest {
+            wall_secs,
+            ..ConfirmRequest::default()
+        };
+        e.confirm(&bundle, &req, &mut |_| true)
+            .unwrap_err()
+            .to_string()
+    };
+    let own = BackendLimits {
+        default_confirm_seconds: Some(1_800),
+        max_confirm_seconds: Some(7_200),
+        ..BackendLimits::default()
+    };
+    let none = BackendLimits::default();
+    assert!(ask(none, None).ends_with("120s"));
+    assert!(ask(none, Some(600)).ends_with("600s"));
+    assert!(ask(none, Some(601)).contains("1-600"));
+    assert!(ask(own, None).ends_with("1800s"));
+    assert!(ask(own, Some(7_200)).ends_with("7200s"));
+    assert!(ask(own, Some(7_201)).contains("1-7200"));
+}
+
+#[test]
+fn limits_a_backend_does_not_state_are_not_sent() {
+    let text = serde_json::to_string(&BackendLimits::default()).unwrap();
+    assert!(!text.contains("confirm"), "{text}");
 }

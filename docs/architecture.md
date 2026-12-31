@@ -103,14 +103,16 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
   `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
-- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
+- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
+  states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
+  experimental dhyve backend states them.
 
 | Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
 |---|---|---|---|---|---|---|---|---|---|
 | `sim` | yes | no | yes | no | no | no | no | no | not stated |
 | `wasm` | yes | no | yes | no | no | no | no | no | not stated |
 | `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
-| `dhyve` (experimental, off by default) | no | no | no | no | no | no | yes | yes | 1 |
+| `dhyve` (experimental, off by default) | yes | yes | no | yes | no | no | yes | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -177,7 +179,18 @@ statistics of each run.
 Before it runs, a worker may report the hashes of the inputs of its run to `POST /api/worker/jobs/{job}/inputs` (see
 "Run inputs (schema version 8)" below). A worker sends its trials to `POST /api/worker/jobs/{job}/trials` in batches of at most 256 records and about
 1.5 MiB. The server decodes every digest, checks each field against the protocol limits, applies the catalog
-changes, and stores the batch all or nothing. Sending a batch again changes nothing. The server then folds the
+changes, and stores the batch all or nothing. Sending a batch again changes nothing. A record that breaks a rule does not
+cost the batch: the server stores a stand-in for it with its number, its seed, its verdict (a pass that the record's own
+digest contradicts becomes `unusable`) and a reason that starts with `ROW_REFUSED_REASON` ("not stored as sent: "), then
+names the rule and, when it can be shown, gives the worker's own reason. A worker cannot send that start itself. The
+stand-in is never rated. Its catalog changes are still taken when they are valid by themselves, because later records depend on
+them; when they are not, none is, and every later record that needs one of them is refused in the same way. The trial's `refused` flag and the `refused` count in the answer to the worker show it. A run with such a row never
+ends as passed: a claimed pass becomes inconclusive (failed when a refused row is a violation, an error when no trial was
+rated), the run is marked `ingest_incomplete`, its completion reads `rows_refused` ("some trials were
+not stored as sent: trial data is incomplete"), and a warning says how many rows there were, which was the first and why. A search
+whose worker reported a failure keeps `stopped_at_first_failure`, with the same warning, and a run that ended as an error or was cancelled reads `aborted`. A record
+whose number or seed is not one of the run's, or that differs from the row already stored under its number, still refuses the
+whole batch. The server then folds the
 digests itself when the job finishes and stores only its own figures; a worker's statistics are never read.
 
 Trust: a worker has an administrator-set `trusted` flag (default off for remote workers, on for the process's own).

@@ -204,6 +204,7 @@ describe('no case reads as a pass', () => {
     ['cancelled', input({ state: 'cancelled', completion: { kind: 'aborted' } }), false],
     ['ended early', input({ completion: { kind: 'ended_early' } }), false],
     ['digest allowance used up', input({ completion: { kind: 'digest_allowance_used_up' } }), false],
+    ['refused rows', input({ completion: { kind: 'rows_refused' } }), false],
     ['step limited', input({ completion: { kind: 'time_or_step_limited', trials_run: 2, trials_budget: 30 } }), false],
     ['ingest incomplete', input({ ingestIncomplete: true }), false],
     ['sweep partial', input({ sweep: sweepSummary({ passes: 100, violations: 0 }), sweepPartial: true }), false],

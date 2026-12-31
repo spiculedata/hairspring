@@ -62,9 +62,17 @@ export function FailurePage({ id }: { id: string }) {
           Nothing was run: the bundle was recorded on another backend than this target's. This does not show the bug is fixed.
         </p>
       )}
-      {replay && !ranNothing && <ReplayVerdict failedAgain={replay.reproduced} />}
+      {replay && !ranNothing && replay.other_failure !== undefined && (
+        <p role="status">
+          Failed on replay, but not as recorded: {replay.other_failure}. This is not the recorded failure, and it does not show the bug is fixed.
+        </p>
+      )}
+      {replay && !ranNothing && replay.other_failure === undefined && replay.inconclusive !== undefined && (
+        <p role="status">The replay shows nothing either way: {replay.inconclusive}</p>
+      )}
+      {replay && !ranNothing && replay.other_failure === undefined && replay.inconclusive === undefined && <ReplayVerdict failedAgain={replay.reproduced} />}
       <FailureSteps steps={stepsToShow} />
-      <FailureConfirmation failureId={id} refusal={refusals.confirm} />
+      <FailureConfirmation failureId={id} refusal={refusals.confirm} wallSecs={refusals.confirmWallSecs} />
       <h2>Bundle</h2>
       <pre className="log log-wrap" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>
     </>

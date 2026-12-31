@@ -17,6 +17,12 @@
   and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
   answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
   page at a line. See `docs/web-ui.md` and `docs/api.md`.
+- Experimental, off by default: a finding of the dhyve backend can be replayed (`hairspring replay`) and confirmed (`hairspring confirm`, with
+  `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
+  an earlier version can be replayed too. A seed that fails in another way than recorded is
+  neither: the command says so and exits with 3. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
+  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
+  `docs/experimental-dhyve-backend.md`.
 - Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
   what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
   rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its
@@ -25,6 +31,11 @@
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
   See `docs/web-ui.md`.
+- dhyve backend (experimental, off by default): a machine whose guest began before the machine was set up is no longer saved. It is started again,
+  three times at most, and then the run ends with an error that says so. See `docs/dhyve-internals.md`.
+- dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
+  finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
+  more. See `docs/dhyve-internals.md`.
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
@@ -76,6 +87,9 @@
   request's body comes a moment after its head. The work was done, but the client could lose the answer or its next request. The
   server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
   `docs/architecture.md`.
+- One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
+  marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
+  never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.

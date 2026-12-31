@@ -1,7 +1,10 @@
 //! The fake `bhyve`: connects to the control socket it is given and plays a VM's part, as scripted by the `modes` file.
 //!
-//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N` (make runs);
+//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N`, `began_early` (the guest's first exit is logged before the connect line),
+//! `no_start_lines` (neither line is logged) (make runs);
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `armed_off`, `stop_logged`,
+//! `wrong_stop` (after its guest's lines the VM says that it did not stop where it was told to, and ends by status 6), `wrong_stop_quiet` (the status
+//! alone), `vm_status=N` (the status of a VM whose guest made its exit call),
 //! `guest_ms=N`, `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
 //!
 //! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
@@ -17,6 +20,9 @@
 //! `unpack_fail` (make runs) prints the kernel's line for an archive it could not unpack; `launch_fail`
 //! (make runs) prints a launch-failure line and does not report ready; `events_hang` (restore runs) prints the scripted
 //! lines, with no exit report, and holds until destroyed.
+//!
+//! `final_regs=HEX`, `final_mem=HEX`, `final_devices=HEX` and `branches=N` (restore runs) change what the log of a normal exit
+//! says of the VM's final state.
 //!
 //! `exit_past_log_bound` (restore runs) writes more run-log output than any bound in one write after the exit report.
 //!
@@ -415,6 +421,18 @@ fn write_state_files(vm: &Vm) {
 
 fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     vm.touch_uart();
+    // The order that real logs show: connected, then the guest's first exit. `began_early` is the other order, `no_start_lines` a log
+    // that shows neither.
+    let connected = connect_text(vm.option("dhyve.director.control"));
+    let exit = "VMEXIT reason=INOUT(0) rip=0x4dfee48".to_string();
+    if vm.has("began_early") {
+        vm.det(&exit);
+        sleep(Duration::from_millis(100));
+        vm.det(&connected);
+    } else if !vm.has("no_start_lines") {
+        vm.det(&connected);
+        vm.det(&exit);
+    }
     write_state_files(vm);
     if vm.has("rdrand_warning") {
         eprintln!("RDRAND exit not supported");
@@ -877,6 +895,14 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     for line in vm.fake.events(seed) {
         vm.uart_line(&line);
     }
+    if vm.has("wrong_stop") {
+        vm.det("WRONG_STOP target=1000 count=1007, exiting");
+        eprintln!("bhyve: a deterministic stop for branch 1000 was not at its count (found at 1007): this run must not be used");
+        return 6;
+    }
+    if vm.has("wrong_stop_quiet") {
+        return 6;
+    }
     // `limit_log`: the program spins until the fence fires. As bhyve does (`bhyverun.c`, the DET_FENCE case): the exit and the
     // timer state are logged, then the three final hashes, then the VM tells its director, whose end of the connection is
     // closed, and ends. `limit_cut` is the same with the log ending at the fence exit, `halt_end` a guest halt that logs its
@@ -924,12 +950,21 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         // The guest's exit call ends the VM as the real one does: the exit and the three hashes, with the status the report gives.
         let status = if signal > 0 { 128 + signal } else { code };
         let status = status + i32::from(vm.has("exit_status_differs"));
+        // `branches=N`: how many branches the program used after the restore.
+        let used = big_word_value(&vm.words, "branches").unwrap_or(251);
+        vm.det(&format!(
+            "VTIME 3141495121 -> 3141496128 (+{used} branches)"
+        ));
         vm.det("VMEXIT reason=VMCALL(26) rip=0x4003a7");
         vm.det("VMCALL nr=0xff rbx=0 rcx=0x65 rdx=0xfffffff3");
         vm.det(&format!("VMCALL_EXIT: code={status}"));
         for name in ["final_regs", "final_mem", "final_devices"] {
-            vm.det(&format!("STATE_HASH {name}=0x10b8a092f329ec41"));
+            // `final_regs=HEX`, `final_mem=HEX` and `final_devices=HEX`: another final state than every other start's.
+            let hash = word_text(&vm.words, name)
+                .unwrap_or("10b8a092f329ec41")
+                .to_string();
+            vm.det(&format!("STATE_HASH {name}=0x{hash}"));
         }
     }
-    0
+    word_value(&vm.words, "vm_status").unwrap_or(0)
 }

@@ -25,6 +25,7 @@ mod output_view;
 mod properties;
 mod property_query;
 mod query;
+mod refused_row;
 mod result_cache;
 mod run_facts;
 mod run_inputs;
@@ -64,6 +65,7 @@ pub use query::{
     PropertyQuery, SeedQuery, StripQuery, TrialQuery, DEFAULT_PAGE, MAX_PAGE, MAX_PREFIX_BYTES,
     MAX_SEED_PAGE, MAX_STRIP_PAGE,
 };
+pub use refused_row::ROW_REFUSED_REASON;
 pub use run_inputs::{RunInputsReceipt, RunInputsSubmission, RunInputsView};
 pub use search::{
     PropertyGuest, PropertyHit, SearchResults, SearchScope, TargetHit, MAX_SEARCH_CHARS,
@@ -207,13 +209,17 @@ impl Service {
             .config()
             .targets
             .values()
-            .map(|t| TargetInfo {
+            .map(|t| (t, engine.backend_info(t)))
+            .map(|(t, info)| TargetInfo {
                 name: t.name.clone(),
                 kind: t.kind.name().to_string(),
                 description: t.description.clone(),
                 budget: t.budget,
                 backend: t.kind.backend_id().to_string(),
-                capabilities: engine.backend_info(t).map(|info| info.capabilities),
+                confirm_wall_secs: info
+                    .as_ref()
+                    .and_then(|info| info.limits.default_confirm_seconds),
+                capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
             })
             .collect()

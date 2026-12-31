@@ -64,7 +64,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
-| `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
+| `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`); `refused` is true for a trial whose record broke a rule, of which only the number, seed, verdict and reason were kept |
 | `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
@@ -125,6 +125,8 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
+- `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's
+  usual time in `GET /api/me`. Only the experimental `dhyve` backend does.
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
   `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
   names a path on the host.
@@ -547,7 +549,8 @@ $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: applic
 the recording; a replay that did not reproduce the failure then shows nothing about whether it is fixed. A bundle
 recorded on another backend than the target's is not run: the answer is `200` with `"ran":false`,
 `"environment_changed":true`, `"reproduced":false` and no steps, and `warnings` says which backends are involved. `ran`
-is left out when the replay ran. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
+is left out when the replay ran. `inconclusive` is there when the replay ran, did not reproduce the failure and shows nothing for another
+reason than the environment, and says which; only the experimental `dhyve` backend gives it, and a replay there takes minutes. `other_failure` is there when the target still fails but not as recorded, and says how (that backend only); `inconclusive` is then set too. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
 loader changed is a `409` with `"code":"environment_mismatch"`. Only a few replays run at once, and one over the cap
 is refused with a 429 (below).
 The command-line form is `hairspring replay`, with its own exit codes, in the [quickstart](quickstart.md#replay-a-bundle).

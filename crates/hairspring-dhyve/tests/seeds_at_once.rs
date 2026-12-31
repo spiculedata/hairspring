@@ -1105,3 +1105,18 @@ fn a_vm_that_will_not_end_is_named_the_others_count_and_no_group_starts_beside_i
     assert_eq!(next[0].as_ref().unwrap_err().kind, InfraKind::OtherVms);
     assert_eq!(rig.starts().len(), starts, "nothing was started");
 }
+
+#[test]
+fn a_seed_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_more_after_its_group() {
+    let rig = rig("sao-wrong-stop", 3);
+    rig.modes(&["user", WORK, "user guest_ms=700 wrong_stop", WORK, WORK]);
+    let run = sweep(&rig, 3);
+    assert_eq!(
+        run.verdicts(),
+        [(100, Pass), (101, Pass), (102, Pass)],
+        "{:?}",
+        run.seen
+    );
+    assert!(run.says("seed 101: the machine did not stop at the count it was told to"));
+    assert_eq!(rig.start_words().len(), 5);
+}

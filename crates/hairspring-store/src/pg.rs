@@ -648,6 +648,10 @@ impl Store for PgStore {
         trials::count_trials(&mut *self.client()?, run_id)
     }
 
+    fn trials_with_reason_start(&self, run_id: &str, start: &str) -> Result<Vec<u64>> {
+        trials::trials_with_reason_start(&mut *self.client()?, run_id, start)
+    }
+
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
         trials::get_trial(&mut *self.client()?, run_id, seq)
     }

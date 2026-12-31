@@ -1,7 +1,12 @@
 //! The target listing names each target's backend, and a run records the same name.
-use hairspring_engine::config::Config;
+use hairspring_core::bundle::Bundle;
+use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::backend_info::BackendLimits;
+use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::erased::Registry;
+use hairspring_engine::report::{ReplayOutcome, RunOutcome};
+use hairspring_engine::EngineError;
 use hairspring_service::{Service, StartRun};
 use hairspring_store::{SqliteStore, Store};
 use std::sync::Arc;
@@ -80,4 +85,54 @@ fn only_a_dhyve_target_lists_its_machine_settings_with_the_defaults_filled_in() 
         !listed.to_string().contains("private-root"),
         "no host path is listed"
     );
+}
+
+/// A backend that states how long a confirmation takes, or does not.
+struct Stated(Option<u64>);
+
+impl Backend for Stated {
+    fn id(&self) -> &'static str {
+        "hermit"
+    }
+    fn limits(&self) -> BackendLimits {
+        BackendLimits {
+            default_confirm_seconds: self.0,
+            max_confirm_seconds: self.0,
+            ..BackendLimits::default()
+        }
+    }
+    fn supports(&self, _: &TargetKind) -> bool {
+        true
+    }
+    fn run(
+        &self,
+        _: &TargetSpec,
+        _: &RunRequest,
+        _: Budget,
+        _: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        unreachable!("not used")
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        unreachable!("not used")
+    }
+}
+
+#[test]
+fn a_target_lists_how_long_a_confirmation_takes_only_when_its_backend_states_it() {
+    for stated in [None, Some(1_800)] {
+        let engine = Engine::new(Arc::new(Registry::new()), Config::parse(CONFIG).unwrap())
+            .with_backend(Arc::new(Stated(stated)));
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let listed = serde_json::to_value(Service::new(store).list_targets(&engine)).unwrap();
+        assert_eq!(
+            listed[0].get("confirm_wall_secs").and_then(|v| v.as_u64()),
+            stated,
+            "{listed}"
+        );
+        assert_eq!(
+            listed[0].get("confirm_wall_secs").is_some(),
+            stated.is_some()
+        );
+    }
 }

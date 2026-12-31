@@ -153,7 +153,8 @@ fn confirm_sweep_failures(
     Ok(Some(true))
 }
 
-/// `--confirm` on a process target whose backend cannot confirm is refused before any run starts: a prepare can take minutes.
+/// `--confirm` is refused before any run starts on a process target whose backend cannot confirm, and on one whose confirmation takes
+/// minutes for each finding (it states limits of its own): there each finding is confirmed by a command of its own.
 fn refuse_confirm_without_backend_support(
     ctx: &Ctx,
     args: &TestArgs,
@@ -170,6 +171,13 @@ fn refuse_confirm_without_backend_support(
             continue;
         }
         if let Some(info) = ctx.engine.backend_info(spec) {
+            if info.capabilities.confirm && info.limits.max_confirm_seconds.is_some() {
+                return Err(format!(
+                    "--confirm is not available for target `{name}` on the {} backend: a confirmation takes minutes there for each failing seed; run the sweep, then `hairspring confirm` with the run id or with one bundle",
+                    info.id
+                )
+                .into());
+            }
             if !info.capabilities.confirm {
                 return Err(format!(
                     "--confirm is not available for target `{name}` on the {} backend; run the failing seed again with `--sweep --seeds N..N+1` (that starts from a fresh prepare, unless the backend was told to keep its saves)",

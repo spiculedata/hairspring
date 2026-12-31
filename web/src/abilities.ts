@@ -44,15 +44,19 @@ export interface Refusals {
   /** Why there is no replay; undefined when there is one, or when that is not known. */
   readonly replay?: string;
   readonly confirm?: string;
+  /** How long one confirmation may take on this backend, when it states its own limit. */
+  readonly confirmWallSecs?: number;
 }
 
 /** What the backend of `target` is known not to do. Anything not known is not refused. */
 export function refusalsOf(target: Target | undefined): Refusals {
   const c = target?.capabilities;
+  const own = target?.confirm_wall_secs;
   if (target?.backend === undefined || c === undefined || c === null) return {};
   return {
     ...(c.replay === false ? { replay: noReplayText(target.backend) } : {}),
     ...(c.confirm === false ? { confirm: noConfirmText(target.backend) } : {}),
+    ...(own === undefined ? {} : { confirmWallSecs: own }),
   };
 }
 

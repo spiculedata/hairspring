@@ -35,6 +35,8 @@ pub enum ChainEnd {
     SaveFailed,
     FilesAbsent,
     ShutdownFailed,
+    /// The guest was not stopped at the count it was told to stop at.
+    WrongStop,
     OtherInfra,
     /// c1's files changed during or after the slice.
     C1ChangedInSlice,
@@ -65,6 +67,7 @@ impl ChainEnd {
             ChainEnd::SaveFailed => "CHAIN-INFRA:R6 failed",
             ChainEnd::FilesAbsent => "CHAIN-INFRA:files absent",
             ChainEnd::ShutdownFailed => "CHAIN-INFRA:shutdown failed",
+            ChainEnd::WrongStop => "CHAIN-INFRA:stopped at the wrong count",
             ChainEnd::OtherInfra => "CHAIN-INFRA:other",
             ChainEnd::C1ChangedInSlice => "CHAIN-INFRA:c1 changed",
             ChainEnd::C2Size => "C2-FAIL:size",
@@ -113,6 +116,7 @@ impl ChainEnd {
             | ChainEnd::SaveFailed
             | ChainEnd::FilesAbsent
             | ChainEnd::ShutdownFailed
+            | ChainEnd::WrongStop
             | ChainEnd::OtherInfra => "END:CHAIN-FAIL",
             ChainEnd::C1ChangedInSlice | ChainEnd::C1ChangedBeforeRestore => "END:CKPT-CHANGED",
             ChainEnd::C2Size | ChainEnd::C2Memsize | ChainEnd::C2Module => "END:C2-CHECK",
