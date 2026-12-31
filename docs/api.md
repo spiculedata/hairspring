@@ -241,7 +241,7 @@ been heard from for 24 hours is removed when the table is full. A real reply fro
 `run` token:
 
 ```json
-{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["embedded"]},"caps_json":"{\"backends\":[\"embedded\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
+{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["sim","wasm"]},"caps_json":"{\"backends\":[\"sim\",\"wasm\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
 ```
 
 and the shape of a worker that holds a job (a trimmed example, not a captured reply):
@@ -274,7 +274,9 @@ and the shape of a worker that holds a job (a trimmed example, not a captured re
 - `trusted` is the flag an administrator sets ([`POST /api/workers/{id}/trust`](#post-apiworkersidtrust)). Remote workers
   start untrusted; the server's own workers are trusted.
 - `capabilities` is what the worker sent when it registered, when that was valid JSON, and `null` otherwise. The
-  original text is `caps_json`. Capabilities are the worker's own statement and are not checked.
+  original text is `caps_json`. Capabilities are the worker's own statement and are not checked. `backends` names the
+  backends whose machine check (`hairspring doctor --backend ID`) found nothing missing when the worker started. Workers
+  of earlier versions sent `sim` (the server's own: `embedded`) whatever they could run.
 - `current_jobs` names up to three jobs the worker holds, oldest first: the run, the kind of job, when the lease ends
   and how many times the job has been leased. `leased_jobs` counts the live leases the server reads at once, which is at
   most 5000 in all, so a fleet holding more than that is undercounted.
