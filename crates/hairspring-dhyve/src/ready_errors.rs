@@ -198,8 +198,7 @@ fn holds_all(bytes: &[u8], marks: &[&[u8]]) -> bool {
 }
 
 /// Refuses, before any VM starts, a guest image that was built before ready mode: it would ignore the mode and start the
-/// program from the beginning in each trial. The images are plain archives, so the launcher's and `init`'s own text is in the
-/// file and is what is looked for, not a guess from the file's name or size.
+/// program from the beginning in each trial.
 pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
     match image_has(base, &READY_MARKS)? {
         true => Ok(()),
@@ -207,7 +206,8 @@ pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
     }
 }
 
-/// Whether the guest image at `base` holds each of `marks`.
+/// Whether the guest image at `base` holds each of `marks`. The images are plain archives, so the launcher's and `init`'s own text
+/// is in the file and is what is looked for, not a guess from the file's name or size.
 pub(crate) fn image_has(base: &Path, marks: &[&[u8]]) -> Result<bool, InfraError> {
     let file = open_regular(base).map_err(|e| InfraError::io("read the guest image", &e))?;
     let mut bytes = Vec::new();

@@ -151,6 +151,10 @@ impl Backend for DhyveBackend {
         ) && kind.backend_id() == BACKEND_ID
     }
 
+    fn takes_branches(&self) -> bool {
+        true
+    }
+
     fn run(
         &self,
         spec: &TargetSpec,
@@ -223,6 +227,7 @@ mod tests {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: backend.map(String::from),
         }
     }

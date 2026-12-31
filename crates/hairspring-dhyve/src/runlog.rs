@@ -8,6 +8,8 @@
 //!  1. a debug exit at exactly the restored instruction pointer (`VMEXIT reason=DEBUG(21) rip=0x<hex>`);
 //!  2. the one `VTIME 0 -> <vtime> (+<branches> branches)` line whose values are the stop's own.
 
+use crate::wire::Kind;
+
 /// The most of a line shown in a message.
 pub const SHOWN_BYTES: usize = 80;
 /// The text the VM logs when its control connection is made.
@@ -17,6 +19,14 @@ const EXCLUDED_PREFIXES: [&str; 2] = ["director stale resume", "director unknown
 /// The text of the stop line for an event.
 pub fn stop_text(stop_seq: u64, branch_count: u64) -> String {
     format!("director stop kind=1 stop_seq={stop_seq} branch_count={branch_count} probe_id=0")
+}
+
+/// [`stop_text`] for a stop of `kind`: the number logged is the message type (`Ready` 1, `Stopped` 2).
+pub fn stop_text_of(kind: Kind, stop_seq: u64, branch_count: u64) -> String {
+    format!(
+        "director stop kind={} stop_seq={stop_seq} branch_count={branch_count} probe_id=0",
+        kind.code()
+    )
 }
 
 /// The text of the connect line for a control socket.
@@ -57,11 +67,15 @@ pub fn stop_held(raw: &[u8], stop_seq: u64, branch_count: u64) -> Option<bool> {
 
 /// [`stop_held`] on a reader, a line at a time, so a large log is not held in memory.
 pub fn stop_held_in<R: std::io::BufRead>(
-    mut reader: R,
+    reader: R,
     stop_seq: u64,
     branch_count: u64,
 ) -> Option<bool> {
-    let stop = stop_text(stop_seq, branch_count);
+    line_held_in(reader, &stop_text(stop_seq, branch_count))
+}
+
+/// Whether the det line `stop` is the last one, as [`stop_held`] says it.
+pub(crate) fn line_held_in<R: std::io::BufRead>(mut reader: R, stop: &str) -> Option<bool> {
     let mut seen = false;
     let mut line = Vec::new();
     loop {
@@ -308,6 +322,8 @@ pub enum ScanState {
 /// What a restore's scan needs to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreScanKeys {
+    /// The kind of the stop the checkpoint was taken at.
+    pub kind: Kind,
     pub stop_seq: u64,
     pub branch_count: u64,
     pub vtime_ns: u64,
@@ -336,7 +352,7 @@ pub struct RestoreScan {
 impl RestoreScan {
     pub fn new(keys: RestoreScanKeys) -> RestoreScan {
         RestoreScan {
-            stop: stop_text(keys.stop_seq, keys.branch_count),
+            stop: stop_text_of(keys.kind, keys.stop_seq, keys.branch_count),
             connect: connect_text(&keys.sock),
             keys,
             tail: Vec::new(),
@@ -449,6 +465,7 @@ mod tests {
 
     fn keys(rip: Option<u64>) -> RestoreScanKeys {
         RestoreScanKeys {
+            kind: Kind::Ready,
             stop_seq: 3,
             branch_count: 1000,
             vtime_ns: 5_000,

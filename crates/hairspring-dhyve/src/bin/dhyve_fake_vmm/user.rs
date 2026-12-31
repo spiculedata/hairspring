@@ -20,11 +20,12 @@
 use super::scenario::Fake;
 use hairspring_dhyve::image::{archive_entries, plain_archive_entries};
 
-const DATA_FILES: [&[u8]; 5] = [
+const DATA_FILES: [&[u8]; 6] = [
     b"hs/argv",
     b"hs/env",
     b"hs/cwd",
     b"hs/ready",
+    b"hs/branch",
     b"hs/plan.txt",
 ];
 

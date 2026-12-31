@@ -41,6 +41,7 @@ fn rig(tag: &str) -> Rig {
         hashes: ["a".into(), "b".into(), "c".into()],
         memory_seal: String::new(),
         keys: RestoreKeys {
+            kind: hairspring_dhyve::wire::Kind::Ready,
             stop_seq: 1,
             branch_count: 395_000,
             vtime_ns: 777,
@@ -336,6 +337,7 @@ fn restore_of(rig: &Rig, dir: PathBuf, stop_seq: u64) -> Vec<String> {
         hashes: ["a".into(), "b".into(), "c".into()],
         memory_seal: String::new(),
         keys: RestoreKeys {
+            kind: hairspring_dhyve::wire::Kind::Ready,
             stop_seq,
             branch_count: 395_000,
             vtime_ns: 777,
@@ -742,6 +744,7 @@ fn from_checkpoint(tag: &str, count: u64) -> (Rig, Vec<String>, Vec<String>, u64
         hashes: ["a".into(), "b".into(), "c".into()],
         memory_seal: String::new(),
         keys: RestoreKeys {
+            kind: hairspring_dhyve::wire::Kind::Ready,
             stop_seq: 1,
             branch_count: count,
             vtime_ns: 777,
