@@ -12,6 +12,9 @@
   output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
   its seed again without the faults; for an admin, where the server allows it, a command run or a file read in a copy of a trial's machine; and
   a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
+- A backend says whether every seed of a run starts from one state that is saved before the first of them: `shared_start` in the
+  capabilities of `GET /api/targets` and of the MCP `list_targets` tool, `true` for the dhyve backend (experimental, off by default). The
+  web UI's "Where the seeds start" goes by it, not by the backend's name, and is left out for a backend without it. See `docs/api.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
@@ -36,8 +39,8 @@
   the middle of a run. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
   setting nothing changes: images, input ids and results stay as they are.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
-  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. The
-  page goes by a new capability of the target's backend, `shared_start`, in `GET /api/targets` and the MCP `list_targets` tool. See `docs/web-ui.md`.
+  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
+  See `docs/web-ui.md`.
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
