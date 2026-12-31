@@ -194,9 +194,10 @@ fn counters_saturate_instead_of_overflowing() {
             .concat(),
         )
     };
-    let (_, stats) = run_of(&[big(1), big(2)]);
+    // One trial keeps at most 2^63-1 of each outcome, so it takes three to pass the largest total.
+    let (_, stats) = run_of(&[big(1), big(2), big(3)]);
     assert_eq!(stats[0].evals, u64::MAX);
-    assert_eq!(stats[0].trials_hit, 2);
+    assert_eq!(stats[0].trials_hit, 3);
 }
 
 #[test]

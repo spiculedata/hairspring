@@ -54,6 +54,12 @@
 
 ### Fixed
 
+- One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
+  2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
+  the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.
+  The same went for counts of one property that add up past 2^64-1 (now capped), for a violation text that starts with
+  words only the server writes (now shown with `reported: ` in front), and for a program with more than 8,192 properties
+  that first times out and then finishes (its records are now sent in more parts).
 - Experimental, off by default: `HAIRSPRING_DHYVE_CORE` now decides which host core runs a dhyve guest's processor. Before, it held only
   the VM program's process, and the guest ran on host core 0. By default the guest now runs on core 1. Every dhyve input id changes
   once, so saves kept by an earlier build are not used, and a kept save is used only on the core it was made on.
