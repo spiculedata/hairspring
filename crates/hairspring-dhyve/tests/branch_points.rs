@@ -845,6 +845,51 @@ fn a_replay_of_a_target_with_branch_points_gives_the_guest_what_the_trial_had() 
     nothing_left(&rig);
 }
 
+#[test]
+fn a_confirmation_of_a_target_with_branch_points_gives_every_guest_what_the_runs_had() {
+    let rig = rig("bp-confirm");
+    let spec = spec(&rig);
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let out = run(&rig, &spec, RunRequest::new("demo", 101), 1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    // Of each start: the seed and the job it read, and the names of the input files it was given.
+    let read = |rig: &Rig| -> Vec<(String, Vec<String>)> {
+        let names = |w: &Vec<String>| -> Vec<String> {
+            let files = w.iter().filter(|x| x.contains("opt/hs/"));
+            files.map(|x| x.split(',').next().unwrap().into()).collect()
+        };
+        let numbers = rig.starts().into_iter();
+        let numbers = numbers.map(|l| l.split_once(' ').unwrap().1.to_string());
+        numbers.zip(rig.start_words().iter().map(names)).collect()
+    };
+    let of_run = read(&rig);
+    assert_eq!(of_run.len(), 2, "a prepare and a trial: {of_run:?}");
+    let looks =
+        |(_, files): &(String, Vec<String>)| files.iter().any(|f| f.contains("opt/hs/look"));
+    assert!(of_run.iter().all(looks), "{of_run:?}");
+    let first = given(rig.trials().last().unwrap());
+    assert!(first.contains("look=0"), "{first}");
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    // The rig's host does not say what module it has, which is a changed environment.
+    let request = ConfirmRequest {
+        allow_environment_change: true,
+        ..ConfirmRequest::default()
+    };
+    let checks = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
+        .confirm(&spec, None, &bundle, &request, &mut |_| true)
+        .unwrap();
+    // The confirmation prepares once, runs the seed three times and replays it once.
+    let starts = &read(&rig)[2..];
+    assert_eq!(starts.len(), 5, "{starts:?}\n{checks:#?}");
+    assert_eq!(starts[0], of_run[0], "the prepare");
+    assert!(starts[1..].iter().all(|s| *s == of_run[1]), "{starts:?}");
+    let trials = rig.trials();
+    assert_eq!(trials.len(), 5, "{trials:?}");
+    assert!(trials.iter().all(|t| given(t) == first), "{trials:?}");
+    nothing_left(&rig);
+}
+
 /// What the stand-in host says of its memory: enough for three VMs.
 fn enough_memory(rig: &Rig) {
     for (name, value) in [
