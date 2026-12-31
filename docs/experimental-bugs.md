@@ -62,6 +62,8 @@ with `tmp`, and long ids of mixed letters and digits all become `#`. What stays,
 - `os error 28`, `ORA-00060`, `E11000`, SQLSTATE codes, and `ERROR 1213 (40001)` or `Error 1213:`;
 - the line in a source file, such as `stock.rs:12`.
 
+In an id with dashes or underlines the words stay: `OrderPaid-2026-12-30` becomes `OrderPaid-#`.
+
 Known to go wrong: a base64 id with a `/` in it, an id with no digits, and a random name that doesn't begin with `tmp` make two failures
 look different. An error number that the list above doesn't have, such as `Msg 2627` or `[1213]`, is taken out, so two errors look the same.
 
@@ -77,6 +79,8 @@ shared first, each with the first trial and the place where it was printed. Trea
 - A passing trial is one whose verdict is a pass, whether or not it counts towards a failure rate.
 - A run made by a tool that does not write to the run store, such as the Dapr simulator, cannot be shown.
 - Output with a part missing is used, but a line that was cut in half is never called new.
+- Passing output whose middle was cut out counts as read. So a line that passing trials printed only in the part that was cut can be called new. The
+  answer says how many outputs had a part missing.
 - If a passing trial lost output before Hairspring could keep it (`incomplete` in its record), no line of the run is called new, because the lost part
   may have held it.
 - In a guest with several services, the lines of a service other than the one under test start with its name, as in `db: FATAL: ...`.

@@ -1,5 +1,5 @@
 //! The shape of a line of output: the line without the parts that change from one trial to the next.
-use super::random::{duration_len, is_id, random_part};
+use super::random::{duration_len, is_id, key_len, meaningless_len, random_part};
 use hairspring_core::environment::is_unsafe_display_char;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -230,10 +230,19 @@ pub fn shape(line: &str) -> String {
     let mut word = "";
     let mut rest = text.as_str();
     let mut before: Option<char> = None;
+    // Bytes left of an id with dashes. The names in it stay.
+    let mut key = 0;
     while let Some(c) = rest.chars().next() {
         // Ids and times begin where a word would.
         let starts = !before.is_some_and(|c| c.is_ascii_alphanumeric());
-        let random = random_part(before, rest).filter(|_| starts);
+        let mut random = random_part(before, rest).filter(|_| starts);
+        if starts && random.is_none() {
+            if key == 0 {
+                key = key_len(rest).unwrap_or(0);
+            }
+            let len = meaningless_len(rest, key);
+            random = (len > 0).then_some(("", len));
+        }
         let time = duration_len(rest).filter(|_| starts);
         let taken = if let Some((kept, len)) = random {
             b.out.push_str(kept);
@@ -272,6 +281,7 @@ pub fn shape(line: &str) -> String {
             }
             run.len()
         };
+        key = key.saturating_sub(taken);
         before = rest[..taken].chars().next_back();
         rest = &rest[taken..];
     }
@@ -313,6 +323,51 @@ mod tests {
             "2025-01-02T03:04:05.9Z INFO started on 10.77.0.12:80",
         );
         same("pool-1-thread-3: done", "pool-2-thread-11: done");
+    }
+
+    #[test]
+    fn a_name_in_an_id_stays() {
+        assert_eq!(
+            shape("ERROR OrderPaid-2026-12-30 lost"),
+            "ERROR OrderPaid-# lost"
+        );
+        differ(
+            "ERROR OrderPaid-2026-12-30 lost",
+            "ERROR StockLost-2026-12-30 lost",
+        );
+        same(
+            "ERROR OrderPaid-2026-12-30 lost",
+            "ERROR OrderPaid-2027-01-02 lost",
+        );
+        differ("OrderService-7f3-2-1 down", "StockService-7f3-2-1 down");
+        same("OrderService-7f3-2-1 down", "OrderService-9a10-14-3 down");
+        differ(
+            "Worker-1-Order-17-Paid-3 failed",
+            "Worker-1-Order-17-Lost-3 failed",
+        );
+        differ(
+            "orderId=17_qty=3_step=2 paid",
+            "stockId=17_qty=3_step=2 paid",
+        );
+        same(
+            "orderId=17_qty=3_step=2 paid",
+            "orderId=4_qty=11_step=5 paid",
+        );
+        differ("Phase1-Step2-Checkout3", "Phase1-Step2-Refund3");
+        differ("in Test1_Case2_Pay3x", "in Test1_Case2_Ship3x");
+        differ("panic in TestPay_1_2_3", "panic in TestShip_1_2_3");
+    }
+
+    #[test]
+    fn an_id_with_dashes_and_no_name_goes_out_whole() {
+        same(
+            "token aB3-x9_Kq72Zt-81mQ gone",
+            "token 7Hc2_pQ41-Zk9wR3x-Lt0 gone",
+        );
+        same(
+            "token -aB3x9_Kq72Zt81mQ gone",
+            "token 7Hc2pQ41Zk9wR3xLt0aB gone",
+        );
     }
 
     #[test]
