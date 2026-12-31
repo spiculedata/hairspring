@@ -133,7 +133,8 @@ fn list_targets_keeps_its_fields_and_adds_the_backend_and_its_capabilities() {
             "strict_verify": false,
             "snapshot_branch": false,
             "fault_injection": false,
-            "multi_process": false
+            "multi_process": false,
+            "shared_start": false
         })
     );
 }

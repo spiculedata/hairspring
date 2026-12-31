@@ -126,7 +126,10 @@ impl Backend for DhyveBackend {
 
     /// Every flag is `false`: none is set before a stage of its own and its tests.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            shared_start: true,
+            ..Capabilities::default()
+        }
     }
 
     fn limits(&self) -> BackendLimits {
@@ -252,9 +255,9 @@ mod tests {
     }
 
     #[test]
-    fn every_capability_flag_is_false_including_replay() {
+    fn it_states_only_that_the_trials_share_their_start() {
         let c = DhyveBackend::new().capabilities();
-        assert_eq!(c, Capabilities::default());
+        assert!(c.shared_start);
         assert!(!c.replay && !c.confirm && !c.shrink && !c.strict_verify);
         assert!(!c.snapshot_branch && !c.fault_injection && !c.multi_process);
     }

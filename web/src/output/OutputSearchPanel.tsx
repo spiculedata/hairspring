@@ -7,6 +7,7 @@ import { OutputHits } from './OutputHits';
 import { OutputSeeds } from './OutputSeeds';
 import { answerSentence, gapSentences, OUTPUT_INTRO } from './outputWording';
 import { MAX_TEXT_CHARS, outputSearchPath, queryFromSearch, STREAMS, VERDICTS, type OutputQuery } from './query';
+import './output.css';
 import { useOutputSearch } from './useOutputSearch';
 
 function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q: OutputQuery) => void }) {
@@ -47,7 +48,7 @@ function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q:
         <input type="checkbox" checked={draft.ignoreCase} onChange={(e) => setDraft({ ...draft, ignoreCase: e.target.checked })} />
         Ignore case
       </label>
-      <button type="submit" disabled={draft.text === ''}>
+      <button type="submit" className="secondary" disabled={draft.text === ''}>
         Search
       </button>
     </form>
@@ -59,7 +60,7 @@ function Results({ runId, query, turn }: { runId: string; query: OutputQuery; tu
   return (
     <>
       <div role="status">
-        {seeds !== undefined && <p>{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds)}</p>}
+        {seeds !== undefined && <p className="lead">{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds)}</p>}
       </div>
       {seeds === undefined && busy && <Loading what="the kept output" />}
       {error !== undefined && <ErrorLine message={error} />}
@@ -72,7 +73,7 @@ function Results({ runId, query, turn }: { runId: string; query: OutputQuery; tu
           </ul>
           {!busy && (seeds.cursor !== undefined || error !== undefined) && (
             <p>
-              <button type="button" onClick={more}>
+              <button type="button" className="secondary" onClick={more}>
                 Search the rest
               </button>
             </p>

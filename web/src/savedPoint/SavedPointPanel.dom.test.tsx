@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import axe from 'axe-core';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, setToken } from '../api';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, ApiError, setToken } from '../api';
 import { seedsApi } from '../seeds/api';
 import { failingRow, seedRow, stripPage } from '../seeds/fixtures';
 import { MAX_STRIP_TRIALS } from '../seeds/strip';
 import { STRIP_LIVE_MS } from '../seeds/useStrip';
+import type { Target } from '../types';
 import { SavedPointPanel } from './SavedPointPanel';
 
 const serve = (codes: string, first = 0) => {
@@ -21,7 +22,16 @@ const serve = (codes: string, first = 0) => {
 };
 const mount = (backend = 'dhyve', live = false) => render(<SavedPointPanel runId="run_1" backend={backend} live={live} />);
 
+/** A target of each kind of backend, as the server lists them. */
+const targetOn = (backend: string, shared_start?: boolean): Target => ({
+  name: `on-${backend}`, kind: 'process', description: '', budget: { max_steps: 1, max_trials: 1, wall_secs: 1 }, backend,
+  capabilities: { replay: false, confirm: false, shrink: false, strict_verify: false, snapshot_branch: false, fault_injection: false, multi_process: false, shared_start },
+});
+
 describe('SavedPointPanel', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('sim', false), targetOn('dhyve', true), targetOn('older')]);
+  });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
@@ -62,13 +72,20 @@ describe('SavedPointPanel', () => {
     expect(lines[1]?.textContent).toContain('640 seeds');
   });
 
-  it('says that there is no tree for another backend, and asks the server for nothing', () => {
-    const { strip, trials } = serve('p');
-    mount('sim');
-    expect(screen.getByText(/no tree to draw/)).toBeTruthy();
-    expect(screen.queryByRole('list')).toBeNull();
+  it.each(['sim', 'older', 'unheard-of'])('is left out, and asks for no trials, unless the server says the backend shares a start: %s', async (backend) => {
+    const { strip } = serve('eve');
+    const { container } = mount(backend);
+    await waitFor(() => expect(api.targets).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(container.innerHTML).toBe('');
     expect(strip).not.toHaveBeenCalled();
-    expect(trials).not.toHaveBeenCalled();
+  });
+
+  it('goes by the capability and never by the name of the backend', async () => {
+    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('something-new', true)]);
+    serve('eve');
+    mount('something-new');
+    expect(await screen.findByRole('list', { name: 'Seeds that start from the saved point' })).toBeTruthy();
   });
 
   it('speaks of stored results, not of judged seeds, when there is nothing to draw', async () => {
