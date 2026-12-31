@@ -164,8 +164,8 @@ file gets its name only once it is whole.
 - Owners (as numbers), modes, times, links and hard links are kept. The files that Docker adds to every container get the time at
   which the image was made. The same images, files and settings give the same bytes.
 - Devices and FIFOs are left out, and sockets in a mounted folder, with a notice.
-- File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to listen
-  on a port below 1024.
+- File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to send
+  raw network packets. Listening on a port below 1024 needs none, as with Docker.
 - A mounted folder is copied as it is now, with everything in it. On Linux the files
   keep their owners. On a Mac, Docker shows every service your files as its own, so your files in a mounted folder get the user of the first
   service that can write to it, or of the first that mounts it. You get a notice for each other service that isn't root and has another user.

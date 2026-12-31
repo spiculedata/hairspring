@@ -175,7 +175,7 @@ fn image_notices(image: &Image, contents: &Contents) -> Vec<String> {
     }
     if !contents.capabilities.is_empty() {
         notices.push(format!(
-            "image {}: these files lose their file capabilities, so a service that is not root may not be able to do what they allow, such as listen on a port below 1024: {}",
+            "image {}: these files lose their file capabilities, so a service that is not root may not be able to do what they allow, such as send raw network packets: {}",
             image.reference,
             some_of(&contents.capabilities)
         ));
