@@ -3,9 +3,11 @@
 //! engine work on the blocking pool.
 use crate::auth::Caller;
 use crate::error::ApiError;
+use crate::limits::answer_after_body;
 use crate::ndjson::list_response;
 use crate::read_api::{limit, param, Params};
 use crate::AppState;
+use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
@@ -310,11 +312,18 @@ pub async fn start_branch(
     Ok((StatusCode::CREATED, Json(json!({ "run": run }))).into_response())
 }
 
+/// The body is not used, but it is read: see [`answer_after_body`].
 pub async fn cancel_run(
     State(s): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+    body: Body,
+) -> Response {
+    let res = cancel(s, caller, id).await.into_response();
+    answer_after_body(body, res).await
+}
+
+async fn cancel(s: AppState, caller: Caller, id: String) -> Result<Json<Value>, ApiError> {
     caller.need(Role::Run)?;
     if !validate::run_id(&id) {
         return Err(ApiError::not_found());

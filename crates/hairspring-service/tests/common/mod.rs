@@ -12,12 +12,18 @@ use std::sync::Arc;
 
 pub mod fixture;
 
+/// Connections of one PostgreSQL store. All of them are opened at once, each test has a store or more of its own, and a
+/// server takes 100 by default, so a larger number fails where many tests run together.
+const PG_POOL: u32 = 2;
+
 /// An in-memory SQLite store, or, when `HAIRSPRING_TEST_PG_URL` is set, a PostgreSQL store in its own schema.
 fn new_store() -> Arc<dyn Store> {
     match std::env::var("HAIRSPRING_TEST_PG_URL") {
         Ok(url) => {
             let schema = new_id("t").replace('-', "_");
-            Arc::new(PgStore::connect_in_schema(&url, &schema, 8).expect("connect to PostgreSQL"))
+            Arc::new(
+                PgStore::connect_in_schema(&url, &schema, PG_POOL).expect("connect to PostgreSQL"),
+            )
         }
         Err(_) => Arc::new(SqliteStore::open_in_memory().unwrap()),
     }
