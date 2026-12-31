@@ -22,7 +22,7 @@ been proven about any language or program on this backend.
 **What exists today:** a machine check (`hairspring doctor --backend dhyve`), and `hairspring test` (with `--sweep`) for a
 `process` target that has `backend = "dhyve"` and a `rootfs`. A finding can be replayed and confirmed (`hairspring replay`,
 `hairspring confirm`; see "Checking a finding again").
-**Not available:** branching, workers, `hairspring test --sweep --confirm` and `hairspring gc`.
+**Not available:** workers, `hairspring test --sweep --confirm` and `hairspring gc`.
 
 The backend is off by default. A normal build and the Linux and macOS release binaries leave it out, and a default build
 answers `unknown backend` for this name. The FreeBSD release binary has the backend compiled in;
@@ -146,8 +146,8 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **No kernel module is loaded or unloaded by Hairspring.** An operator does that. The backend runs as an ordinary user and
   never uses `sudo`.
 
-Of the capability flags `replay`, `confirm`, `strict_verify`, `multi_process` and `shared_start` are `true`; the others are `false`. Branching, workers and
-`hairspring gc` do not use this backend. A sweep runs (`hairspring test --sweep`, below). A run is reached through
+Of the capability flags `replay`, `confirm`, `strict_verify`, `multi_process` and `shared_start` are `true`; the others are `false`. Workers and
+`hairspring gc` do not use this backend; other seeds can be run from a moment of a trial (see "Running other seeds from a chosen moment of a trial"). A sweep runs (`hairspring test --sweep`, below). A run is reached through
 `hairspring test`. Runs on this backend are never used to back a claim.
 
 
@@ -454,7 +454,7 @@ hash and holds neither the program nor the save.
 | `fixed_control` | the target named with `--control`, from a prepare of its own, the seed as often as the reruns | it does not fail. This says only "does not fail at this seed": another program goes another way at a seed |
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
 
-The control must have the target's environment variables, memory, branch limit and save point; else it is not run. The same program under
+The control must have the target's environment variables, memory, branch limit, save point and `branch_points`; else it is not run. The same program under
 another name is no control and is not run either. A control saved at `ready` that never took its seed is inconclusive. With
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
@@ -627,6 +627,79 @@ field is one from the start.
 - A replay makes a new save, and so does running a seed again with `--sweep --seeds N..N+1`. If the start-up went differently the new
   save is not the recorded one: a replay says so, and a seed that then does not fail does not cancel the finding.
 - The earlier seeds of a program do not carry over to this mode, and the guest image changed with it (see the change log).
+
+## Running other seeds from a chosen moment of a trial
+
+**Experimental, not covered by the support matrix, no results published.** Off unless the target asks for it. Tried with
+stand-in VM programs, and the guest's part in QEMU; not yet shown on a real machine.
+
+A finished trial can be a starting point. `hairspring branch` runs the trial again up to a moment you choose, saves the machine
+there, and runs other seeds from that save. That is useful when a trial gets to a rare state that few seeds reach.
+
+```toml
+[target.app]
+kind = "process"
+backend = "dhyve"
+rootfs = "rootfs"
+command = ["/usr/local/bin/app"]
+branch_points = true
+```
+
+```sh
+hairspring test app --sweep --trials 20                                   # the first run, as always
+hairspring branch run_0123456789abcdef --trial 7 --list-lines             # the trial's output lines, each with its count
+hairspring branch run_0123456789abcdef --trial 7 --after-line "job 40 done" --seeds 10
+hairspring branch run_0123456789abcdef --trial 7 --at 2500000000 --seeds 10
+```
+
+**The point.** It is an exact number of branches the guest's processor has executed since the save that the trial started from.
+You can give the number (`--at`), or name an output line of the trial (`--after-line TEXT`, with `--occurrence N` when more than
+one line holds the text): the point is then right after that line, and the number is worked out while the trial is repeated.
+A trial that ended before the point is refused.
+
+**What is checked.** Before any new seed runs, the trial is run three times: to its end; up to the
+point, where the machine is saved; and from that save to its end with the same seed. The first must have the stored trial's result, output,
+branch count at the end, registers and memory. For that, a run of such a target stores with each trial its branch count and hashes of the
+rest; a trial without them (its time ran out, or it printed more than is read) cannot be branched from. The last two together must give the
+same output to the byte, the same branch count, the same registers and the same memory as the first. If anything differs, the command says
+what, and nothing is run from the point. The state of the devices is compared too: when only that differs, the seeds run and the run carries a
+warning. The input id must be that of the first run too, and the save must be at the same branch count: another program, image, module,
+processor or core is refused. So a branch costs about three trials, and a prepare when no save is kept, before its first seed.
+
+**What a new seed changes.** About every 10 ms of guest time the guest's launcher looks at a number the host gave the machine
+(the fw_cfg file `opt/hs/look`, only for these targets). When it is not the number the save was made with, it reads the seed again,
+starts its random stream from it, stirs the kernel's random generator with it and plans the next thread switches from it. It
+says so with the line `HS_BRANCH <seed>`; a trial without that line, or with another seed in it, does not count. A seed the program has already read
+(from `HAIRSPRING_SEED` or `/dev/hs/seed`) does not change, nor do the choices the program makes from it. In ready mode, a program that
+has not read `/dev/hs/seed` yet gets the new seed. A program that ends within about 10 ms of guest time after the point ends before the launcher
+looks, so those seeds are errors.
+
+**What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
+branch's trial can be branched from again, once: two levels at most. One command runs at most 1000 seeds, and a run
+with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; such a bundle cannot be
+replayed or confirmed, because its seed started from a save that no prepare makes: both commands say so and run nothing. The seeds of a branch run one
+at a time, whatever `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` says. `hairspring gc` removes a run and its branches together or not at all.
+
+**Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
+wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed. A
+cancelled branch stores no record of the check, so it cannot be branched from again.
+
+**Disk.** The save at the point is about as big as the guest's memory. It is removed when the command ends, so a second branch from the
+same point repeats the trial again. If Hairspring itself is killed (`kill -9`, or the machine goes down), the save stays, up to 3 GiB, in
+the state folder as `ckpt-s1/<stamp>` or `ckpt-s2/<stamp>`, beside the ordinary `ckpt/<stamp>`, and nothing removes it later: delete those folders by
+hand when no run is going on.
+
+**What it needs.**
+
+- A guest image whose launcher takes a new seed: build it with `guest/dhyve/build_image.sh --branch-points`. The guest kit does not have it,
+  and a run of such a target with another image is refused before a VM starts.
+- A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
+  ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
+  and ordinary runs do not need it.
+- The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
+  its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
+
+Over HTTP: `GET` and `POST /api/runs/{id}/points`; see [api.md](api.md).
 
 ## Getting the guest image on a FreeBSD machine
 

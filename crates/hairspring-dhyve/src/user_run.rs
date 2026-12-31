@@ -20,6 +20,8 @@ pub(crate) struct Program<'a> {
     pub rootfs: &'a str,
     /// Save the program once it says `ready` (experimental).
     pub ready: bool,
+    /// Let the program's launcher take a new seed at a chosen moment (experimental).
+    pub branch_points: bool,
 }
 
 /// Removes the image when the run ends, on every path.
@@ -72,6 +74,12 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
     let files = if program.ready {
         crate::ready_errors::check_image(&session.host.initrd)?;
         files.with_ready_mode()
+    } else {
+        files
+    };
+    let files = if program.branch_points {
+        crate::branch::check_image(&session.host.initrd)?;
+        files.with_branch_points()
     } else {
         files
     };

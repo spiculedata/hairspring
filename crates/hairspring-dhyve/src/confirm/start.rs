@@ -3,11 +3,10 @@ use super::pace::{Pace, Stop};
 use super::Case;
 use crate::ending::Ending;
 use crate::error::{InfraError, InfraKind};
-use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
 use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
-use crate::second_go::once_more_after_wrong_stop;
+use crate::second_go::{once_more_after_wrong_stop, SeedStart};
 use hairspring_engine::verdict::Verdict;
 
 /// What to do about a machine that did not stop where it was told to, once its seed has had its second go or could not have one.
@@ -56,7 +55,7 @@ impl<'m> Start<'m> {
         machine.session.say(
             "getting the virtual machine ready from the beginning (this takes minutes)".to_string(),
         );
-        let inputs = Inputs::new(prepare_seed, GUEST_JOB);
+        let inputs = machine.inputs(prepare_seed);
         let made = prepare_stoppable(&machine.session, inputs, &mut |p| pace.step(p));
         let prepared = match made {
             Ok(prepared) => prepared,
@@ -84,7 +83,7 @@ impl<'m> Start<'m> {
         let recorded = case.bundle.params.get("checkpoint_sha256")?;
         let store = Store::for_run(session, &case.input)?;
         let (prepared, held) = store
-            .find(session, Inputs::new(case.prepare_seed, GUEST_JOB))
+            .find(session, case.machine.inputs(case.prepare_seed))
             .ok()??;
         (prepared.record.hashes.join(",") == *recorded).then_some(Start {
             machine: &case.machine,
@@ -106,13 +105,18 @@ impl<'m> Start<'m> {
         let machine = self.machine;
         let ordinal = self.next;
         self.next += 1;
-        let inputs = Inputs::new(seed, GUEST_JOB);
+        let inputs = machine.inputs(seed);
         let session = &machine.session;
         let first = session.restore_trial(&self.prepared, ordinal, inputs);
-        let (trial, second_go) =
-            once_more_after_wrong_stop(session, &self.prepared, inputs, first, || {
-                pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
-            });
+        let from = SeedStart {
+            session,
+            prepared: &self.prepared,
+            inputs,
+            limit: None,
+        };
+        let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, || {
+            pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
+        });
         let second_go = second_go.map(|second| second.said);
         let trial = match trial {
             Ok(trial) => trial,

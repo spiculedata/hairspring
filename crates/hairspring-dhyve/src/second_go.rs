@@ -7,6 +7,24 @@ use crate::session::Session;
 use crate::trial::TrialRun;
 use std::time::Instant;
 
+/// Where the seeds of a run start: the run's save, or the point of a branch.
+pub(crate) struct SeedStart<'a> {
+    pub session: &'a Session,
+    pub prepared: &'a Prepared,
+    /// What each seed is given, but for its number.
+    pub inputs: Inputs,
+    /// The absolute branch limit, when it is not the target's own.
+    pub limit: Option<u64>,
+}
+
+impl SeedStart<'_> {
+    /// Runs `seed` a second time, under a name of its own.
+    pub(crate) fn again(&self, seed: u64) -> Result<TrialRun, InfraError> {
+        self.session
+            .restore_again(self.prepared, self.inputs.with_seed(seed), self.limit)
+    }
+}
+
 /// That a seed had a second go.
 pub(crate) struct SecondGo {
     /// When it began.
@@ -16,12 +34,12 @@ pub(crate) struct SecondGo {
 }
 
 /// Gives back `first` when it may be used. When its VM did not stop where it was told to, the seed is run once more if `may_go`
-/// says so, and only that trial is given back: of the first, only its logs are kept. A session whose stamp is given has no name for
-/// a second go, so `may_go` is not asked.
+/// says so, from the same `start`, and only that trial is given back: of the first, only its logs are kept. A session whose stamp is
+/// given has no name for a second go, so `may_go` is not asked.
 pub(crate) fn once_more_after_wrong_stop(
     session: &Session,
-    prepared: &Prepared,
-    inputs: Inputs,
+    start: &SeedStart,
+    seed: u64,
     first: Result<TrialRun, InfraError>,
     may_go: impl FnOnce() -> bool,
 ) -> (Result<TrialRun, InfraError>, Option<SecondGo>) {
@@ -37,11 +55,8 @@ pub(crate) fn once_more_after_wrong_stop(
     }
     let began = Instant::now();
     session.clean_trial(&trial, true);
-    let said = format!(
-        "seed {}: {why}. It is run once more, and only that counts",
-        inputs.seed
-    );
+    let said = format!("seed {seed}: {why}. It is run once more, and only that counts");
     session.say(said.clone());
-    let second = session.restore_again(prepared, inputs);
+    let second = start.again(seed);
     (second, Some(SecondGo { began, said }))
 }

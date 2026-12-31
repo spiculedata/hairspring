@@ -780,6 +780,34 @@ fn a_control_that_fails_is_said_and_one_with_other_settings_is_not_run() {
 }
 
 #[test]
+fn the_same_program_with_another_value_of_branch_points_is_not_run_as_the_control() {
+    let rig = known("cf-control-points");
+    std::fs::write(
+        &rig.host.initrd,
+        b"HS_SEED_READ HS_READY_FILE HS_BRANCH end",
+    )
+    .unwrap();
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    // Were it run as the control, it would pass.
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
+    let mut other = spec.clone();
+    other.name = "fixed".into();
+    if let TargetKind::Process { branch_points, .. } = &mut other.kind {
+        *branch_points = true;
+    }
+    let checks = confirm_on(&backend(&rig), &spec, Some(&other), &bundle, with_control()).unwrap();
+    let control = of(&checks, CheckKind::FixedControl);
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    let why = &control.detail["inconclusive"];
+    assert!(
+        why.contains("`branch_points`") && why.contains("not a control"),
+        "{why}"
+    );
+    assert_eq!(prepares(&rig), 1, "the control was not started");
+}
+
+#[test]
 fn a_changed_program_is_refused_before_any_vm_whatever_is_allowed() {
     let rig = known("cf-changed");
     let spec = user_spec(&rig, 2);

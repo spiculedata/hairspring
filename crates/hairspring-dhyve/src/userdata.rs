@@ -25,16 +25,29 @@ pub struct UserFiles {
     /// checkpoint and save the machine when the program says `ready`. Not set, no such file is written and the image is the one
     /// every earlier build made.
     pub ready: bool,
+    /// Branch points (experimental): the image also holds `hs/branch`, which tells the launcher to look at its seed again while
+    /// the program runs. Not set, no such file is written.
+    pub branch: bool,
 }
 
 /// The text of `hs/ready`: the one way the guest is told the program says `ready` through a pipe.
 pub const READY_FILE_TEXT: &[u8] = b"pipe\n";
+/// The text of `hs/branch`: the launcher takes a new seed when it finds one.
+pub const BRANCH_FILE_TEXT: &[u8] = b"seed\n";
 
 impl UserFiles {
     /// The same files for a program that is saved once it is ready.
     pub fn with_ready_mode(self) -> UserFiles {
         UserFiles {
             ready: true,
+            ..self
+        }
+    }
+
+    /// The same files for a target with branch points.
+    pub fn with_branch_points(self) -> UserFiles {
+        UserFiles {
+            branch: true,
             ..self
         }
     }
@@ -132,6 +145,7 @@ pub fn user_files(
         env: env_bytes,
         cwd: [cwd.as_bytes(), &[0]].concat(),
         ready: false,
+        branch: false,
     };
     let total = files.argv.len() + files.env.len() + files.cwd.len();
     if total > MAX_USER_DATA_BYTES {

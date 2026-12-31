@@ -467,6 +467,22 @@ pub(crate) fn find_branch<C: GenericClient>(
     .transpose()
 }
 
+pub(crate) fn list_branches<C: GenericClient>(
+    c: &mut C,
+    tree_id: &str,
+    limit: u32,
+) -> Result<Vec<BranchRecord>> {
+    c.query(
+        &format!(
+            "SELECT {BRANCH_COLUMNS} FROM tree_branches WHERE tree_id=$1 ORDER BY created_at, run_id LIMIT $2"
+        ),
+        &[&tree_id, &i64::from(limit)],
+    )?
+    .iter()
+    .map(branch_from_row)
+    .collect()
+}
+
 pub(crate) fn add_branch(
     c: &mut postgres::Client,
     new: &NewBranch,
