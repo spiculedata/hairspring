@@ -542,6 +542,67 @@ field is one from the start.
   finding stands as a finding of the save it was made from, and the bundle records the mode.
 - The earlier seeds of a program do not carry over to this mode, and the guest image changed with it (see the change log).
 
+## Running other seeds from a chosen moment of a trial
+
+**Experimental, not covered by the support matrix, no results published.** Off unless the target asks for it. Tried with
+stand-in VM programs, and the guest's part in QEMU; not yet shown on a real machine.
+
+A finished trial can be a starting point. `hairspring branch` runs the trial again up to a moment you choose, saves the machine
+there, and runs other seeds from that save. That is useful when a trial gets to a rare state that few seeds reach.
+
+```toml
+[target.app]
+kind = "process"
+backend = "dhyve"
+rootfs = "rootfs"
+command = ["/usr/local/bin/app"]
+branch_points = true
+```
+
+```sh
+hairspring test app --sweep --trials 20                                   # the first run, as always
+hairspring branch run_0123456789abcdef --trial 7 --list-lines             # the trial's output lines, each with its count
+hairspring branch run_0123456789abcdef --trial 7 --after-line "job 40 done" --seeds 10
+hairspring branch run_0123456789abcdef --trial 7 --at 2500000000 --seeds 10
+```
+
+**The point.** It is an exact number of branches the guest's processor has executed since the save that the trial started from.
+You can give the number (`--at`), or name an output line of the trial (`--after-line TEXT`, with `--occurrence N` when more than
+one line holds the text): the point is then right after that line, and the number is worked out while the trial is repeated.
+A trial that ended before the point is refused.
+
+**What is checked.** Before any new seed runs, the trial is run three times: to its end, which must give the stored result; up to the
+point, where the machine is saved; and from that save to its end with the same seed. The last two together must give the same output to the
+byte, the same branch count, the same registers and the same memory as the first. If anything differs, the command says what, and nothing is
+run from the point. The input id must be that of the first run too: another program, image, module, processor or core is
+refused. So a branch costs about three trials, and a prepare when no save is kept, before its first seed.
+
+**What a new seed changes.** About every 10 ms of guest time the guest's launcher looks at a number the host gave the machine
+(the fw_cfg file `opt/hs/look`, only for these targets). When it is not the number the save was made with, it reads the seed again,
+starts its random stream from it, stirs the kernel's random generator with it and plans the next thread switches from it. It
+says so with the line `HS_BRANCH <seed>`; a trial without that line, or with another seed in it, does not count. A seed the program has already read
+(from `HAIRSPRING_SEED` or `/dev/hs/seed`) does not change, nor do the choices the program makes from it. In ready mode, a program that
+has not read `/dev/hs/seed` yet gets the new seed.
+
+**What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
+branch's trial can be branched from again, once: two levels at most. One command runs at most 1000 seeds, and a run
+with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; replay and confirm are
+not available, as for every run of this backend. `hairspring gc` removes a run and its branches together or not at all.
+
+**Disk.** The save at the point is about as big as the guest's memory. It is removed when the command ends, so a second branch from the
+same point repeats the trial again.
+
+**What it needs.**
+
+- A guest image whose launcher takes a new seed: build it with `guest/dhyve/build_image.sh --branch-points`. The guest kit does not have it,
+  and a run of such a target with another image is refused before a VM starts.
+- A VM module that keeps the machine's whole state when it is saved in the middle of a run. Without one the command stops with
+  "this machine's VM module is not one this version can use to save at a chosen moment". Ordinary runs work as before.
+- The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
+  its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
+
+Over HTTP: `GET` and `POST /api/runs/{id}/points`; see [api.md](api.md).
+
 ## Getting the guest image on a FreeBSD machine
 
 `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` makes the guest's kernel and initial RAM disk
