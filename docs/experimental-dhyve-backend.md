@@ -21,8 +21,8 @@ been proven about any language or program on this backend.
 
 **What exists today:** a machine check (`hairspring doctor --backend dhyve`), and `hairspring test` (with `--sweep`) for a
 `process` target that has `backend = "dhyve"` and a `rootfs`. A finding can be replayed and confirmed (`hairspring replay`,
-`hairspring confirm`; see "Checking a finding again"). An earlier version of this code was run on one FreeBSD 15.2 machine;
-no results are published. **Not available:** branching, workers, `hairspring test --sweep --confirm` and `hairspring gc`.
+`hairspring confirm`; see "Checking a finding again").
+**Not available:** branching, workers, `hairspring test --sweep --confirm` and `hairspring gc`.
 
 The backend is off by default. A normal build and the Linux and macOS release binaries leave it out, and a default build
 answers `unknown backend` for this name. The FreeBSD release binary has the backend compiled in;
@@ -433,7 +433,7 @@ still pass.
 
 ## Checking a finding again
 
-**Experimental, not covered by the support matrix, no results published.** An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published. Whatever a
+**Experimental, not covered by the support matrix, no results published.** Whatever a
 confirmation says, runs on this backend back no claim.
 
 ```
