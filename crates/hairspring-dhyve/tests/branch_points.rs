@@ -117,6 +117,17 @@ fn error_of(out: &RunOutcome) -> String {
     out.error.clone().unwrap()
 }
 
+/// The absolute branch limit that each of `starts` was given.
+fn limits(starts: &[Vec<String>]) -> Vec<String> {
+    let limit = |w: &Vec<String>| {
+        w.iter().find_map(|x| {
+            x.strip_prefix("deterministic.max_branches=")
+                .map(String::from)
+        })
+    };
+    starts.iter().map(|w| limit(w).unwrap()).collect()
+}
+
 /// The folders of single runs that are still there, by name.
 fn run_folders(rig: &Rig) -> Vec<String> {
     let entries = |dir: std::path::PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -205,16 +216,7 @@ fn a_seed_from_the_point_is_judged_on_the_whole_output_and_keeps_the_limit_of_th
         2,
     );
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
-    let words = rig.start_words();
-    let value = |w: &[String], k: &str| {
-        w.iter()
-            .find_map(|x| x.strip_prefix(&format!("{k}=")).map(String::from))
-    };
-    let starts = &words[before + 1..];
-    let limits: Vec<_> = starts
-        .iter()
-        .map(|w| value(w, "deterministic.max_branches").unwrap())
-        .collect();
+    let limits = limits(&rig.start_words()[before + 1..]);
     assert_eq!(
         limits,
         [
@@ -629,6 +631,9 @@ fn a_seed_from_the_point_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), 4, "each start has a name of its own");
+    let words = rig.start_words();
+    let seeds = limits(&words[words.len() - 4..]);
+    assert_eq!(seeds, ["4000395000"; 4], "the limit of the first trial");
     nothing_left(&rig);
 }
 
