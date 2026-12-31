@@ -17,6 +17,7 @@ const RUN_ID_HEX_DIGITS: usize = 16;
 const CUT_END: &str = "end";
 const CUT_STEP: char = 's';
 const CUT_CHOICE: char = 'c';
+const CUT_BRANCHES: char = 'b';
 
 /// The kind of backend that produced a run; decides which cuts are valid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,9 @@ pub enum Cut {
     Step(u64),
     /// After `k` choices (WASM).
     Choice(u64),
+    /// After `k` branches counted from the run's save (a run whose machine was saved; see [`super::saved_run`]). Not a cut of
+    /// any [`BackendKind`].
+    Branches(u64),
 }
 
 impl Cut {
@@ -107,7 +111,9 @@ impl fmt::Display for AddressError {
             AddressError::BadNumber => {
                 "point address number must be 1 to 19 digits with no leading zero"
             }
-            AddressError::UnknownCutKind => "point address cut must be `end`, `s<k>` or `c<k>`",
+            AddressError::UnknownCutKind => {
+                "point address cut must be `end`, `s<k>`, `c<k>` or `b<k>`"
+            },
             AddressError::CutNotValidForBackend => {
                 "this cut kind is not valid for the run's backend"
             }
@@ -167,7 +173,7 @@ impl PointAddress {
         Ok(address)
     }
 
-    /// `end` is valid everywhere; `s<k>` only for sim; `c<k>` only for WASM.
+    /// `end` is valid everywhere; `s<k>` only for sim; `c<k>` only for WASM; `b<k>` for none of these backends.
     pub fn check_backend(&self, backend: BackendKind) -> Result<(), AddressError> {
         if self.cut.is_valid_for(backend) {
             Ok(())
@@ -220,6 +226,7 @@ fn parse_cut(text: &str) -> Result<Cut, AddressError> {
     match chars.next() {
         Some(CUT_STEP) => parse_number(chars.as_str()).map(Cut::Step),
         Some(CUT_CHOICE) => parse_number(chars.as_str()).map(Cut::Choice),
+        Some(CUT_BRANCHES) => parse_number(chars.as_str()).map(Cut::Branches),
         _ => Err(AddressError::UnknownCutKind),
     }
 }
@@ -230,6 +237,7 @@ impl fmt::Display for Cut {
             Cut::End => f.write_str(CUT_END),
             Cut::Step(k) => write!(f, "{CUT_STEP}{k}"),
             Cut::Choice(k) => write!(f, "{CUT_CHOICE}{k}"),
+            Cut::Branches(k) => write!(f, "{CUT_BRANCHES}{k}"),
         }
     }
 }

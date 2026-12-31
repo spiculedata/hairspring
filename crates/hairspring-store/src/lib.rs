@@ -379,6 +379,8 @@ pub trait Store: Send + Sync {
     fn add_tree_branch(&self, new: &NewBranch, now: i64) -> Result<BranchOutcome>;
     fn get_tree_branch(&self, run_id: &str) -> Result<Option<BranchRecord>>;
     fn find_tree_branch(&self, tree_id: &str, command_hash: &str) -> Result<Option<BranchRecord>>;
+    /// The branch runs of a tree, oldest first, at most `limit` of them.
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>>;
     /// Counts one verification re-run of a branch, and whether it matched.
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()>;
 

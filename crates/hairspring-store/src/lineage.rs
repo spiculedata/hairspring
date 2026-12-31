@@ -35,14 +35,15 @@ pub const MAX_COMMAND_JSON_DEPTH: usize = 32;
 const MAX_SHORT_TEXT_BYTES: usize = 128;
 
 string_enum!(Operator { Root => "root", Explore => "explore", Step => "step", Walk => "walk" });
-string_enum!(CutKind { None => "none", Step => "step", Choice => "choice" });
+string_enum!(CutKind { None => "none", Step => "step", Choice => "choice", Branches => "branches" });
 string_enum!(NodeOrigin { Server => "server", Exploration => "exploration", PointExec => "point_exec" });
 string_enum!(Verified { No => "no", ReplayOk => "replay_ok", ReplayMismatch => "replay_mismatch" });
 string_enum!(SeedSource { ServerRandom => "server_random", Caller => "caller" });
 
-/// Whether `scheme` is the identity scheme of a backend this build knows.
+/// Whether `scheme` is an identity scheme this build knows: a backend's, or that of a run whose points are branch counts.
 pub(crate) fn is_identity_scheme(scheme: &str) -> bool {
-    hairspring_core::point::BackendKind::from_scheme(scheme).is_some()
+    use hairspring_core::point::{BackendKind, SAVED_RUN_SCHEME};
+    BackendKind::from_scheme(scheme).is_some() || scheme == SAVED_RUN_SCHEME
 }
 
 /// Why the store refused a tree, node, branch or identity. Nothing was written.
