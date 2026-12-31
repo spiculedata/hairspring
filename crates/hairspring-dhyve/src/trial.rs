@@ -11,7 +11,7 @@ use crate::runlog::{log_end_at, stop_after_connect, LogEnd, RestoreScanKeys, Sto
 use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
 use crate::session::{Ended, Session, Watch};
-use crate::vmargs::restore_args;
+use crate::vmargs::restore_args_at;
 use crate::vmname::{Stamp, VmName, NAMES_PER_STAMP};
 use hairspring_core::point::encoding::sha256_hex;
 use std::io::BufReader;
@@ -102,15 +102,12 @@ impl Session {
         ordinal: u32,
         inputs: Inputs,
     ) -> Result<TrialRun, InfraError> {
-        let started = Instant::now();
         if !restore_run_ok(self.crash, first_run, ordinal) {
             return Err(InfraError::new(
                 InfraKind::Settings,
                 "that run number is not one a restore may take",
             ));
         }
-        self.check_access()?;
-        verify(&self.host)?;
         // The one value of this trial's limit: the VM is given it, the director answers the resume with it, and the end of
         // the log is read against it.
         let limit = self
@@ -118,6 +115,21 @@ impl Session {
             .shape
             .trial_limit(prepared.record.keys.branch_count)
             .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
+        self.restore_at(prepared, first_run, ordinal, inputs, limit)
+    }
+
+    /// A restore as run `ordinal + first_run` whose branch limit is `limit`, an absolute count.
+    pub(crate) fn restore_at(
+        &self,
+        prepared: &Prepared,
+        first_run: u32,
+        ordinal: u32,
+        inputs: Inputs,
+        limit: u64,
+    ) -> Result<TrialRun, InfraError> {
+        let started = Instant::now();
+        self.check_access()?;
+        verify(&self.host)?;
         let lock = self.lock()?;
         let number = ordinal.saturating_add(first_run);
         let (stamp, number) = if number < NAMES_PER_STAMP {
@@ -159,6 +171,7 @@ impl Session {
                 mode: Mode::Restore,
                 run_log: run.run_log.clone(),
                 restore: Some(RestoreScanKeys {
+                    kind: record.keys.kind,
                     stop_seq: record.keys.stop_seq,
                     branch_count: record.keys.branch_count,
                     vtime_ns: record.keys.vtime_ns,
@@ -176,8 +189,7 @@ impl Session {
             Box::new(|_| Ok(())),
         )
         .map_err(|e| InfraError::io("listen on the control socket", &e))?;
-        let args = restore_args(&self.host, &run, &fwcfg, record, &name)
-            .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
+        let args = restore_args_at(&self.host, &run, &fwcfg, record, &name, limit);
         let argv_masked_sha256 = masked_hash(&args, &name, &run);
         let mut guard = self.start_guarded(spawner, name.clone(), &args, &run, director)?;
         let watch = Watch {

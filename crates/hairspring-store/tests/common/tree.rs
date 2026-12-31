@@ -455,10 +455,7 @@ fn branches_at_a_branch_count_are_listed(s: &dyn Store) {
         let BranchOutcome::Added(rec) = s.add_tree_branch(&new, 9 + i as i64).unwrap() else {
             panic!("branch not added")
         };
-        assert_eq!(
-            (rec.cut_kind, rec.cut_at),
-            (CutKind::Branches, 395_000 + i)
-        );
+        assert_eq!((rec.cut_kind, rec.cut_at), (CutKind::Branches, 395_000 + i));
         stored.push(rec);
     }
     assert_eq!(s.tree_branches(&tree.id, 10).unwrap(), stored);

@@ -115,6 +115,17 @@ impl Spawner {
         }
     }
 
+    /// The same spawner for a session of stops at chosen branch counts (see `Commands::with_stop_saves`).
+    pub fn with_stop_saves(self, saves: Option<std::sync::Arc<SaveBudget>>) -> Spawner {
+        match saves {
+            Some(saves) => Spawner {
+                commands: self.commands.with_stop_saves(saves),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// The same spawner as crash-point slice `point`'s (after `with_checkpoint_dir`, which takes the point away).
     pub fn with_slice(self, point: u8) -> Spawner {
         Spawner {

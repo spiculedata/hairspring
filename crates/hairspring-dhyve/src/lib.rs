@@ -39,6 +39,7 @@ mod kept;
 pub mod layout;
 mod leftover;
 pub mod logs;
+pub mod middle_stop;
 pub mod pins;
 pub mod prepare;
 mod prepare_logs;

@@ -113,7 +113,7 @@ impl fmt::Display for AddressError {
             }
             AddressError::UnknownCutKind => {
                 "point address cut must be `end`, `s<k>`, `c<k>` or `b<k>`"
-            },
+            }
             AddressError::CutNotValidForBackend => {
                 "this cut kind is not valid for the run's backend"
             }

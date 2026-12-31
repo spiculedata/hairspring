@@ -1,16 +1,25 @@
 //! Reading a checkpoint's `.meta` file (JSON) and `.kern` file (the kernel-side device state) for the one value a restore
 //! needs: the instruction pointer the checkpointed CPU resumes at. The `.meta` file lists entries (`device`, `size`,
-//! `file_offset`) somewhere in its document; the `vm` entry of one CPU is 344 bytes, and bytes 200 to 207 of it are the
-//! next instruction pointer, little endian.
+//! `file_offset`) somewhere in its document. The `vm` entry of one CPU has one of two forms: 344 bytes, or a record of 244
+//! bytes, a register area whose length the record gives, and 128 bytes. In both, bytes 200 to 207 are the next instruction
+//! pointer; in the second, bytes 228 to 231 are the format number and 232 to 235 the length of the register area. All are
+//! little endian. A save at a chosen branch count needs the second form (see [`has_register_area`]).
 use serde_json::Value;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
-/// The size of the `vm` entry of a one-CPU checkpoint.
+/// The size of the short form of the `vm` entry of a one-CPU checkpoint.
 pub const VM_ENTRY_SIZE: u64 = 344;
+/// The long form: the record, the least and the usual size of the register area, and what follows it.
+const RECORD_BYTES: u64 = 244;
+const MIN_AREA_BYTES: u64 = 576;
+const USUAL_AREA_BYTES: u32 = 832;
+const TAIL_BYTES: u64 = 128;
+const FORMAT_OFFSET: usize = 228;
+const FORMAT: u32 = 0x3255_5056;
+const AREA_LEN_OFFSET: usize = 232;
 /// Where the next instruction pointer is inside that entry.
 const NEXTRIP_OFFSET: usize = 200;
-const NEXTRIP_BYTES: usize = 8;
 const VM_ENTRY: &str = "vm";
 /// How deep the document is searched for entries. The JSON reader itself refuses a document nested deeper than 128, so this
 /// is never the limit that matters; the reference decoder has none.
@@ -27,6 +36,8 @@ pub enum MetaError {
     VmEntryMissing,
     VmEntryDuplicated,
     VmEntrySize(u64),
+    /// The `vm` entry has the size of the long form, but not its format number or the length it gives.
+    VmEntryFormat,
     OutsideKern,
     /// An entry whose device is not text or whose size or offset is not a whole number.
     BadEntry,
@@ -45,7 +56,11 @@ impl std::fmt::Display for MetaError {
             MetaError::VmEntryDuplicated => write!(f, "the checkpoint has more than one CPU entry"),
             MetaError::VmEntrySize(n) => write!(
                 f,
-                "the checkpoint's CPU entry is {n} bytes, not {VM_ENTRY_SIZE}"
+                "the checkpoint's CPU entry is {n} bytes, not a size this version knows"
+            ),
+            MetaError::VmEntryFormat => write!(
+                f,
+                "the checkpoint's CPU entry is not of a form this version knows"
             ),
             MetaError::OutsideKern => {
                 write!(f, "the checkpoint's CPU entry lies outside its state file")
@@ -137,33 +152,51 @@ pub fn memsize(meta: &str) -> Result<u64, MetaError> {
         .ok_or(MetaError::Memsize)
 }
 
-/// The restored instruction pointer, from the `.meta` text and the `.kern` bytes.
-pub fn restored_rip(meta: &str, kern: &[u8]) -> Result<u64, MetaError> {
+/// The bytes of the one `vm` entry, checked to be of one of the two forms.
+fn vm_entry<'a>(meta: &str, kern: &'a [u8]) -> Result<&'a [u8], MetaError> {
     let (map, duplicated) = entries(meta)?;
     if duplicated.iter().any(|n| n == VM_ENTRY) {
         return Err(MetaError::VmEntryDuplicated);
     }
     let &(size, offset) = map.get(VM_ENTRY).ok_or(MetaError::VmEntryMissing)?;
-    if size != VM_ENTRY_SIZE {
+    let short = size == VM_ENTRY_SIZE;
+    if !short && size < RECORD_BYTES + MIN_AREA_BYTES + TAIL_BYTES {
         return Err(MetaError::VmEntrySize(size));
     }
-    let start = usize::try_from(offset)
-        .ok()
-        .and_then(|o| o.checked_add(NEXTRIP_OFFSET))
+    let start = usize::try_from(offset).map_err(|_| MetaError::OutsideKern)?;
+    let end = offset
+        .checked_add(size)
+        .and_then(|e| usize::try_from(e).ok())
         .ok_or(MetaError::OutsideKern)?;
-    let end = start
-        .checked_add(NEXTRIP_BYTES)
-        .ok_or(MetaError::OutsideKern)?;
-    let entry_end =
-        usize::try_from(offset.saturating_add(size)).map_err(|_| MetaError::OutsideKern)?;
-    if entry_end > kern.len() {
-        return Err(MetaError::OutsideKern);
+    let entry = kern.get(start..end).ok_or(MetaError::OutsideKern)?;
+    if !short {
+        let area = u64::from(u32::from_le_bytes(field(entry, AREA_LEN_OFFSET)?));
+        if u32::from_le_bytes(field(entry, FORMAT_OFFSET)?) != FORMAT
+            || RECORD_BYTES + area + TAIL_BYTES != size
+        {
+            return Err(MetaError::VmEntryFormat);
+        }
     }
-    let raw: [u8; NEXTRIP_BYTES] = kern
-        .get(start..end)
+    Ok(entry)
+}
+
+/// The `N` bytes of `entry` at `at`.
+fn field<const N: usize>(entry: &[u8], at: usize) -> Result<[u8; N], MetaError> {
+    entry
+        .get(at..at + N)
         .and_then(|b| b.try_into().ok())
-        .ok_or(MetaError::OutsideKern)?;
-    Ok(u64::from_le_bytes(raw))
+        .ok_or(MetaError::OutsideKern)
+}
+
+/// The restored instruction pointer, from the `.meta` text and the `.kern` bytes.
+pub fn restored_rip(meta: &str, kern: &[u8]) -> Result<u64, MetaError> {
+    let entry = vm_entry(meta, kern)?;
+    Ok(u64::from_le_bytes(field(entry, NEXTRIP_OFFSET)?))
+}
+
+/// Whether the `vm` entry is of the form with a register area, which a save at a chosen branch count needs.
+pub fn has_register_area(meta: &str, kern: &[u8]) -> Result<bool, MetaError> {
+    Ok(vm_entry(meta, kern)?.len() as u64 != VM_ENTRY_SIZE)
 }
 
 /// Whether the checkpoint was made by the expected module: exactly one `vmcx` entry, of the expected size.
@@ -181,15 +214,28 @@ pub fn check_module(meta: &str) -> Result<(), MetaError> {
 
 /// A `.meta` text and `.kern` bytes that decode to `rip`, for tests and the fake.
 pub fn synthetic(rip: u64) -> (String, Vec<u8>) {
+    synthetic_entry(rip, None)
+}
+
+/// As [`synthetic`], with the long form of the CPU entry.
+pub fn synthetic_with_area(rip: u64) -> (String, Vec<u8>) {
+    synthetic_entry(rip, Some(USUAL_AREA_BYTES))
+}
+
+fn synthetic_entry(rip: u64, area: Option<u32>) -> (String, Vec<u8>) {
     let lead = 16usize;
-    let mut kern = vec![0u8; lead + VM_ENTRY_SIZE as usize + 8];
-    kern[lead + NEXTRIP_OFFSET..lead + NEXTRIP_OFFSET + NEXTRIP_BYTES]
-        .copy_from_slice(&rip.to_le_bytes());
+    let size = area.map_or(VM_ENTRY_SIZE, |a| RECORD_BYTES + u64::from(a) + TAIL_BYTES);
+    let mut kern = vec![0u8; lead + size as usize + 8];
+    kern[lead + NEXTRIP_OFFSET..][..8].copy_from_slice(&rip.to_le_bytes());
+    if let Some(area) = area {
+        kern[lead + FORMAT_OFFSET..][..4].copy_from_slice(&FORMAT.to_le_bytes());
+        kern[lead + AREA_LEN_OFFSET..][..4].copy_from_slice(&area.to_le_bytes());
+    }
     let meta = serde_json::json!({
         "basic metadata": {"memsize": "268435456"},
         "snapshot": [
-            {"device": "vmcx", "size": 1155, "file_offset": 0},
-            {"device": "vm", "size": VM_ENTRY_SIZE, "file_offset": lead},
+            {"device": "vmcx", "size": VMCX_ENTRY_SIZE, "file_offset": 0},
+            {"device": "vm", "size": size, "file_offset": lead},
         ]
     });
     (meta.to_string(), kern)
@@ -203,6 +249,35 @@ mod tests {
     fn the_pointer_is_read_from_bytes_200_to_207_of_the_vm_entry() {
         let (meta, kern) = synthetic(0xffff_ffff_8012_3456);
         assert_eq!(restored_rip(&meta, &kern), Ok(0xffff_ffff_8012_3456));
+    }
+
+    #[test]
+    fn both_forms_of_the_cpu_entry_are_read_and_told_apart() {
+        for (made, area) in [(synthetic(5), false), (synthetic_with_area(5), true)] {
+            assert_eq!(restored_rip(&made.0, &made.1), Ok(5));
+            assert_eq!(has_register_area(&made.0, &made.1), Ok(area));
+        }
+        // A processor with more register sets writes a longer area.
+        let (meta, kern) = synthetic_entry(6, Some(2696));
+        assert_eq!(restored_rip(&meta, &kern), Ok(6));
+        assert_eq!(has_register_area(&meta, &kern), Ok(true));
+    }
+
+    #[test]
+    fn a_long_entry_must_have_its_format_number_and_its_own_length() {
+        let (meta, good) = synthetic_with_area(5);
+        for at in [FORMAT_OFFSET, AREA_LEN_OFFSET, AREA_LEN_OFFSET + 3] {
+            let mut bad = good.clone();
+            bad[16 + at] ^= 1;
+            assert_eq!(restored_rip(&meta, &bad), Err(MetaError::VmEntryFormat));
+        }
+        for size in [0, 343, 345, 947] {
+            let meta = format!(r#"{{"e":[{{"device":"vm","size":{size},"file_offset":0}}]}}"#);
+            assert_eq!(
+                restored_rip(&meta, &good),
+                Err(MetaError::VmEntrySize(size))
+            );
+        }
     }
 
     #[test]
@@ -300,6 +375,7 @@ mod tests {
             MetaError::VmEntryMissing,
             MetaError::VmEntryDuplicated,
             MetaError::VmEntrySize(3),
+            MetaError::VmEntryFormat,
             MetaError::OutsideKern,
             MetaError::BadEntry,
             MetaError::ModuleEntry(None),

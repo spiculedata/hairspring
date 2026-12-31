@@ -50,7 +50,8 @@ pub(crate) enum LimitRule {
 /// Whether `args` (the VM program's arguments, the name last) is a start of this session: every value is one the builder
 /// gives for the run named by the last argument, whose number is at most `max_run` when there is a bound.
 ///
-/// `limit` is what its branch limit option must be.
+/// `limit` is what its branch limit option must be, and `restore_kind` the only kind of stop it may restore.
+#[allow(clippy::too_many_arguments)] // Each is one fact the caller already has; there is one caller.
 pub(crate) fn start_args_ok(
     host: &HostConfig,
     layout: &StateLayout,
@@ -58,6 +59,7 @@ pub(crate) fn start_args_ok(
     checkpoint_dir: &Path,
     max_run: Option<u32>,
     limit: LimitRule,
+    restore_kind: &str,
     args: &[String],
 ) -> bool {
     if limit == LimitRule::Untold {
@@ -94,9 +96,9 @@ pub(crate) fn start_args_ok(
                         && *file == shown(&run.fwcfg_dir.join(field))
                 })
                 .map(|(field, _)| format!("-f {field}")),
-            "-o" => value
-                .split_once('=')
-                .and_then(|(k, v)| option_ok(host, &run, limit, k, v).then(|| format!("-o {k}"))),
+            "-o" => value.split_once('=').and_then(|(k, v)| {
+                option_ok(host, &run, limit, restore_kind, k, v).then(|| format!("-o {k}"))
+            }),
             _ => None,
         };
         let Some(key) = key else {
@@ -123,6 +125,7 @@ fn option_ok(
     host: &HostConfig,
     run: &crate::layout::RunPaths,
     limit: LimitRule,
+    restore_kind: &str,
     key: &str,
     value: &str,
 ) -> bool {
@@ -132,7 +135,7 @@ fn option_ok(
                 && if *numeric {
                     number(value)
                 } else {
-                    value == "ready"
+                    value == restore_kind
                 }
         });
     }
