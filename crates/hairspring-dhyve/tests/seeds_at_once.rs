@@ -831,26 +831,29 @@ fn a_host_that_does_not_say_how_much_memory_is_free_runs_no_group() {
 #[test]
 fn too_little_disk_for_all_starts_none() {
     let rig = rig("so-disk", 3);
-    std::fs::create_dir_all(&rig.host.state_dir).unwrap();
-    let said = Command::new("/bin/df")
-        .arg("-Pk")
-        .arg(&rig.host.state_dir)
-        .output()
-        .unwrap();
-    let free = hairspring_dhyve::logs::parse_free_kib(&String::from_utf8_lossy(&said.stdout));
+    let free = 8 * 1024 * 1024;
+    let run_with = |kib: u64| {
+        // The figure is given, because the free space of the machine that runs the test changes meanwhile.
+        std::fs::write(rig.fake.join("free-kib"), kib.to_string()).unwrap();
+        Ask {
+            bounds: Bounds {
+                min_free_kib: free - 384 * 1024,
+                ..tiny_bounds()
+            },
+            ..ask(&rig, 3)
+        }
+        .go()
+    };
     // Room for one with 384 MiB to spare, and three copies of the guest's memory need 768.
-    let run = Ask {
-        bounds: Bounds {
-            min_free_kib: free.unwrap() - 384 * 1024,
-            ..tiny_bounds()
-        },
-        ..ask(&rig, 3)
-    }
-    .go();
-    let error = run.seen.error.unwrap();
+    let error = run_with(free).seen.error.unwrap();
     assert!(error.contains(InfraKind::LowSpace.text()), "{error}");
     assert!(error.contains("3 seeds at once"), "{error}");
     assert_eq!(rig.starts().len(), 1);
+    nothing_left(&rig);
+
+    // With 1 GiB more, the same run has room.
+    let run = run_with(free + 1024 * 1024);
+    assert_eq!((run.seen.error, run.seen.trials), (None, 3));
     nothing_left(&rig);
 }
 
