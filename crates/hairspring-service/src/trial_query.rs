@@ -263,6 +263,7 @@ impl Service {
             guest: GuestDetail {
                 detail,
                 schedule: meta.schedule,
+                ends: meta.ends,
             },
             output_streams: meta.streams,
             output_omitted_bytes: meta.omitted,

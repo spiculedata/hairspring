@@ -88,6 +88,9 @@
   ids and their results are unchanged. The files go into the machine's image without compression; when
   `memory_mib` is too small for them, the error names one that would do. A finding can be
   replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
+- `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
+  what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
+  `docs/api.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A

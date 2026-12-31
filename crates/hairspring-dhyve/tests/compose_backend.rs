@@ -75,6 +75,36 @@ impl Shop {
     }
 }
 
+#[test]
+fn a_target_lists_its_services_before_any_run_and_nothing_of_what_they_hold() {
+    let pack = TestPack::shop().change_service(0, |db| db.env = vec!["PASSWORD=hunter2".into()]);
+    let mut shop = shop_with("cmp-list", &pack);
+    let backend = shop.backend();
+    let listed = serde_json::to_value(backend.services(&shop.spec)).unwrap();
+    assert_eq!(
+        listed,
+        serde_json::json!([
+            {"name": "db", "networks": ["default"], "after": []},
+            {"name": "web", "networks": ["default"], "after": [{"service": "db", "until": "healthy"}]},
+            {"name": "check", "test": true, "networks": ["default"], "after": [{"service": "web", "until": "healthy"}]}
+        ])
+    );
+    if let TargetKind::Compose { pack, .. } = &mut shop.spec.kind {
+        pack.push_str(".gone");
+    }
+    assert_eq!(backend.services(&shop.spec), None);
+}
+
+#[test]
+fn a_target_with_a_very_long_network_name_lists_no_services() {
+    for (bytes, listed) in [(128, true), (129, false)] {
+        let pack = TestPack::shop().network(&"n".repeat(bytes));
+        let shop = shop_with(&format!("cmp-net-{bytes}"), &pack);
+        let services = shop.backend().services(&shop.spec);
+        assert_eq!(services.is_some(), listed, "{bytes}");
+    }
+}
+
 fn params(out: &RunOutcome) -> std::collections::BTreeMap<String, String> {
     let failure = out.failure.as_ref().unwrap();
     Bundle::decode(&failure.bundle).unwrap().params

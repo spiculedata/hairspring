@@ -173,6 +173,12 @@ impl TestPack {
         self
     }
 
+    /// Gives its one network another name.
+    pub fn network(mut self, name: &str) -> TestPack {
+        self.plan.networks = vec![name.into()];
+        self
+    }
+
     pub fn plan_text(&self) -> String {
         self.plan.to_text().expect("the test's plan is valid")
     }

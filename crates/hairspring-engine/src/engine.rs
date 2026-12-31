@@ -1,5 +1,5 @@
 use crate::backend::{Backend, Progress, ReplayOptions};
-use crate::backend_info::BackendInfo;
+use crate::backend_info::{BackendInfo, TargetService};
 use crate::config::{Config, TargetSpec, PROCESS_BACKENDS};
 use crate::confirm::{
     CheckKind, CheckResult, CheckStatus, ConfirmLimits, ConfirmRequest, ENVIRONMENT_CHANGED_KEY,
@@ -127,6 +127,11 @@ impl Engine {
     /// What the backend that runs `spec` says about itself, or `None` when this engine has no backend registered for it.
     pub fn backend_info(&self, spec: &TargetSpec) -> Option<BackendInfo> {
         self.backend_for(spec).ok().map(|b| b.info())
+    }
+
+    /// The services that a run of `spec` starts, when its backend is registered here and can tell.
+    pub fn target_services(&self, spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        self.backend_for(spec).ok()?.services(spec)
     }
 
     /// The backend the target names, by id. A target never runs on another backend because the one it names is

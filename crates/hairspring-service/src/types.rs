@@ -62,6 +62,10 @@ pub struct TargetInfo {
     /// The guest machine's settings, for a `dhyve` target only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dhyve: Option<DhyveSettings>,
+    /// The services that its runs start, for a target of several (experimental). Absent when it has one program, and when this
+    /// server cannot tell: its engine has no backend for the target, or the target's file cannot be read here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<hairspring_engine::backend_info::TargetService>>,
 }
 
 /// What a `dhyve` target's guest is given, with the defaults filled in. No path on the host is part of it.

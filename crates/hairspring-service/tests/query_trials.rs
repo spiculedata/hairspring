@@ -211,6 +211,22 @@ fn a_trials_detail_carries_its_kept_record_and_keeps_guest_text_under_the_guest_
 }
 
 #[test]
+fn a_trials_detail_says_how_its_services_ended_and_nothing_when_that_is_not_known() {
+    let ends = serde_json::json!([{"name": "db", "code": 3}, {"name": HOSTILE, "signal": 9}]);
+    let (svc, run) = kept_run_json(serde_json::json!({ "stdout": "a", "ends": ends }));
+    let json = serde_json::to_value(svc.trial_detail(&run, 0).unwrap().unwrap()).unwrap();
+    assert_eq!(json["guest"]["ends"], ends);
+
+    let (svc, run) = kept_run_json(serde_json::json!({ "stdout": "a", "ends": [] }));
+    let json = serde_json::to_value(svc.trial_detail(&run, 0).unwrap().unwrap()).unwrap();
+    assert_eq!(json["guest"]["ends"], serde_json::json!([]));
+
+    let (svc, run) = kept_run("a");
+    let json = serde_json::to_value(svc.trial_detail(&run, 0).unwrap().unwrap()).unwrap();
+    assert!(json["guest"].get("ends").is_none(), "not known is left out");
+}
+
+#[test]
 fn a_trial_without_kept_detail_says_so() {
     let f = finished(&local());
     let d = f.svc.trial_detail(&f.run_id, 0).unwrap().unwrap();

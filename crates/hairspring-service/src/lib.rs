@@ -245,6 +245,7 @@ impl Service {
                     .and_then(|info| info.limits.default_confirm_seconds),
                 capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
+                services: engine.target_services(t),
             })
             .collect()
     }
