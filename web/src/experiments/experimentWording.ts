@@ -21,7 +21,7 @@ export const pathHint = (maxBytes: number): string => `One regular file of at mo
 export const TIME_LABEL = 'Time limit in milliseconds of guest time';
 export const OUTPUT_LABEL = 'Output limit in KiB';
 export const NO_SECRETS = 'Do not type a password or a key: what you type is stored as it is, every admin can read it, and it stays when the run is removed.';
-export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials.';
+export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials. It cannot be cancelled.';
 export const START = 'Start the experiment';
 export const STARTING = 'Starting…';
 export const STARTED = 'Started. Its record is the first one below.';
@@ -59,7 +59,7 @@ export function sizeOf(bytes: number): string {
 }
 
 export const keptFor = (secs: number): string =>
-  `What a command prints and what a file holds are never stored. The server keeps the last few for about ${plural(Math.max(1, Math.round(secs / 60)), 'minute', 'minutes')}.`;
+  `What a command prints and what a file holds are never stored. The server keeps the last few for about ${plural(Math.max(1, Math.round(secs / 60)), 'minute', 'minutes')}, and every admin can read them.`;
 
 export const GONE = 'The server no longer keeps the answer. It is never stored, so only the record is left.';
 

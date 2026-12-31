@@ -84,7 +84,8 @@ describe('ExperimentsPanel', () => {
     expect(text).toContain('The stored trial and its verdict do not change.');
     expect(text).toContain('It is not a run, a trial or a failure, and it is in no count and no rate.');
     expect(text).toContain('Do not type a password or a key');
-    expect(text).toContain('never stored. The server keeps the last few for about 10 minutes.');
+    expect(text).toContain('never stored. The server keeps the last few for about 10 minutes, and every admin can read them.');
+    expect(text).toContain('It cannot be cancelled.');
   });
 
   it('starts one, follows it and shows its output', async () => {
@@ -198,6 +199,7 @@ describe('ExperimentsPanel', () => {
 
   it.each([
     [new ApiError(429, 'another experiment is running; try again shortly', 9500), 'Not started, and not queued: another experiment is running. Try again in about 10 seconds.'],
+    [new ApiError(409, 'a run is going on this machine; try again when it has finished'), 'Not started: a run is going on this machine; try again when it has finished'],
     [new ApiError(400, 'the trial was run by a remote worker'), 'Not started: the trial was run by a remote worker'],
     [new TypeError('Failed to fetch'), 'Could not reach the server: Failed to fetch'],
   ])('gives the reason of a refusal: %s', async (error, text) => {
