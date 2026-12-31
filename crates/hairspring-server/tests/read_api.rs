@@ -126,6 +126,7 @@ fn seed_run(svc: &Service, engine: &Engine) -> String {
             detail: violation.then(|| String::from_utf8(KeptRecord::encode(&p).unwrap()).unwrap()),
             output: violation
                 .then(|| serde_json::json!({ "stdout": OUTPUT, "stderr": "e" }).to_string()),
+            kept_dropped: false,
         });
     }
     svc.ingest_trials(&job.job_id, &worker, &reports).unwrap();

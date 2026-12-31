@@ -261,3 +261,16 @@ fn the_outcome_of_a_run_that_stopped_carries_the_log_too() {
     let out = tally.with_partial_properties(hairspring_engine::report::RunOutcome::passed(1, 1, 1));
     assert_eq!(out.trial_log.len(), 1);
 }
+
+#[test]
+fn past_a_sweeps_allowance_a_record_says_that_its_output_was_dropped() {
+    let t = trial(report("a.id", "always", 3, 0));
+    let dropped = |allowance| {
+        let mut tally = Tally::for_sweep(None, allowance, u64::MAX);
+        pass(&mut tally, 0, 7, &t);
+        let row = &rows(&tally)[0];
+        (row.output.is_none(), row.kept_dropped)
+    };
+    assert_eq!(dropped(1), (true, true));
+    assert_eq!(dropped(u64::MAX), (false, false));
+}

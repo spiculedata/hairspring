@@ -3,6 +3,7 @@
 //! The record is JSON a worker sent, so nothing in it is trusted: each part is read on its own, and a part that is not
 //! the expected shape or size is left out rather than cut or guessed at.
 use crate::view::{OmittedBytes, ScheduleView};
+use hairspring_engine::kept_output::INCOMPLETE_KEY;
 use serde_json::Value;
 
 /// The streams a trial's kept output can hold.
@@ -15,6 +16,8 @@ const MAX_SCHEDULE_FIELD_BYTES: usize = 8 * 1024;
 pub(crate) struct OutputMeta {
     pub streams: Vec<&'static str>,
     pub omitted: OmittedBytes,
+    /// More was lost than `omitted` says.
+    pub incomplete: bool,
     pub schedule: Option<ScheduleView>,
 }
 
@@ -54,6 +57,7 @@ impl OutputMeta {
                 stdout: omitted(&v, "stdout_omitted_bytes"),
                 stderr: omitted(&v, "stderr_omitted_bytes"),
             },
+            incomplete: v.get(INCOMPLETE_KEY).and_then(Value::as_bool) == Some(true),
             schedule: v.get("schedule").and_then(schedule),
         }
     }

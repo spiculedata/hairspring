@@ -66,7 +66,7 @@ function Body({ stream, state, hits, onlyHits }: Pick<Props, 'stream' | 'state' 
 export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, onDownload }: Props) {
   return (
     <div className="output-stream">
-      <p className="muted">{stream} (escaped, last 64 KiB at most)</p>
+      <p className="muted">{stream} (escaped, 64 KiB kept at most)</p>
       {omittedBytes > 0 && <p className="muted">{outputOmitted(omittedBytes)}.</p>}
       <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} />
       <button type="button" onClick={() => onDownload(stream)}>

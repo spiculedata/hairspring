@@ -1238,3 +1238,37 @@ fn a_prepare_that_fails_after_the_save_removes_only_what_it_made() {
         b"another run's"
     );
 }
+
+/// The same for a file that was already in the folder this prepare saves into: it is not this prepare's to remove.
+#[test]
+fn a_prepare_that_fails_leaves_a_file_that_was_in_its_own_folder_before() {
+    let rig = known("cf-fail-own-folder");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let counter = || {
+        let text = std::fs::read_to_string(rig.host.state_dir.join("stamp-counter")).unwrap();
+        text.trim().parse::<u64>().unwrap()
+    };
+    // Which of the next numbers the prepare takes is not this test's business, so each of them has the file.
+    let before = counter();
+    let own: Vec<_> = (before + 1..before + 20)
+        .map(|n| {
+            let stamp = Stamp::from_counter(n);
+            let dir = rig.host.state_dir.join("ckpt").join(stamp.as_str());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("boot.meta"), b"there before").unwrap();
+            dir.join("boot.meta")
+        })
+        .collect();
+    rig.modes(&["user shutdown_exit=9"]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    assert!(
+        checks.iter().all(|c| c.status == CheckStatus::Inconclusive),
+        "{checks:#?}"
+    );
+    assert!((before + 1..before + 20).contains(&counter()));
+    for file in &own {
+        assert!(file.is_file(), "{} was there before", file.display());
+    }
+    assert_eq!(save_files(&rig).len(), own.len(), "and no other is left");
+}

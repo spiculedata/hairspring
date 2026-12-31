@@ -263,6 +263,7 @@ impl Service {
             },
             output_streams: meta.streams,
             output_omitted_bytes: meta.omitted,
+            output_incomplete: meta.incomplete,
             guest_note: GUEST_NOTE,
         }))
     }
