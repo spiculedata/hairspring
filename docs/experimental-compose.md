@@ -267,7 +267,7 @@ These are errors, not findings, and no seed has run:
 | `Service db ended with code 1 before all services were ready.` | Read the output. A service that ends with 0 also stops the start, unless another service waits for it with `service_completed_successfully`: add that to the `depends_on` of the one that needs it. Start the project with Docker Compose from the same file and see whether it does the same |
 | `The services were not ready within 900 seconds from power-on.` | It names what it waited for. Raise `ready_timeout_secs` if they are only slow |
 | `` `memory_mib` = 1024 is too small: ... `` | It names a memory that holds the files. Your services need some on top |
-| A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The least `memory_mib` that is accepted holds the packed files and leaves only a little to write. Raise it |
+| A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The run's line `dhyve room:` says about how much is left to write. Raise `memory_mib` if your services write more |
 | `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |
 | `The pack of this target cannot be used: ...` | The file is damaged, or of another version. Copy it or pack it again |
 | `kind = "compose" needs a guest image of its own.` | Set `HAIRSPRING_DHYVE_COMPOSE_INITRD`, see above |

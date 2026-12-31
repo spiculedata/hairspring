@@ -192,6 +192,31 @@ fn a_memory_that_is_too_small_is_refused_with_one_that_would_do() {
 }
 
 #[test]
+fn names_that_make_the_archive_too_large_are_found_once_it_is_written() {
+    let dir = scratch("names");
+    let mut files = vec![TestFile::file("big", &vec![0; 65 << 20])];
+    let mut folder = String::new();
+    for _ in 0..15 {
+        folder.push_str(&"d".repeat(250));
+        files.push(TestFile::dir(&folder));
+        folder.push('/');
+    }
+    let long = "f".repeat(200);
+    files.extend((0..5000).map(|n| TestFile::file(&format!("{folder}{long}{n}"), b"")));
+    std::fs::write(dir.join("p"), TestPack::shop().with_image(files).bytes()).unwrap();
+    let mut pack = check(&dir.join("p")).unwrap();
+    let image = dir.join("image");
+    pack.check_memory(256, pack.content).unwrap();
+    let said = pack.build_image(&dir.join("base"), &image, 256);
+    let said = said.unwrap_err().to_string();
+    assert!(
+        said.contains("`memory_mib` = 256 is too small") && said.contains("would hold them"),
+        "{said}"
+    );
+    assert!(!image.exists(), "a refused image is removed");
+}
+
+#[test]
 fn a_pack_that_is_not_whole_or_changes_leaves_no_image() {
     let dir = scratch("changes");
     let (path, image) = (dir.join("p"), dir.join("image"));
