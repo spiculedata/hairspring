@@ -21,6 +21,9 @@ const FALLBACK_COLOUR = 'currentColor';
 
 /** The widest a mark is drawn. Marks with more room than this stand apart, so 20 failures are 20 marks and not a wall. */
 const TICK_PX = 3;
+/** A group's mark: the space to the next one, and the upright that says at least one of its trials failed. */
+const GROUP_GAP_PX = 3;
+const GROUP_POST_PX = 2;
 /** A failure carries a round head when its place is at least this wide, which sets it apart by shape as well. */
 const HEAD_MIN_PX = 9;
 const HEAD_RADIUS = 4;
@@ -63,10 +66,17 @@ export function drawStrip(canvas: HTMLCanvasElement, bins: readonly StripBin[], 
     ctx.globalAlpha = 1;
     ctx.fillRect(x, height - HERE_FOOT_PX, w, HERE_FOOT_PX);
   }
-  // Failures are drawn last and never thinner than a tick, so one in thousands still stands out of the line.
-  for (const bar of [...bars.filter((b) => b.code !== 'v'), ...bars.filter((b) => b.code === 'v')]) {
-    // A pixel is left between other marks as soon as there is one to spare.
-    const w = bar.code === 'v' ? TICK_PX : Math.min(Math.max(1, bar.w - 1), TICK_PX);
+  // Every trial has a mark of its own, or every mark stands for a group and is wide enough to show a share.
+  const grouped = bins.some((b) => b.end - b.start > 1);
+  for (const bar of bars) {
+    const wide = Math.max(1, bar.w - GROUP_GAP_PX);
+    if (bar.share !== undefined) {
+      ctx.fillStyle = colour(style, COLOUR_VARS[bar.code]);
+      ctx.fillRect(bar.x + (bar.w - GROUP_POST_PX) / 2, 0, GROUP_POST_PX, height);
+      ctx.fillRect(bar.x + (bar.w - wide) / 2, height - bar.share, wide, bar.share);
+      continue;
+    }
+    const w = grouped ? wide : Math.min(Math.max(1, bar.w - 1), TICK_PX);
     ctx.fillStyle = colour(style, COLOUR_VARS[bar.code]);
     ctx.fillRect(bar.x + (bar.w - w) / 2, height - bar.h, w, bar.h);
     if (bar.code === 'v' && bar.w >= HEAD_MIN_PX) {

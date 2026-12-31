@@ -49,7 +49,7 @@ export function AttentionRuns({ runs }: { runs: readonly Run[] }) {
                 <GuestText text={r.error} max={ERROR_CHARS} expandable={false} />
               </div>
             )}
-            <TraceGlance runId={r.id} />
+            <TraceGlance runId={r.id} trials={r.trials} />
           </li>
         ))}
       </ul>

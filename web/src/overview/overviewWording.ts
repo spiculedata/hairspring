@@ -1,4 +1,6 @@
+import { relativeTime } from '../format';
 import { formatCount, plural } from '../wording';
+import type { LastDay } from './overviewModel';
 
 /** Every phrase the Overview page generates. Commands are quoted from docs/quickstart.md and the README. */
 
@@ -23,6 +25,13 @@ export const GLOSSARY_HINT_AFTER = ' defines each one.';
 /** Said only when both lists loaded and neither has an entry. It states what was looked at, not that anything is fine. */
 export const attentionNone = (runsLooked: number): string =>
   `None of the latest ${plural(runsLooked, 'run', 'runs')} failed or errored, and no failures are stored.`;
+/** The first words of the page when something failed: how much of it is new, and what the newest is. */
+export function lastDayText({ failed, atLeast, newest }: LastDay, now: number): string | undefined {
+  if (newest === undefined) return undefined;
+  const ago = relativeTime(newest.created_at, now);
+  if (failed === 0) return `No run of the last 24 hours failed or errored. The newest that did is ${newest.target}, ${ago}.`;
+  return `${atLeast ? 'At least ' : ''}${plural(failed, 'run', 'runs')} of the last 24 hours failed or errored. The newest is ${newest.target}, ${ago}.`;
+}
 export const NO_ATTENTION_RUNS = 'No failed or errored run among the latest runs.';
 export const NO_ATTENTION_FAILURES = 'No failures stored.';
 

@@ -149,10 +149,6 @@ export function moreUnmet(n: number): string {
   return `${formatCount(n)} more never-reached ${n === 1 ? 'property' : 'properties'} not loaded`;
 }
 
-export function noClaimSentence(reasons: readonly string[]): string {
-  return reasons.length === 0 ? 'No claim sentence.' : `No claim sentence: ${reasons.join('; ')}`;
-}
-
 export function loadMore(shown: number, total: number): string {
   return `Load more (${formatCount(shown)} of ${formatCount(total)} shown)`;
 }
@@ -381,8 +377,12 @@ export const howItEnded = (label: string): string => `How the run ended: ${label
 
 export const STRIP_TITLE = 'Judged trials';
 export const STRIP_NOTE =
-  'One mark per judged trial, in judging order. When there are more trials than pixels, a mark stands for a group and shows the worst trial in it. Height and the table say the same as colour.';
+  'One mark per judged trial, in judging order. When there is no room for that, a mark stands for a group of trials: a thin upright says that at least one failed, and the wide part is as high as the share that failed. Height and the table say the same as colour.';
 export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down move ten, Home and End go to the ends, N and P jump to the next or previous trial that is not a pass, Enter opens the table there.';
+/** In a list, for a run that has no trace: a search, or a run that ended before a trial was stored. */
+export const noTraceText = (trials: number): string =>
+  `${formatCount(trials)} ${trials === 1 ? 'trial' : 'trials'} ran. None was stored one by one, so there is no trace.`;
+export const TRACE_NOT_LOADED = 'The trace could not be loaded.';
 export const TRACE_PRESS_NOTE = 'Press a mark to open its trial.';
 export const TRACE_KEYS_NOTE = 'Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
 export const STRIP_COUNTS_CAPTION = 'Judged trials by class';

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { stripBinText, STRIP_KEYS_NOTE, stripSummary } from '../wording';
 import { drawStrip } from './drawStrip';
-import { binStrip, countCodes, keyToBin, nextNotableBin, worstTrial, type StripBin } from './strip';
+import { binStrip, countCodes, keyToBin, marksFor, nextNotableBin, worstTrial, type StripBin } from './strip';
 import { STRIP_HEIGHT } from './stripLayout';
 import { useCanvasTheme } from './useCanvasTheme';
 
@@ -34,8 +34,8 @@ interface Props {
 }
 
 /**
- * The strip, drawn on a canvas: one pixel per trial while there are no more trials than pixels, and a mark per group of
- * trials (showing the worst in it) past that. The canvas is decoration; the control is the slider around it, which
+ * The strip, drawn on a canvas: a mark per trial while they stand apart, and past that a mark per group of trials that
+ * shows the share that failed. The canvas is decoration; the control is the slider around it, which
  * keyboard users operate and which reads out the same words the counts table below it gives.
  */
 export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE, pressNote }: Props) {
@@ -44,7 +44,7 @@ export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE, p
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const width = useWidth(wrap);
-  const bins = useMemo(() => binStrip(codes, width), [codes, width]);
+  const bins = useMemo(() => binStrip(codes, marksFor(codes.length, width)), [codes, width]);
   const [active, setActive] = useState<number>();
   const current = active === undefined ? undefined : bins[active];
 

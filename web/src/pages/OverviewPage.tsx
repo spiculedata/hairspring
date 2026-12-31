@@ -4,7 +4,7 @@ import { Loading, LoadFailed } from '../components/Notices';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { FirstRunGuide } from '../overview/FirstRunGuide';
 import { AttentionFailures, AttentionRuns, RecentRuns, WorkersSummary } from '../overview/OverviewSections';
-import { attentionRuns, recentRuns } from '../overview/overviewModel';
+import { attentionRuns, lastDay, recentRuns } from '../overview/overviewModel';
 import {
   ATTENTION_HEADING,
   NO_ATTENTION_FAILURES,
@@ -14,6 +14,7 @@ import {
   GLOSSARY_HINT_BEFORE,
   GLOSSARY_HINT_LINK,
   WORKERS_HEADING,
+  lastDayText,
   lastGoodLoad,
   attentionNone,
 } from '../overview/overviewWording';
@@ -44,10 +45,13 @@ interface AttentionProps {
 function Attention({ runs, runsFailed, failures, failuresFailed }: AttentionProps) {
   const failedRuns = runs === undefined ? [] : attentionRuns(runs, ATTENTION_SHOWN);
   const failureCount = failures?.length ?? 0;
+  const now = Date.now();
+  const newest = runs === undefined || runsFailed ? undefined : lastDayText(lastDay(runs, RUNS_LOOKED_AT, now), now);
   const bothLoaded = runs !== undefined && failures !== undefined && !runsFailed && !failuresFailed;
   return (
     <section aria-labelledby="overview-attention">
       <h2 id="overview-attention">{ATTENTION_HEADING}</h2>
+      {newest !== undefined && <p className="lead">{newest}</p>}
       {runs === undefined && !runsFailed && <Loading what="runs" />}
       {failures === undefined && !failuresFailed && <Loading what="failures" />}
       {bothLoaded && failedRuns.length === 0 && failureCount === 0 && <p className="muted">{attentionNone(runs.length)}</p>}
