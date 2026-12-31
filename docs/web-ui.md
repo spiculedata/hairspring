@@ -136,7 +136,8 @@ ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixe
 "Not reproducible" (a rerun or the replay did not repeat it on the environment it was recorded in). By default the page cannot start a confirmation: run `hairspring confirm <failure id>` for that. (A server started with
 `--max-confirmations N` adds a Run confirmation control for callers with the `run` role; it runs on the server, for up to
 120 seconds, and its checks are trusted; a confirmation whose every check is inconclusive still counts as finished and can move a confirmed failure back to candidate. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
-A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure
+A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, or the experimental
+[dhyve backend](experimental-dhyve-backend.md), which is off by default and not covered by the support matrix. A simulation failure
 cannot be confirmed and its page says so. The checks table, which lists each recorded check, appears once a failure has checks. It was
 not captured here because that needs Hermit.
 

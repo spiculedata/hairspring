@@ -519,7 +519,8 @@ A confirmation can also be started from the API: `POST /api/failures/{id}/confir
 `hairspring serve --max-confirmations N` is above 0 (at most 4), and it runs the same pipeline on the server's own
 engine, never queued to a worker, with the CLI defaults (3 reruns, 120 seconds) and nothing chosen by the caller but
 the failure. The handler checks, in order, the role, whether the setting is on, the id, that the failure's target is
-a configured `process` target (`Service::check_confirmable`, fixed refusal text that does not repeat the target),
+a configured `process` target, or a `compose` target of the experimental
+[dhyve backend](experimental-dhyve-backend.md), which is off by default and not covered by the support matrix (`Service::check_confirmable`, fixed refusal text that does not repeat the target),
 then that this failure has no confirmation running (`409`) and that a slot is free (`429`, `Retry-After: 30`); it then
 answers `202` and the work goes on on the blocking pool, holding its slot until it ends. Slots are separate from the
 replay slots. Results go through `Service::confirm_failure`, the call the CLI makes, so they are recorded by this
