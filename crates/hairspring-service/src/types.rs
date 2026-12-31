@@ -51,6 +51,10 @@ pub struct TargetInfo {
     /// What that backend can do, or `None` when this server's engine has no backend registered for the target (a worker
     /// that has one may still run it).
     pub capabilities: Option<hairspring_engine::backend_info::Capabilities>,
+    /// Wall-clock budget of one confirmation started from the API, in seconds, when that backend states its own; the server's
+    /// ordinary one otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_wall_secs: Option<u64>,
     /// The guest machine's settings, for a `dhyve` target only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dhyve: Option<DhyveSettings>,

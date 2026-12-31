@@ -176,6 +176,17 @@ pub trait Backend: Send + Sync {
     ) -> Result<ReplayOutcome, EngineError> {
         self.replay(spec, bundle)
     }
+    /// [`Backend::replay_with`] for a caller that may ask it to stop. A backend whose replay takes minutes calls `progress`
+    /// while it works, and when that returns `false` ends with an error that says `cancelled`. The default never calls it.
+    fn replay_watched(
+        &self,
+        spec: &TargetSpec,
+        bundle: &Bundle,
+        options: ReplayOptions,
+        _progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<ReplayOutcome, EngineError> {
+        self.replay_with(spec, bundle, options)
+    }
     /// Runs the confirmation checks of `req` on the failure `bundle` records, returning each one that was run or skipped,
     /// in order. `control` is the target that runs the fixed build, when the request names one. `progress` is called
     /// between checks and reruns; returning `false` stops the confirmation, and the checks not yet run are returned as

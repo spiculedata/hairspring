@@ -167,19 +167,20 @@ pub struct TestArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Exit codes:\n  0 not reproduced, on the environment it was recorded in\n  1 reproduced: the property is still violated\n  2 error (including a replay refused because the dynamic loader changed)\n  3 not reproduced on a changed environment, or not run because the bundle was recorded on another backend: inconclusive, not evidence the bug is fixed"
+    after_help = "Exit codes:\n  0 not reproduced, on the environment it was recorded in\n  1 reproduced: the property is still violated\n  2 error (including a replay refused because the environment changed: the dynamic loader, or on the experimental dhyve backend the program or the host)\n  3 not reproduced on a changed environment, or in a way that shows nothing, or the target failed but not as recorded, or not run because the bundle was recorded on another backend: inconclusive, not evidence the bug is fixed"
 )]
 pub struct ReplayArgs {
     /// Bundle file, `-` for stdin, or a stored bundle hash.
     pub input: String,
-    /// Replay even when the host's dynamic loader differs from the recording (the differences are still reported).
+    /// Replay even when the host's dynamic loader, or on the experimental dhyve backend the host, differs from the recording (the
+    /// differences are still reported).
     #[arg(long)]
     pub allow_environment_change: bool,
 }
 
 #[derive(Args)]
 #[command(
-    after_help = "Checks, in order: same-seed reruns (default 3, each compared on behaviour hash, schedule fingerprint and failing property), a replay of the bundle with its environment check, then a fixed-version control (--control) and Hermit's strict determinism verify (--strict-verify) when asked for. Every check is recorded; for a run or failure id the results are stored and `hairspring show` summarises them.\n\nFinding: candidate -> rerun_repeated (reruns repeat it) -> confirmed (and the replay does) -> verified (and the strict verify agrees), or not_reproducible, or control_failed (the fixed build still fails at the seed).\n\nExit codes:\n  1 confirmed or verified: the failure repeats\n  0 not_reproducible: it did not repeat on the environment it was recorded in\n  2 error, including a request over the limits\n  3 inconclusive: rerun_repeated (reruns only), a check could not run or the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed; none of these shows the bug is fixed"
+    after_help = "Checks, in order: same-seed reruns (default 3, on Hermit each compared on behaviour hash, schedule fingerprint and failing property; on the experimental dhyve backend on the failure's text and exit status), a replay of the bundle with its environment check, then a fixed-version control (--control) and Hermit's strict determinism verify (--strict-verify) when asked for. Every check is recorded; for a run or failure id the results are stored and `hairspring show` summarises them.\n\nFinding: candidate -> rerun_repeated (reruns repeat it) -> confirmed (and the replay does) -> verified (and the strict verify agrees), or not_reproducible, or control_failed (the fixed build still fails at the seed).\n\nExit codes:\n  1 confirmed or verified: the failure repeats\n  0 not_reproducible: it did not repeat on the environment it was recorded in\n  2 error, including a request over the limits\n  3 inconclusive: rerun_repeated (reruns only), the seed failed but not as recorded (experimental dhyve backend), a check could not run or the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed; none of these shows the bug is fixed"
 )]
 pub struct ConfirmArgs {
     /// A run id (run_...) or failure id (fail_...) whose results are stored, or a bundle file, `-` for stdin or a stored
@@ -191,15 +192,18 @@ pub struct ConfirmArgs {
     /// A target that runs the fixed build: the same seed and flags on it should not fail.
     #[arg(long)]
     pub control: Option<String>,
-    /// Also run Hermit's strict determinism verify (two more runs).
+    /// Also run Hermit's strict determinism verify (two more runs). On the experimental dhyve backend it compares the final state
+    /// of the machine in the runs already made.
     #[arg(long)]
     pub strict_verify: bool,
-    /// Go on when the host's dynamic loader differs from the recording (the differences are still recorded).
+    /// Go on when the host's dynamic loader, or on the experimental dhyve backend the host, differs from the recording (the
+    /// differences are still recorded).
     #[arg(long)]
     pub allow_environment_change: bool,
-    /// Wall-clock budget for the whole confirmation in seconds, 1 to 600; checks that do not fit are skipped.
-    #[arg(long, default_value_t = hairspring_engine::confirm::DEFAULT_WALL_SECS)]
-    pub wall_secs: u64,
+    /// Wall-clock budget for the whole confirmation in seconds, 1 to 600, and 120 when not given; on the experimental dhyve
+    /// backend 1 to 7200, and 1800. Checks that do not fit are skipped.
+    #[arg(long)]
+    pub wall_secs: Option<u64>,
     /// Print the stored answer as one JSON document: an object for a failure id or a bundle, an array with an entry per
     /// failure for a run id.
     #[arg(long)]
