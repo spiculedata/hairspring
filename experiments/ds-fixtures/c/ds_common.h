@@ -207,8 +207,10 @@ static inline int ds_listen(int port, int nonblock) {
     return fd;
 }
 
-/* Connect to 127.0.0.1:port, retrying ECONNREFUSED after a short sleep. *refused counts the refusals. -1 on failure. */
-static inline int ds_connect_retry(int port, int max_tries, unsigned *refused) {
+/* Connect to 127.0.0.1:port, retrying ECONNREFUSED after a short sleep. *refused counts the refusals. With `reset`, a
+ * connect that ends in ECONNRESET is retried too and counted there: on Linux that is how a connect can end when the
+ * server is killed at that moment. -1 on failure, with errno set. */
+static inline int ds_connect_retry_reset(int port, int max_tries, unsigned *refused, unsigned *reset) {
     for (int attempt = 0; attempt < max_tries; attempt++) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return -1;
@@ -218,11 +220,18 @@ static inline int ds_connect_retry(int port, int max_tries, unsigned *refused) {
         if (connect(fd, (struct sockaddr *)&a, sizeof a) == 0) return fd;
         int err = errno;
         close(fd);
-        if (err != ECONNREFUSED && err != EINTR) return -1;
-        if (refused != NULL) (*refused)++;
+        errno = err;
+        if (err == ECONNRESET && reset != NULL) (*reset)++;
+        else if (err != ECONNREFUSED && err != EINTR) return -1;
+        else if (refused != NULL) (*refused)++;
         ds_sleep_ms(DS_CONNECT_RETRY_MS);
+        errno = err; /* for the caller, when this was the last try */
     }
     return -1;
+}
+
+static inline int ds_connect_retry(int port, int max_tries, unsigned *refused) {
+    return ds_connect_retry_reset(port, max_tries, refused, NULL);
 }
 
 static inline int ds_send_all(int fd, const char *data, size_t len) {
