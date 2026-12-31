@@ -21,6 +21,7 @@
  *                                             could not be read are given as the limit, which the host takes for "not the service's doing"
  *   HS_CUT <n>                                the output of service n is cut from here on
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, or n/network> <detail>    after the save: start, end, stop, cut, heal
+ *   HS_BRANCH <seed>                          only with branch points built in (hs_branch.h): the trial goes on with this seed
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
  *   HS_OOM                                    something was killed because the whole guest was short of memory: said when it is seen, before
  *                                             the HS_SVC_END that it led to. It counts more than any HS_SVC_OOM line
@@ -30,6 +31,7 @@
 #endif
 #include "hs_autogroup.h"
 #include "hs_box.h"
+#include "hs_branch.h"
 #include "hs_burn.h"
 #include "hs_compose.h"
 #include "hs_console.h"
@@ -41,7 +43,9 @@
 #include "hs_ready_run.h"
 #include "hs_rng.h"
 #include "hs_root.h"
+#include "hs_seedfile.h"
 #include "hs_tree.h"
+#include "hsctl3_real.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -116,6 +120,7 @@ static unsigned char g_volume_used[HS_PLAN_MOUNTS];
 static hs_share g_share;
 static hs_agenda g_agenda;
 static sigset_t g_mask;      /* the mask the supervisor was started with; the programs get it too */
+static int g_seed_dir = -1;  /* the folder of the file with the present seed, which every service sees */
 static int g_own_pids = -1;  /* the supervisor's own process namespace */
 static pid_t g_skip[HS_PLAN_SERVICES];
 static int g_trial;          /* after the restore */
@@ -1095,6 +1100,11 @@ static int set_up_guest(void)
 			return report_fail("network", errno);
 	if (mkdir(HS_RUN, 0755) != 0 || hs_box_shared() != 0)
 		return report_fail("run-folder", errno);
+	/* A file system of its own: a service can fill the one that its volumes are on. */
+	if (mkdir(HS_BOX_SEED, 0755) != 0 ||
+	    mount("tmpfs", HS_BOX_SEED, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=64k") != 0 || (g_seed_dir = open(HS_BOX_SEED, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0 ||
+	    hs_seedfile_put(g_seed_dir, HS_SEEDFILE_FIRST) != 0)
+		return report_fail("seed-file", errno);
 	return 0;
 }
 
@@ -1319,6 +1329,56 @@ static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 	}
 }
 
+#if HS_BRANCH_POINTS
+static hs_branch g_look;
+static int g_look_on;
+
+/* The second look at the seed, as in hs-launch. With a new number every seeded part starts again from the seed now given, in the
+ * order of a start; the services go on as they are and keep the seed they have read. The ports are ours only while we look.
+ * What else is planned from the seed (faults) has to be planned anew here too, after the random stream. */
+static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
+{
+	char seed[HS_BRANCH_SEED_TEXT];
+	hs_prelude pre;
+	int fresh;
+
+	if (!g_look_on || now_ns() < g_look.next_ns)
+		return 0;
+	if (iopl(3) != 0)
+		return stop_run("ports", errno);
+	fresh = hs_branch_look(&g_look, seed);
+	if (iopl(0) != 0)
+		return stop_run("ports", errno);
+	if (fresh <= 0)
+		return fresh < 0 ? stop_run("branch", EIO) : 0;
+	if (hs_seedfile_put(g_seed_dir, seed) != 0)
+		return stop_run("seed-file", errno);
+	hs_rng_seed(rng, g_look.seed);
+	hs_plan_prelude(rng, &pre);
+	if (!(off & HS_OFF_RNG) && add_entropy(&pre) != 0)
+		return stop_run("entropy", errno);
+	if (!(off & HS_OFF_PHASE))
+		hs_burn(pre.phase_branches);
+	if (off & HS_OFF_PREEMPT)
+		return 0;
+	hs_agenda_drop(&g_agenda, DO_PREEMPT, -1);
+	hs_plan_point(rng, pt);
+	return hs_agenda_add(&g_agenda, now_ns() + (long long)pt->interval_ns, DO_PREEMPT, 0) != 0 ? stop_run("agenda", 0) : 0;
+}
+#endif
+
+/* How long the loop of the trial may sleep. */
+static long long trial_wait(void)
+{
+	long long wait_ns = next_wait();
+
+#if HS_BRANCH_POINTS
+	if (g_look_on && wait_ns > HS_BRANCH_LOOK_NS)
+		return HS_BRANCH_LOOK_NS;
+#endif
+	return wait_ns;
+}
+
 /* From the restore to the end of the test service. */
 static int trial(unsigned off)
 {
@@ -1342,9 +1402,15 @@ static int trial(unsigned off)
 		(void)kill(-1, SIGKILL);
 		return rc;
 	}
+#if HS_BRANCH_POINTS
+	if (g_look_on && hs_branch_start(&g_look, &hs_real_ops, seed) != 0)
+		return stop_run("branch", EPERM);
+#endif
 	/* These reads took the I/O ports. A health check or a service that is started from now on would have them too. */
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
+	if (hs_seedfile_put(g_seed_dir, seed) != 0)
+		return stop_run("seed-file", errno);
 	if (start_program(g_plan.test, seed, &w) != 0) {
 		(void)stop_run_for(g_plan.test, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
 		return RC_NOSTART;
@@ -1359,7 +1425,12 @@ static int trial(unsigned off)
 	for (;;) {
 		hs_item it;
 
-		(void)pump(next_wait());
+		(void)pump(trial_wait());
+#if HS_BRANCH_POINTS
+		rc = look_again(off, &rng, &pt);
+		if (rc != 0)
+			return rc;
+#endif
 		rc = reap(&done, &status);
 		if (rc != 0)
 			return rc;
@@ -1401,6 +1472,11 @@ static int run_mode(unsigned off)
 
 	if (rc != 0)
 		return rc;
+#if HS_BRANCH_POINTS
+	g_look_on = hs_branch_wanted(HS_BRANCH_FILE);
+	if (g_look_on < 0)
+		return report_fail("branch", errno);
+#endif
 	for (n = 0; n < HS_PLAN_SERVICES; n++)
 		g_svc[n].fd[0] = g_svc[n].fd[1] = g_svc[n].check_fd = g_svc[n].events_fd = -1;
 	hs_share_init(&g_share, g_plan.nservices, g_plan.test);

@@ -9,6 +9,7 @@
 #include "hs_net.h"
 #include "hs_preempt.h"
 #include "hs_root.h"
+#include "hs_seedfile.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -345,6 +346,7 @@ typedef struct {
 static source g_sources[HS_PLAN_MOUNTS];
 static int g_own[3];
 static int g_controllers;
+static int g_seed_folder;
 static const char *const OWN_FROM[3] = {"hosts", "hostname", "resolv"};
 static const char *const OWN_TO[3] = {"/etc/hosts", "/etc/hostname", "/etc/resolv.conf"};
 
@@ -356,7 +358,8 @@ static void open_sources(const hs_box *b)
 	int i;
 
 	g_controllers = tree_fd(CONTROLLERS_SAID);
-	if (g_controllers < 0)
+	g_seed_folder = tree_fd(HS_BOX_SEED);
+	if (g_controllers < 0 || g_seed_folder < 0)
 		give_up(b, "box-source");
 	for (i = 0; i < 3; i++) {
 		(void)snprintf(path, sizeof(path), HS_RUN "/s%d/%s", b->n, OWN_FROM[i]);
@@ -456,6 +459,9 @@ static void mount_all(const hs_box *b)
 		else if (attach(g_own[k], OWN_TO[k], 0) != 0)
 			give_up(b, errno == EROFS ? "etc-readonly" : "box-names"); /* a read-only mount on /etc without a file to put it on */
 	}
+	/* On top of a /run of the plan. The folder and not the file: the file is replaced, and a mount would hold on to the old one. */
+	if (attach(g_seed_folder, HS_SEEDFILE_DIR, 1) != 0)
+		give_up(b, errno == EROFS ? "run-readonly" : "seed-file");
 	for (i = 0; i < s->nmounts; i++) /* last: a mount below one of these needs its folder made first */
 		if (s->mounts[i].kind == HS_MOUNT_TMPFS && s->mounts[i].readonly && make_readonly(AT_FDCWD, s->mounts[i].path) != 0)
 			give_up(b, "tmpfs");

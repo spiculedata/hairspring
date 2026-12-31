@@ -49,6 +49,9 @@ int hs_box_prepare(const hs_plan *p, int n, hs_word *w);
 /* In the supervisor, once, when HS_RUN is there: the files that all boxes share. 0, or -1 with errno. */
 int hs_box_shared(void);
 
+/* The folder that every box sees at HS_SEEDFILE_DIR, read-only (hs_seedfile.h). The supervisor makes it and writes in it. */
+#define HS_BOX_SEED HS_RUN "/seed"
+
 /* The new process of service n, in namespaces of its own. */
 void hs_box_child(const hs_box *b) __attribute__((noreturn));
 
