@@ -489,7 +489,7 @@ echo ". $SB/usr/include/$h" >&2'
   fake make 'for a in "$@"; do case $a in SRCTOP=*) top=${a#SRCTOP=} ;; esac; done
 [ "$1" = -C ] && d=$2
 [ -n "${SB_MAKE_FAIL:-}" ] && { echo "make: stop" >&2; exit 1; }
-[ "$3" = -V ] || [ "$4" = -V ] || [ "$5" = -V ] && { [ -f "$SB/make.noflags" ] || echo "$CFLAGS -Wall -DX"; exit 0; }
+[ "$3" = -V ] || [ "$4" = -V ] || [ "$5" = -V ] && { grep -qx "$(basename "$d")" "$SB/make.noflags" 2>/dev/null || echo "$CFLAGS -Wall -DX"; exit 0; }
 [ -f "$SB/tamper" ] && echo tampered >>"$top/usr.sbin/bhyve/a.c"
 o="$MAKEOBJDIRPREFIX$top/amd64.amd64"
 case "$d" in
@@ -624,21 +624,26 @@ for h in machine/one.h dev/vmm/two.h three.h; do
   assert_out_lacks "building"
 done
 rm -f "$SB/cc.lost"
-: >"$SB/make.noflags"
-rm -rf "$SB/bo" "$SB/bo-obj"
-bd "$TREE" "$SB/bo"
-assert_rc 1
-assert_err_has "make does not tell the compiler flags of libuvmem"
+# Each of the four is asked for its own flags.
+for part in libuvmem libvmmapi bhyve bhyvectl; do
+  echo "$part" >"$SB/make.noflags"
+  rm -rf "$SB/bo" "$SB/bo-obj"
+  bd "$TREE" "$SB/bo"
+  assert_rc 1
+  assert_err_has "make does not tell the compiler flags of $part;"
+  assert_out_lacks "building"
+done
 rm -f "$SB/make.noflags"
 t_end
 
 t_begin "build: stops when a part was compiled with an installed header that the tree has, or left no list"
 build_box
 for part in libuvmem libvmmapi bhyve bhyvectl vmm; do
-  for case in installed nolist empty noobject; do
+  for case in installed pico pieo nolist empty noobject; do
     rm -rf "$SB/bo" "$SB/bo-obj" "$SB"/dep.*
     case $case in
       installed) want="$part was compiled with $SB/usr/include/dev/vmm/two.h"; echo 'echo "b.o: $SB/usr/include/dev/vmm/two.h" >"$p/.depend.b.o"; : >"$p/b.o"' ;;
+      pico | pieo) want="$part was compiled with $SB/usr/include/dev/vmm/two.h"; echo "echo \"b: \$SB/usr/include/dev/vmm/two.h\" >\"\$p/.depend.b.$case\"; : >\"\$p/b.$case\"" ;;
       nolist) want="the compiler left no list of headers for"; echo ': >"$p/b.o"' ;;
       empty) want="the compiler left no list of headers for"; echo ': >"$p/.depend.a.o"' ;;
       noobject) want="there are no objects of $part"; echo 'rm -f "$p/a.o"' ;;
