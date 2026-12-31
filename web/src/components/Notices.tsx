@@ -44,7 +44,9 @@ export function LoadFailed({ what, message, network = false, retries = true }: {
   return (
     <div className="error" role="alert">
       {`Could not load ${what}: `}
-      <GuestText text={message} max={ERROR_CHARS} expandable={false} /> {retries ? 'This page tries again by itself.' : 'Reload the page to try again.'}
+      <GuestText text={message} max={ERROR_CHARS} expandable={false} />
+      {/[.!?]$/.test(message) ? ' ' : '. '}
+      {retries ? 'This page tries again by itself.' : 'Reload the page to try again.'}
     </div>
   );
 }

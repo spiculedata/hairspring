@@ -11,6 +11,7 @@ table.lanes, table.procs { margin-top: 0; min-width: 40rem; }
 table.lanes tbody th, table.procs tbody th { color: var(--fg); font-weight: 600; font-size: inherit; overflow-wrap: anywhere; }
 table.lanes td, table.procs td { overflow-wrap: anywhere; vertical-align: top; }
 
+table.lanes td.num, table.procs td.num { white-space: nowrap; overflow-wrap: normal; }
 table.lanes tbody th { min-width: 9rem; }
 
 /* A lane is drawn to its own thread's evaluation count; the mark sits at the witness's place within it. */
