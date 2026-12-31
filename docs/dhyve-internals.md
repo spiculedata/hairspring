@@ -198,7 +198,9 @@ input ids and seeds of other targets. There are two ways to make it:
 
 The Compose kit is an archive of its own, so that the guest kit keeps its bytes and its pin. **No release has it yet.** Its pins in
 `get_guest_image.sh` (`COMPOSE_KIT_ARCHIVE_BYTES`, `COMPOSE_KIT_ARCHIVE_SHA256`, `COMPOSE_BYTES`, `COMPOSE_SHA256`) are empty, and until they are filled in
-the script refuses `--compose` without `--compose-kit`, and says that the image it makes has no pin.
+the script refuses `--compose` without `--compose-kit`, and says that the image it makes has no pin. The release workflow builds the kit
+each time and attaches it only when all four are set and match (`scripts/stage-compose-kit.sh`, tested by
+`guest/dhyve/tests/test_stage_compose_kit.sh`). They change with every change to `hs-supervise`.
 
 **What it reads.** The host adds one archive for the target: `hs/plan.txt` (the services, one key to a line; `hs_plan.h` has the format and
 the limits), `hs/ready` with the word `compose`, `hs/tree` with the totals to count again, and the files below `hs/root/images`,
