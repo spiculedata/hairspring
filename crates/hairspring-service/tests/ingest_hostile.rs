@@ -3,6 +3,7 @@ mod common;
 
 use common::*;
 use hairspring_engine::config::MAX_TRIALS_CAP;
+use hairspring_engine::kept_output::{output_json, Printed};
 use hairspring_engine::trial_log::TrialReport;
 use hairspring_props::{AssertKind, DigestEntry, TrialDigest, Witness};
 use hairspring_service::{LeasedJob, Service, ServiceError};
@@ -251,6 +252,21 @@ fn a_kept_output_may_carry_omitted_byte_counts_and_is_stored() {
 }
 
 #[test]
+fn a_kept_output_may_hold_other_services_and_say_that_more_was_lost() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let half = Printed {
+        stdout: b"half",
+        stderr: b"",
+        incomplete: true,
+    };
+    let mut report = one(1);
+    report.output = Some(output_json(half, &[("db", half)]));
+    svc.ingest_trials(&job.job_id, &local(), &[report]).unwrap();
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
+}
+
+#[test]
 fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed() {
     let (svc, store, engine) = setup();
     let job = lease(&svc, &engine, &local());
@@ -266,6 +282,14 @@ fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed
         "\"stdout_omitted_bytes\":null",
         "\"stdout_omitted_bytes\":[1]",
         "\"other_omitted_bytes\":1",
+        "\"incomplete\":false",
+        "\"services\":{}",
+        "\"services\":[{\"stdout\":\"no name\"}]",
+        "\"services\":[{\"name\":\"\"}]",
+        "\"services\":[{\"name\":\"a\\nb\"}]",
+        "\"services\":[{\"name\":\"a\",\"services\":[]}]",
+        "\"services\":[{\"name\":\"a\",\"stdout\":1}]",
+        "\"incomplete\":\"yes\"",
     ] {
         refused(&svc, &store, &job, &[output(extra)]);
     }
