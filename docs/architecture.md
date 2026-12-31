@@ -51,8 +51,9 @@ The diagram leaves out the experimental dhyve backend, which is off by default a
 | `hairspring-store` | `Store` trait, SQLite, PostgreSQL, shared conformance suite | core |
 | `hairspring-service` | The only place that mutates run/job state; validates and sanitises worker results | engine, store |
 | `hairspring-hermit`, `hairspring-wasm` | Additional backends | engine |
-| `hairspring-dhyve` | The experimental dhyve backend (FreeBSD; off by default, not in the support matrix) | engine |
-| `hairspring-compose` | Answers each key of a Docker Compose project: taken, no effect or refused (experimental; off by default; runs nothing) | core |
+| `hairspring-dhyve` | The experimental dhyve backend (FreeBSD; off by default, not in the support matrix) | engine, pack |
+| `hairspring-compose` | Answers each key of a Docker Compose project, and packs a project into one file (experimental; off by default; starts nothing) | core, engine, dhyve, pack |
+| `hairspring-pack` | The formats of that file: tar, cpio, plan and manifest (experimental; no I/O of its own) | nothing |
 | `hairspring-props`, `hairspring-check`, `hairspring-pubsub` | The guest event protocol parser, verdicts and statistics (pure, no I/O); pure history checkers over recorded operations; the at-least-once pub/sub consumer model behind the built-in demos | core |
 | `hairspring-mcp`, `hairspring-server`, `hairspring-worker`, `hairspring-cli` | Front ends and plumbing | service |
 | `hairspring-dapr` | Simulated Dapr sidecar (a standalone supervisor binary) | core |
@@ -290,7 +291,8 @@ Stored run mode).
   ended by itself or by the trial's own limit (`trial_timeout_secs`, its own fuel, or a whole simulation round of
   steps). A trial cut short by what was left of the run's budget, in wall-clock time or in steps, is stored with the
   verdict `cut`, written by the code that cuts it (Hermit, WebAssembly and simulation sweeps; the VM backend does not
-  shorten a trial, so it has none). `cut` counts with the inconclusive trials in every count, so the counts still add up,
+  shorten a trial, so it has none; a seed that ran out of time beside others and was not run again alone used the whole limit of a trial,
+  and is inconclusive). `cut` counts with the inconclusive trials in every count, so the counts still add up,
   and the seed is not run. A trial killed by the run's limit decides nothing, whatever it had printed (docs/guest-protocol.md): no violation and no bundle come from it. A simulation that found its violation before its step budget ended was not killed, and stays a violation. A sweep in which every trial was cut ran no seed: with a named range it is inconclusive (exit 3), with none it is the existing error that nothing was rated (exit 2); a simulation sweep under 100,000 steps ends the same way, because a round needs that many. A coverage line for seeds with a hole in them (one cut, later ones run) names the lowest seed not run and no range. `next_seed` is the lowest seed
   that did not run: with trials running side by side, seeds after it may already have run, and they run again if the
   sweep goes on from `next_seed`. A backend that cannot tell must record the trial as cut. The server reads the verdicts
@@ -933,6 +935,28 @@ The answer never contains guest output, kept output, bundle text or a failure me
 program under test, so it is cut to one line of at most 500 characters (ending in `...` when it was cut) and sits
 under a `guest` object. An error names `q` and never repeats the text, including text that was not valid UTF-8 once
 unescaped.
+
+## Searching a run's output
+
+`GET /api/runs/{id}/output/search` and `/output/seeds` (role `read`) and `hairspring search-output` share
+`crates/hairspring-service/src/output_search/`. The answers are described in [api.md](api.md#searching-a-runs-output).
+
+- **Nothing new is stored.** A search reads the run's trial rows in pages by `seq` and opens the output blob of each row that has one,
+  whichever backend or store wrote it. There is no index, so its cost grows with the kept output of the run.
+- **Bounds.** A request reads at most 64 MiB of output and starts no further trial after 2 seconds, and returns a cursor
+  instead of reading on. The text is found with a plain substring search; there are no patterns, so no text can make a line
+  expensive. A page holds at most 200 lines (2000 trials) and about 256 KiB of guest text. The server runs at most 4
+  searches at once, 2 for one caller, and refuses more with 429, so that they cannot take all blocking threads or store connections.
+- **Unread is not absent.** A row without output, with output that was cut, or that cannot be parsed is counted apart, and a trial is
+  `absent` only when all of its output was read. Whether an answer speaks for all that was asked is decided in one place,
+  `OutputRun::unread`; a run that was cancelled or ended in an error never does. The page and the command print what it says. The Hermit backend records how much it left out of the middle of a stream, but not that it
+  dropped the beginning of one; that cut leaves a stream of a known length, so a stream of such a length counts as cut.
+- **One reader.** `hairspring_engine::output_record` reads a stored output record: the streams of the program or of each service, the lines
+  that are whole, and the gap, if any (`Gap`: not kept, over the allowance, unreadable, a stream missing, cut, or lost before the
+  host had it). The service's `output_reader.rs` fetches the record. New code that looks through kept output uses these two. The notes that a
+  recorder writes about missing output are not lines of the program and never match.
+- **Names.** Nothing from the request becomes a file name: the run id is checked like every other, and blobs are opened by the hash in the row.
+- **Order.** `seq`, stream, line number. A stored line has no time and no source, so none is given.
 
 ## Retention (`hairspring gc`)
 

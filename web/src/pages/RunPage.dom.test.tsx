@@ -74,11 +74,12 @@ describe('RunPage tabs', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('offers the four sections in order and starts on Properties', async () => {
+  it('offers the five sections in order and starts on Properties', async () => {
     await mount('');
     expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s*[\d,]+$/, ''))).toEqual([
       'Properties',
       'Seeds and trials',
+      'Output',
       'Failures',
       'Activity',
     ]);

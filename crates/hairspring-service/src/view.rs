@@ -232,6 +232,24 @@ pub struct OmittedBytes {
     pub stderr: u64,
 }
 
+/// The untrusted part of a [`ServiceOutput`].
+#[derive(Debug, Clone, Serialize)]
+pub struct GuestService {
+    pub name: String,
+}
+
+/// What one other service of a trial's guest printed, without the text.
+#[derive(Debug, Clone, Serialize)]
+pub struct ServiceOutput {
+    /// Its number in the record, from 1: what `?service=` of the output download takes.
+    pub service: usize,
+    pub guest: GuestService,
+    pub output_streams: Vec<&'static str>,
+    pub output_omitted_bytes: OmittedBytes,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_incomplete: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TrialDetail {
     pub run_id: String,
@@ -239,8 +257,12 @@ pub struct TrialDetail {
     pub guest: GuestDetail,
     pub output_streams: Vec<&'static str>,
     pub output_omitted_bytes: OmittedBytes,
-    /// Output was or may have been lost before the host had it, nobody knows how much.
+    /// Output was or may have been lost before the host had it, nobody knows how much. Left out when that is not so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_incomplete: bool,
+    /// The other services of a guest that runs several; the three fields above are then the test service's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub output_services: Vec<ServiceOutput>,
     pub guest_note: &'static str,
 }
 

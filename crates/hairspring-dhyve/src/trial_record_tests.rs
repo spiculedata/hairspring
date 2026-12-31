@@ -365,6 +365,21 @@ fn a_trial_that_did_not_end_by_its_exit_report_may_have_lost_its_last_output() {
     assert!(whole.get(INCOMPLETE_KEY).is_none());
 }
 
+/// The launcher itself says whether the seed was read. That line is where it belongs, so nothing was lost.
+#[test]
+fn the_launchers_own_line_about_the_seed_is_not_lost_output() {
+    for read in ["HS_SEED_READ 1", "HS_SEED_READ 0"] {
+        let console = format!("HS_JOB 1 rc=0\nO first\n{read}\nHS_EXIT 0 0\n");
+        let v = output(&judged_row(&console, false, false, LogEnd::Exit(0)));
+        assert_eq!(v["stdout"], "first\n", "{read}");
+        assert!(v.get(INCOMPLETE_KEY).is_none(), "{read}");
+        // The launcher says it once: of two such lines one is the program's.
+        let early = format!("HS_JOB 1 rc=0\n{read}\nO first\n{read}\nHS_EXIT 0 0\n");
+        let v = output(&judged_row(&early, false, false, LogEnd::Exit(0)));
+        assert_eq!(v[INCOMPLETE_KEY], true, "{read}");
+    }
+}
+
 #[test]
 fn the_guests_count_of_work_is_kept_up_to_what_a_server_takes() {
     let work = |ops: u64| {

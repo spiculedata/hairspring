@@ -7,6 +7,7 @@ pub mod checks;
 pub mod explorer;
 pub mod leases;
 pub mod listing;
+pub mod output_rows;
 #[cfg(feature = "postgres")]
 pub mod pg_support;
 pub mod retention;
@@ -63,6 +64,7 @@ pub fn run_all(make: &dyn Fn() -> Arc<dyn Store>) {
     terminal_events::run_all_terminal_events(make);
     trials::run_all_trials(make);
     explorer::run_all_explorer(make);
+    output_rows::run_all_output_rows(make);
     tree::run_all_trees(make);
     checks::run_all_checks(make);
     listing::run_all_listing(make);
