@@ -49,6 +49,8 @@ pub enum Command {
     Results(ResultsArgs),
     /// Show one stored run.
     Show(ShowArgs),
+    /// Experimental: the failures of a stored run, each way of failing shown once.
+    Bugs(BugsArgs),
     /// Search what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
     SearchOutput(SearchOutputArgs),
     /// Inspect or export stored bundles.
@@ -223,6 +225,18 @@ pub struct ShowArgs {
     /// A run id (run_...).
     pub id: String,
     /// Print NDJSON: the run, one line per property, then `{"_next":null}`.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Failing trials are put together by the property that failed, or else by their reason without its numbers. One that only ended with an exit code or a signal is told apart by its first error line that no passing trial printed. A group is not proof of one bug: two bugs can fail alike, and one bug can fail in two ways.\n\nExit codes:\n  0 shown, whether or not anything failed\n  2 error"
+)]
+pub struct BugsArgs {
+    /// A run id (run_...).
+    pub id: String,
+    /// Print one JSON document instead of text.
     #[arg(long)]
     pub json: bool,
 }
