@@ -140,7 +140,11 @@ pub fn headline(rated: Option<u64>, violations: u64, first_failing_seed: Option<
         };
     }
     match rated {
-        Some(0) => "Nothing was rated: 0 rated trials".to_owned(),
+        // Said of the properties, not of the run: a sweep can count trials with a clear verdict that sent no property
+        // report, and "nothing was rated" beside "20 of 20 rated trials failed" would read as a contradiction.
+        Some(0) => {
+            "No property was rated: 0 trials sent a property report that can be rated".to_owned()
+        }
         Some(n) => format!(
             "No trial failed a property in {}",
             plural(n, "rated trial", "rated trials")

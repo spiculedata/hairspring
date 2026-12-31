@@ -167,7 +167,7 @@ export function runCounts(h: {
   trials_rated: number | null;
   distinct_schedules: number;
 }): string {
-  const rated = h.trials_rated === null ? 'rated trials not recorded' : `${formatCount(h.trials_rated)} rated`;
+  const rated = h.trials_rated === null ? 'trials rated for properties not recorded' : `${formatCount(h.trials_rated)} rated for properties`;
   return `${h.completion_label} · ${formatCount(h.trials_judged)} judged · ${rated} · ${plural(h.distinct_schedules, 'schedule', 'schedules')}`;
 }
 
