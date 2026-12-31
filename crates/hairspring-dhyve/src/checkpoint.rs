@@ -3,13 +3,15 @@
 use crate::ckptmeta;
 use crate::seal::seal_file;
 use crate::vmname::Stamp;
-use crate::wire::Message;
+use crate::wire::{Kind, Message};
 use hairspring_core::environment::sha256_file;
 use std::path::{Path, PathBuf};
 
 /// The values of the stop the checkpoint was taken at, which a restore must be told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RestoreKeys {
+    /// `Ready` for a save at the guest's own stop, `Stopped` for one at a branch count (see `middle_stop`).
+    pub kind: Kind,
     pub stop_seq: u64,
     pub branch_count: u64,
     pub vtime_ns: u64,
@@ -21,6 +23,11 @@ pub struct RestoreKeys {
 impl RestoreKeys {
     pub fn from_event(event: &Message) -> RestoreKeys {
         RestoreKeys {
+            kind: if event.kind() == Some(Kind::Stopped) {
+                Kind::Stopped
+            } else {
+                Kind::Ready
+            },
             stop_seq: event.stop_seq,
             branch_count: event.branch_count,
             vtime_ns: event.vtime_ns,
@@ -33,7 +40,15 @@ impl RestoreKeys {
     /// The `(option, value)` pairs a restore is started with, in order.
     pub fn options(&self) -> Vec<(&'static str, String)> {
         vec![
-            ("kind", "ready".to_string()),
+            (
+                "kind",
+                if self.kind == Kind::Stopped {
+                    "fence"
+                } else {
+                    "ready"
+                }
+                .to_string(),
+            ),
             ("stop_seq", self.stop_seq.to_string()),
             ("branch_count", self.branch_count.to_string()),
             ("vtime_ns", self.vtime_ns.to_string()),

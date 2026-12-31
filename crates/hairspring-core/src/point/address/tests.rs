@@ -38,6 +38,24 @@ fn parses_each_cut_kind() {
 }
 
 #[test]
+fn a_branch_count_is_a_cut_of_no_listed_backend() {
+    let text = "p1~run_0123456789abcdef~7~b395000";
+    let a = addr(text).unwrap();
+    assert_eq!(a.cut(), Cut::Branches(395_000));
+    assert_eq!(a.to_string(), text);
+    for kind in BackendKind::ALL {
+        assert_eq!(
+            a.check_backend(kind),
+            Err(AddressError::CutNotValidForBackend)
+        );
+    }
+    assert_eq!(
+        addr("p1~run_0123456789abcdef~7~b01"),
+        Err(AddressError::BadNumber)
+    );
+}
+
+#[test]
 fn formats_the_documented_shape() {
     let a = PointAddress::new(RUN, 42, Cut::Step(3)).unwrap();
     assert_eq!(a.to_string(), "p1~run_0123456789abcdef~42~s3");

@@ -24,6 +24,8 @@ export interface DhyveSettings {
   checkpoint_at: 'start' | 'ready';
   /** Only with `checkpoint_at` = `ready`. */
   ready_timeout_secs?: number;
+  /** Experimental: other seeds can be run from a moment of a trial. Absent when not. */
+  branch_points?: boolean;
 }
 
 export interface Target {
