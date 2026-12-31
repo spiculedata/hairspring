@@ -124,9 +124,12 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// Every flag is `false`: none is set before a stage of its own and its tests.
+    /// Only the shared start is stated: every other flag stays `false` until it has a stage of its own and its tests.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            shared_start: true,
+            ..Capabilities::default()
+        }
     }
 
     fn limits(&self) -> BackendLimits {
@@ -200,12 +203,16 @@ mod tests {
     }
 
     #[test]
-    fn it_names_itself_and_claims_no_capability() {
+    fn it_names_itself_and_claims_only_the_shared_start() {
         let b = DhyveBackend::new();
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        assert_eq!(info.capabilities, Capabilities::default());
+        let only_shared_start = Capabilities {
+            shared_start: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(info.capabilities, only_shared_start);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
         assert_eq!(info.version.binary_sha256, None);
@@ -252,9 +259,9 @@ mod tests {
     }
 
     #[test]
-    fn every_capability_flag_is_false_including_replay() {
+    fn it_states_only_that_the_trials_share_their_start() {
         let c = DhyveBackend::new().capabilities();
-        assert_eq!(c, Capabilities::default());
+        assert!(c.shared_start);
         assert!(!c.replay && !c.confirm && !c.shrink && !c.strict_verify);
         assert!(!c.snapshot_branch && !c.fault_injection && !c.multi_process);
     }
