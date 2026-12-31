@@ -101,15 +101,15 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Identity:** `id`, a display name and a version (the version of the crate that implements it; the version and hash
   of an external program only where they are known without running anything, which is not the case for Hermit today).
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
-  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`. They describe the backend, not the host:
+  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
 - **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
 
-| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `max_parallelism` |
-|---|---|---|---|---|---|---|---|---|
-| `sim` | yes | no | yes | no | no | no | no | not stated |
-| `wasm` | yes | no | yes | no | no | no | no | not stated |
-| `hermit` | yes | yes | no | yes | no | no | yes | 64 |
+| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
+|---|---|---|---|---|---|---|---|---|---|
+| `sim` | yes | no | yes | no | no | no | no | no | not stated |
+| `wasm` | yes | no | yes | no | no | no | no | no | not stated |
+| `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the

@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { hasSharedPoint, linesOf, MAX_SINGLE_LINES, MAX_SINGLE_NOTABLE } from './pointModel';
+import { linesOf, MAX_SINGLE_LINES, MAX_SINGLE_NOTABLE } from './pointModel';
 
 const seeds = new Map([
   [0, '1000'],
   [2, '18446744073709551615'],
 ]);
-
-describe('hasSharedPoint', () => {
-  it('is only for the backend whose seeds all start from one save', () => {
-    expect(hasSharedPoint('dhyve')).toBe(true);
-    for (const other of ['sim', 'wasm', 'process', 'somethingnew']) expect(hasSharedPoint(other)).toBe(false);
-  });
-});
 
 describe('linesOf', () => {
   it('has no lines for a run with no judged trial', () => {
