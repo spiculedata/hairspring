@@ -20,6 +20,8 @@ export interface GroupLine {
   readonly count: number;
   /** Some seeds with this result have lines of their own, so these are the rest. */
   readonly more: boolean;
+  /** The sequence number of the group's first trial. */
+  readonly first: number;
 }
 
 export type PointLine = SeedLine | GroupLine;
@@ -41,16 +43,19 @@ export function linesOf(codes: string, seeds: ReadonlyMap<number, string>): Poin
   const single = (seq: number): SeedLine => ({ kind: 'seed', seq, seed: seeds.get(seq), code: codeAt(codes, seq) });
   if (codes.length <= MAX_SINGLE_LINES) return Array.from({ length: codes.length }, (_, seq) => single(seq));
 
-  const counts = new Map<StripCode, number>();
+  const held = new Map<StripCode, { count: number; first: number }>();
   const failures: SeedLine[] = [];
   for (let seq = 0; seq < codes.length; seq++) {
     const code = codeAt(codes, seq);
     if (code === 'v' && failures.length < MAX_SINGLE_NOTABLE) failures.push(single(seq));
-    else counts.set(code, (counts.get(code) ?? 0) + 1);
+    else {
+      const group = held.get(code);
+      held.set(code, { count: (group?.count ?? 0) + 1, first: group?.first ?? seq });
+    }
   }
   const groups = STRIP_CODES.flatMap((code): GroupLine[] => {
-    const count = counts.get(code) ?? 0;
-    return count === 0 ? [] : [{ kind: 'group', code, count, more: code === 'v' }];
+    const group = held.get(code);
+    return group === undefined ? [] : [{ kind: 'group', code, more: code === 'v', ...group }];
   });
   return [...failures, ...groups];
 }

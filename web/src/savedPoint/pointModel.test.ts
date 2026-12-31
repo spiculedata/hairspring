@@ -28,7 +28,7 @@ describe('linesOf', () => {
 
   it('draws singly up to the limit and groups from one more', () => {
     expect(linesOf('e'.repeat(MAX_SINGLE_LINES), seeds)).toHaveLength(MAX_SINGLE_LINES);
-    expect(linesOf('e'.repeat(MAX_SINGLE_LINES + 1), seeds)).toEqual([{ kind: 'group', code: 'e', count: MAX_SINGLE_LINES + 1, more: false }]);
+    expect(linesOf('e'.repeat(MAX_SINGLE_LINES + 1), seeds)).toEqual([{ kind: 'group', code: 'e', count: MAX_SINGLE_LINES + 1, more: false, first: 0 }]);
   });
 
   it('keeps the first failures of a big run as lines of their own and never drops the rest from the count', () => {
@@ -39,9 +39,9 @@ describe('linesOf', () => {
     expect(single.every((l) => l.code === 'v')).toBe(true);
     expect(single[0]).toMatchObject({ seq: 300 });
     expect(lines.filter((l) => l.kind === 'group')).toEqual([
-      { kind: 'group', code: 'v', count: 40 - MAX_SINGLE_NOTABLE, more: true },
-      { kind: 'group', code: 'x', count: 2, more: false },
-      { kind: 'group', code: 'e', count: 300, more: false },
+      { kind: 'group', code: 'v', count: 40 - MAX_SINGLE_NOTABLE, more: true, first: 300 + MAX_SINGLE_NOTABLE },
+      { kind: 'group', code: 'x', count: 2, more: false, first: 340 },
+      { kind: 'group', code: 'e', count: 300, more: false, first: 0 },
     ]);
   });
 

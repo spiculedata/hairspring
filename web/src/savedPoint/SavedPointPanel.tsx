@@ -3,7 +3,7 @@ import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
 import { trialPath } from '../router';
 import { seedsPath } from '../seeds/filters';
-import type { StripCode } from '../seeds/strip';
+import { UNKNOWN_CODE, type StripCode } from '../seeds/strip';
 import { useSeedTrials } from '../seeds/useSeedTrials';
 import { useStrip } from '../seeds/useStrip';
 import type { TrialVerdict } from '../trial/types';
@@ -18,9 +18,11 @@ const NO_FILTERS = {};
 const GROUP_FILTER: Partial<Record<StripCode, TrialVerdict>> = { v: 'violation', x: 'infra', u: 'unusable', e: 'pass' };
 
 function linePath(runId: string, line: PointLine): string | undefined {
+  if (line.code === UNKNOWN_CODE) return undefined;
   if (line.kind === 'seed') return trialPath(runId, line.seq);
   const verdict = GROUP_FILTER[line.code];
-  return verdict && seedsPath(runId, { verdict });
+  // The seeds before a "more" group have lines of their own, so its list starts after them.
+  return verdict && seedsPath(runId, { verdict, ...(line.more && { from: line.first }) });
 }
 
 function Line({ runId, line }: { runId: string; line: PointLine }) {
@@ -46,23 +48,16 @@ function Line({ runId, line }: { runId: string; line: PointLine }) {
   );
 }
 
-/** Loads the run's results and draws them. Its own component, so a backend with no saved point sends no request. */
-function PointGraph({ runId, live }: { runId: string; live: boolean }) {
-  const { strip, loading, error } = useStrip(runId, live);
-  // Only for the seeds' names: without them the lines are named by trial, so a failure here is not worth an alert.
+/** The drawing of a run that has results. Only here are the trials asked for, and only to name the lines by seed. */
+function PointTree({ runId, live, codes }: { runId: string; live: boolean; codes: string }) {
+  // Without the rows the lines are named by trial, so a failure to load them is not worth an alert.
   const { rows } = useSeedTrials(runId, NO_FILTERS, live);
-  const lines = useMemo(() => linesOf(strip.codes, new Map(rows.map((r) => [r.seq, r.seed]))), [strip.codes, rows]);
-
-  if (lines.length === 0) {
-    if (error !== undefined) return <LoadFailed what="the run's seeds" message={error} />;
-    if (loading) return <Loading what="seeds" />;
-    return <p className="muted">{live ? w.POINT_WAITING : w.POINT_NONE_JUDGED}</p>;
-  }
+  const lines = useMemo(() => linesOf(codes, new Map(rows.map((r) => [r.seq, r.seed]))), [codes, rows]);
+  const grouped = codes.length > MAX_SINGLE_LINES;
   return (
     <>
-      {error !== undefined && <LoadFailed what="the newest seeds" message={error} />}
       <p>{w.POINT_CAPTION}</p>
-      {strip.codes.length > MAX_SINGLE_LINES && <p className="muted">{w.POINT_GROUPED}</p>}
+      {grouped && <p className="muted">{lines.some((l) => l.kind === 'seed') ? `${w.POINT_GROUPED} ${w.POINT_FIRST_FAILURES}` : w.POINT_GROUPED}</p>}
       <div className="point-graph">
         <p className="point-root">
           <span className="point-dot" aria-hidden="true" />
@@ -70,13 +65,31 @@ function PointGraph({ runId, live }: { runId: string; live: boolean }) {
             <strong>{w.POINT_NAME}</strong> <span className="muted">{w.POINT_DETAIL}</span>
           </span>
         </p>
-        <ul className="point-lines" aria-label={w.POINT_LIST_LABEL}>
+        {/* The role is stated because Safari drops it from a list that is drawn without markers. */}
+        <ul className="point-lines" role="list" aria-label={w.POINT_LIST_LABEL}>
           {lines.map((line) => (
             <Line key={line.kind === 'seed' ? `s${line.seq}` : `g${line.code}`} runId={runId} line={line} />
           ))}
         </ul>
       </div>
-      {strip.codes.includes('e') && <p className="muted">{w.POINT_EXCLUDED_NOTE}</p>}
+      {codes.includes('x') && <p className="muted">{w.POINT_INFRA_NOTE}</p>}
+      {codes.includes('e') && <p className="muted">{w.POINT_EXCLUDED_NOTE}</p>}
+    </>
+  );
+}
+
+/** Loads the run's results. Its own component, so a backend with no saved point sends no request. */
+function PointGraph({ runId, live }: { runId: string; live: boolean }) {
+  const { strip, loading, error } = useStrip(runId, live);
+  if (strip.codes.length === 0) {
+    if (error !== undefined) return <LoadFailed what="the run's seeds" message={error} />;
+    if (loading) return <Loading what="seeds" />;
+    return <p className="muted">{live ? w.POINT_WAITING : w.POINT_NONE_STORED}</p>;
+  }
+  return (
+    <>
+      {error !== undefined && <LoadFailed what="the newest seeds" message={error} />}
+      <PointTree runId={runId} live={live} codes={strip.codes} />
       {strip.truncated && <p className="muted">{w.pointTruncated(strip.codes.length)}</p>}
     </>
   );
