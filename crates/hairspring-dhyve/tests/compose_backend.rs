@@ -594,7 +594,11 @@ fn branch(shop: &Shop, request: &BranchRequest, seeds: u64) -> RunOutcome {
     let asked = RunRequest::new("shop", 200)
         .with_mode(RunMode::Sweep)
         .with_branch(request.clone());
-    shop.run_as(&shop.backend(), asked, seeds)
+    // Each trial is handed over once, as it is in the outcome, also when its seed was run twice.
+    hairspring_engine::judged::checked(|sink| {
+        let asked = asked.with_judged_sink(sink);
+        Ok::<_, ()>(shop.run_as(&shop.backend(), asked, seeds))
+    })
 }
 
 #[test]
