@@ -856,6 +856,10 @@ impl Store for PgStore {
         lineage::find_branch(&mut *self.client()?, tree_id, command_hash)
     }
 
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>> {
+        lineage::list_branches(&mut *self.client()?, tree_id, limit)
+    }
+
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()> {
         lineage::record_verify(&mut *self.client()?, run_id, matched)
     }

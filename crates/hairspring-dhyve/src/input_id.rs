@@ -163,6 +163,7 @@ fn args_text(host: &HostConfig) -> String {
         hashes: [String::new(), String::new(), String::new()],
         memory_seal: String::new(),
         keys: RestoreKeys {
+            kind: crate::wire::Kind::Ready,
             stop_seq: 0,
             branch_count: 0,
             vtime_ns: 0,

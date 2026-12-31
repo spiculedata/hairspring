@@ -77,6 +77,11 @@ pub fn parse(bytes: &[u8], truncated: bool) -> Serial {
 
 /// Reads the log at `path`, at most `max_bytes`. `Ok(None)` when it is not there.
 pub fn read(path: &Path, max_bytes: u64) -> std::io::Result<Option<Serial>> {
+    Ok(read_bytes(path, max_bytes)?.map(|(bytes, truncated)| parse(&bytes, truncated)))
+}
+
+/// [`read`] without the parsing: the bytes, and whether the log was longer.
+pub(crate) fn read_bytes(path: &Path, max_bytes: u64) -> std::io::Result<Option<(Vec<u8>, bool)>> {
     let file = match crate::safe_open::open_regular(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -87,7 +92,7 @@ pub fn read(path: &Path, max_bytes: u64) -> std::io::Result<Option<Serial>> {
         .read_to_end(&mut bytes)?;
     let truncated = bytes.len() as u64 > max_bytes;
     bytes.truncate(usize::try_from(max_bytes).unwrap_or(usize::MAX));
-    Ok(Some(parse(&bytes, truncated)))
+    Ok(Some((bytes, truncated)))
 }
 
 #[cfg(test)]

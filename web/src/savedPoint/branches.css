@@ -1,0 +1,17 @@
+/* Points inside a trial. The dot, the lines and the marks are those of savedPoint.css; a result is always in words too. */
+.branches { margin: var(--space-5) 0; --point-dot: .9rem; --point-reach: 2.5rem; --point-row: 1.9rem; }
+.branch-of { overflow-wrap: anywhere; }
+.branch-list, .branch-points { list-style: none; margin: 0; padding: 0; }
+.branch-trial { margin: var(--space-3) 0; }
+.branch-trial h3 { margin: 0 0 var(--space-2); font-size: var(--text-m); }
+.branch-points { padding-left: var(--space-4); }
+.branch-points > li { margin-bottom: var(--space-3); }
+.branches .point-root { align-items: flex-start; }
+.branches .point-root .point-dot { align-self: flex-start; margin-top: .3rem; }
+.branch-error { display: block; }
+.branches summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.branches summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 40rem) {
+  .branches { --point-reach: 1.5rem; }
+  .branch-points { padding-left: var(--space-2); }
+}

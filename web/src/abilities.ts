@@ -32,6 +32,7 @@ export function machineLines(d: DhyveSettings): string[] {
     `${d.memory_mib.toLocaleString('en-GB')} MiB of memory`,
     `${d.branch_limit.toLocaleString('en-GB')} branches at most`,
     d.checkpoint_at === 'ready' ? `saved when the program says it is ready${within}` : 'saved before the program starts',
+    ...(d.branch_points === true ? ['other seeds can be run from a moment of a trial'] : []),
   ];
 }
 

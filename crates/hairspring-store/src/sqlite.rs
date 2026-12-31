@@ -758,6 +758,10 @@ impl Store for SqliteStore {
         self.read(|c| lineage::find_branch(c, tree_id, command_hash))
     }
 
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>> {
+        self.read(|c| lineage::list_branches(c, tree_id, limit))
+    }
+
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()> {
         lineage::record_verify(&self.conn(), run_id, matched)
     }
