@@ -27,7 +27,6 @@ use hairspring_engine::confirm::{forbidden_logging, CheckKind, CheckResult, Conf
 use hairspring_engine::EngineError;
 use pace::{Pace, Stop};
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 /// Refuses a target whose Hermit arguments or environment turn on logging. Every environment Hermit's process is given
 /// counts: the backend's own `extra_env` and the target's `env`, which a run passes on to the guest through Hermit.
@@ -108,7 +107,7 @@ pub(crate) fn run(
             .collect(),
         env: environment_state(bundle, &identity, req.allow_environment_change)?,
     };
-    let mut pace = Pace::new(Duration::from_secs(req.wall_secs), progress);
+    let mut pace = Pace::new(req.wall(), progress);
     let mut checks = Vec::new();
     checks.push(step(&ctx, &mut pace, CheckKind::SameSeedRerun, |pace| {
         rerun::check(&ctx, pace)
