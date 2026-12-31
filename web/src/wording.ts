@@ -389,7 +389,7 @@ export const STRIP_NOTE =
 export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down move ten, Home and End go to the ends, N and P jump to the next or previous trial that is not a pass, Enter opens the table there.';
 /** In a list, for a run that has no trace: a search, or a run that ended before a trial was stored. */
 export const noTraceText = (trials: number): string =>
-  `${formatCount(trials)} ${trials === 1 ? 'trial' : 'trials'} ran. None was stored one by one, so there is no trace.`;
+  `${formatCount(trials)} ${trials === 1 ? 'trial' : 'trials'} ran. The run stored no trials, so there is no trace.`;
 export const TRACE_NOT_LOADED = 'The trace could not be loaded.';
 export const TRACE_PRESS_NOTE = 'Press a mark to open its trial.';
 export const TRACE_KEYS_NOTE = 'Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
