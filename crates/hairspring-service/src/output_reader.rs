@@ -55,3 +55,29 @@ impl Service {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hairspring_store::SqliteStore;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_record_that_is_gone_is_unreadable_and_one_that_never_was_is_not_kept() {
+        let svc = Service::new(Arc::new(SqliteStore::open_in_memory().unwrap()));
+        let gap = |hash: Option<&str>, kept| {
+            let fetched = svc.kept_output(hash, kept, &["stdout"]).unwrap();
+            (fetched.gap(), fetched.bytes)
+        };
+        let gone = "0".repeat(64);
+        assert_eq!(
+            gap(Some(&gone), KeptState::Kept),
+            (Some(Gap::Unreadable), None)
+        );
+        assert_eq!(gap(None, KeptState::NotKept), (Some(Gap::NotKept), None));
+        assert_eq!(
+            gap(None, KeptState::DroppedCap),
+            (Some(Gap::OverAllowance), None)
+        );
+    }
+}

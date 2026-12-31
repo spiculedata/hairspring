@@ -358,7 +358,7 @@ standard output and standard error:
 
 | Parameter | Value |
 |---|---|
-| `q` | the text, 1 to 200 characters, no control characters. It is looked for within one line, as plain text: it is not a pattern |
+| `q` | the text, 1 to 200 characters. A tab can be sent as it is. Other control characters, and the zero-width and direction characters, are refused as they are; write them as answers show them, for example `\u{1B}` or `\u{200B}`, which finds the character and also that spelling. It is looked for within one line, as plain text: it is not a pattern |
 | `ignore_case` | `true` or `false` (the default) |
 | `verdict` | only trials with this verdict, the values of the trials list |
 | `stream` | `stdout` or `stderr`; both when it is left out |
@@ -385,18 +385,26 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
   it; `before_cut`, `after_cut` and `cut` say when there was more.
 
 **What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
-its beginning, and some backends (`sim`, `wasm` and `dhyve`) keep no output. Both answers have `read`, the counts for this page:
+its beginning, and the `sim`, `wasm` and `dhyve` backends keep no output. Lines that start with `hermit:` are dropped from what a
+`process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
 was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is
 `unknown`, with the reason in `why` (`not_kept`, `over_allowance`, `unreadable`, `stream_missing`, `cut`, or `lost` when output was lost before it was recorded and nobody
 knows how much). A stream whose
 length is exactly one at which the recorder cuts is taken as cut, because that cut is not recorded. `run` has the run's
-`state`, whether it is `finished`, and `trials_run` beside `trials_stored`.
+`state`, whether it is `finished`, and `trials_run` beside `trials_stored`. `run.incomplete` says why the stored trials may not be
+all that ran: `not_finished`, `ended_in_error`, `cancelled`, `not_stored` or `count_unknown`, and `null` when they are.
+
+**When "none" is an answer.** Each page of `seeds` has `unread`: `null` when all that was asked for was read, or else the reason (one of
+`run.incomplete`, or `output_not_read`). No trial has the text only when `unread` is `null` on every page to the last, at least
+one trial was looked at and none is `present`. With `verdict`, `stream` or `seed` that is an answer about those trials and that
+stream only.
 
 **Pages and limits.** One request reads at most 64 MiB and starts no further trial after 2 seconds. `stopped` says why a
 page ended before the last trial (`page`, `bytes`, `time` or `trials`) and is `null` at the end. A page can therefore have
 no hits and still have a `next_cursor`: the search is over only when `next_cursor` is `null`. A server runs at most 4 of these
-searches at once; one more is a `429` with `Retry-After: 2`.
+searches at once, and at most 2 for one caller (a token, or an address when the server has no tokens). One more is a `429` with
+`Retry-After: 2`.
 
 **Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
@@ -559,6 +567,7 @@ sent beyond a short, single-line, sanitised piece. A `429` and the `503` carry a
 | 429 | too many replays at once (default 2, `--max-replays`) | `too many replays are running; try again shortly`, `Retry-After: 5` |
 | 429 | too many confirmations at once (`--max-confirmations`) | `too many confirmations are running; try again shortly`, `Retry-After: 30` |
 | 429 | 4 searches of a run's output are already running | `too many output searches are running; try again shortly`, `Retry-After: 2` |
+| 429 | 2 searches of a run's output are already running for this caller | `too many output searches are running for this caller; try again shortly`, `Retry-After: 2` |
 | 429 | too many open event streams | `too many open event streams` or `too many open event streams for this caller` |
 | 429 | a token registered too many workers in an hour (default 100, `--register-limit`) | `worker registration limit reached for this token`, `Retry-After: 3600` |
 | 500 | an internal error | `internal error`; the detail is logged by the server, never returned |

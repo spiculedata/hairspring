@@ -262,12 +262,8 @@ fn walk_stop(end: &ScanEnd) -> Option<&'static str> {
 
 impl Service {
     fn output_run(&self, run: &RunRecord) -> Result<OutputRun> {
-        Ok(OutputRun {
-            state: run.state.as_str(),
-            finished: run.state.is_terminal(),
-            trials_run: run.trials,
-            trials_stored: self.store.count_trials(&run.id)?,
-        })
+        let stored = self.store.count_trials(&run.id)?;
+        Ok(OutputRun::new(run.state, run.trials, stored))
     }
 
     /// The streams of a trial that are to be searched, counted against the limits.
@@ -372,6 +368,7 @@ impl Service {
         let stopped = stopped.or_else(|| walk_stop(&end));
         Ok(Some(OutputSeedsPage {
             run_id: run_id.to_owned(),
+            unread: run.unread(&read),
             run,
             trials,
             next_cursor: stopped.and(at).map(|seq| seq.to_string()),

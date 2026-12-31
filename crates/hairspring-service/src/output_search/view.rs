@@ -1,6 +1,8 @@
 //! What an output search answers. Text from the program under test is only ever under `guest`.
 use hairspring_engine::output_record::Gap;
+use hairspring_store::RunState;
 use serde::Serialize;
+use std::cmp::Ordering;
 
 /// What the run is, so that an answer about its stored trials is not read as one about all it ran.
 #[derive(Debug, Clone, Serialize)]
@@ -11,6 +13,41 @@ pub struct OutputRun {
     /// Trials the run says it ran, and those it has a stored row for. Only stored ones can be searched.
     pub trials_run: u64,
     pub trials_stored: u64,
+    /// Why the stored trials may not be all that ran: `not_finished`, `ended_in_error`, `cancelled`, `not_stored` or
+    /// `count_unknown`. `None` when they are.
+    pub incomplete: Option<&'static str>,
+}
+
+impl OutputRun {
+    pub(super) fn new(state: RunState, trials_run: u64, trials_stored: u64) -> OutputRun {
+        // A run that ended early has no count to trust: it is set to 0 on an error and left as it was on a cancel.
+        let incomplete = match state {
+            RunState::Queued | RunState::Running => Some("not_finished"),
+            RunState::Error => Some("ended_in_error"),
+            RunState::Cancelled => Some("cancelled"),
+            RunState::Passed | RunState::Failed | RunState::Inconclusive => {
+                match trials_run.cmp(&trials_stored) {
+                    Ordering::Greater => Some("not_stored"),
+                    Ordering::Less => Some("count_unknown"),
+                    Ordering::Equal => None,
+                }
+            }
+        };
+        OutputRun {
+            state: state.as_str(),
+            finished: state.is_terminal(),
+            trials_run,
+            trials_stored,
+            incomplete,
+        }
+    }
+
+    /// Why an answer from what was read cannot speak for all that was asked about; `None` when everything was read. The
+    /// reasons are those of `incomplete`, and `output_not_read`. This is the one place that decides it.
+    pub(super) fn unread(&self, read: &OutputRead) -> Option<&'static str> {
+        self.incomplete
+            .or((read.searched != read.trials).then_some("output_not_read"))
+    }
 }
 
 /// What this page read. Add the pages up for the whole search: a trial counts once, on the page that starts it.
@@ -169,4 +206,37 @@ pub struct OutputSeedsPage {
     pub next_cursor: Option<String>,
     pub stopped: Option<&'static str>,
     pub read: OutputRead,
+    /// Why this page cannot say that no trial has the text: a reason of `OutputRun::incomplete`, or
+    /// `output_not_read`. A search read everything it
+    /// was asked to only when this is `None` on each of its pages, to the last.
+    pub unread: Option<&'static str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_run_that_ended_by_itself_with_every_trial_stored_is_complete() {
+        for (state, ran, stored, reason) in [
+            (RunState::Passed, 5, 5, None),
+            (RunState::Failed, 5, 5, None),
+            (RunState::Inconclusive, 5, 5, None),
+            (RunState::Passed, 6, 5, Some("not_stored")),
+            (RunState::Passed, 4, 5, Some("count_unknown")),
+            (RunState::Error, 0, 5, Some("ended_in_error")),
+            (RunState::Error, 5, 5, Some("ended_in_error")),
+            (RunState::Cancelled, 5, 5, Some("cancelled")),
+            (RunState::Running, 5, 5, Some("not_finished")),
+            (RunState::Queued, 0, 0, Some("not_finished")),
+        ] {
+            let run = OutputRun::new(state, ran, stored);
+            assert_eq!(run.incomplete, reason, "{state:?} {ran} {stored}");
+            let mut read = OutputRead::default();
+            read.count(None);
+            assert_eq!(run.unread(&read), reason);
+            read.count(Some(Gap::Cut));
+            assert_eq!(run.unread(&read), reason.or(Some("output_not_read")));
+        }
+    }
 }

@@ -1,9 +1,9 @@
 import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { outputLinePath } from '../router';
-import { classLabel, classMark } from '../wording';
+import { classMark } from '../wording';
 import type { HitsSoFar } from './model';
-import { ORDER_NOTE, hitsShown, timesInLine } from './outputWording';
+import { ORDER_NOTE, hitsShown, outcomeLabel, timesInLine } from './outputWording';
 import type { OutputContextLine, OutputHit } from './types';
 
 /** The server already bounds each piece; this only keeps a wrong answer from filling the page. */
@@ -36,7 +36,7 @@ function Hit({ runId, hit }: { runId: string; hit: OutputHit }) {
             service <Text text={g.service} />{' '}
           </>
         )}
-        <span className={`class-${hit.class}`}>{`${classMark(hit.class)} ${classLabel(hit.class)}`}</span>
+        <span className={`class-${hit.class}`}>{`${classMark(hit.class)} ${outcomeLabel(hit.class)}`}</span>
         <span className="muted">{timesInLine(hit.matches)}</span>
       </p>
       <pre className="output-tail">

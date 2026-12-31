@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { GuestText } from '../components/GuestText';
 import { lineNotKept, OUTPUT_ORDER_NOTE, outputOmitted, outputTrimmed } from '../wording';
-import { OUTPUT_LINE_CHARS, prepareAt, prepareTail, type PreparedTail } from './output';
+import { OUTPUT_LINE_CHARS, OUTPUT_MAX_CHARS, prepareAt, prepareTail, type PreparedTail } from './output';
 import type { StreamName } from './types';
 
 const ERROR_CHARS = 300;
@@ -52,7 +52,8 @@ function Lines({ stream, tail, hits, onlyHits, target }: Omit<BodyProps, 'state'
             <span className="ln" aria-hidden="true">
               {number}
             </span>
-            <GuestText text={text} max={OUTPUT_LINE_CHARS} expandable={false} />
+            {/* The line the page was opened at is shown whole: what the link is about can be anywhere in it. */}
+            <GuestText text={text} max={isTarget ? OUTPUT_MAX_CHARS : OUTPUT_LINE_CHARS} expandable={false} />
             {'\n'}
           </span>
         );

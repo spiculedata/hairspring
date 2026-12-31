@@ -19,7 +19,8 @@ const MAX_STREAMS: usize = STREAMS.len() * (1 + MAX_SERVICES);
 /// What to look for in a run's kept output, as a caller sent it.
 #[derive(Debug, Clone, Default)]
 pub struct OutputQuery {
-    /// Plain text, never a pattern. It is looked for within a line.
+    /// Plain text, never a pattern. It is looked for within a line. A character that answers spell out, as in `\u{1B}`, is
+    /// written that way here too; a tab can also be sent as it is.
     pub text: Option<String>,
     pub ignore_case: Option<String>,
     pub verdict: Option<String>,
@@ -51,7 +52,10 @@ impl Search {
         let text = q.text.as_deref().ok_or_else(|| invalid("q"))?;
         let ignore_case = parse_bool(q.ignore_case.as_deref(), "ignore_case")?.unwrap_or(false);
         let chars = text.chars().count();
-        if chars == 0 || chars > MAX_NEEDLE_CHARS || text.chars().any(is_unsafe_display_char) {
+        if chars == 0
+            || chars > MAX_NEEDLE_CHARS
+            || text.chars().any(|c| c != '\t' && is_unsafe_display_char(c))
+        {
             return Err(invalid("q"));
         }
         Ok(Search {

@@ -28,6 +28,15 @@ pub(super) struct Splits {
     pub other: Split,
 }
 
+/// The filters of a search, in words.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Only {
+    /// Which trials, as in " with verdict pass"; empty for every trial.
+    pub trials: String,
+    /// Which stream, as in " in stdout"; empty for both.
+    pub stream: String,
+}
+
 /// The whole search, over every page.
 pub(super) struct Found {
     pub run_id: String,
@@ -37,6 +46,10 @@ pub(super) struct Found {
     pub hits: Vec<OutputHit>,
     /// Where the list of lines goes on, when `--limit` ended it.
     pub more: Option<String>,
+    /// Why "no line has the text" does not speak for all that was asked about; `None` when all of it was read.
+    pub unread: Option<&'static str>,
+    /// What the filters left to search.
+    pub only: Only,
 }
 
 impl Split {
@@ -62,17 +75,8 @@ impl Found {
         })
     }
 
-    /// Trials the run says it ran that have no stored row.
-    pub(super) fn not_stored(&self) -> u64 {
-        self.run.trials_run.saturating_sub(self.run.trials_stored)
-    }
-
-    /// Whether the search had trials to read and read every one of them whole, in a run that has finished.
     pub(super) fn read_everything(&self) -> bool {
-        self.read.trials > 0
-            && self.run.finished
-            && self.not_stored() == 0
-            && self.read.searched == self.read.trials
+        self.unread.is_none()
     }
 
     fn exit_code(&self) -> i32 {
@@ -116,13 +120,30 @@ fn query(a: &SearchOutputArgs) -> OutputQuery {
     }
 }
 
+fn only(a: &SearchOutputArgs) -> Only {
+    let seed = a.seed.map(|s| format!("seed {s}"));
+    let verdict = a.verdict.map(|v| format!("verdict {}", verdict(v)));
+    let trials: Vec<String> = seed.into_iter().chain(verdict).collect();
+    Only {
+        trials: if trials.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", trials.join(" and "))
+        },
+        stream: a
+            .stream
+            .map_or(String::new(), |s| format!(" in {}", stream(s))),
+    }
+}
+
 fn no_run(id: &str) -> String {
     format!("no stored run `{id}`")
 }
 
 /// Every trial, page by page. A page always gets further than the one before it, so this ends.
 fn all_trials(svc: &Service, id: &str, q: &OutputQuery) -> CmdResult<Found> {
-    let (mut read, mut trials, mut cursor) = (OutputRead::default(), Vec::new(), None);
+    let (mut read, mut trials) = (OutputRead::default(), Vec::new());
+    let (mut cursor, mut unread) = (None, None);
     loop {
         let page = svc
             .output_seeds(
@@ -136,15 +157,19 @@ fn all_trials(svc: &Service, id: &str, q: &OutputQuery) -> CmdResult<Found> {
             .ok_or_else(|| no_run(id))?;
         read = read.plus(&page.read);
         trials.extend(page.trials);
+        // The service decides for each page. Only that there was no trial at all is known here, after the last one.
+        unread = unread.or(page.unread);
         cursor = page.next_cursor;
         if cursor.is_none() {
             return Ok(Found {
                 run_id: page.run_id,
                 run: page.run,
+                unread: unread.or((read.trials == 0).then_some("no_trials")),
                 read,
                 trials,
                 hits: Vec::new(),
                 more: None,
+                only: Only::default(),
             });
         }
     }
@@ -200,6 +225,7 @@ fn summary(found: &Found) -> CmdResult<Value> {
             "failed": s.failed.json(), "passed": s.passed.json(), "other": s.other.json(),
         },
         "read_everything": found.read_everything(),
+        "unread": found.unread,
     });
     tagged(fields, "search")
 }
@@ -227,6 +253,7 @@ pub fn run(ctx: &Ctx, args: &SearchOutputArgs, out: &mut dyn Write) -> CmdResult
     let svc = ctx.service()?;
     let q = query(args);
     let mut found = all_trials(&svc, &args.id, &q)?;
+    found.only = only(args);
     if !args.seeds {
         (found.hits, found.more) = first_lines(&svc, &args.id, &q, args.limit)?;
     }

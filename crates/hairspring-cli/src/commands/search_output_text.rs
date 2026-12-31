@@ -1,8 +1,8 @@
 //! The text form of `hairspring search-output`. Guest text arrives from the service with its control characters spelled
 //! out, so printing it does nothing to a terminal.
-use super::search_output::{Found, Split};
+use super::search_output::{Found, Only, Split};
 use crate::ctx::CmdResult;
-use hairspring_service::{OutputContextLine, OutputHit, OutputTrial};
+use hairspring_service::{OutputContextLine, OutputHit, OutputRun, OutputTrial};
 use std::io::Write;
 
 /// Shows that a line goes on.
@@ -98,6 +98,24 @@ fn write_split(name: &str, s: Split, out: &mut dyn Write) -> CmdResult<()> {
     Ok(())
 }
 
+/// Why the run's stored trials may not be all it ran.
+fn missing_trials(why: &str, run: &OutputRun) -> String {
+    match why {
+        "not_finished" => "the run has not finished, so more trials can follow".to_owned(),
+        "ended_in_error" => {
+            "the run ended in an error: trials that were not reported cannot be searched".to_owned()
+        }
+        "cancelled" => {
+            "the run was cancelled: trials that were not reported cannot be searched".to_owned()
+        }
+        "not_stored" => format!(
+            "trials not read: {} (ran, but not stored)",
+            run.trials_run.saturating_sub(run.trials_stored)
+        ),
+        _ => "it is not known how many trials the run ran, so some may be missing".to_owned(),
+    }
+}
+
 fn write_gaps(found: &Found, out: &mut dyn Write) -> CmdResult<()> {
     let r = &found.read;
     let gaps = [
@@ -107,7 +125,6 @@ fn write_gaps(found: &Found, out: &mut dyn Write) -> CmdResult<()> {
             "output dropped, the run had used its allowance",
         ),
         (r.unreadable, "stored output that cannot be read"),
-        (found.not_stored(), "ran, but not stored"),
     ];
     for (count, what) in gaps.into_iter().filter(|(n, _)| *n > 0) {
         writeln!(out, "  trials not read: {count} ({what})")?;
@@ -119,8 +136,8 @@ fn write_gaps(found: &Found, out: &mut dyn Write) -> CmdResult<()> {
             r.searched_in_part
         )?;
     }
-    if !found.run.finished {
-        writeln!(out, "  the run has not finished, so more trials can follow")?;
+    if let Some(why) = found.run.incomplete {
+        writeln!(out, "  {}", missing_trials(why, &found.run))?;
     }
     Ok(())
 }
@@ -142,15 +159,22 @@ fn write_summary(found: &Found, out: &mut dyn Write) -> CmdResult<()> {
     write_split("other", s.other, out)?;
     write_gaps(found, out)?;
     let none = [s.failed, s.passed, s.other].iter().all(|s| s.present == 0);
+    let Only { trials, stream } = &found.only;
+    let is_filtered = !trials.is_empty() || !stream.is_empty();
     if found.read.trials == 0 {
         writeln!(out, "no stored trial fits, so nothing was searched")?;
-    } else if none && found.read_everything() {
-        writeln!(out, "no trial's output has the text")?;
-    } else if none {
+    } else if none && !found.read_everything() {
         writeln!(
             out,
             "no line that was read has the text; what was not read may have it"
         )?;
+    } else if none && is_filtered {
+        writeln!(
+            out,
+            "no trial{trials} has the text{stream}; nothing else was searched"
+        )?;
+    } else if none {
+        writeln!(out, "no trial's output has the text")?;
     }
     Ok(())
 }

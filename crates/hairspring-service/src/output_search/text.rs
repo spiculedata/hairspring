@@ -16,6 +16,16 @@ pub(super) const CONTEXT_CHARS: usize = 240;
 pub(super) struct Needle {
     text: String,
     ignore_case: bool,
+    /// The text in pieces, when it has a character spelled out as `\u{1B}`; empty when it is just text.
+    pieces: Vec<Spelled>,
+}
+
+/// A piece of a text with spelled-out characters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Spelled {
+    Plain(String),
+    /// Either the character, or a program that printed its spelling.
+    Either(char, String),
 }
 
 /// Where a line matched, as byte offsets into it, and how many times.
@@ -33,16 +43,69 @@ pub(super) struct Piece {
     pub cut: bool,
 }
 
+/// Lower case of one character. The two small sigmas are one letter, and capital sigma stands for both.
+fn fold_char(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|l| if l == 'ς' { 'σ' } else { l })
+}
+
 /// Lower case, character by character, so that a position in the result leads back to one in the original.
 fn fold(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+    text.chars().flat_map(fold_char).collect()
+}
+
+/// The character that `text` starts with the spelling of, as [`visible`] writes it, and how long the spelling is.
+fn spelled(text: &str) -> Option<(char, usize)> {
+    let digits = text.strip_prefix("\\u{")?;
+    let digits = &digits[..digits.find('}')?];
+    let is_hex = (1..=6).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    let c = is_hex
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+        .and_then(char::from_u32)
+        .filter(|c| is_unsafe_display_char(*c))?;
+    Some((c, digits.len() + 4))
+}
+
+/// `text` in pieces at its spelled-out characters; empty when it has none.
+fn pieces(text: &str, ignore_case: bool) -> Vec<Spelled> {
+    let ready = |t: &str| if ignore_case { fold(t) } else { t.to_owned() };
+    let (mut out, mut plain, mut at) = (Vec::new(), 0, 0);
+    while let Some(next) = text[at..].find("\\u{").map(|i| at + i) {
+        let Some((c, len)) = spelled(&text[next..]) else {
+            at = next + 1;
+            continue;
+        };
+        out.push(Spelled::Plain(ready(&text[plain..next])));
+        out.push(Spelled::Either(c, ready(&text[next..next + len])));
+        at = next + len;
+        plain = at;
+    }
+    if !out.is_empty() {
+        out.push(Spelled::Plain(ready(&text[plain..])));
+    }
+    out
+}
+
+/// How many bytes at the start of `text` the pieces take up, if it starts with them. A character and its spelling start
+/// differently, so there is never a choice to go back on.
+fn starts_with(text: &str, pieces: &[Spelled]) -> Option<usize> {
+    let mut rest = text;
+    for piece in pieces {
+        rest = match piece {
+            Spelled::Plain(p) => rest.strip_prefix(p.as_str())?,
+            Spelled::Either(c, spelling) => rest
+                .strip_prefix(*c)
+                .or_else(|| rest.strip_prefix(spelling.as_str()))?,
+        };
+    }
+    Some(text.len() - rest.len())
 }
 
 /// The byte range in `line` of the characters whose folded form covers `start..end` of the folded line.
 fn unfold(line: &str, start: usize, end: usize) -> (usize, usize) {
     let (mut at, mut from, mut to) = (0, line.len(), line.len());
     for (i, c) in line.char_indices() {
-        let next = at + c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        let next = at + fold_char(c).map(char::len_utf8).sum::<usize>();
         if at <= start && start < next {
             from = i;
         }
@@ -64,22 +127,23 @@ impl Needle {
                 text.to_owned()
             },
             ignore_case,
+            pieces: pieces(text, ignore_case),
         }
     }
 
     /// The first place `line` has the text, and how many times it has it without overlaps.
     pub(super) fn find(&self, line: &str) -> Option<Match> {
         if !self.ignore_case {
-            let start = line.find(&self.text)?;
+            let (start, end) = self.next(line)?;
             return Some(Match {
                 start,
-                end: start + self.text.len(),
+                end,
                 count: self.count(&line[start..]),
             });
         }
         let folded = fold(line);
-        let at = folded.find(&self.text)?;
-        let (start, end) = unfold(line, at, at + self.text.len());
+        let (at, to) = self.next(&folded)?;
+        let (start, end) = unfold(line, at, to);
         Some(Match {
             start,
             end,
@@ -87,8 +151,23 @@ impl Needle {
         })
     }
 
+    /// The first place in `text`, which is folded if case is ignored.
+    fn next(&self, text: &str) -> Option<(usize, usize)> {
+        if self.pieces.is_empty() {
+            return text.find(&self.text).map(|at| (at, at + self.text.len()));
+        }
+        // At most the length of the line times that of the needle, both bounded.
+        text.char_indices()
+            .find_map(|(at, _)| starts_with(&text[at..], &self.pieces).map(|len| (at, at + len)))
+    }
+
     fn count(&self, text: &str) -> u32 {
-        u32::try_from(text.matches(&self.text).count()).unwrap_or(u32::MAX)
+        let (mut count, mut rest) = (0_u32, text);
+        while let Some((_, end)) = self.next(rest) {
+            count = count.saturating_add(1);
+            rest = &rest[end..];
+        }
+        count
     }
 }
 
@@ -152,6 +231,45 @@ mod tests {
             found("\u{17c}\u{f3}", true, "\u{1f600}\u{17b}\u{d3}\u{141}"),
             Some(("\u{17b}\u{d3}".into(), 1))
         );
+    }
+
+    #[test]
+    fn the_small_sigmas_are_one_letter_when_case_is_ignored() {
+        let all = "\u{3a3}\u{39f}\u{3a6}\u{39f}\u{3a3}";
+        let small = "\u{3c3}\u{3bf}\u{3c6}\u{3bf}\u{3c2}";
+        assert_eq!(found(all, true, small), Some((small.into(), 1)));
+        assert_eq!(found(small, true, all), Some((all.into(), 1)));
+        assert_eq!(found("\u{3c3}", false, "\u{3c2}"), None);
+    }
+
+    #[test]
+    fn a_character_spelled_out_finds_itself_and_its_spelling() {
+        let needle = "end\\u{9}tab";
+        for line in ["x end\ttab", "x end\\u{9}tab"] {
+            assert_eq!(found(needle, false, line), Some((line[2..].into(), 1)));
+        }
+        assert_eq!(
+            found("\\u{1B}[31M", true, "a\u{1b}[31mred"),
+            Some(("\u{1b}[31m".into(), 1))
+        );
+        assert_eq!(found("\\u{9}", false, "\t\t\\u{9}"), Some(("\t".into(), 3)));
+        assert_eq!(
+            found("\\u{200b}", false, "a\u{200b}"),
+            Some(("\u{200b}".into(), 1))
+        );
+        assert_eq!(found("end\ttab", false, "end\\u{9}tab"), None);
+        // Not the spelling of anything an answer spells out: just text.
+        for text in [
+            "\\u{41}",
+            "\\u{}",
+            "\\u{zz}",
+            "\\u{110000}",
+            "\\u{9",
+            "\\u{\u{e9}}",
+        ] {
+            assert_eq!(found(text, false, text), Some((text.into(), 1)));
+            assert_eq!(found(text, false, "A\t"), None);
+        }
     }
 
     #[test]

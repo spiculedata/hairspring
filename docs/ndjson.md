@@ -93,7 +93,7 @@ serves; those messages are not under `guest` there either. Treat them as untrust
 
 `hairspring search-output <run> <text> --json` prints:
 
-1. One line with `"_kind":"search"`: the run, what was read (`read`, `read_everything`) and how many trials have the text,
+1. One line with `"_kind":"search"`: the run, what was read (`read`, `read_everything`, and the reason in `unread` when that is false) and how many trials have the text,
    do not have it or cannot be told (`trials`, by `failed`, `passed` and `other`).
 2. One line per matching line with `"_kind":"line"` (the objects of `GET /api/runs/{id}/output/search`), or with `--seeds`
    one per trial with `"_kind":"trial"` (the objects of `GET /api/runs/{id}/output/seeds`).

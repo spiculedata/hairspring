@@ -11,7 +11,7 @@
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
-  and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once and
+  and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
   answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
   page at a line. See `docs/web-ui.md` and `docs/api.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later

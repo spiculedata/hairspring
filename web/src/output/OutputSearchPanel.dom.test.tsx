@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CH } from '../guest/chars';
-import { hit, hitsPage, read, runFacts, seedsPage, trial } from './fixtures';
+import { hit, hitsPage, read, seedsPage, trial } from './fixtures';
 import { OutputSearchPanel } from './OutputSearchPanel';
 
 afterEach(() => {
@@ -45,7 +45,7 @@ describe('OutputSearchPanel', () => {
     fireEvent.click(screen.getByLabelText('Ignore case'));
     fireEvent.submit(screen.getByRole('search'));
     expect(window.location.search).toBe('?tab=output&q=lost&case=ignore&verdict=violation');
-    await screen.findByText('1 of 3 trials have the text.');
+    await screen.findByText('1 of 3 failed trials have the text.');
     await screen.findByText('1 matching line');
     expect(calls).toHaveLength(2);
     expect(calls.every((c) => c.includes('q=lost') && c.includes('ignore_case=true') && c.includes('verdict=violation'))).toBe(true);
@@ -63,13 +63,13 @@ describe('OutputSearchPanel', () => {
     expect(rows).toEqual([
       ['Trials', 'Has the text', 'Does not have it', 'Cannot tell'],
       ['Failed', '1', '0', '0'],
-      ['Held', '0', '1', '1'],
+      ['Passed', '0', '1', '1'],
       ['Other', '0', '0', '0'],
     ]);
   });
 
   it('follows the pages to the end of the run before it answers, and does not look for lines no trial has', async () => {
-    const page = (next: string | null) => json(seedsPage({ trials: [trial()], read: read({ trials: 1, searched: 1, not_kept: 0 }), run: runFacts({ trials_run: 3 }), next_cursor: next }));
+    const page = (next: string | null) => json(seedsPage({ trials: [trial()], read: read({ trials: 1, searched: 1, not_kept: 0 }), unread: null, next_cursor: next }));
     const calls = serve({ seeds: (_, n) => page(n < 3 ? String(n) : null) });
     mount('?tab=output&q=zzz');
     await screen.findByText('No trial has the text. All output of 3 trials was read.');
@@ -84,6 +84,35 @@ describe('OutputSearchPanel', () => {
     await screen.findByRole('link', { name: /stdout line 9/ });
     expect(screen.queryByRole('button', { name: 'Load more lines' })).toBeNull();
     expect(calls.filter((c) => c.includes('/output/search'))).toHaveLength(3);
+  });
+
+  it('keeps the keyboard where it was through a search, and fills the form in again on Back', async () => {
+    serve({});
+    mount('?tab=output&q=old');
+    const text = screen.getByLabelText('Text in a line') as HTMLInputElement;
+    const button = screen.getByRole('button', { name: 'Search' });
+    fireEvent.change(text, { target: { value: 'new' } });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText('1 of 3 trials have the text.');
+    expect(window.location.search).toContain('q=new');
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByLabelText('Text in a line')).toBe(text);
+    act(() => {
+      window.history.replaceState({}, '', '/runs/run_1?tab=output&q=old');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(text.value).toBe('old');
+  });
+
+  it('says so when trials have the text but their lines were not reached, and can go on', async () => {
+    const calls = serve({ search: (_, n) => json(n <= 40 ? hitsPage({ hits: [], next_cursor: String(n) }) : hitsPage()) });
+    mount('?tab=output&q=lost');
+    await screen.findByText(/stopped before it reached them/);
+    expect(calls.filter((c) => c.includes('/output/search'))).toHaveLength(40);
+    fireEvent.click(screen.getByRole('button', { name: 'Search the rest' }));
+    await screen.findByText('1 matching line');
+    expect(screen.queryByText(/stopped before it reached them/)).toBeNull();
   });
 
   it('waits and asks again when the server is busy', async () => {

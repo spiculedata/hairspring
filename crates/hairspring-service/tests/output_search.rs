@@ -483,7 +483,7 @@ fn a_run_that_is_still_going_says_so() {
 /// several services are read here before every version of those checks lets them in.
 fn store_past_the_checks(
     trials: &[(ReportedVerdict, Option<Value>)],
-    record: &Value,
+    record: &[u8],
 ) -> (Service, String, u64) {
     let (svc, store, engine) = setup();
     let seq = trials.len() as u64;
@@ -523,7 +523,7 @@ fn store_past_the_checks(
         max_idx: None,
         digest: last.digest.clone(),
         detail: None,
-        output: Some(record.to_string().into_bytes()),
+        output: Some(record.to_vec()),
         on_digest_cap: None,
     };
     let batch = TrialBatch {
@@ -539,6 +539,10 @@ fn store_past_the_checks(
     (svc, job.run_id, seq)
 }
 
+fn bytes(record: &Value) -> Vec<u8> {
+    record.to_string().into_bytes()
+}
+
 fn with_services() -> Value {
     json!({
         "stdout": "lost here\n", "stderr": "",
@@ -551,7 +555,7 @@ fn with_services() -> Value {
 
 #[test]
 fn the_streams_of_every_service_are_searched_and_each_line_says_which_it_is_from() {
-    let (svc, run, _) = store_past_the_checks(&[], &with_services());
+    let (svc, run, _) = store_past_the_checks(&[], &bytes(&with_services()));
     let page = hits(&svc, &run, &q("lost"));
     let said: Vec<_> = page
         .hits
@@ -584,7 +588,8 @@ fn the_streams_of_every_service_are_searched_and_each_line_says_which_it_is_from
 
 #[test]
 fn pages_of_one_line_go_through_the_services_once_and_in_order() {
-    let (svc, run, _) = store_past_the_checks(&[(Pass, out("lost\n", "lost\n"))], &with_services());
+    let (svc, run, _) =
+        store_past_the_checks(&[(Pass, out("lost\n", "lost\n"))], &bytes(&with_services()));
     let mut query = q("lost");
     let whole = hits(&svc, &run, &query);
     query.limit = Some(1);
@@ -610,7 +615,7 @@ fn output_lost_before_the_host_had_it_is_never_taken_for_absent() {
         "services": [{ "name": "db", "stdout": note, "stderr": note, "incomplete": true }],
     });
     for record in [lost, in_service] {
-        let (svc, run, _) = store_past_the_checks(&[], &record);
+        let (svc, run, _) = store_past_the_checks(&[], &bytes(&record));
         // The words of the note itself are not the program's.
         for text in ["zzz", "was lost"] {
             let page = seeds(&svc, &run, &q(text));
@@ -625,7 +630,7 @@ fn output_lost_before_the_host_had_it_is_never_taken_for_absent() {
 
 #[test]
 fn the_output_of_a_service_is_served_by_its_number() {
-    let (svc, run, seq) = store_past_the_checks(&[], &with_services());
+    let (svc, run, seq) = store_past_the_checks(&[], &bytes(&with_services()));
     let text = |service, stream| {
         svc.trial_service_output(&run, seq, service, stream)
             .unwrap()
@@ -666,4 +671,58 @@ fn the_note_where_a_stream_was_cut_is_not_something_the_program_said() {
     let page = seeds(&svc, &run, &q("5 bytes"));
     let said: Vec<_> = page.trials.iter().map(|t| (t.text, t.why)).collect();
     assert_eq!(said, [("unknown", Some("cut")), ("present", None)]);
+}
+
+#[test]
+fn a_stored_record_that_cannot_be_read_is_not_told_as_one_that_was_never_kept() {
+    for record in [&b"not json"[..], b"[]", b"\xff"] {
+        let (svc, run, _) = store_past_the_checks(&[], record);
+        let page = seeds(&svc, &run, &q("a"));
+        assert_eq!(page.trials[0].why, Some("unreadable"));
+        assert_eq!((page.read.unreadable, page.read.not_kept), (1, 0));
+        assert_eq!(page.unread, Some("output_not_read"));
+        assert_eq!(hits(&svc, &run, &q("a")).read.unreadable, 1);
+    }
+}
+
+#[test]
+fn a_run_that_ended_early_is_never_read_in_full() {
+    for cancel in [false, true] {
+        let (svc, _store, engine) = setup();
+        let job = lease_with_budget(&svc, &engine, &local(), 1000);
+        let mut recorder = Recorder::new();
+        let p = props("b.x", AssertKind::Always, 1, 0);
+        let mut r = recorder.trial(10, &p, Pass, false);
+        r.output = out("a\n", "").map(|v| v.to_string());
+        svc.ingest_trials(&job.job_id, &local(), &[r]).unwrap();
+        if cancel {
+            svc.cancel_run(&job.run_id).unwrap();
+        } else {
+            svc.fail(&job.job_id, &local(), "the host went away")
+                .unwrap();
+            while let Some(again) = svc.lease(&local()).unwrap() {
+                svc.fail(&again.job_id, &local(), "the host went away")
+                    .unwrap();
+            }
+        }
+        let page = seeds(&svc, &job.run_id, &q("zzz"));
+        let reason = if cancel {
+            "cancelled"
+        } else {
+            "ended_in_error"
+        };
+        assert_eq!((page.run.finished, page.unread), (true, Some(reason)));
+        assert_eq!(page.read.searched, page.read.trials);
+    }
+}
+
+#[test]
+fn a_tab_can_be_searched_for_as_it_is_and_as_an_answer_shows_it() {
+    let (svc, run) = small(&[(Pass, out("end\ttab\n", ""))]);
+    let shown = &hits(&svc, &run, &q("end")).hits[0].guest;
+    let copied = format!("{}{}", shown.matched, shown.after);
+    assert_eq!(copied, "end\\u{9}tab");
+    for text in [copied.as_str(), "d\tt"] {
+        assert_eq!(places(&hits(&svc, &run, &q(text))), [(0, "stdout", 1)]);
+    }
 }
