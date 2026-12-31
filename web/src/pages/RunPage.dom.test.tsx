@@ -150,6 +150,18 @@ describe('RunPage tabs', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeNull();
   });
 
+  it.each(['running', 'cancelled', 'error'] as const)('does not say that no seed was judged beside a count of trials: %s, with no stored rows', async (state) => {
+    const dhyve: Run = { ...run, backend: 'dhyve', state, trials: 5 };
+    window.history.replaceState({}, '', '/runs/run_1?tab=seeds');
+    const others = serve({ run: dhyve, failures: [] });
+    const strip = { run_id: 'run_1', first_seq: 0, codes: '', legend: [], next_cursor: null, scanned_trials: 0 };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/strip') ? json(strip) : others(url))));
+    render(<RunPage id="run_1" />);
+    await waitFor(() => expect(screen.getByText(/stored/)).toBeTruthy());
+    expect(document.body.textContent).toContain('5 trials');
+    expect(document.body.textContent).not.toMatch(/No seed has been judged|before a seed was judged/);
+  });
+
   it('counts the failures in the Failures tab', async () => {
     await mount('');
     expect(screen.getByRole('tab', { name: 'Failures 1' })).toBeTruthy();
