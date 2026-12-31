@@ -40,7 +40,7 @@ export function OutputSeeds({ runId, seeds }: { runId: string; seeds: SeedsSoFar
   return (
     <section aria-labelledby="output-seeds-title">
       <h3 id="output-seeds-title">Seeds</h3>
-      <div className="table-scroll" role="region" aria-label="Trials with and without the text, scrollable" tabIndex={0}>
+      <div className="table-scroll output-seeds-scroll" role="region" aria-label="Trials with and without the text, scrollable" tabIndex={0}>
         <table className="output-seeds">
           <thead>
             <tr>

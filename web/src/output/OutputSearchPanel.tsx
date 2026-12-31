@@ -17,7 +17,7 @@ function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q:
     if (draft.text !== '') onSearch(draft);
   };
   return (
-    <form className="row filters" role="search" aria-label="Search the output of this run" onSubmit={submit}>
+    <form className="row filters output-search" role="search" aria-label="Search the output of this run" onSubmit={submit}>
       <label>
         Text in a line
         <input type="search" value={draft.text} maxLength={MAX_TEXT_CHARS} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />

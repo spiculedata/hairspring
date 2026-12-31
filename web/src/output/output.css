@@ -1,10 +1,14 @@
 /* The Output tab: a search, its answer, the seeds and the lines. Colour tokens only. */
 .output-hit { margin: var(--space-4) 0 0; border-left: var(--post) solid var(--border-strong); padding-left: var(--space-3); }
 .output-hit > p { margin: 0 0 var(--space-1); }
-.output-hit .output-tail { margin: 0; }
+/* A hit shows all of its few lines: a box that scrolls would be a stop for the keyboard at every hit. */
+.output-hit pre.output-tail { margin: 0; max-height: none; overflow: visible; }
 table.output-seeds { width: auto; min-width: 26rem; }
 .output-seed-list { margin: var(--space-2) 0; }
 .output-seed-list summary { cursor: pointer; width: fit-content; min-height: 24px; }
 .output-seed-list summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .output-seed-list ul { list-style: none; padding: 0; margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .output-seed-list li a { display: inline-block; min-height: 24px; }
+.output-search { align-items: flex-end; }
+.output-search .inline-check { min-height: 2.25rem; min-width: 0; }
+.output-seeds-scroll { width: fit-content; max-width: 100%; }
