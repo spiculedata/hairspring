@@ -231,9 +231,13 @@ static void wait_for(const char *path)
 }
 
 /* Has two children: one holds 8 MiB, the other takes more until it is killed for the service's own limit. `ms` later the first becomes the
- * guest's first choice. With `press`. */
+ * guest's first choice. With `press`. The first waits at a pipe and not for a file: each look for a file that is not there takes some of the
+ * kernel's memory for the service, and while the other one is still giving its memory back, that meets the limit again and the first is
+ * killed for it, before the guest is short at all. */
 static void __attribute__((noreturn)) victim(int ms)
 {
+	int gone[2];
+	char c;
 	long long first;
 	int status = 0;
 	pid_t holds;
@@ -241,6 +245,8 @@ static void __attribute__((noreturn)) victim(int ms)
 	int i;
 
 	wait_for("/v/go");
+	if (pipe(gone) != 0)
+		_exit(1);
 	holds = fork();
 	if (holds == 0) {
 		int fd = open("/proc/self/oom_score_adj", O_WRONLY);
@@ -248,7 +254,8 @@ static void __attribute__((noreturn)) victim(int ms)
 		for (i = 0; i < 8; i++)
 			take_one_mib();
 		put("/v/holds");
-		wait_for("/v/first");
+		if (read(gone[0], &c, 1) != 1)
+			_exit(1);
 		(void)usleep((useconds_t)ms * 1000u);
 		if (fd < 0 || write(fd, "1000", 4) != 4)
 			_exit(1);
@@ -264,7 +271,8 @@ static void __attribute__((noreturn)) victim(int ms)
 			take_one_mib();
 	(void)waitpid(takes, &status, 0);
 	first = now_ms();
-	put("/v/first");
+	if (write(gone[1], "x", 1) != 1)
+		_exit(1);
 	printf("first %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
 	(void)fflush(stdout);
 	(void)waitpid(holds, &status, 0);
