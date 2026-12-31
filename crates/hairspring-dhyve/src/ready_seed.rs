@@ -63,6 +63,7 @@ mod tests {
             verdict,
             exit_code: exit.then_some(0),
             signal: None,
+            started: true,
         }
     }
 
@@ -118,6 +119,7 @@ mod tests {
             verdict: Verdict::Violation("v".into()),
             exit_code: None,
             signal: Some(11),
+            started: true,
         };
         t.add(&j, Some(&log(None)));
         assert_eq!((t.counted, t.never), (1, 1));

@@ -8,6 +8,10 @@
 
 ### Added
 
+- Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
+  command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
+  with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
+  one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one

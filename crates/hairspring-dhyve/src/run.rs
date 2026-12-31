@@ -409,6 +409,15 @@ fn prepare_run(
         .map_err(|e| (e, cancelled.get()))
 }
 
+/// The input of the run, from the files as they are now.
+fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
+    crate::input_id::compute_with(
+        &session.host,
+        &crate::input_id::gather_context(session),
+        ready,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_loop(
     session: &Session,
@@ -425,11 +434,7 @@ fn run_loop(
     let inputs = Inputs::new(req.seed, GUEST_JOB);
     let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
-    let input = crate::input_id::compute_with(
-        &session.host,
-        &crate::input_id::gather_context(session),
-        ready,
-    );
+    let input = input_now(session, ready);
     session.say(input.start_line());
     if let Some(user) = user {
         for note in &user.start_notes {
@@ -439,7 +444,24 @@ fn run_loop(
     if ready {
         session.say(READY_ONCE_NOTE.to_string());
     }
-    let prepared = match prepare_run(session, inputs, progress) {
+    let store = crate::kept::Store::for_run(session, &input);
+    let found = match store.as_ref().map(|s| s.find(session, inputs)).transpose() {
+        Ok(found) => found.flatten(),
+        Err(e) => return tally.errored(e.to_string(), started),
+    };
+    let reused = found.is_some();
+    let made = match found {
+        Some((prepared, held)) => Ok((prepared, Some(held))),
+        // A save that may be kept does not depend on the seeds this run was asked for.
+        None if store.is_some() => prepare_run(
+            session,
+            inputs.with_seed(crate::kept::PREPARE_SEED),
+            progress,
+        )
+        .map(|p| (p, None)),
+        None => prepare_run(session, inputs, progress).map(|p| (p, None)),
+    };
+    let (prepared, held) = match made {
         Ok(p) => p,
         Err((_, true)) if req.mode.is_sweep() => {
             return tally.sweep_end(Vec::new(), started, Some(CANCELLED.to_string()))
@@ -448,7 +470,9 @@ fn run_loop(
         Err((e, false)) => return tally.errored(e.to_string(), started),
     };
     // The checkpoint is as big as the guest's memory (256 MiB by default), and nothing else removes it.
-    let _checkpoint = (!session.keep_all).then(|| RemoveOnDrop(prepared.record.dir.clone()));
+    // A save that is kept below is moved away first, and then there is nothing here to remove.
+    let _checkpoint =
+        (!session.keep_all && !reused).then(|| RemoveOnDrop(prepared.record.dir.clone()));
     for line in notice_lines(prepared.image.as_ref()) {
         eprintln!("{line}");
     }
@@ -469,7 +493,27 @@ fn run_loop(
     {
         return tally.errored(text, started);
     }
+    // Held until the run ends, so that no other run removes the save meanwhile.
+    let (prepared, mut held) = match &store {
+        Some(store) if !reused => {
+            match store.keep(session, &prepared, &input_now(session, ready)) {
+                Ok(Some((kept, held))) => (kept, Some(held)),
+                Ok(None) => (prepared, None),
+                Err(why) => {
+                    session.warn(format!("the save could not be kept for later runs: {why}"));
+                    (prepared, None)
+                }
+            }
+        }
+        _ => (prepared, held),
+    };
     let mut params = bundle_params(user, prepared.image.as_ref());
+    if held.is_some() {
+        params.push((
+            "checkpoint_kept",
+            if reused { "reused" } else { "made" }.to_string(),
+        ));
+    }
     params.push(("input_id", input.id.clone()));
     params.extend(
         input
@@ -515,6 +559,7 @@ fn run_loop(
         fake_panic_before(ordinal);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let trial_started = Instant::now();
+        // An error here is about the host (it is busy, or a VM would not end) and is not held against a kept save.
         let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
             Ok(t) => t,
             Err(e) if sweep => {
@@ -533,6 +578,20 @@ fn run_loop(
             Err(e) => return tally.errored(e.to_string(), started),
         };
         let judged = judge_for(user.is_some(), ready, &trial, timeout_secs);
+        if let Some(held) = &mut held {
+            match &judged {
+                Ok(j) if !j.started => held.failed(),
+                Ok(j) => match j.verdict {
+                    // `Infra` with the program started is a library that it lacks: the save works.
+                    Verdict::Pass
+                    | Verdict::Violation(_)
+                    | Verdict::Deadlock(_)
+                    | Verdict::Infra(_) => held.judged(),
+                    Verdict::Hang(_) | Verdict::Inconclusive(_) => held.undecided(),
+                },
+                Err(_) => held.failed(),
+            }
+        }
         let passed = matches!(
             &judged,
             Ok(Judged {
@@ -548,6 +607,7 @@ fn run_loop(
                 verdict: Verdict::Infra(e.to_string()),
                 exit_code: None,
                 signal: None,
+                started: false,
             },
             Err(e) => return tally.errored(e.to_string(), started),
         };

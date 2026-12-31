@@ -24,8 +24,14 @@ use std::sync::Arc;
 pub const KLDSTAT: &str = "/sbin/kldstat";
 pub const SYSCTL: &str = "/sbin/sysctl";
 pub const DF: &str = "/bin/df";
-/// The settings that may be asked for: two for the machine check, and one more read for the run's input id (the CPU model).
-pub const SYSCTL_NAMES: [&str; 3] = ["kern.osrelease", "machdep.panic_on_nmi", "hw.model"];
+/// The settings that may be asked for: two for the machine check, one read for the run's input id (the CPU model), and one for a
+/// kept save (when the host was started).
+pub const SYSCTL_NAMES: [&str; 4] = [
+    "kern.osrelease",
+    "machdep.panic_on_nmi",
+    "hw.model",
+    "kern.boottime",
+];
 /// The programs that are refused by name.
 const MODULE_PROGRAMS: [&str; 2] = ["kldload", "kldunload"];
 /// A command that may be run, by what it is.

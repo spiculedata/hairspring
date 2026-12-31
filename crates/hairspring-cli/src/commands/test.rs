@@ -172,7 +172,7 @@ fn refuse_confirm_without_backend_support(
         if let Some(info) = ctx.engine.backend_info(spec) {
             if !info.capabilities.confirm {
                 return Err(format!(
-                    "--confirm is not available for target `{name}` on the {} backend; run the failing seed again with `--sweep --seeds N..N+1` (no checkpoint is kept between commands, so that starts from a fresh prepare)",
+                    "--confirm is not available for target `{name}` on the {} backend; run the failing seed again with `--sweep --seeds N..N+1` (that starts from a fresh prepare, unless the backend was told to keep its saves)",
                     info.id
                 )
                 .into());

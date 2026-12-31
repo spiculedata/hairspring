@@ -98,6 +98,7 @@ fn judged(verdict: Verdict, serial: Option<&Serial>) -> Judged {
         verdict,
         exit_code: serial.and_then(|s| s.exit).and_then(|e| e.code),
         signal: serial.and_then(|s| s.exit).and_then(|e| e.signal),
+        started: true,
     }
 }
 
@@ -162,7 +163,10 @@ pub fn judge_user_log_as(
             config_fault: Some(text),
             ..TrialFacts::default()
         };
-        return Ok(judged(judge(&facts), Some(serial)));
+        return Ok(Judged {
+            started: false,
+            ..judged(judge(&facts), Some(serial))
+        });
     }
     if end == LogEnd::BranchLimit {
         // The VM ended at the fence. Whatever exit report is in the console log, the VM did not end by exiting, and the report is

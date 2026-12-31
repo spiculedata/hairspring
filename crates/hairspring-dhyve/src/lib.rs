@@ -35,6 +35,7 @@ pub mod image;
 pub mod image_info;
 pub mod input_id;
 pub mod judge;
+mod kept;
 pub mod layout;
 mod leftover;
 pub mod logs;
