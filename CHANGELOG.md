@@ -25,6 +25,11 @@
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
   See `docs/web-ui.md`.
+- dhyve backend (experimental, off by default): a machine whose guest began before the machine was set up is no longer saved. It is started again,
+  three times at most, and then the run ends with an error that says so. See `docs/dhyve-internals.md`.
+- dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
+  finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
+  more. See `docs/dhyve-internals.md`.
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
@@ -72,6 +77,9 @@
 
 ### Fixed
 
+- One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
+  marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
+  never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.

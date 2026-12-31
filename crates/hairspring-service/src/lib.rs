@@ -25,6 +25,7 @@ mod output_view;
 mod properties;
 mod property_query;
 mod query;
+mod refused_row;
 mod result_cache;
 mod run_facts;
 mod run_inputs;
@@ -64,6 +65,7 @@ pub use query::{
     PropertyQuery, SeedQuery, StripQuery, TrialQuery, DEFAULT_PAGE, MAX_PAGE, MAX_PREFIX_BYTES,
     MAX_SEED_PAGE, MAX_STRIP_PAGE,
 };
+pub use refused_row::ROW_REFUSED_REASON;
 pub use run_inputs::{RunInputsReceipt, RunInputsSubmission, RunInputsView};
 pub use search::{
     PropertyGuest, PropertyHit, SearchResults, SearchScope, TargetHit, MAX_SEARCH_CHARS,

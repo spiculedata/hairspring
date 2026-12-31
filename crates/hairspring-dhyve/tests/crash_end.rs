@@ -106,6 +106,11 @@ fn rows() -> Vec<(ChainEnd, Option<&'static str>, &'static str)> {
             "END:CHAIN-FAIL",
         ),
         (
+            ChainEnd::WrongStop,
+            Some("CHAIN-INFRA:stopped at the wrong count k={k}"),
+            "END:CHAIN-FAIL",
+        ),
+        (
             ChainEnd::OtherInfra,
             Some("CHAIN-INFRA:other k={k}"),
             "END:CHAIN-FAIL",
@@ -148,7 +153,7 @@ fn every_row_of_the_crash_table_has_its_code_and_its_label_with_k() {
 }
 
 /// The rows chain mode has, as they are written in the chain design's table: no `k`, `C2-` for the second checkpoint.
-const CHAIN_MODE_LABEL_END: [(ChainEnd, Option<&str>, &str); 17] = [
+const CHAIN_MODE_LABEL_END: [(ChainEnd, Option<&str>, &str); 18] = [
     (ChainEnd::StartRule, None, "END:WCAP"),
     (
         ChainEnd::CapReached,
@@ -188,6 +193,11 @@ const CHAIN_MODE_LABEL_END: [(ChainEnd, Option<&str>, &str); 17] = [
     (
         ChainEnd::ShutdownFailed,
         Some("CHAIN-INFRA:shutdown failed"),
+        "END:CHAIN-FAIL",
+    ),
+    (
+        ChainEnd::WrongStop,
+        Some("CHAIN-INFRA:stopped at the wrong count"),
         "END:CHAIN-FAIL",
     ),
     (

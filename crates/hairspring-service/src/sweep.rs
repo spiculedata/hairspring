@@ -78,14 +78,19 @@ impl Service {
     /// sweeps stops at the first failure), so what its rows hold depends on how it stopped and is not the figure of a
     /// sweep. A run that is incomplete only because digests were replaced by stand-ins
     /// ([`RunCompletion::DigestAllowanceUsedUp`]) keeps its summary: the summary reads verdicts and seeds, which the
-    /// stand-ins leave alone, but only when the run also ran its whole trial budget (see [`short_of_budget`]).
+    /// stand-ins leave alone, but only when the run also ran its whole trial budget (see [`short_of_budget`]). One with
+    /// trials that were not stored as sent ([`RunCompletion::RowsRefused`]) has none: such a trial counts as a violation but
+    /// never as a pass, so a rate over them would be wrong.
     pub(crate) fn sweep_summary(&self, run: &RunRecord) -> Result<Option<SweepSummary>> {
         let Some(counted) = self.sweep_counts(run)? else {
             return Ok(None);
         };
         let withheld = run.ingest_incomplete
             && (short_of_budget(run, counted.trials)
-                || self.completion_for(run)? == RunCompletion::EndedEarly);
+                || matches!(
+                    self.completion_for(run)?,
+                    RunCompletion::EndedEarly | RunCompletion::RowsRefused
+                ));
         Ok((!withheld).then_some(counted))
     }
 
@@ -126,8 +131,18 @@ impl Service {
     pub(crate) fn counts_from_rows(&self, run: &RunRecord) -> Result<Option<SweepSummary>> {
         let mut summary = SweepSummary::default();
         let mut timed_out = Vec::new();
+        // A trial that was not stored as sent answers nothing: whatever its worker called it, only a violation counts.
+        let refused = self.refused_rows(&run.id)?;
         self.scan_strip_rows(&run.id, None, |row| {
-            summary = std::mem::take(&mut summary).with_trial(reported(row.verdict), row.seed);
+            let verdict = match row.verdict {
+                TrialVerdict::Pass | TrialVerdict::Cut
+                    if refused.binary_search(&row.seq).is_ok() =>
+                {
+                    ReportedVerdict::Unusable
+                }
+                other => reported(other),
+            };
+            summary = std::mem::take(&mut summary).with_trial(verdict, row.seed);
             if row.verdict == TrialVerdict::Inconclusive {
                 timed_out.push(row.seq);
             }

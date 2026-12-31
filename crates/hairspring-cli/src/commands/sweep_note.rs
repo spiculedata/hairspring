@@ -20,6 +20,9 @@ pub fn note(completion: &RunCompletion, trials: u64, budget: u64) -> Option<Stri
         RunCompletion::DigestAllowanceUsedUp => Some(format!(
             "note: the server's digest allowance was used up, so property statistics are incomplete; the {of} that ran are counted by verdict and seed"
         )),
+        RunCompletion::RowsRefused => Some(format!(
+            "note: some of the {of} that ran were not stored as sent (the warning says how many and why); counts only, no rate is stated"
+        )),
         RunCompletion::Complete
         | RunCompletion::Running
         | RunCompletion::StoppedAtFirstFailure
@@ -35,6 +38,14 @@ mod tests {
     fn a_sweep_that_ran_its_budget_needs_no_note() {
         assert_eq!(note(&RunCompletion::Complete, 10, 10), None);
         assert_eq!(note(&RunCompletion::Aborted, 3, 10), None);
+    }
+
+    #[test]
+    fn a_sweep_with_refused_trials_says_so_and_does_not_blame_a_stop() {
+        let text = note(&RunCompletion::RowsRefused, 10, 10).unwrap();
+        assert!(text.contains("not stored as sent"), "{text}");
+        assert!(text.contains("no rate is stated"), "{text}");
+        assert!(!text.contains("stopped after"), "{text}");
     }
 
     #[test]
