@@ -53,15 +53,15 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
   const props = kept?.props;
   const failing = props ? failingProperties(props.properties) : [];
   const hasDetail = props !== undefined && kept !== null;
-  const [lead, ...rest] = rankedCaveats({
-    stoppedAtFirstFailure: context?.stoppedAtFirstFailure === true,
-    perturbing: trial.perturbing,
-    noDetail: !hasDetail,
-    truncated: kept?.truncated === true,
-  });
   const services = detail.output_services ?? [];
   const happenings = { events: detail.guest.events, faults: detail.guest.faults, ends: detail.guest.ends };
   const happened = hasHappenings(happenings);
+  const [lead, ...rest] = rankedCaveats({
+    stoppedAtFirstFailure: context?.stoppedAtFirstFailure === true,
+    perturbing: trial.perturbing,
+    noDetail: !hasDetail && !happened,
+    truncated: kept?.truncated === true,
+  });
   const part = outputPart(detail, service);
   const shownLine = (line?.service ?? 0) === service ? line : undefined;
   const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || shownLine?.stream === s);

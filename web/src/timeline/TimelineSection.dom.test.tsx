@@ -63,6 +63,8 @@ describe('TimelineSection', () => {
     render(<TrialView detail={one} context={undefined} tails={{}} onDownload={() => undefined} />);
     expect(screen.getByRole('heading', { name: 'What happened, in guest time' })).toBeTruthy();
     expect(text()).toContain('Output lines have no time of their own');
+    render(<TrialView detail={{ ...one, guest: { ...one.guest, detail: null } }} context={undefined} tails={{}} onDownload={() => undefined} />);
+    expect(text()).not.toContain('only its row is shown');
   });
 });
 
