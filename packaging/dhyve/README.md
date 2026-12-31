@@ -282,7 +282,9 @@ if [ "$bad" = 0 ]; then echo "CHECK PASSED"; else echo "CHECK FAILED: do not ins
 <!-- root-check:end -->
 
 All five lines must say `SAME`, and the block must end with `CHECK PASSED` and exit status 0 (`echo $?` shows it). If any line says `DIFFERENT`, or `COPY FAILED` appears, the block ends with `CHECK FAILED: do not install` and status 1. Stop and do not install: `vmm.ko` goes
-into the kernel. Open an issue (see "If something goes wrong").
+into the kernel. Files built with an earlier version of `dhyve-build.sh` say `DIFFERENT` for all but `vmm.ko`: the ordinary user then
+moves `~/hs/build` and `~/hs/build-obj` away and builds again from step 6 with this version. In any other case open an issue (see
+"If something goes wrong").
 Otherwise install, from root's copy, never from the ordinary account's folder:
 
 ```

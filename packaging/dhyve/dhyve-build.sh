@@ -124,9 +124,12 @@ check_header_path() { # NAME SUBDIR
   done
 }
 
-# After a part is built: the lists of headers that the compiler wrote, one for each object. A header that the tree has too
-# must not come from /usr/include, and no object may be without a list (*_genassym.o are made without one; they only turn
-# structure offsets into numbers for the module, which is compiled with -nostdinc).
+# After a part is built: the lists of headers that the compiler wrote, one for each object. A header that in_tree finds
+# in the tree by its installed name (machine/..., x86/..., another folder of sys/, or one of libvmmapi) must not come
+# from /usr/include. Not seen: a header that is also installed under a short name, such as <errno.h> for sys/errno.h,
+# and those of other libraries. The patch changes none of these; a patch that does needs more here. No object may be
+# without a list (*_genassym.o are made without one; they only turn structure offsets into numbers for the module, which
+# is compiled with -nostdinc).
 check_headers_used() { # NAME SUBDIR
   _dir=$obj$tree/amd64.amd64/$2
   _lists=$out/logs/$1.headers
@@ -148,7 +151,7 @@ check_headers_used() { # NAME SUBDIR
     _r=${_h#*/usr/include/}
     [ ! -f "$tree/$(in_tree "$_r")" ] || dh_die "$1 was compiled with $_h and not with $tree/$(in_tree "$_r"); the build is not usable"
   done <"$_lists"
-  dh_say "headers of $1: $_n objects, none took a header of the tree from /usr/include"
+  dh_say "headers of $1: $_n objects, none took an installed header in place of a patched one"
 }
 
 # ---- build -------------------------------------------------------------------------------------------------------
