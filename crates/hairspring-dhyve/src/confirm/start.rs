@@ -2,10 +2,22 @@
 use super::pace::{Pace, Stop};
 use super::Case;
 use crate::ending::Ending;
+use crate::error::{InfraError, InfraKind};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
 use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
 use hairspring_engine::verdict::Verdict;
+
+/// What to do about a machine that did not stop where it was told to. A sweep runs such a seed once more by itself; here the user does.
+const RUN_IT_AGAIN: &str = "You can simply run it again";
+
+/// Why a machine gave no answer, with what to do when that is known.
+fn text_of(e: &InfraError) -> String {
+    match e.kind {
+        InfraKind::WrongStop => format!("{e}. {RUN_IT_AGAIN}"),
+        _ => e.to_string(),
+    }
+}
 
 /// How one run of a seed ended.
 pub(super) enum Seen {
@@ -40,7 +52,7 @@ impl<'m> Start<'m> {
         let prepared = match made {
             Ok(prepared) => prepared,
             Err((_, true)) => return Err(pace.stop().unwrap_or(Stop::Cancelled)),
-            Err((e, false)) => return Ok(Err(e.to_string())),
+            Err((e, false)) => return Ok(Err(text_of(&e))),
         };
         let remove = RemoveOnDrop(prepared.record.dir.clone());
         if let Some(why) = unusable_start(&machine.session, &prepared) {
@@ -90,7 +102,7 @@ impl<'m> Start<'m> {
             .restore_trial(&self.prepared, ordinal, inputs)
         {
             Ok(trial) => trial,
-            Err(e) => return Seen::NoAnswer(e.to_string()),
+            Err(e) => return Seen::NoAnswer(text_of(&e)),
         };
         let framed = machine.user.is_some();
         let judged = judge_for(framed, machine.ready, &trial, machine.timeout_secs);
@@ -104,7 +116,7 @@ impl<'m> Start<'m> {
                     _ => "the trial could not be judged".to_string(),
                 }),
             },
-            Err(e) => Seen::NoAnswer(e.to_string()),
+            Err(e) => Seen::NoAnswer(text_of(e)),
         };
         if let Some(held) = &mut self.held {
             match (&seen, &judged) {

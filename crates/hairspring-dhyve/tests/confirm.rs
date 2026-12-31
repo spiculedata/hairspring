@@ -311,6 +311,29 @@ fn a_seed_that_gives_no_answer_shows_nothing() {
 }
 
 #[test]
+fn a_machine_that_did_not_stop_where_it_was_told_to_gives_no_answer_and_the_user_may_run_it_again()
+{
+    let rig = known("cf-wrong-stop");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, "user wrong_stop"]);
+    let out = replay(&rig, &spec, &bundle, false);
+    assert!(!out.reproduced && out.other_failure.is_none(), "{out:?}");
+    let why = out.inconclusive.unwrap();
+    assert!(why.contains("did not stop at the count"), "{why}");
+    assert!(why.ends_with("You can simply run it again"), "{why}");
+    assert_eq!(starts(&rig), 2, "the seed is not run again by itself");
+
+    rig.forget_calls();
+    rig.modes(&[CLEAN, FAILS, "user wrong_stop", FAILS, FAILS]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:#?}");
+    let why = &rerun.detail["inconclusive"];
+    assert!(why.contains("You can simply run it again"), "{why}");
+}
+
+#[test]
 fn a_confirmation_reruns_from_one_fresh_start_and_replays_from_it() {
     let rig = known("cf-default");
     let spec = user_spec(&rig, 2);
