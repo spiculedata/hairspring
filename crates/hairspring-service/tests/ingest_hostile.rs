@@ -426,8 +426,8 @@ fn the_other_services_of_an_output_and_their_names_are_limited() {
         r
     };
     let longest = "n".repeat(MAX_SERVICE_NAME_BYTES);
-    refused(&svc, &store, &job, &[with(MAX_SERVICES + 1, "db")]);
-    refused(&svc, &store, &job, &[with(1, &format!("{longest}n"))]);
+    refused(with(MAX_SERVICES + 1, "db"));
+    refused(with(1, &format!("{longest}n")));
     svc.ingest_trials(&job.job_id, &local(), &[with(MAX_SERVICES, &longest)])
         .unwrap();
     assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
