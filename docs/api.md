@@ -67,7 +67,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
@@ -393,7 +393,7 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
   it; `before_cut`, `after_cut` and `cut` say when there was more.
 
 **What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
-its beginning, and the `sim`, `wasm` and `dhyve` backends keep no output. Lines that start with `hermit:` are dropped from what a
+its beginning, and the `sim` and `wasm` backends keep no output. Lines that start with `hermit:` are dropped from what a
 `process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
 was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is
@@ -417,7 +417,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 **Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
-only program. No released backend stores such records yet. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
 `output_services`, and says `output_incomplete` when output was lost before it was recorded. Both are left out when they do not apply.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
@@ -513,7 +513,7 @@ stopped a queued or running run and `{"cancelled":false}` when the run had alrea
 the run is a branch itself), `branches` (newest first; `limit` 1 to 200, default 100) and `branch_count`, how many there are in all. A branch has `run_id`,
 `state`, `from_run`, `trial`, `trial_seed`, `level`, `at` (the point as it was asked for), `branches` (the point's count), `line` (the output line
 right before it; text of the program under test), `point` (a hash that is equal for the same point in any run), `checked` (whether the worker repeated the trial and
-found the stored result, output, branch count, registers and memory again; `null` until the run ends), `first_seed`, `seeds`, `trials`, `violations`, `error` and `created_at`. Seeds are strings.
+found the stored result, output, branch count, registers and memory again; `null` until the run ends, and for a cancelled one), `first_seed`, `seeds`, `trials`, `violations` (`null` unless `checked` is true), `error` and `created_at`. Seeds are strings.
 
 `POST` (role `run`) starts a branch and answers `201 Created` with the new run, queued:
 

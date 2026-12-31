@@ -24,13 +24,17 @@ use std::sync::Arc;
 pub const KLDSTAT: &str = "/sbin/kldstat";
 pub const SYSCTL: &str = "/sbin/sysctl";
 pub const DF: &str = "/bin/df";
-/// The settings that may be asked for: two for the machine check, one read for the run's input id (the CPU model), and one for a
-/// kept save (when the host was started).
-pub const SYSCTL_NAMES: [&str; 4] = [
+/// The settings that may be asked for: two for the machine check, one read for the run's input id (the CPU model), one for a
+/// kept save (when the host was started), and four for the free memory before several VMs start.
+pub const SYSCTL_NAMES: [&str; 8] = [
     "kern.osrelease",
     "machdep.panic_on_nmi",
     "hw.model",
     "kern.boottime",
+    "hw.pagesize",
+    "vm.stats.vm.v_free_count",
+    "vm.stats.vm.v_inactive_count",
+    "kstat.zfs.misc.arcstats.size",
 ];
 /// The programs that are refused by name.
 const MODULE_PROGRAMS: [&str; 2] = ["kldload", "kldunload"];

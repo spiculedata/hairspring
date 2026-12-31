@@ -282,3 +282,16 @@ fn a_reader_of_the_record_can_tell_that_the_beginning_of_a_stream_was_dropped() 
         }
     }
 }
+
+#[test]
+fn past_a_sweeps_allowance_a_record_says_that_its_output_was_dropped() {
+    let t = trial(report("a.id", "always", 3, 0));
+    let dropped = |allowance| {
+        let mut tally = Tally::for_sweep(None, allowance, u64::MAX);
+        pass(&mut tally, 0, 7, &t);
+        let row = &rows(&tally)[0];
+        (row.output.is_none(), row.kept_dropped)
+    };
+    assert_eq!(dropped(1), (true, true));
+    assert_eq!(dropped(u64::MAX), (false, false));
+}

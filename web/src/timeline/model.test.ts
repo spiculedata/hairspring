@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { events, planned, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
-import { atTheEnd, percent, seconds, stepOf, tickDigits, ticksOf, timelineOf } from './model';
-import { isFaultPlan, isServiceEnds, isTrialEvents } from './types';
+import { atTheEnd, notMet, ownEnds, percent, seconds, stepOf, tickDigits, ticksOf, timelineOf } from './model';
+import { isFaultPlan, isTrialEvents } from './types';
 
 const lane = (t: ReturnType<typeof timelineOf>, service: string) => t.lanes.find((l) => l.service === service);
 
@@ -11,7 +11,7 @@ describe('timelineOf', () => {
     expect(t.lanes.map((l) => l.service)).toEqual(['tests', 'web', 'orders', 'queue', 'db']);
     expect(lane(t, 'queue')?.faults).toMatchObject([{ number: 1, kind: 'cut', from: 1.2e9, to: 2.05e9 }, { number: 3, kind: 'pause' }]);
     expect(t).toMatchObject({ carriedOut: 3, planned: 3, last: 6.31e9, quiet: [{ from: 5e9 }] });
-    expect(atTheEnd(t)).toEqual({ active: [], since: 6.31e9 - 4.7e9 });
+    expect(atTheEnd(t)).toEqual({ active: [], killed: [], since: 6.31e9 - 4.7e9 });
   });
 
   it('keeps a fault without an end open, and does not count one that was left out', () => {
@@ -35,6 +35,35 @@ describe('timelineOf', () => {
   });
 });
 
+describe('how a service ended', () => {
+  it('is the code of its last end by itself, until something starts it again', () => {
+    const list = events([[0, 'start', 'test'], [2, 'end', 'db', { detail: '1' }], [3, 'end', 'web', { detail: '137' }], [4, 'start', 'db', { fault: 1, detail: 'off:1' }], [5, 'stop', 'queue', { fault: 2, detail: 'on:2' }]]);
+    expect([...ownEnds(list)]).toEqual([['web', '137']]);
+  });
+
+  it('is there without a code when the event has none that can be read', () => {
+    expect([...ownEnds(events([[1, 'end', 'db']]))]).toEqual([['db', undefined]]);
+  });
+});
+
+describe('a kill', () => {
+  it('is for good, so it is not a fault that never ended', () => {
+    const list = events([[0, 'start', 'test'], [5, 'stop', 'db', { fault: 1, detail: 'on:1' }], [9, 'healthy', 'web']]);
+    const t = timelineOf(list, { window_ns: 1, planned: [planned(1, 'kill', 'db', 5, 0)] }, []);
+    expect(atTheEnd(t)).toEqual({ active: [], killed: [expect.objectContaining({ number: 1 })], since: undefined });
+  });
+});
+
+describe('a planned fault that no event tells of', () => {
+  it('is named, unless later events were lost', () => {
+    const plan = { window_ns: 1, planned: [planned(1, 'pause', 'b', 5, 5), planned(2, 'cut', 'c', 6, 1, 'n'), planned(3, 'pause', 'b', 90, 5)] };
+    const list = events([[5, 'pause', 'b', { fault: 1, detail: 'on:1' }], [6, 'cut', 'c', { network: 'n', fault: 2, detail: 'skip:2' }]]);
+    expect(notMet(list, plan).map((f) => f.number)).toEqual([3]);
+    expect(notMet({ ...list, lost: 1 }, plan)).toEqual([]);
+    expect(notMet(list, undefined)).toEqual([]);
+  });
+});
+
 describe('the axis', () => {
   it('has round steps, at most eight', () => {
     expect(ticksOf(6.31e9).map((t) => t / 1e9)).toEqual([0, 1, 2, 3, 4, 5, 6]);
@@ -51,8 +80,6 @@ describe('what the server sends', () => {
     expect(isTrialEvents({ list: [{ seq: 1, at_ns: '0', kind: 'go' }], lost: 0 })).toBe(false);
     expect(isTrialEvents({ list: [] })).toBe(false);
     expect(isFaultPlan({ window_ns: 1, planned: [{ number: 1 }] })).toBe(false);
-    expect(isServiceEnds([{ name: 'db', code: 1 }, { name: 'web', signal: 9 }])).toBe(true);
-    expect(isServiceEnds([{ name: 'db' }])).toBe(false);
   });
 
   it('takes a fault with an unknown detail as its beginning', () => {

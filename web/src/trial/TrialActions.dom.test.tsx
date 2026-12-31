@@ -34,6 +34,13 @@ describe('TrialActions', () => {
     expect(container.querySelector('a[href="/failures/f_abc"]')?.textContent).toBe('Shortest failing steps for this run');
   });
 
+  it('does not promise steps for a failure that has none', async () => {
+    stubRun([{ ...failure('f_abc'), original_len: 0, shrunk_len: 0 }]);
+    const { container } = mount();
+    await waitFor(() => expect(container.querySelector('a[href="/failures/f_abc"]')).not.toBeNull());
+    expect(container.querySelector('a[href="/failures/f_abc"]')?.textContent).toBe('Open the first stored failure of this run');
+  });
+
   it('shows no link when the run has no bundle failure, and none when the lookup fails', async () => {
     stubRun([]);
     const first = mount();

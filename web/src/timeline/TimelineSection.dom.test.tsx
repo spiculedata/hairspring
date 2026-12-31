@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { detail } from '../trial/fixtures';
 import { TrialView } from '../trial/TrialView';
 import { isTrialDetail } from '../trial/types';
-import { events, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
+import { events, planned, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
 import { TimelineSection } from './TimelineSection';
 
 const text = (): string => document.body.textContent ?? '';
@@ -22,6 +22,39 @@ describe('TimelineSection', () => {
     expect([...container.querySelectorAll('.tl-label')].map((l) => l.textContent)).toContain('1: cut off on back');
     expect(container.querySelectorAll('.tl-slowed')).toHaveLength(1);
     expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } })).violations).toEqual([]);
+  });
+
+  it('says of a kill that it was for good, and of a planned fault without an event only that', () => {
+    const list = events([[0, 'start', 'tests'], [1000, 'stop', 'db', { fault: 1, detail: 'on:1' }], [2000, 'healthy', 'web']]);
+    render(<TimelineSection events={list} faults={{ window_ns: 5e9, planned: [planned(1, 'kill', 'db', 1000, 0), planned(2, 'pause', 'web', 3900, 800)] }} services={[]} />);
+    expect(text()).toContain('1 of 2 planned faults was carried out. Fault 1 was a kill, so its service stayed away.');
+    expect(text()).toContain('No event tells of fault 2, planned for 3.900 s.');
+    expect(text()).not.toContain('No event says that fault 1 ended');
+  });
+
+  it('does not blame the seed when no faults were planned, as in a run that left them out', () => {
+    render(<TimelineSection events={events([[0, 'start', 'tests'], [5, 'over']])} faults={{ window_ns: 5e9, planned: [] }} services={[]} />);
+    expect(text()).toContain('No faults were planned for this trial.');
+    expect(text()).not.toContain('seed');
+  });
+
+  it('draws nothing when no service has an event, and keeps the table', () => {
+    const { container } = render(<TimelineSection events={events([[0, 'go'], [5e9, 'over']])} faults={{ window_ns: 5e9, planned: [] }} services={[]} />);
+    expect(container.querySelector('.tl')).toBeNull();
+    expect(text()).not.toContain('A gap is a service');
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+  });
+
+  it('writes a label out only where it ends before the next fault of its service', () => {
+    const at = (ms: number) => ms * 1e6;
+    const list = events([
+      [0, 'go'],
+      [at(1581), 'pause', 'db', { fault: 3 }], [at(1583), 'resume', 'db', { fault: 3 }],
+      [at(2307), 'pause', 'db', { fault: 5 }], [at(2627), 'resume', 'db', { fault: 5 }],
+      [at(5400), 'over'],
+    ]);
+    const { container } = render(<TimelineSection events={list} faults={{ window_ns: 5e9, planned: [planned(3, 'pause', 'db', at(1581), at(2)), planned(5, 'pause', 'db', at(2307), at(320))] }} services={[]} />);
+    expect([...container.querySelectorAll('.tl-label')].map((l) => l.textContent)).toEqual(['3', '5: paused']);
   });
 
   it('is not there for a trial with one program', () => {
@@ -44,11 +77,10 @@ describe('TimelineSection', () => {
 
   it('shows the text of the program as text, an unknown kind too', () => {
     const bad = '<img src=x>\u202e';
-    render(<TimelineSection events={events([[0, 'zap', bad, { detail: bad, network: bad }]])} ends={[{ name: bad, signal: 9 }]} services={[bad]} />);
+    render(<TimelineSection events={events([[0, 'zap', bad, { detail: bad, network: bad }]])} services={[bad]} />);
     expect(document.querySelector('img')).toBeNull();
     expect(text()).not.toContain('\u202e');
     expect(text()).toContain('zap');
-    expect(text()).toContain('(signal 9)');
   });
 
   it('is part of the page of a trial, above the output, and a wrong shape is refused', () => {

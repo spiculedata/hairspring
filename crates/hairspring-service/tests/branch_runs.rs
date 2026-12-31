@@ -3,8 +3,9 @@
 mod common;
 use common::setup;
 use hairspring_core::bundle::Bundle;
+use hairspring_core::point::{saved_run_identity, SAVED_RUN_SCHEME};
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
-use hairspring_engine::branch::{BranchReceipt, PointAt, ReachedStep, SavedPoint};
+use hairspring_engine::branch::{BranchReceipt, PointAt, ReachedStep, SavedPoint, MAX_BRANCH_RUNS};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::mode::RunMode;
@@ -12,7 +13,10 @@ use hairspring_engine::report::{ReplayOutcome, RunOutcome};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_engine::EngineError;
 use hairspring_service::{Service, ServiceError, StartBranch, StartRun};
-use hairspring_store::{CutKind, RunRecord, RunState, Store};
+use hairspring_store::{
+    sha256_hex, BranchOutcome, CutKind, IdentityOutcome, NewBranch, NewRun, RunIdentity, RunRecord,
+    RunState, Store,
+};
 use std::sync::Arc;
 
 const ID: &str = "0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123";
@@ -84,9 +88,14 @@ impl Backend for Machine {
         if self.0 == Plays::Differs && req.branch.is_some() {
             return Ok(RunOutcome::error("trial 1 did not run the same way again"));
         }
+        // An older worker's plain seeds of a branch fail, so that a count of them would be seen.
+        let verdict = match self.0 == Plays::KnowsNoBranches && req.branch.is_some() {
+            true => ReportedVerdict::Violation,
+            false => ReportedVerdict::Pass,
+        };
         let trial = |i| TrialReport {
             behaviour_hash: (self.0 != Plays::KeepsNoRecord).then(|| format!("b{}", req.seed + i)),
-            ..TrialReport::without_events(i, req.seed + i, ReportedVerdict::Pass, "", 1)
+            ..TrialReport::without_events(i, req.seed + i, verdict, "", 1)
         };
         let says = spec.kind.branch_points() && self.0 != Plays::KnowsNoBranches;
         Ok(RunOutcome {
@@ -272,7 +281,9 @@ fn a_result_without_the_receipt_is_not_used() {
     assert_eq!(run.state, RunState::Error);
     assert!(run.error.unwrap().contains("did not say that it repeated"));
     let view = svc.run_points(&old, &from.id, None).unwrap().unwrap();
-    assert_eq!(view.branches[0].checked, Some(false));
+    let of = &view.branches[0];
+    assert_eq!((of.checked, of.trials), (Some(false), 10));
+    assert_eq!(of.violations, None, "its seeds are not used as a result");
 
     // A run that says itself that the trial differed keeps its own words.
     let differs = engine_that(Plays::Differs, true);
@@ -300,6 +311,13 @@ fn a_run_without_the_record_of_its_trials_or_of_its_save_is_refused_with_what_to
             "{text}"
         );
         assert!(svc.point_lines_request(&engine, &from.id, 1).is_err());
+        // Without a stored save the page still has the id that the run stated while it was going.
+        let points = svc.run_points(&engine, &from.id, None).unwrap().unwrap();
+        let stated = match plays == Plays::KnowsNoBranches {
+            true => &ID[..12],
+            false => ID,
+        };
+        assert_eq!(points.input_id.as_deref(), Some(stated));
         assert_eq!(store.list_runs(100).unwrap().len(), runs);
     }
 }
@@ -353,18 +371,87 @@ fn nothing_is_stored_for_a_branch_that_is_refused() {
 }
 
 #[test]
-fn a_random_range_never_holds_the_seed_of_the_trial() {
+fn a_cancelled_branch_is_not_said_to_be_unchecked_and_cannot_be_branched_from() {
     let (svc, _, _) = setup();
     let engine = engine_that(Plays::Right, true);
     let from = parent(&svc, &engine);
-    let any = StartBranch {
-        first_seed: None,
-        ..ask(0, PointAt::Branches(9))
-    };
-    for _ in 0..20 {
-        let run = svc.start_branch(&engine, &from.id, &any, "test").unwrap();
-        assert!(100u64.wrapping_sub(run.seed) >= any.seeds, "{}", run.seed);
+    let at = ask(1, PointAt::Branches(500));
+    let run = svc.start_branch(&engine, &from.id, &at, "test").unwrap();
+    assert!(svc.cancel_run(&run.id).unwrap());
+    let own = svc.run_points(&engine, &run.id, None).unwrap().unwrap();
+    let view = own.branch_of.unwrap();
+    assert_eq!((view.checked, view.violations), (None, None));
+    assert!(!own.available && own.why_not.unwrap().contains("cancelled"));
+}
+
+#[test]
+fn a_full_tree_refuses_without_storing_a_run_and_a_list_has_a_limit() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let first = branch(&svc, &engine, &from.id, &ask(1, PointAt::Branches(500)));
+    let link = store.get_tree_branch(&first.id).unwrap().unwrap();
+    let identity = store.get_run_identity(&first.id).unwrap().unwrap();
+    for n in 1..MAX_BRANCH_RUNS {
+        let new = NewRun {
+            target: "p".into(),
+            backend: "dhyve".into(),
+            seed: 500,
+            config_json: first.config_json.clone(),
+        };
+        let run = store.create_run(&new, 1).unwrap();
+        let own = RunIdentity {
+            run_id: run.id.clone(),
+            ..identity.clone()
+        };
+        store.put_run_identity(&own).unwrap();
+        let next = NewBranch {
+            run_id: run.id,
+            tree_id: link.tree_id.clone(),
+            source_node: link.source_node,
+            cut_kind: link.cut_kind,
+            cut_at: 500,
+            point_hash: link.point_hash.clone(),
+            command_hash: sha256_hex(&n.to_be_bytes()),
+            command_json: link.command_json.clone(),
+            seed_source: link.seed_source,
+            created_by: "test".into(),
+        };
+        let added = store.add_tree_branch(&next, 1).unwrap();
+        assert!(matches!(added, BranchOutcome::Added(_)), "{n}: {added:?}");
     }
+    let runs = store.list_runs(2000).unwrap().len();
+    let more = ask(1, PointAt::Branches(600));
+    let err = svc.start_branch(&engine, &from.id, &more, "test");
+    let text = err.unwrap_err().to_string();
+    assert!(text.contains("already have 1000 branch runs"), "{text}");
+    assert_eq!(store.list_runs(2000).unwrap().len(), runs);
+    let all = svc.run_points(&engine, &from.id, Some(5000));
+    let all = all.unwrap().unwrap();
+    assert_eq!((all.branches.len(), all.branch_count), (200, 1000));
+}
+
+#[test]
+fn a_run_whose_stored_identity_is_another_one_is_refused_without_storing_a_run() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let text = saved_run_identity("p", &"cd".repeat(32));
+    let other = RunIdentity {
+        run_id: from.id.clone(),
+        scheme: SAVED_RUN_SCHEME.into(),
+        identity_hash: sha256_hex(text.as_bytes()),
+        identity_text: text,
+        complete: true,
+        reporter_id: "w".into(),
+        reporter_trusted: true,
+    };
+    let stored = store.put_run_identity(&other).unwrap();
+    assert_eq!(stored, IdentityOutcome::Stored);
+    let runs = store.list_runs(100).unwrap().len();
+    let err = svc.start_branch(&engine, &from.id, &ask(1, after(1)), "test");
+    assert!(err.unwrap_err().to_string().contains("a different one"));
+    assert_eq!(store.list_runs(100).unwrap().len(), runs);
 }
 
 #[test]

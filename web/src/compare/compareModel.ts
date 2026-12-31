@@ -1,3 +1,4 @@
+import { isObject, ranWithoutFaults, runConfig } from '../runConfig';
 import type { TrialRow } from '../trial/types';
 import type { Budget, PropertyRow, Run } from '../types';
 
@@ -28,7 +29,7 @@ export interface PropertyPair {
   readonly match: Match;
 }
 
-export type Inputs = { readonly kind: 'differ'; readonly what: ReadonlyArray<'target' | 'backend'> } | { readonly kind: 'unknown' };
+export type Inputs = { readonly kind: 'differ'; readonly what: ReadonlyArray<'target' | 'backend' | 'faults'> } | { readonly kind: 'unknown' };
 export type ResultCounts = Readonly<Record<SeedResult, number>>;
 
 /**
@@ -119,21 +120,14 @@ export function pairProperties(a: Side<PropertyRow>, b: Side<PropertyRow>): Prop
  * and neither says whether the program, its settings or the machine were the same.
  */
 export function inputsOf(a: Run, b: Run): Inputs {
-  const what = (['target', 'backend'] as const).filter((k) => a[k] !== b[k]);
+  const named = (['target', 'backend'] as const).filter((k) => a[k] !== b[k]);
+  const what = ranWithoutFaults(a) === ranWithoutFaults(b) ? named : [...named, 'faults' as const];
   return what.length > 0 ? { kind: 'differ', what } : { kind: 'unknown' };
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** The budget the run was held to, or undefined when the server did not send one this page can read. */
 export function budgetOf(run: Run): Budget | undefined {
-  let config: unknown;
-  try {
-    config = JSON.parse(run.config_json ?? '');
-  } catch {
-    return undefined;
-  }
-  const b = isObject(config) ? config.budget : undefined;
+  const b = runConfig(run).budget;
   if (!isObject(b)) return undefined;
   const { max_steps, max_trials, wall_secs } = b;
   if (typeof max_steps !== 'number' || typeof max_trials !== 'number' || typeof wall_secs !== 'number') return undefined;

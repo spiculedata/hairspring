@@ -19,16 +19,17 @@ use hairspring_engine::trial_log::ReportedVerdict;
 use hairspring_store::{
     now_ms, random_seed, sha256_hex, BranchOutcome, BranchRecord, CutKind, IdentityOutcome,
     NewBranch, NewNode, NewTree, NodeOrigin, NodeOutcome, NodeRecord, Operator, RunIdentity,
-    RunRecord, SeedSource, TreeOutcome, TreeRejection, TrialRecord, TrialVerdict,
+    RunRecord, RunState, SeedSource, TreeOutcome, TreeRejection, TrialRecord, TrialVerdict,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::hash_map::{Entry, HashMap};
 
 /// Branches one list answers with when the caller does not say, and at most.
 pub const DEFAULT_BRANCHES_LISTED: u32 = 100;
 pub const MAX_BRANCHES_LISTED: u32 = 200;
 const NO_POINT: &str = "the run did not record its input and the save its trials started from, so nothing can be branched from it. Run it again";
-const STRIP_PAGE: u32 = 500;
+const CANCELLED: &str = "the run was cancelled, so it stored nothing of the save its trials started from, and nothing can be branched from it. Run it again";
 
 /// A branch to start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,12 +102,12 @@ pub struct BranchView {
     /// The hash of the input, the seeds and the counts that lead to the point: equal for the same point in any run.
     pub point: Option<String>,
     /// Whether the worker repeated the trial and found the stored result, output, branch count, registers and
-    /// memory again; absent while the run has no result.
+    /// memory again; absent while the run has no result, and when it was cancelled.
     pub checked: Option<bool>,
     pub first_seed: String,
     pub seeds: u64,
     pub trials: u64,
-    /// Seeds that broke a property, once the run is over.
+    /// Seeds that broke a property. Only of a checked branch: another's seeds are not used as a result.
     pub violations: Option<u64>,
     pub error: Option<String>,
     pub created_at: i64,
@@ -132,22 +133,6 @@ pub struct RunPoints {
     pub branch_count: u64,
 }
 
-/// The parts of a run's events that points need.
-#[derive(Default)]
-pub(crate) struct Said {
-    /// The last input id the run stated while it was going.
-    input_id: Option<String>,
-    /// The payload of its `finished` event.
-    pub(crate) finished: Option<Value>,
-}
-
-impl Said {
-    fn saved_point(&self) -> Option<SavedPoint> {
-        let value = self.finished.as_ref()?.get("saved_point")?;
-        serde_json::from_value(value.clone()).ok()
-    }
-}
-
 /// A run's place among trees.
 struct Origin {
     tree_id: String,
@@ -158,6 +143,18 @@ struct Origin {
 
 fn invalid(text: impl Into<String>) -> ServiceError {
     ServiceError::InvalidRequest(text.into())
+}
+
+pub(crate) fn saved_point_in(finished: &Value) -> Option<SavedPoint> {
+    serde_json::from_value(finished.get("saved_point")?.clone()).ok()
+}
+
+/// A random first seed whose range does not hold the trial's own seed: one that would is moved past it.
+fn first_seed_beside(random: u64, own: u64, seeds: u64) -> u64 {
+    match own.wrapping_sub(random) < seeds {
+        true => own.wrapping_add(1),
+        false => random,
+    }
 }
 
 fn verdict(v: TrialVerdict) -> ReportedVerdict {
@@ -222,35 +219,29 @@ pub(crate) fn gate(request: Option<&BranchRequest>, outcome: RunOutcome) -> RunO
 }
 
 impl Service {
-    /// Reads a run's events once for what it said of its input and of its end.
-    pub(crate) fn said_by(&self, run_id: &str) -> Result<Said> {
-        let mut said = Said::default();
-        let mut after = 0;
-        loop {
-            let events = self.store.list_events(run_id, after, MAX_EVENTS)?;
-            let Some(last) = events.last() else {
-                return Ok(said);
-            };
-            after = last.id;
-            for event in &events {
-                match event.kind.as_str() {
-                    "progress" => {
-                        let value: Value =
-                            serde_json::from_str(&event.payload_json).unwrap_or_default();
-                        if let Some(id) = value["input_id"].as_str().and_then(sanitize::input_id) {
-                            said.input_id = Some(id.to_string());
-                        }
-                    }
-                    "finished" => said.finished = serde_json::from_str(&event.payload_json).ok(),
-                    _ => {}
-                }
-            }
-        }
+    /// The payload of the run's `finished` event; null without one.
+    pub(crate) fn finished_event(&self, run_id: &str) -> Result<Value> {
+        let text = self.store.last_event_payload(run_id, "finished")?;
+        Ok(text
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default())
     }
 
     /// What the run said of the save its trials started from, when it finished.
     pub(crate) fn stored_saved_point(&self, run_id: &str) -> Result<Option<SavedPoint>> {
-        Ok(self.said_by(run_id)?.saved_point())
+        Ok(saved_point_in(&self.finished_event(run_id)?))
+    }
+
+    /// The input id a run stated while it was going. A backend states it at its start, so only the first events are read.
+    fn stated_input_id(&self, run_id: &str) -> Result<Option<String>> {
+        let events = self.store.list_events(run_id, 0, MAX_EVENTS)?;
+        Ok(events
+            .iter()
+            .filter(|e| e.kind == "progress")
+            .find_map(|e| {
+                let value: Value = serde_json::from_str(&e.payload_json).ok()?;
+                sanitize::input_id(value["input_id"].as_str()?).map(str::to_string)
+            }))
     }
 
     fn origin_of(&self, run: &RunRecord) -> Result<Option<Origin>> {
@@ -298,12 +289,10 @@ impl Service {
             .ok_or_else(|| ServiceError::NotFound(format!("trial {}", req.trial)))?;
         let request = self.branch_request(&parent, origin.as_ref(), &trial, &req.at)?;
         let given = req.first_seed;
-        let first_seed = given.unwrap_or_else(|| match random_seed() {
-            // A random range that holds the trial's own seed is moved past it.
-            s if trial.seed.wrapping_sub(s) < req.seeds => trial.seed.wrapping_add(1),
-            s => s,
-        });
+        let first_seed =
+            given.unwrap_or_else(|| first_seed_beside(random_seed(), trial.seed, req.seeds));
         request.check(first_seed, req.seeds).map_err(invalid)?;
+        self.can_link(&parent, origin.as_ref(), &request)?;
         let spec_budget = engine
             .config()
             .targets
@@ -362,6 +351,9 @@ impl Service {
         if !run.state.is_terminal() {
             return Some("the run is not finished yet".into());
         }
+        if run.state == RunState::Cancelled {
+            return Some(CANCELLED.into());
+        }
         if origin.is_some_and(|o| o.request.steps.len() >= MAX_BRANCH_LEVELS) {
             return Some(format!(
                 "a branch can be at most {MAX_BRANCH_LEVELS} levels deep"
@@ -419,6 +411,29 @@ impl Service {
             steps,
             check_only: false,
         })
+    }
+
+    /// Refuses, before a run is created, what [`Service::link_branch`] would refuse. That checks again, for branches
+    /// started at the same time.
+    fn can_link(
+        &self,
+        parent: &RunRecord,
+        origin: Option<&Origin>,
+        request: &BranchRequest,
+    ) -> Result<()> {
+        let root = origin.map_or(parent.id.as_str(), |o| o.tree_id.as_str());
+        if let Some(stored) = self.store.get_run_identity(root)? {
+            let text = saved_run_identity(&parent.target, &request.input_id);
+            if stored.scheme != SAVED_RUN_SCHEME || !stored.complete || stored.identity_text != text
+            {
+                return Err(rejected(&TreeRejection::IdentityMismatch));
+            }
+        }
+        let held = self.store.tree_branches(root, MAX_BRANCH_RUNS)?;
+        match held.len() < MAX_BRANCH_RUNS as usize {
+            true => Ok(()),
+            false => Err(rejected(&TreeRejection::BranchCap)),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -570,8 +585,7 @@ impl Service {
             return Ok(None);
         };
         let origin = self.origin_of(&run)?;
-        let said = self.said_by(run_id)?;
-        let point = said.saved_point();
+        let point = self.stored_saved_point(run_id)?;
         let why_not = self
             .no_branches_because(engine, &run, origin.as_ref())
             .or_else(|| point.is_none().then(|| NO_POINT.to_string()));
@@ -580,9 +594,17 @@ impl Service {
             .clamp(1, MAX_BRANCHES_LISTED) as usize;
         let mut from_here = Vec::new();
         if let Some(tree) = self.store.tree_of_run(run_id)? {
+            // Many branches start from few trials, so each trial is looked up once.
+            let mut is_here = HashMap::new();
             for record in self.store.tree_branches(&tree, MAX_BRANCH_RUNS)? {
-                let source = self.store.get_tree_node(&tree, record.source_node)?;
-                if source.is_some_and(|n| n.run_id == run_id) {
+                let here = match is_here.entry(record.source_node) {
+                    Entry::Occupied(known) => *known.get(),
+                    Entry::Vacant(new) => {
+                        let source = self.store.get_tree_node(&tree, record.source_node)?;
+                        *new.insert(source.is_some_and(|n| n.run_id == run_id))
+                    }
+                };
+                if here {
                     from_here.push(record.run_id);
                 }
             }
@@ -596,11 +618,16 @@ impl Service {
                 }
             }
         }
+        let save_count = point.as_ref().map(|p| p.save_count);
+        let input_id = match point {
+            Some(point) => Some(point.input_id),
+            None => self.stated_input_id(run_id)?,
+        };
         Ok(Some(RunPoints {
             available: why_not.is_none(),
             why_not,
-            save_count: point.as_ref().map(|p| p.save_count),
-            input_id: point.map(|p| p.input_id).or(said.input_id),
+            save_count,
+            input_id,
             branch_of: origin.map(|o| self.branch_view(&run, &o)).transpose()?,
             branches,
             branch_count,
@@ -627,7 +654,8 @@ impl Service {
             PointAt::Branches(n) => Some(n),
             PointAt::AfterLine { .. } => None,
         });
-        let over = run.state.is_terminal();
+        // A cancelled run stores no result, so whether its trial was checked is not known.
+        let answered = run.state.is_terminal() && (checked || run.state != RunState::Cancelled);
         Ok(BranchView {
             run_id: run.id.clone(),
             state: run.state.as_str().to_string(),
@@ -645,37 +673,23 @@ impl Service {
                 (Some(steps), Some(id)) => Some(saved_point_hash(&id.identity_text, steps)),
                 _ => None,
             },
-            checked: over.then_some(checked),
+            checked: answered.then_some(checked),
             first_seed: run.seed.to_string(),
             seeds: serde_json::from_str::<JobPayload>(&run.config_json)
                 .ok()
                 .and_then(|p| p.budget)
                 .map_or(0, |b| b.max_trials),
             trials: run.trials,
-            violations: match over {
-                true => Some(self.violations_of(&run.id)?),
+            violations: match checked {
+                true => Some(
+                    self.store
+                        .count_trials_with(&run.id, TrialVerdict::Violation)?,
+                ),
                 false => None,
             },
             error: run.error.clone(),
             created_at: origin.record.created_at,
         })
-    }
-
-    fn violations_of(&self, run_id: &str) -> Result<u64> {
-        let (mut after, mut found) = (None, 0);
-        loop {
-            let rows = self
-                .store
-                .list_trial_strip_rows(run_id, after, STRIP_PAGE)?;
-            let Some(last) = rows.last() else {
-                return Ok(found);
-            };
-            after = Some(last.seq);
-            found += rows
-                .iter()
-                .filter(|r| r.verdict == TrialVerdict::Violation)
-                .count() as u64;
-        }
     }
 
     /// A request that only repeats a stored trial, to list its output lines with their counts. The caller runs it on an
@@ -711,4 +725,73 @@ impl Service {
 
 fn is_dhyve(kind: &TargetKind) -> bool {
     kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hairspring_engine::branch::{BranchReceipt, ReachedStep};
+    use hairspring_store::{SqliteStore, Store};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_random_range_that_holds_the_trials_seed_is_moved_past_it() {
+        for (random, own, seeds, first) in [
+            (95, 100, 10, 101),
+            (100, 100, 1, 101),
+            (91, 100, 10, 101),
+            (90, 100, 10, 90),
+            (101, 100, 10, 101),
+            (u64::MAX - 2, u64::MAX, 3, 0),
+        ] {
+            assert_eq!(first_seed_beside(random, own, seeds), first, "{random}");
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_kept_only_for_the_branch_that_was_asked_for() {
+        let step = ReachedStep {
+            seed: 1,
+            branches: 5,
+            behaviour: "b1".into(),
+        };
+        let receipt = BranchReceipt {
+            run_id: "run_a".into(),
+            trial: 0,
+            checked: true,
+            same_devices: true,
+            steps: vec![step],
+            line: None,
+        };
+        let outcome = RunOutcome {
+            saved_point: Some(SavedPoint {
+                input_id: "ab".repeat(32),
+                save_count: 9,
+                branch: Some(receipt),
+                lines: vec![],
+            }),
+            ..RunOutcome::passed(0, 1, 5)
+        };
+        let kept = gate(None, outcome).saved_point.unwrap();
+        assert_eq!((kept.save_count, kept.branch), (9, None));
+    }
+
+    #[test]
+    fn a_branch_that_cannot_be_linked_is_never_queued() {
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let svc = Service::new(store.clone());
+        let registry = Arc::new(hairspring_engine::demos::default_registry());
+        let config = hairspring_engine::config::Config::from_registry(&registry);
+        let engine = Engine::new(registry, config);
+        let start = StartRun {
+            target: "pubsub-atomic".into(),
+            seed: Some(1),
+            budget: None,
+        };
+        let refuse = |_: &RunRecord| Err(rejected(&TreeRejection::BranchCap));
+        let made = svc.queue_run(&engine, &start, RunMode::Sweep, true, None, refuse);
+        assert!(made.unwrap_err().to_string().contains("branch runs"));
+        assert_eq!(store.queued_job_count().unwrap(), 0);
+        assert_eq!(store.list_runs(9).unwrap()[0].state, RunState::Error);
+    }
 }

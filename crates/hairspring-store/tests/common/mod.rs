@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub mod checks;
 pub mod explorer;
+mod kept_failures;
 pub mod leases;
 pub mod listing;
 pub mod output_rows;
@@ -63,6 +64,7 @@ pub fn run_all(make: &dyn Fn() -> Arc<dyn Store>) {
     concurrent_leases_never_duplicate(make());
     terminal_events::run_all_terminal_events(make);
     trials::run_all_trials(make);
+    kept_failures::run_all_kept_failures(make);
     explorer::run_all_explorer(make);
     output_rows::run_all_output_rows(make);
     tree::run_all_trees(make);
@@ -288,6 +290,13 @@ pub fn events_are_ordered_and_paged(s: &dyn Store) {
     let after = s.list_events(&r.id, e1, 100).unwrap();
     assert_eq!(after.len(), 2);
     assert_eq!(s.list_events(&r.id, 0, 2).unwrap().len(), 2);
+    s.add_event(&r.id, "progress", "{\"last\":1}", 14).unwrap();
+    s.add_event(&other.id, "progress", "{\"other\":1}", 15)
+        .unwrap();
+    let last = |kind| s.last_event_payload(&r.id, kind).unwrap();
+    assert_eq!(last("progress").as_deref(), Some("{\"last\":1}"));
+    assert_eq!(last("done").as_deref(), Some("{}"));
+    assert_eq!(last("finished"), None);
 }
 
 pub fn workers_register_and_touch(s: &dyn Store) {

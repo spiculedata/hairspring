@@ -1,10 +1,10 @@
 import { GuestText } from '../components/GuestText';
 import { ScrollRegion } from '../components/ScrollRegion';
-import { seconds, timelineOf } from './model';
+import { notMet, seconds, timelineOf } from './model';
 import './timeline.css';
 import { TimelineChart } from './TimelineChart';
 import * as w from './timelineWording';
-import type { FaultPlan, ServiceEnd, TrialEvent, TrialEvents } from './types';
+import type { FaultPlan, TrialEvent, TrialEvents } from './types';
 
 const NAME_CHARS = 128;
 const DETAIL_CHARS = 200;
@@ -64,37 +64,19 @@ function EventTable({ events }: { events: TrialEvents }) {
   );
 }
 
-function Ends({ ends }: { ends: readonly ServiceEnd[] }) {
-  if (ends.length === 0) return null;
-  return (
-    <p>
-      {w.ENDS_LEAD}
-      {ends.map((e, i) => (
-        <span key={e.name}>
-          {i > 0 && ', '}
-          <Name text={e.name} />
-          {` (${w.endOf(e)})`}
-        </span>
-      ))}
-      .
-    </p>
-  );
-}
-
 export interface Happenings {
   readonly events?: TrialEvents;
   readonly faults?: FaultPlan;
-  readonly ends?: readonly ServiceEnd[];
 }
 
-export const hasHappenings = (h: Happenings): boolean => (h.events?.list.length ?? 0) > 0 || (h.faults?.planned.length ?? 0) > 0 || (h.ends?.length ?? 0) > 0;
+export const hasHappenings = (h: Happenings): boolean => (h.events?.list.length ?? 0) > 0 || (h.faults?.planned.length ?? 0) > 0;
 
 /**
  * What happened to the services of a trial, as the guest reported it, and what was done to them. Left out for a trial that has
  * none of it. No verdict rests on any of this.
  */
-export function TimelineSection({ events, faults, ends = [], services }: Happenings & { services: readonly string[] }) {
-  if (!hasHappenings({ events, faults, ends })) return null;
+export function TimelineSection({ events, faults, services }: Happenings & { services: readonly string[] }) {
+  if (!hasHappenings({ events, faults })) return null;
   const drawn = events !== undefined && events.list.length > 0;
   const t = timelineOf(events ?? { list: [], lost: 0 }, faults, services);
   const end = drawn ? w.endText(t, events.lost) : undefined;
@@ -107,15 +89,21 @@ export function TimelineSection({ events, faults, ends = [], services }: Happeni
             {w.carriedOutText(t)}
             {end !== undefined && ` ${end}`}
           </p>
-          <TimelineChart timeline={t} />
-          <p className="muted">{w.KEY}</p>
+          {notMet(events, faults).map((f) => (
+            <p key={f.number}>{w.notMetText(f)}</p>
+          ))}
+          {t.lanes.length > 0 && (
+            <>
+              <TimelineChart timeline={t} />
+              <p className="muted">{w.KEY}</p>
+            </>
+          )}
           {events.lost > 0 && <p className="note">{w.lostText(events.lost)}</p>}
           <EventTable events={events} />
         </>
       ) : (
         (faults?.planned.length ?? 0) > 0 && <p className="muted">{w.NOT_KEPT}</p>
       )}
-      <Ends ends={ends} />
     </section>
   );
 }

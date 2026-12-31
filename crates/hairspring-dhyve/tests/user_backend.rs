@@ -484,17 +484,17 @@ fn sweep_timed(
     trials: u64,
     progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
 ) -> RunOutcome {
-    DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
-        .run(
+    hairspring_engine::judged::checked(|sink| {
+        DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds()).run(
             &user_spec(rig, 1),
-            &sweep_request(first),
+            &sweep_request(first).with_judged_sink(sink),
             Budget {
                 max_trials: trials,
                 ..Budget::default()
             },
             progress,
         )
-        .unwrap()
+    })
 }
 
 /// Odd seeds exit 1 (a finding) and seed 14 does not end (a hang): the result depends on the seed alone.

@@ -27,6 +27,7 @@ Hairspring can run your tests in different ways, and which one you can use depen
 - [support-matrix.md](support-matrix.md): which languages have passed the acceptance test under Hermit, and on exactly what they ran.
 - [determinism.md](determinism.md): the evidence: what we measured about determinism, and what we didn't.
 - [experimental-bugs.md](experimental-bugs.md): `hairspring bugs`, which shows each way a run failed once. Experimental.
+- [experimental-commands.md](experimental-commands.md): `hs-run` and `hs-choose`, which mix your own test commands by the seed. Experimental.
 
 ## Bringing a real program
 

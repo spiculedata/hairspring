@@ -34,7 +34,7 @@ function Row({ fact: f }: { fact: ServiceFact }) {
         {f.isTest && <div className="muted">{w.RUNS_TEST}</div>}
       </td>
       <td>{w.doneTo(f.faults)}</td>
-      <td>{w.endText(f.end)}</td>
+      <td>{w.endText(f)}</td>
     </tr>
   );
 }

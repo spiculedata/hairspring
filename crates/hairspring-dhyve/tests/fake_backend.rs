@@ -101,6 +101,11 @@ fn a_run_of_passing_trials_passes_and_logs_one_report_per_trial_in_seed_order() 
         .trial_log
         .iter()
         .all(|t| t.verdict == ReportedVerdict::Pass));
+    let kept = out.trial_log[0].output.as_ref().unwrap();
+    assert!(
+        kept.contains("HS_EXIT 0 0"),
+        "a target with no rootfs has its whole console kept: {kept}"
+    );
     assert!(out.failure.is_none() && !out.stopped_at_first_failure);
     assert!(rig.vms().is_empty());
 }

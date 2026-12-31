@@ -270,17 +270,33 @@ fn another_failure_than_the_recorded_one_has_an_answer_of_its_own() {
     assert_eq!(finding_status(&checks), FindingStatus::Candidate);
 }
 
-/// One rerun that does not fail at all is a miss, whatever the others did.
+/// One rerun does not fail and others fail in another way: the seed is not fixed, so the finding is not gone either.
 #[test]
-fn a_miss_among_other_failures_is_still_a_miss() {
+fn another_failure_among_the_reruns_outranks_one_that_did_not_fail() {
     let rig = known("cf-other-and-miss");
     let spec = user_spec(&rig, 2);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, "user exit=4", CLEAN, "user exit=4"]);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     let rerun = of(&checks, CheckKind::SameSeedRerun);
-    assert_eq!(rerun.status, CheckStatus::Fail, "{rerun:?}");
+    assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:?}");
     assert_eq!((rerun.counts.failed, rerun.counts.inconclusive), (1, 2));
+    assert!(rerun.detail.contains_key("other_failure") && rerun.detail.contains_key("mismatch"));
+    assert_eq!(finding_status(&checks), FindingStatus::Candidate);
+
+    // The same when it is the replay that fails in another way, after reruns that did not fail.
+    rig.forget_calls();
+    rig.modes(&[CLEAN, CLEAN, CLEAN, CLEAN, "user exit=4"]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    assert_eq!(
+        of(&checks, CheckKind::SameSeedRerun).status,
+        CheckStatus::Fail
+    );
+    assert_eq!(
+        of(&checks, CheckKind::BundleReplay).status,
+        CheckStatus::Inconclusive
+    );
+    assert_eq!(finding_status(&checks), FindingStatus::Candidate);
 }
 
 #[test]
@@ -1069,22 +1085,27 @@ fn what_a_bundle_says_of_its_host_is_cut_and_cleaned_before_it_is_shown() {
     }
 }
 
-/// Saved at `ready`, a program that never opens the seed's file runs one way for every seed: that it does not fail says nothing.
-#[test]
-fn a_control_saved_at_ready_that_never_took_its_seed_shows_nothing() {
-    let rig = known("cf-ready-control");
+/// `spec` saved at `ready`, with a guest image that can do it.
+fn at_ready(rig: &Rig, mut spec: TargetSpec) -> TargetSpec {
     std::fs::write(
         rig.root.join("img/initrd"),
         b"busybox HS_SEED_READ init HS_READY_FILE end",
     )
     .unwrap();
-    let at_ready = |mut spec: TargetSpec| {
-        if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
-            *checkpoint_at = Some(CheckpointAt::Ready);
-        }
-        spec
-    };
-    let (spec, control) = (at_ready(user_spec(&rig, 2)), at_ready(fixed(&rig)));
+    if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
+        *checkpoint_at = Some(CheckpointAt::Ready);
+    }
+    spec
+}
+
+/// Saved at `ready`, a program that never opens the seed's file runs one way for every seed: that it does not fail says nothing.
+#[test]
+fn a_control_saved_at_ready_that_never_took_its_seed_shows_nothing() {
+    let rig = known("cf-ready-control");
+    let (spec, control) = (
+        at_ready(&rig, user_spec(&rig, 2)),
+        at_ready(&rig, fixed(&rig)),
+    );
     let bundle = found(&rig, &spec);
     for (seed_line, status) in [
         ("seed_read=0", CheckStatus::Inconclusive),
@@ -1110,4 +1131,144 @@ fn a_control_saved_at_ready_that_never_took_its_seed_shows_nothing() {
             "{control:?}"
         );
     }
+}
+
+/// The names of a save's files and of the copy of the guest's memory, wherever they are in the state directory. The small files
+/// of a failed prepare, its logs and registers, are kept to look at.
+fn save_files(rig: &Rig) -> Vec<String> {
+    ["boot", "boot.kern", "boot.meta", "state_mem.bin"]
+        .iter()
+        .flat_map(|name| rig.left_named(name).into_iter().map(|_| name.to_string()))
+        .collect()
+}
+
+/// A callback that says stop at a prepare's first tick, but only once `file` is there: the machine goes on meanwhile.
+fn stop_once_there<'a>(
+    rig: &'a Rig,
+    file: &'a str,
+    seen: &'a mut bool,
+) -> impl FnMut(Progress) -> bool + 'a {
+    move |p: Progress| {
+        if !p.message.contains(" s so far") {
+            return true;
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !save_files(rig).iter().any(|f| f == file) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        *seen |= save_files(rig).iter().any(|f| f == file);
+        false
+    }
+}
+
+/// The files of a save are as large as the guest's memory, so a stop while they are written must not leave them.
+#[test]
+fn a_stop_while_the_save_is_written_leaves_no_file_of_it() {
+    let rig = known("cf-stop-save");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    for file in ["boot", "boot.kern", "boot.meta", "state_mem.bin"] {
+        let mut seen = false;
+        let checks = {
+            let mut stop = stop_once_there(&rig, file, &mut seen);
+            backend(&rig)
+                .confirm(&spec, None, &bundle, &strict(), &mut stop)
+                .unwrap()
+        };
+        assert!(seen, "the stop came after {file} was there");
+        assert!(
+            checks.iter().all(|c| c.status == CheckStatus::Skipped),
+            "{file}: {checks:?}"
+        );
+        assert_eq!(
+            save_files(&rig),
+            Vec::<String>::new(),
+            "a stop once {file} was there"
+        );
+        assert!(rig.vm_nodes().is_empty());
+    }
+}
+
+/// The same for an ordinary run of a program that is saved at `ready`.
+#[test]
+fn a_run_stopped_while_the_save_is_written_leaves_no_file_of_it() {
+    let rig = known("cf-stop-run-save");
+    let spec = at_ready(&rig, user_spec(&rig, 2));
+    for file in ["boot", "boot.kern", "boot.meta", "state_mem.bin"] {
+        let mut seen = false;
+        let out = {
+            let mut stop = stop_once_there(&rig, file, &mut seen);
+            backend(&rig)
+                .run(
+                    &spec,
+                    &RunRequest::new("demo", 100),
+                    Budget::default(),
+                    &mut stop,
+                )
+                .unwrap()
+        };
+        assert!(seen, "the stop came after {file} was there");
+        assert_eq!(out.error.as_deref(), Some("cancelled"));
+        assert_eq!(
+            save_files(&rig),
+            Vec::<String>::new(),
+            "a stop once {file} was there"
+        );
+    }
+}
+
+/// A prepare that fails after its save was written leaves none of it, and nothing that was there before is touched.
+#[test]
+fn a_prepare_that_fails_after_the_save_removes_only_what_it_made() {
+    let rig = known("cf-fail-save");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let other = rig.host.state_dir.join("ckpt/another-run");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("boot.kern"), b"another run's").unwrap();
+    rig.modes(&["user shutdown_exit=9"]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    assert!(
+        checks.iter().all(|c| c.status == CheckStatus::Inconclusive),
+        "{checks:#?}"
+    );
+    assert_eq!(save_files(&rig), ["boot.kern"], "the other run's only");
+    assert_eq!(
+        std::fs::read(other.join("boot.kern")).unwrap(),
+        b"another run's"
+    );
+}
+
+/// The same for a file that was already in the folder this prepare saves into: it is not this prepare's to remove.
+#[test]
+fn a_prepare_that_fails_leaves_a_file_that_was_in_its_own_folder_before() {
+    let rig = known("cf-fail-own-folder");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let counter = || {
+        let text = std::fs::read_to_string(rig.host.state_dir.join("stamp-counter")).unwrap();
+        text.trim().parse::<u64>().unwrap()
+    };
+    // Which of the next numbers the prepare takes is not this test's business, so each of them has the file.
+    let before = counter();
+    let own: Vec<_> = (before + 1..before + 20)
+        .map(|n| {
+            let stamp = Stamp::from_counter(n);
+            let dir = rig.host.state_dir.join("ckpt").join(stamp.as_str());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("boot.meta"), b"there before").unwrap();
+            dir.join("boot.meta")
+        })
+        .collect();
+    rig.modes(&["user shutdown_exit=9"]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    assert!(
+        checks.iter().all(|c| c.status == CheckStatus::Inconclusive),
+        "{checks:#?}"
+    );
+    assert!((before + 1..before + 20).contains(&counter()));
+    for file in &own {
+        assert!(file.is_file(), "{} was there before", file.display());
+    }
+    assert_eq!(save_files(&rig).len(), own.len(), "and no other is left");
 }

@@ -1,12 +1,14 @@
 //! Job lifecycle: leasing, progress, heartbeats, completion and local execution.
 use crate::completion::hit_time_or_step_limit;
 use crate::decide::{decide, Decision, Evidence, NamedRange};
+use crate::keeping::without_stored;
 use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
 use hairspring_engine::backend::Progress;
 use hairspring_engine::config::Budget;
 use hairspring_engine::engine::{Engine, RunRequest};
+use hairspring_engine::judged::{JudgedBuffer, JudgedSink};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::NOTHING_RATED;
@@ -16,6 +18,7 @@ use hairspring_store::{
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const HEARTBEAT_DIVISOR: u64 = 3;
@@ -55,7 +58,7 @@ enum Abort {
 }
 
 /// Said when a run crashed and its backend does not start it again.
-const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was not run again, because this backend takes minutes to set up; any bundle of a finding written before the crash is kept, and the counts leave out the trials judged before the crash";
+const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was not run again, because this backend takes minutes to set up; the trials and findings judged before the crash are kept";
 
 fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
     let mut payload = serde_json::json!({
@@ -258,9 +261,9 @@ impl Service {
         let mode = payload.as_ref().map_or(RunMode::Search, |p| p.mode);
         let clean = crate::points::gate(payload.as_ref().and_then(|p| p.branch.as_ref()), clean);
         sanitize::check_more_failures(&clean, mode.is_sweep())?;
-        let reported = self
-            .ingest_local_log(job_id, worker_id, outcome)?
-            .or(clean.trials_reported);
+        let handed_over = self.ingest_local_log(job_id, worker_id, outcome)?;
+        // An outcome whose first rows were stored while the run went on says itself how many there are in all.
+        let reported = clean.trials_reported.or(handed_over);
         // A worker's word that a run passed or gave no answer is not taken over the rows the server holds for this
         // attempt (rows an earlier attempt left are not these). The run is read again: storing this attempt's own rows
         // raised its ingest attempt.
@@ -330,6 +333,22 @@ impl Service {
         }
     }
 
+    /// What is recorded for a run that crashed and is not started again: an error, with the counts of what it had judged.
+    fn crashed_outcome(&self, run_id: &str, stored: u64) -> Result<RunOutcome> {
+        let crashed = RunOutcome::error(CRASH_NOT_RETRIED);
+        let run = self.store.get_run(run_id)?.filter(|_| stored > 0);
+        let Some(run) = run else {
+            return Ok(crashed);
+        };
+        let rows = self.counts_from_rows(&run)?.unwrap_or_default();
+        Ok(RunOutcome {
+            trials_reported: Some(stored),
+            ..crashed
+                .with_trials_attempted(rows.trials)
+                .with_inconclusive(rows.not_rated())
+        })
+    }
+
     /// Cancels the run of `job`, after storing the trials the engine judged before it stopped (a cancelled run accepts
     /// no more), and hands back the engine's result without them so that recording it does not store them twice.
     fn cancel_keeping_trials(
@@ -353,7 +372,7 @@ impl Service {
     }
 
     /// A worker's failure report as the row to store: its bundle goes into the blob store.
-    fn new_failure(&self, run_id: &str, f: &FailureReport) -> Result<NewFailure> {
+    pub(crate) fn new_failure(&self, run_id: &str, f: &FailureReport) -> Result<NewFailure> {
         let bundle_hash = self.store.put_blob(f.bundle.as_bytes())?;
         let steps_json =
             serde_json::to_string(&f.steps).map_err(|e| ServiceError::Internal(e.to_string()))?;
@@ -581,12 +600,14 @@ impl Service {
             return Ok(false);
         };
         self.record_engine_inputs(engine, &job.job_id, worker_id, &job.run_id, &job.target);
+        let judged = Arc::new(JudgedBuffer::default());
         let req = RunRequest {
             target: job.target.clone(),
             seed: job.seed,
             budget: job.budget,
             mode: job.mode,
             finding_sink: None,
+            judged_sink: Some(JudgedSink::new(&judged)),
             branch: job.branch.clone(),
         };
         let abort = Cell::new(Abort::None);
@@ -595,7 +616,8 @@ impl Service {
             (self.cfg.lease_secs * 1000 / HEARTBEAT_DIVISOR).max(MIN_HEARTBEAT.as_millis() as u64),
         );
 
-        let result = std::thread::scope(|scope| {
+        let (result, stored) = std::thread::scope(|scope| {
+            let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             scope.spawn(|| {
                 let mut last = Instant::now();
                 while !done.load(Ordering::SeqCst) {
@@ -631,9 +653,13 @@ impl Service {
                     true
                 })
             }));
+            // However the engine ended, what it had judged is stored first.
+            judged.close();
+            let stored = keeper.join().unwrap_or(0);
             done.store(true, Ordering::SeqCst);
-            outcome
+            (outcome, stored)
         });
+        let result = result.map(|r| r.map(|outcome| without_stored(outcome, stored)));
 
         // An interrupt that ended the engine early (it saw the flag between batches, or a trial it was running was
         // killed and came back as an error) cancels the run now, before the result is recorded: left to a later cancel,
@@ -659,7 +685,7 @@ impl Service {
             (Err(_), _) if !engine.retries_after_crash(&job.target) => self.complete(
                 &job.job_id,
                 worker_id,
-                &RunOutcome::error(CRASH_NOT_RETRIED),
+                &self.crashed_outcome(&job.run_id, stored)?,
             )?,
             (Err(_), _) => self.fail(
                 &job.job_id,

@@ -1,7 +1,7 @@
 import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { runPath, trialPath } from '../router';
-import { byPoint, byTrial, type Branch, type BranchPoint } from './branches';
+import { byPoint, byTrial, isGoingOn, type Branch, type BranchPoint } from './branches';
 import * as w from './branchWording';
 
 function lineOf(b: Branch): string | undefined {
@@ -47,7 +47,8 @@ export function BranchPlace({ branch }: { branch: Branch }) {
 /** The mark and the class of the line, as the seeds of a run are drawn. */
 function drawn(b: Branch): { readonly mark: string; readonly code: string } {
   if ((b.violations ?? 0) > 0) return { mark: '×', code: 'v' };
-  return b.checked === false || b.state === 'error' ? { mark: '!', code: 'x' } : { mark: '–', code: 'none' };
+  const isUnchecked = b.checked !== true && b.state !== 'cancelled' && !isGoingOn(b);
+  return isUnchecked || b.state === 'error' ? { mark: '!', code: 'x' } : { mark: '–', code: 'none' };
 }
 
 function Result({ branch: b }: { branch: Branch }) {

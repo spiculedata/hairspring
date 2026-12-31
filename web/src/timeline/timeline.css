@@ -17,7 +17,7 @@
 .tl-fault.tl-open { border-right-width: 0; }
 .tl-fault.tl-slowed::before { background: repeating-linear-gradient(90deg, var(--gap) 0 5px, var(--bg) 5px 10px); }
 .tl-label { position: absolute; left: 2px; bottom: 100%; white-space: nowrap; font-size: var(--text-s); font-weight: 600; line-height: 1.3; color: var(--gap); }
-.tl-label .guest-text { white-space: pre; overflow-wrap: normal; word-break: normal; }
+.tl-name .guest-text, .tl-label .guest-text { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .timeline-section td.num { text-align: left; white-space: nowrap; }
 .timeline-section summary { width: fit-content; min-height: 24px; cursor: pointer; }
 .timeline-section summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

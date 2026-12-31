@@ -460,6 +460,23 @@ fn branches_at_a_branch_count_are_listed(s: &dyn Store) {
     }
     assert_eq!(s.tree_branches(&tree.id, 10).unwrap(), stored);
     assert_eq!(s.tree_branches(&tree.id, 2).unwrap(), stored[..2]);
+    // Another tree with a branch of its own: neither list holds the other's.
+    let run = saved(s);
+    ingest_verdicts(s, &run.id, &passes(1));
+    let other = make_tree(s, &run, Some(sha256_hex(text.as_bytes())));
+    add(s, &other.id, &root(&run.id, 0));
+    finish(s, &run.id);
+    let b = saved(s);
+    let new = NewBranch {
+        cut_kind: CutKind::Branches,
+        cut_at: 5,
+        ..branch_for(&other.id, &b.id, 0, &"d".repeat(64))
+    };
+    let BranchOutcome::Added(own) = s.add_tree_branch(&new, 20).unwrap() else {
+        panic!("branch not added")
+    };
+    assert_eq!(s.tree_branches(&other.id, 10).unwrap(), vec![own]);
+    assert_eq!(s.tree_branches(&tree.id, 10).unwrap(), stored);
     assert_eq!(s.tree_branches("run_nope", 10).unwrap(), vec![]);
 }
 

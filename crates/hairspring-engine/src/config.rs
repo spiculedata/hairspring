@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-const MAX_STEPS_CAP: u64 = 50_000_000;
+pub const MAX_STEPS_CAP: u64 = 50_000_000;
 /// Most trials one run may be asked for. The server also bounds the trial rows it stores for a run by it.
 pub const MAX_TRIALS_CAP: u64 = 10_000;
 /// Longest wall clock a run is held to unless its caller built the engine to allow more (see
@@ -359,7 +359,7 @@ fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result
         return refuse("the `dhyve` backend needs the first item of `command` to be an absolute path in the guest");
     }
     if raw.parallelism.is_some_and(|n| n > 1) {
-        return refuse("the `dhyve` backend runs one trial at a time, so `parallelism` must be 1");
+        return refuse("`parallelism` is not used by the `dhyve` backend, so it must be 1");
     }
     let hermit_only = !raw.hermit_args.is_empty()
         || !scheduler.is_default()

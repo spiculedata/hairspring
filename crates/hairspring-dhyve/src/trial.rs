@@ -4,6 +4,7 @@ use crate::director::{Director, DirectorSpec, Mode, Report};
 use crate::error::{InfraError, InfraKind};
 use crate::final_state::{final_state, FinalState};
 use crate::fwcfg::Inputs;
+use crate::hostlock::HostLock;
 use crate::layout::RunPaths;
 use crate::logs::{dir_bytes, keep_tail, len_now};
 use crate::pins::verify;
@@ -11,7 +12,8 @@ use crate::prepare::Prepared;
 use crate::runlog::{log_end_at, stop_after_connect, LogEnd, RestoreScanKeys, StopLine};
 use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
-use crate::session::{Ended, Session, Watch};
+use crate::session::{Ended, Session, VmGuard, Watch};
+use crate::spawn::Spawner;
 use crate::vmargs::restore_args_at;
 use crate::vmname::{Stamp, VmName, NAMES_PER_STAMP};
 use hairspring_core::point::encoding::sha256_hex;
@@ -117,14 +119,30 @@ impl Session {
                 "that run number is not one a restore may take",
             ));
         }
-        // The one value of this trial's limit: the VM is given it, the director answers the resume with it, and the end of
-        // the log is read against it.
-        let limit = self
-            .host
-            .shape
-            .trial_limit(prepared.record.keys.branch_count)
-            .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
-        self.restore_at(prepared, first_run, ordinal, inputs, limit)
+        self.restore_numbered(
+            prepared,
+            ordinal.saturating_add(first_run),
+            inputs,
+            false,
+            None,
+        )
+    }
+
+    /// [`restore_trial`](Session::restore_trial) for the last seed of a run of several at once, when it is the only one of its group:
+    /// no other VM may be there and the memory has to be enough, as for any group.
+    pub(crate) fn restore_alone(
+        &self,
+        prepared: &Prepared,
+        ordinal: u32,
+        inputs: Inputs,
+    ) -> Result<TrialRun, InfraError> {
+        self.restore_numbered(
+            prepared,
+            ordinal.saturating_add(FIRST_RESTORE_RUN),
+            inputs,
+            true,
+            None,
+        )
     }
 
     /// A restore as run `ordinal + first_run` whose branch limit is `limit`, an absolute count.
@@ -136,11 +154,86 @@ impl Session {
         inputs: Inputs,
         limit: u64,
     ) -> Result<TrialRun, InfraError> {
+        self.restore_numbered(
+            prepared,
+            ordinal.saturating_add(first_run),
+            inputs,
+            false,
+            Some(limit),
+        )
+    }
+
+    /// [`restore_trial`](Session::restore_trial) once more for a seed that ran beside others: under a stamp of its own, because its
+    /// first VM had a name already, and only when no other VM is there, because it has to be alone.
+    pub(crate) fn restore_again(
+        &self,
+        prepared: &Prepared,
+        inputs: Inputs,
+    ) -> Result<TrialRun, InfraError> {
+        self.restore_numbered(prepared, NAMES_PER_STAMP, inputs, true, None)
+    }
+
+    fn restore_numbered(
+        &self,
+        prepared: &Prepared,
+        number: u32,
+        inputs: Inputs,
+        alone: bool,
+        limit: Option<u64>,
+    ) -> Result<TrialRun, InfraError> {
         let started = Instant::now();
+        let limit = match limit {
+            Some(limit) => {
+                self.check_access()?;
+                verify(&self.host)?;
+                limit
+            }
+            None => self.before_restore(prepared)?,
+        };
+        let lock = self.lock()?;
+        if alone {
+            self.no_vm_is_there()?;
+        }
+        let (stamp, name) = self.restore_name(&lock, prepared, number)?;
+        let spawner = self.restore_spawner(prepared, &stamp, limit);
+        let run = self.layout.run_paths(&stamp, &name);
+        self.make_dirs(&run)?;
+        if !prepared.record.unchanged() {
+            return Err(InfraError::bare(InfraKind::CheckpointChanged));
+        }
+        if alone {
+            self.room_for(1, &spawner, &prepared.record.dir)
+                .inspect_err(|_| self.clean_run(&run, false))?;
+        } else {
+            self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
+        }
+        let running = self.start_restore(prepared, spawner, stamp, name, inputs, limit, started)?;
+        // A VM that will not end is an error, and nobody removes its files later: its logs are left, the copy of its memory is not.
+        let ended = self
+            .see_out(running)
+            .inspect_err(|_| self.clean_run(&run, true))?;
+        drop(lock);
+        Ok(self.collect(ended))
+    }
+
+    /// What is checked before the host lock is taken for a restore. The answer is the one value of the trial's limit: the VM is
+    /// given it, the director answers the resume with it, and the end of the log is read against it.
+    pub(crate) fn before_restore(&self, prepared: &Prepared) -> Result<u64, InfraError> {
         self.check_access()?;
         verify(&self.host)?;
-        let lock = self.lock()?;
-        let number = ordinal.saturating_add(first_run);
+        self.host
+            .shape
+            .trial_limit(prepared.record.keys.branch_count)
+            .map_err(|e| InfraError::new(InfraKind::Settings, e))
+    }
+
+    /// The stamp and the name of restore `number`: the prepare's stamp while it has names left, then a fresh one for each.
+    pub(crate) fn restore_name(
+        &self,
+        lock: &HostLock,
+        prepared: &Prepared,
+        number: u32,
+    ) -> Result<(Stamp, VmName), InfraError> {
         let (stamp, number) = if number < NAMES_PER_STAMP {
             (prepared.stamp.clone(), number)
         } else if self.host.session_stamp.is_some() {
@@ -156,16 +249,33 @@ impl Session {
         };
         let name = VmName::new(&stamp, number)
             .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
-        let spawner = self
-            .spawner(&stamp)
+        Ok((stamp, name))
+    }
+
+    pub(crate) fn restore_spawner(
+        &self,
+        prepared: &Prepared,
+        stamp: &Stamp,
+        limit: u64,
+    ) -> Spawner {
+        self.spawner(stamp)
             .with_checkpoint_dir(&prepared.record.dir)
-            .with_start_limit(Some(limit));
+            .with_start_limit(Some(limit))
+    }
+
+    /// Starts the restore `name`, whose directory is there, under the host lock and once the save has been checked.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_restore(
+        &self,
+        prepared: &Prepared,
+        spawner: Spawner,
+        stamp: Stamp,
+        name: VmName,
+        inputs: Inputs,
+        limit: u64,
+        started: Instant,
+    ) -> Result<Running<'_>, InfraError> {
         let run = self.layout.run_paths(&stamp, &name);
-        self.make_dirs(&run)?;
-        if !prepared.record.unchanged() {
-            return Err(InfraError::bare(InfraKind::CheckpointChanged));
-        }
-        self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
         let fwcfg = inputs.write(&run.fwcfg_dir).map_err(inputs_error)?;
         spawner.destroy(&name)?;
         // A start may load a module by itself when none is loaded, and the module must be the one the checkpoint came
@@ -200,37 +310,51 @@ impl Session {
         .map_err(|e| InfraError::io("listen on the control socket", &e))?;
         let args = restore_args_at(&self.host, &run, &fwcfg, record, &name, limit);
         let argv_masked_sha256 = masked_hash(&args, &name, &run);
-        let mut guard = self.start_guarded(spawner, name.clone(), &args, &run, director)?;
+        let guard = self.start_guarded(spawner, name.clone(), &args, &run, director)?;
+        Ok(Running {
+            guard,
+            name,
+            stamp,
+            inputs,
+            input_hashes: fwcfg.hashes(),
+            run,
+            started,
+            argv_masked_sha256,
+            limit,
+        })
+    }
+
+    /// Waits for a started restore to end, or ends it, and says what happened.
+    pub(crate) fn see_out(&self, mut running: Running<'_>) -> Result<Collected, InfraError> {
         let watch = Watch {
             cap: self.timings.trial_cap,
             bounds: &self.bounds,
-            run_log: &run.run_log,
-            uart_log: &run.uart_log,
+            run_log: &running.run.run_log,
+            uart_log: &running.run.uart_log,
             every: self.timings.watch_every,
             stop_on_failure: true,
             tick: None,
             stop_on_launch_failure: false,
             grace_after_done: None,
         };
-        let ended = guard.wait(&watch);
-        let (vm_exit, control) = guard.finish()?;
-        drop(lock);
-        Ok(self.collect(Collected {
-            name,
-            stamp,
-            inputs,
-            input_hashes: fwcfg.hashes(),
+        let ended = running.guard.wait(&watch);
+        let (vm_exit, control) = running.guard.finish()?;
+        Ok(Collected {
+            name: running.name,
+            stamp: running.stamp,
+            inputs: running.inputs,
+            input_hashes: running.input_hashes,
             control,
             ended,
             vm_exit,
-            run,
-            started,
-            argv_masked_sha256,
-            limit,
-        }))
+            run: running.run,
+            started: running.started,
+            argv_masked_sha256: running.argv_masked_sha256,
+            limit: running.limit,
+        })
     }
 
-    fn collect(&self, c: Collected) -> TrialRun {
+    pub(crate) fn collect(&self, c: Collected) -> TrialRun {
         let read = serial::read_bytes(&c.run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten();
@@ -305,19 +429,37 @@ impl Session {
     /// 2 GiB): nothing reads it once the trial is judged (a chained or crash-point slice saves into a checkpoint directory of
     /// its own, and the bundle records the files' sizes before this runs).
     pub fn clean_trial(&self, trial: &TrialRun, keep: bool) {
+        self.clean_run(&trial.run, keep);
+    }
+
+    /// [`clean_trial`](Session::clean_trial) for the files of a run that gave no trial.
+    pub(crate) fn clean_run(&self, run: &RunPaths, keep: bool) {
         if self.keep_all {
             return;
         }
         if keep {
-            let _ = std::fs::remove_dir_all(&trial.run.fwcfg_dir);
-            let _ = std::fs::remove_file(&trial.run.state_mem);
+            let _ = std::fs::remove_dir_all(&run.fwcfg_dir);
+            let _ = std::fs::remove_file(&run.state_mem);
         } else {
-            let _ = std::fs::remove_dir_all(&trial.run.dir);
+            let _ = std::fs::remove_dir_all(&run.dir);
         }
     }
 }
 
-struct Collected {
+/// A restore that has been started. Dropping it ends its VM.
+pub(crate) struct Running<'a> {
+    guard: VmGuard<'a>,
+    name: VmName,
+    stamp: Stamp,
+    inputs: Inputs,
+    input_hashes: Vec<(String, String)>,
+    pub(crate) run: RunPaths,
+    started: Instant,
+    argv_masked_sha256: String,
+    limit: u64,
+}
+
+pub(crate) struct Collected {
     name: VmName,
     stamp: Stamp,
     inputs: Inputs,

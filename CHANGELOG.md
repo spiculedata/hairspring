@@ -11,33 +11,40 @@
 - Experimental, off by default: the web UI shows the ways a run failed, once each, in its **Failures** tab; the points inside a trial by the
   output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
   its seed again without the faults; and a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
-- Experimental, off by default: a finding of the dhyve backend can be replayed (`hairspring replay`) and confirmed (`hairspring confirm`, with
-  `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
-  an earlier version can be replayed too. A seed that fails in another way than recorded is
-  neither: the command says so and exits with 3. Tried only against stand-in VM programs so far. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
-  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
-  `docs/experimental-dhyve-backend.md`.
-- Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
-  what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
-  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`.
-- A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
-  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. The
-  page goes by a new capability of the target's backend, `shared_start`, in `GET /api/targets` and the MCP `list_targets` tool. See `docs/web-ui.md`.
-- Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
-  that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
-  by the support matrix; see `docs/experimental-bugs.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
   and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
   answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
   page at a line. See `docs/web-ui.md` and `docs/api.md`.
+- Experimental, off by default: a finding of the dhyve backend can be replayed (`hairspring replay`) and confirmed (`hairspring confirm`, with
+  `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
+  an earlier version can be replayed too. A seed that fails in another way than recorded is
+  neither: the command says so and exits with 3. An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
+  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
+  `docs/experimental-dhyve-backend.md`.
+- Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
+  what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
+  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its
+  allowance of 64 MiB is now marked as dropped, for the Hermit backend too. **Upgrade the server before its workers:** a server
+  older than this refuses the output record of such a worker when it has the new key `incomplete`, and all trials of that batch with it.
 - Experimental, off by default: other seeds can be run from a chosen moment of a finished trial of a dhyve target with
   `branch_points = true`. `hairspring branch RUN --trial N --at COUNT` (or `--after-line TEXT`) repeats the trial, checks that it is the same run, saves
   the machine at that point and runs `--seeds` others from there, as a run of its own; `GET` and `POST /api/runs/{id}/points`
   do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points` and a VM module that can save a machine in
   the middle of a run. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
   setting nothing changes: images, input ids and results stay as they are.
+- A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
+  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. The
+  page goes by a new capability of the target's backend, `shared_start`, in `GET /api/targets` and the MCP `list_targets` tool. See `docs/web-ui.md`.
+- Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
+  that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
+  by the support matrix; see `docs/experimental-bugs.md`.
+- Experimental: `hairspring test TARGET --sweep --for 8h` goes on over new seeds until the time is spent and shows each new way of
+  failing when it is found; `--stop-after N` ends it after N of them. See `docs/experimental-bugs.md`.
+- Experimental: `hs-run` and `hs-choose` (`guest/commands`), two small static programs for x86-64 Linux. `hs-run` runs the test commands you already have in an
+  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed. Tried in plain Docker
+  only. See `docs/experimental-commands.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
@@ -49,6 +56,8 @@
   with its steps. Run states: "No failure seen" is grey, not green. See `docs/web-ui.md`.
 - A run whose trials sent no usable property report now says "No property was rated" instead of "Nothing was rated", in the web UI and
   wherever else that headline is shown: its sweep can still have rated trials. The counts have not changed.
+- Experimental, off by default: `HAIRSPRING_DHYVE_SEEDS_AT_ONCE=N` (2 or 3) makes the dhyve backend run N seeds at once, each on a host
+  core of its own. No results are published. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
@@ -101,12 +110,17 @@
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
   and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
   `branch_limit`.
+- dhyve backend: a trial whose VM would not end left a copy of the guest's memory (`state_mem.bin`) under the state directory. It is now
+  removed; the logs are still kept.
 
 ### Changed
 
 - A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
   nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
   (experimental) now says that a target may have several processes.
+- Trials, and the failures of a run on this machine, are stored as they are judged, on every backend, instead of when the run ends. A run that is
+  cancelled from the web page or the API, or that crashes, keeps what it had judged, and its trials can be read while it goes on. A finished
+  run holds the same rows as before. The bundle of a failure found by a remote worker still arrives with the run's result.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the

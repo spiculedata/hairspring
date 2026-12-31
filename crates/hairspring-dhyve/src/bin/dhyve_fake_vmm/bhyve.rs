@@ -2,7 +2,7 @@
 //!
 //! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N` (make runs);
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `armed_off`, `stop_logged`,
-//! `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
+//! `guest_ms=N`, `log_overrun`, `hang`, `no_uart`, `empty_uart`, `no_exit`, `no_exit_from=N`, `exit=N`, `signal=N` (restore runs).
 //!
 //! Every start leaves a socket named for the VM in the rig's `run-dir` (and does not remove it), and writes the warnings an
 //! unprivileged `bhyve` writes to its standard error: sixty-four `/dev/pci` ones and one about the LPC, in the words and
@@ -358,7 +358,10 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         "starts.log",
         &format!("{} seed={} job={}", p.name, number("seed"), number("job")),
     );
-    let words = fake.mode_words();
+    let mut words = fake.mode_words();
+    if p.restore.is_some() {
+        words.extend(fake.seed_words(&number("seed"), &p.core));
+    }
     if let Some(ms) = word_value(&words, "slow_start").and_then(|n| u64::try_from(n).ok()) {
         // A VM that takes this long to start before it connects.
         sleep(Duration::from_millis(ms));
@@ -909,6 +912,13 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         })
         .collect();
     vm.fake.append("inputs.log", &inputs.join(" "));
+    // `guest_ms=N`: the program works this long.
+    if let Some(ms) = word_value(&vm.words, "guest_ms").and_then(|n| u64::try_from(n).ok()) {
+        sleep(Duration::from_millis(ms));
+    }
+    let vms = vm.fake.registry().len();
+    vm.fake
+        .append("beside.log", &format!("seed={seed} vms={vms}"));
     if vm.has("log_overrun") {
         let chunk = "x".repeat(1024);
         for _ in 0..OVERRUN_BYTES / chunk.len() {

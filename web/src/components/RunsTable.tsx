@@ -5,6 +5,7 @@ import { StatusBadge } from './StatusBadge';
 import { Link } from './Layout';
 import { RecordLink } from './RecordLink';
 import { TimeStamp } from './TimeStamp';
+import { plural } from '../wording';
 
 /**
  * The runs list. The Trials and Steps columns are optional: the stylesheet drops them on a phone. `filtered` says the list is narrowed
@@ -27,7 +28,7 @@ export function RunsTable({ runs, filtered = false }: { runs: readonly Run[]; fi
           <tr key={r.id}>
             <td>
               <RecordLink to={runPath(r.id)} target={r.target} id={r.id} />
-              <span className="muted steps-note">{`${r.steps.toLocaleString()} steps`}</span>
+              <span className="muted steps-note">{plural(r.steps, 'step', 'steps')}</span>
             </td>
             <td>
               <StatusBadge kind="run" state={r.state} trials={r.trials} />

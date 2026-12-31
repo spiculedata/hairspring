@@ -14,6 +14,8 @@ import type { Target } from '../types';
 import { usePolling } from '../usePolling';
 import { plural } from '../wording';
 
+/** The kind of target whose runs start several services in one machine: a Compose project. */
+const SEVERAL_SERVICES = 'compose';
 const RUNS_SHOWN = 5;
 const POLL_MS = 10_000;
 
@@ -70,7 +72,7 @@ function Loaded({ target }: { target: Target }) {
         <Link className="button" to={startPath(target.name)}>Run this target</Link>
       </div>
       <Facts target={target} />
-      {target.services === true && rows?.[0] !== undefined && <ServicesSection key={rows[0].id} run={rows[0]} />}
+      {target.kind === SEVERAL_SERVICES && rows?.[0] !== undefined && <ServicesSection key={rows[0].id} run={rows[0]} />}
       <h2>Newest runs</h2>
       {runs.error !== undefined && <LoadFailed what="the runs of this target" message={runs.error} network={runs.networkError} />}
       {rows === undefined && runs.error === undefined && <Loading what="runs" />}
@@ -87,7 +89,7 @@ function Loaded({ target }: { target: Target }) {
   );
 }
 
-/** One target: what it is, what its runs can do and, when the server says that it has several, its services. */
+/** One target: what it is, what its runs can do and, for a project of several services, those. */
 export function TargetPage({ name }: { name: string }) {
   const targets = usePolling(api.targets, 60_000);
   const target = targets.data?.find((t) => t.name === name);

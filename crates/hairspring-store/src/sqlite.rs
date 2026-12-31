@@ -375,6 +375,16 @@ impl Store for SqliteStore {
         Ok(conn.query_row("SELECT * FROM failures WHERE id=?", [&id], failure_from_row)?)
     }
 
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome> {
+        crate::sqlite_failures::keep(&mut self.conn(), job_id, worker_id, new, now)
+    }
+
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>> {
         self.read(|c| {
             Ok(
@@ -538,6 +548,18 @@ impl Store for SqliteStore {
         })
     }
 
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT payload_json FROM events WHERE run_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                    params![run_id, kind],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+    }
+
     fn ingest_trials(
         &self,
         job_id: &str,
@@ -551,6 +573,16 @@ impl Store for SqliteStore {
 
     fn count_trials(&self, run_id: &str) -> Result<u64> {
         self.read(|c| trials::count_trials(c, run_id))
+    }
+
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM trials WHERE run_id=? AND verdict=?",
+                params![run_id, verdict.as_str()],
+                |r| r.get::<_, i64>(0),
+            )? as u64)
+        })
     }
 
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {

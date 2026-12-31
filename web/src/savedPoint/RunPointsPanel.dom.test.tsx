@@ -60,7 +60,7 @@ describe('RunPointsPanel', () => {
     expect(list.textContent).toContain('Right after the line half way (5,000 processor branches after the save)');
     expect(list.textContent).toContain('10 other seeds from here: 2 failed');
     expect(within(list).getByRole('link', { name: 'Open the run run_b' }).getAttribute('href')).toBe('/runs/run_b');
-    expect(list.textContent).toContain('nothing was run from here');
+    expect(list.textContent).toContain('no result from this point');
     expect(list.textContent).toContain('the repeat was not the same run');
     expect(screen.getByText('The newest 2 of 150 branches are listed.')).toBeTruthy();
     expect(screen.queryByText(/There are no other points in this run/)).toBeNull();
@@ -82,6 +82,36 @@ describe('RunPointsPanel', () => {
     expect((await screen.findByText(/This run is a branch/)).textContent).toContain('Trial 7');
     expect(await screen.findByText('The seeds of this run start from this one point.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('before any seed was used');
+  });
+
+  it.each([
+    ['not checked', { state: 'error', checked: false, violations: null }, /was not repeated and checked/],
+    ['still going', { state: 'running', checked: null, violations: null }, /are to start from this one point/],
+    ['cancelled', { state: 'cancelled', checked: null, violations: null }, /cancelled and stored no record/],
+  ] as const)('does not say that the seeds of a branch start from its point when it is %s', async (_, change, caption) => {
+    answer(points([], { branch_of: branch({ from_run: 'run_0', ...change }), available: false }));
+    mount();
+    expect(await screen.findByText(caption)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('The seeds of this run start from this one point');
+    expect(document.body.textContent).not.toContain('The machine was saved at this moment');
+    expect(document.body.textContent).not.toContain('before any seed was used');
+  });
+
+  it('says when the points could not be loaded, and claims nothing about other points', async () => {
+    vi.spyOn(branchesApi, 'points').mockRejectedValue(new ApiError(500, 'the store is busy'));
+    mount();
+    expect(await screen.findByText(/the store is busy/)).toBeTruthy();
+    await screen.findByRole('list');
+    expect(document.body.textContent).not.toContain('no other points');
+    expect(document.body.textContent).not.toContain('before any seed was used');
+  });
+
+  it('gives a branch without a check no count of failures', async () => {
+    answer(points([branch({ state: 'error', checked: false, violations: null }), branch({ run_id: 'run_c', state: 'cancelled', checked: null, violations: null })]));
+    mount();
+    const list = await screen.findByRole('list', { name: 'Branches from this run' });
+    expect([...list.querySelectorAll('.point-result')].map((r) => r.textContent)).toEqual([expect.stringMatching(/no result from this point/), 'cancelled']);
+    expect(list.querySelector('.point-code-v')).toBeNull();
   });
 
   it('starts a branch and lists it, without leaving the page', async () => {

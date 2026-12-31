@@ -16,8 +16,9 @@ mod start;
 
 use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
-use crate::run::{input_now, set_up_target, Machine, NotSetUp, MAX_TRIAL_SECS};
+use crate::run::{input_now, set_up_target, Machine, NotSetUp, BRANCH_OF, MAX_TRIAL_SECS};
 use crate::session::Session;
+use crate::user_judge::safe_chars;
 use checks::Checks;
 use compare::{host_of, Host};
 use hairspring_core::bundle::Bundle;
@@ -116,6 +117,11 @@ impl<'a> Case<'a> {
     ) -> Result<Case<'a>, NotOpened> {
         if let Some(why) = damaged(bundle) {
             let text = format!("{why}; nothing was run");
+            return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
+        }
+        if let Some(of) = bundle.params.get(BRANCH_OF).map(|of| safe_chars(of)) {
+            // Its seed is another run from the ordinary start, so a miss there would say nothing and a hit would be another failure.
+            let text = format!("the finding is from a branch ({of}): its seed starts at a chosen moment of that trial, and going there again is not part of a replay or a confirmation yet; nothing was run");
             return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
         }
         let machine = machine_for(session, spec, pace)?;

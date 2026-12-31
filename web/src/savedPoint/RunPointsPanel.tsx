@@ -7,7 +7,7 @@ import { usePolling } from '../usePolling';
 import { BranchList, BranchPlace } from './BranchList';
 import { branchesApi, isGoingOn, type RunPoints } from './branches';
 import * as w from './branchWording';
-import { SavedPointPanel } from './SavedPointPanel';
+import { SavedPointPanel, type PointRoot } from './SavedPointPanel';
 import { StartBranchForm } from './StartBranchForm';
 import './branches.css';
 
@@ -39,7 +39,11 @@ function WithPoints({ runId, backend, live }: { runId: string; backend: string; 
   const of = data?.branch_of ?? undefined;
   // A target without branch points says nothing of them: a run of it looks as it always did.
   const shown = data !== undefined && (data.available || data.branches.length > 0);
-  const root = of !== undefined ? w.branchRoot : shown && data.branches.length > 0 ? { caption: w.ROOT_WITH_BRANCHES } : undefined;
+  const rootOf = (): PointRoot | undefined => {
+    if (data === undefined) return w.ROOT_NOT_KNOWN;
+    if (of !== undefined) return w.branchRoot(of);
+    return data.branches.length > 0 ? { caption: w.ROOT_WITH_BRANCHES } : undefined;
+  };
   return (
     <>
       {of !== undefined && (
@@ -48,8 +52,8 @@ function WithPoints({ runId, backend, live }: { runId: string; backend: string; 
           <BranchPlace branch={of} />
         </p>
       )}
-      <SavedPointPanel runId={runId} backend={backend} live={live} root={root} />
-      {error !== undefined && data !== undefined && <LoadFailed what="the run's branches" message={error} />}
+      <SavedPointPanel runId={runId} backend={backend} live={live} root={rootOf()} />
+      {error !== undefined && <LoadFailed what="the run's branches" message={error} />}
       {shown && (
         <Branches
           points={data}

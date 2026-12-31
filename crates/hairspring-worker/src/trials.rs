@@ -51,6 +51,7 @@ mod tests {
             digest: vec![1, 0, 0, 0],
             detail: (detail_bytes > 0).then(|| "x".repeat(detail_bytes)),
             output: None,
+            kept_dropped: false,
         }
     }
 

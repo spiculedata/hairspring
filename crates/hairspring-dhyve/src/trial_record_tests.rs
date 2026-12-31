@@ -1,6 +1,8 @@
 //! What a trial's record keeps, with the rates switched off (as shipped) and on.
 use super::*;
+use crate::runlog::LogEnd;
 use crate::serial::parse;
+use crate::user_judge::judge_user_log;
 use hairspring_engine::kept_output::{INCOMPLETE_KEY, INCOMPLETE_NOTE, OUTPUT_STREAM_BYTES};
 use hairspring_engine::verdict::Verdict;
 use serde_json::Value;
@@ -219,6 +221,9 @@ fn past_the_runs_allowance_a_record_loses_its_output_and_nothing_else() {
     let row = row_of(&mut records, 0, 7, ReportedVerdict::Violation, "O a\n");
     assert!(row.output.is_none() && row.detail.is_none());
     assert_eq!(row.verdict, ReportedVerdict::Violation);
+    assert!(row.kept_dropped, "it is said that there was something");
+    let nothing_to_keep = row_of(&mut records, 40, 7, PASS, "O a\n");
+    assert!(!nothing_to_keep.kept_dropped);
 }
 
 #[test]
@@ -252,4 +257,131 @@ fn a_trial_with_no_console_has_its_verdict_only() {
     let row = Records::default().row(0, 7, ReportedVerdict::Infra, "no", 5, &evidence);
     assert!(row.output.is_none() && row.detail.is_none());
     assert_eq!(row.reason, "no");
+}
+
+#[test]
+fn what_every_trial_keeps_adds_up_to_the_runs_allowance() {
+    let one = |records: &mut Records| row_of(records, 0, 7, PASS, "O a\n");
+    let size = one(&mut Records::default()).output.unwrap().len() as u64;
+    let mut records = Records {
+        kept_bytes: MAX_KEPT_BYTES_IN_MEMORY - 2 * size,
+        ..Records::default()
+    };
+    let dropped: Vec<bool> = (0..3).map(|_| one(&mut records).kept_dropped).collect();
+    assert_eq!(dropped, [false, false, true]);
+}
+
+/// The row of a console as the judge reads it, with the way the VM ended.
+fn judged_row(console: &str, truncated: bool, at_cap: bool, end: LogEnd) -> TrialReport {
+    let serial = parse(console.as_bytes(), truncated);
+    let judged = judge_user_log(&serial, at_cap, end, 10).unwrap_or(Judged {
+        verdict: Verdict::Infra("no exit report".into()),
+        exit_code: None,
+        signal: None,
+        started: false,
+    });
+    let evidence = Evidence {
+        judged: &judged,
+        serial: Some(&serial),
+        framed: true,
+    };
+    Records::default().row(0, 7, ReportedVerdict::Inconclusive, "", 1, &evidence)
+}
+
+#[test]
+fn a_trial_that_did_not_end_by_its_exit_report_may_have_lost_its_last_output() {
+    const EXIT: &str = "HS_JOB 1 rc=0\nO first\nHS_EXIT 0 0\n";
+    let cases = [
+        (
+            "the VM died in a frame",
+            "HS_JOB 1 rc=0\nO first\nO the last wor",
+            false,
+            false,
+            LogEnd::Other,
+        ),
+        (
+            "the branch limit",
+            "HS_JOB 1 rc=0\nO first\nO sec",
+            false,
+            false,
+            LogEnd::BranchLimit,
+        ),
+        (
+            "the time limit",
+            "HS_JOB 1 rc=0\nO first\nO sec",
+            false,
+            true,
+            LogEnd::Unchecked,
+        ),
+        (
+            "no memory left",
+            "HS_JOB 1 rc=0\nO first\nHS_OOM\n",
+            false,
+            false,
+            LogEnd::Unchecked,
+        ),
+        (
+            "a line that is not in a frame",
+            "HS_JOB 1 rc=0\nO first\nraw text\nHS_EXIT 0 0\n",
+            false,
+            false,
+            LogEnd::Exit(0),
+        ),
+        (
+            "the console was too long",
+            EXIT,
+            true,
+            false,
+            LogEnd::Exit(0),
+        ),
+        (
+            "a report the program wrote before its time ran out",
+            EXIT,
+            false,
+            true,
+            LogEnd::Other,
+        ),
+        (
+            "a report the program wrote before the limit",
+            EXIT,
+            false,
+            false,
+            LogEnd::BranchLimit,
+        ),
+    ];
+    for (name, console, truncated, at_cap, end) in cases {
+        let v = output(&judged_row(console, truncated, at_cap, end));
+        assert_eq!(v[INCOMPLETE_KEY], true, "{name}");
+        assert!(
+            v["stdout"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("{INCOMPLETE_NOTE}\n")),
+            "{name}"
+        );
+    }
+    let whole = output(&judged_row(EXIT, false, false, LogEnd::Exit(0)));
+    assert_eq!(whole["stdout"], "first\n");
+    assert!(whole.get(INCOMPLETE_KEY).is_none());
+}
+
+#[test]
+fn the_guests_count_of_work_is_kept_up_to_what_a_server_takes() {
+    let work = |ops: u64| {
+        let line = format!(r#"{{"v":1,"kind":"work","proc":"p1","ops":{ops}}}"#);
+        let console = format!(
+            "E HAIRSPRING_EVENT {HELLO}\nE HAIRSPRING_EVENT {line}\nE HAIRSPRING_EVENT {END}\n"
+        );
+        row_of(&mut Records::default(), 0, 7, PASS, &console).work_ops
+    };
+    assert_eq!(work(12), 12);
+    assert_eq!(work(u64::MAX), i64::MAX as u64);
+}
+
+#[test]
+fn a_passing_trial_with_lost_events_keeps_its_detail_whatever_its_place() {
+    let lost = END.replace("\"dropped\":0", "\"dropped\":3");
+    let console = format!("E HAIRSPRING_EVENT {HELLO}\nE HAIRSPRING_EVENT {lost}\n");
+    let row = row_of(&mut Records::default(), 400, 7, PASS, &console);
+    assert!(row.detail.is_some() && row.output.is_some());
 }

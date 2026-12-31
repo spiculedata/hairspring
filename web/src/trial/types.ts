@@ -3,7 +3,7 @@
  * record of crates/hairspring-props/src/{record,trial,event}.rs. Everything under `guest` comes from the program under
  * test and is untrusted text; the numbers and flags outside it are the server's own.
  */
-import { isFaultPlan, isServiceEnds, isTrialEvents, type FaultPlan, type ServiceEnd, type TrialEvents } from '../timeline/types';
+import { isFaultPlan, isTrialEvents, type FaultPlan, type TrialEvents } from '../timeline/types';
 import type { AssertKind, GuestLoc } from '../types';
 
 export type TrialVerdict = 'pass' | 'violation' | 'inconclusive' | 'cut' | 'unusable' | 'infra';
@@ -147,8 +147,8 @@ export interface ServiceOutput extends OutputPart {
 export interface TrialDetailResponse extends OutputPart {
   run_id: string;
   trial: TrialRow;
-  /** `events`, `faults` and `ends` only for a guest that runs several services. */
-  guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan; ends?: readonly ServiceEnd[] };
+  /** `events` and `faults` only for a guest that runs several services. */
+  guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan };
   /** The other services; the output fields above are then the test service's. Absent when there is one program. */
   output_services?: readonly ServiceOutput[];
   guest_note: string;
@@ -180,9 +180,9 @@ export function isTrialDetail(v: unknown): v is TrialDetailResponse {
   if (typeof v.trial.seed !== 'string' || typeof v.trial.verdict !== 'string' || !isObject(v.trial.guest)) return false;
   if (!Array.isArray(v.output_streams)) return false;
   if (v.output_services !== undefined && !(Array.isArray(v.output_services) && v.output_services.every(isServiceOutput))) return false;
-  const { events, faults, ends } = v.guest;
+  const { events, faults } = v.guest;
   if (events !== undefined && !isTrialEvents(events)) return false;
-  if ((faults !== undefined && !isFaultPlan(faults)) || (ends !== undefined && !isServiceEnds(ends))) return false;
+  if (faults !== undefined && !isFaultPlan(faults)) return false;
   return v.guest.detail === null || v.guest.detail === undefined ? true : isKeptRecord(v.guest.detail);
 }
 

@@ -1,6 +1,6 @@
 /**
- * What a trial of several services keeps of its events and of the faults its seed planned: `guest.events`, `guest.faults` and
- * `guest.ends` of a trial. Times are guest time in nanoseconds since the test started. All names and details are untrusted text.
+ * What a trial of several services keeps of its events and of the faults that were planned for it: `guest.events` and `guest.faults`
+ * of a trial. Times are guest time in nanoseconds since the test started. All names and details are untrusted text.
  */
 export interface TrialEvent {
   readonly seq: number;
@@ -34,9 +34,6 @@ export interface FaultPlan {
   readonly planned: readonly PlannedFault[];
 }
 
-/** How a service ended before the machine stopped. A service that is not listed is not known to have ended. */
-export type ServiceEnd = { readonly name: string } & ({ readonly code: number } | { readonly signal: number });
-
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 const isTextOrNone = (v: unknown): boolean => v === undefined || typeof v === 'string';
@@ -55,8 +52,4 @@ export function isFaultPlan(v: unknown): v is FaultPlan {
   return v.planned.every(
     (f) => isObject(f) && isCount(f.number) && typeof f.kind === 'string' && typeof f.service === 'string' && isTextOrNone(f.network) && isCount(f.start_ns) && isCount(f.length_ns),
   );
-}
-
-export function isServiceEnds(v: unknown): v is readonly ServiceEnd[] {
-  return Array.isArray(v) && v.every((e) => isObject(e) && typeof e.name === 'string' && (Number.isInteger(e.code) || Number.isInteger(e.signal)));
 }

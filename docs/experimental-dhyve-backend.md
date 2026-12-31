@@ -21,8 +21,8 @@ been proven about any language or program on this backend.
 
 **What exists today:** a machine check (`hairspring doctor --backend dhyve`), and `hairspring test` (with `--sweep`) for a
 `process` target that has `backend = "dhyve"` and a `rootfs`. A finding can be replayed and confirmed (`hairspring replay`,
-`hairspring confirm`; see "Checking a finding again"), which has so far been tried only against stand-in VM programs. **Not
-available:** branching, workers, `hairspring test --sweep --confirm` and `hairspring gc`.
+`hairspring confirm`; see "Checking a finding again"). An earlier version of this code was run on one FreeBSD 15.2 machine;
+no results are published. **Not available:** workers, `hairspring test --sweep --confirm` and `hairspring gc`.
 
 The backend is off by default. A normal build and the Linux and macOS release binaries leave it out, and a default build
 answers `unknown backend` for this name. The FreeBSD release binary has the backend compiled in;
@@ -121,7 +121,8 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **A fault of the host or the tooling is never a finding.** A trial that meets one (another run holds the host, a program or
   library does not match its pin, the VM did not start or did not report how its program ended, not enough free space, and
   so on) ends the run with an error. It is never counted as a finding.
-- **One VM at a time on a host.** A second run waits for the first, and is then told that another run holds the host.
+- **One VM at a time on a host,** unless you ask for several seeds at once (see that section). A second run waits for the first, and
+  is then told that another run holds the host.
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
   prepare.
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
@@ -145,7 +146,7 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **No kernel module is loaded or unloaded by Hairspring.** An operator does that. The backend runs as an ordinary user and
   never uses `sudo`.
 
-Of the capability flags `replay`, `confirm`, `strict_verify` and `multi_process` are `true`; the others are `false`. Branching, workers and
+Of the capability flags `replay`, `confirm`, `strict_verify` and `multi_process` are `true`; the others are `false`. Workers and
 `hairspring gc` do not use this backend. A sweep runs (`hairspring test --sweep`, below). A run is reached through
 `hairspring test`. Runs on this backend are never used to back a claim.
 
@@ -300,11 +301,16 @@ its end however long that takes; only quiet time counts against the wait.
 trials below what the program printed and what its properties reported. Runs stored by an earlier version stay as they are.
 
 - *Which trials keep their output:* every trial that did not pass, the first 32 of a run, and each seed that is a multiple of
-  100, up to 64 MiB for a run. The Hermit backend has the same rule.
+  100, up to 64 MiB for a run. The Hermit backend has the same rule. A trial whose output was dropped because the run had used
+  its 64 MiB says so: its row has `kept: "dropped_cap"`, shown as "dropped (size cap)", where a trial that was not chosen has `none`.
 - *How much:* 64 KiB of standard output and 64 KiB of standard error, less when the two would not fit in a record of 128 KiB.
-  A longer stream keeps its start and its end, with a line `[... N bytes omitted ...]` between them. When the guest itself had to
-  drop output, or a part could not be read back, each stream ends with the line
-  `[... some of this trial's output was lost, here or before ...]`.
+  A longer stream keeps its start and its end, with a line `[... N bytes omitted ...]` between them.
+- *When some may be missing:* the guest itself had to drop output, the console was too long or a part of it could not be read back,
+  a program wrote to the console itself (that line is not stored), or the trial did not end by its exit report: the VM
+  died, or the time, the branches or the memory ran out. The last thing written may then never have reached the host. Each stream
+  then ends with the line `[... some of this trial's output was lost, here or before ...]`, and the trial has
+  `output_incomplete: true` in the API.
+- *Work operations:* the number that the program reports through an SDK, up to 9223372036854775807.
 - *Only what came after the save:* what a program with `checkpoint_at = "ready"` printed before it said `ready` is the same for
   every seed and is in no trial's output.
 - *A target with no `rootfs`* has no separate streams: its whole console is stored as standard output.
@@ -406,8 +412,8 @@ and its bundle are kept, and the checkpoint is removed:
   reported as failed (exit 1). A pass or any other verdict between them starts the count again. A sweep that ends this way
   prints counts and no summary line of its own; they cover the trials judged, not the seeds asked for.
 - The wall budget ends it between trials, and the summary says how many seeds were run.
-- A crash of Hairspring (a panic) is different: the trials judged before it are not stored, so the counts leave them
-  out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
+- A crash of Hairspring (a panic) keeps the trials and findings judged before it, and the run is stored as an error that
+  says so, with their counts. Because a prepare takes
   minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
 
 *A program that may be missing a library.* If the program exits 127 and everything it printed is one line in the shape of
@@ -427,7 +433,7 @@ still pass.
 
 ## Checking a finding again
 
-**Experimental, not covered by the support matrix, no results published.** Tried only against stand-in VM programs so far. Whatever a
+**Experimental, not covered by the support matrix, no results published.** An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published. Whatever a
 confirmation says, runs on this backend back no claim.
 
 ```
@@ -450,7 +456,8 @@ another name is no control and is not run either. A control saved at `ready` tha
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
-is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first.
+is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first,
+and the files of a save that was being written are removed.
 
 **When something is not as recorded.**
 
@@ -463,7 +470,7 @@ is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect a
   not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed."
 
 - *The seed fails, but with another kind, text or exit status:* this is neither the finding nor a fix. The result is inconclusive, names what
-  differs (`other_failure`) and exits with 3.
+  differs (`other_failure`) and exits with 3. That holds for a confirmation too, even when other runs of the seed did not fail.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
@@ -658,11 +665,13 @@ looks, so those seeds are errors.
 
 **What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
 branch's trial can be branched from again, once: two levels at most. One command runs at most 1000 seeds, and a run
-with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; replay and confirm are
-not available, as for every run of this backend. `hairspring gc` removes a run and its branches together or not at all.
+with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; `hairspring replay`
+and `hairspring confirm` refuse it: they start a seed from the ordinary save, and there it is another run. To see it again, start the same branch again with the same `--first-seed`. Findings of
+the run it starts from can be replayed and confirmed. The seeds of a branch run one at a time, whatever `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` says. `hairspring gc` removes a run and its branches together or not at all.
 
 **Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
-wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed.
+wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed. A
+cancelled branch stores no record of the check, so it cannot be branched from again.
 
 **Disk.** The save at the point is about as big as the guest's memory. It is removed when the command ends, so a second branch from the
 same point repeats the trial again. If Hairspring itself is killed (`kill -9`, or the machine goes down), the save stays, up to 3 GiB, in
@@ -973,7 +982,8 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
 | `HAIRSPRING_DHYVE_KERNEL`, `HAIRSPRING_DHYVE_INITRD` | The guest's kernel and initial RAM disk. |
-| `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See the next section. |
+| `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See "Keeping the save for the next command" below. |
+| `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` | Experimental. How many seeds run at once: 1, 2 or 3. Defaults to 1. See "Several seeds at once" below. |
 
 `HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
 (`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
@@ -1004,7 +1014,8 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
 - **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
   host's release, the host core and the time the host was started must be known, and be those the save was made with: a restart
   of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
-  prepares again, and the new save takes the place of the old one. All three files are read and checked first, and again before every seed,
+  prepares again, and the new save takes the place of the old one. The core that is compared is the one of the prepare, also when
+  several seeds run at once and the others run on other cores. All three files are read and checked first, and again before every seed,
   as always. If any of this fails, the backend says why and prepares again.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
@@ -1025,6 +1036,49 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
 
 `hairspring_build` does not mark uncommitted changes, so delete the kept
 saves when you work on Hairspring itself.
+
+## Several seeds at once
+
+**Experimental, not covered by the support matrix, no results published.** Off by default.
+
+Set `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` to 2 or 3 and a command runs its seeds in groups of that size. Each seed has a VM of its own, and
+the next group starts when the last VM of a group has ended. The prepare still runs alone. `parallelism` in the target file stays 1.
+
+- **The results are meant to be those of one seed at a time.** The seeds are judged and reported in their order, with the same rows
+  and the same bundles; a bundle does not say how many seeds ran at once. `hairspring test` without `--sweep` still reports the lowest
+  failing seed, and drops what later seeds of the same group gave.
+- **Cores.** Two VMs never share a host core, and core 0 is left to the host, so three is the most. The first seed of a group runs on
+  the core of `HAIRSPRING_DHYVE_CORE` (1 by default), which is also the core of the prepare; the others take the remaining ones of 1,
+  2 and 3. `host_core` in a bundle is the core of the prepare.
+- **The save is checked before every group, and once more after it.** No result of a group counts before the second check. If the save
+  has changed, every seed of the group is an error of the host, and the run ends.
+- **A seed that runs out of time beside others is run again alone,** and only that counts. The run says so on standard error. When
+  the run ends before that, because of an error, because you stopped it or because its time budget is used, the seed gives no answer: it
+  counts as inconclusive, its row says why, and the run names it. It may be a hang, so a run in which every other seed passed is then
+  inconclusive (exit 3) and not a pass, as it is with one seed at a time. Run that seed again alone to know.
+- **The time budget (`--budget-secs`) is looked at between groups,** and before a seed is run again alone. It counts from the first group, not from the
+  prepare. What has started runs to its end, so a run can pass its budget by the length of one group or of one second run: at most the
+  time limit of a trial, and the time to check the save, load the VMs and end them. With one seed at a time it can pass it by one trial.
+- **An error of the host in one VM is that seed's.** The other seeds of the group run to their end and count. When a VM cannot be
+  started, no later seed of the group is started. A sweep that ends because of an error counts the group it had started first, so it
+  can hold up to two seeds more than one at a time would.
+- **Memory and disk.** Before each group the host must have free, for each VM, the guest's memory and 128 MiB, and 4 GiB more: 13,696 MiB
+  for three guests of 3072 MiB. Under the state directory it must have, for each VM, its logs at their bounds and a copy of the guest's memory,
+  and once the size of the save and 2 GiB. If there is too little, the run ends with an error that names both figures, and no VM of
+  the group is started. It never runs fewer at once by itself.
+- **A last group of one seed,** and a seed that is run again alone, also start only when no other VM is there and the memory and the disk
+  are enough for one.
+- **The host lock** is taken once for a group and held until its last VM has gone and the save has been checked again. Another
+  command that uses the same state directory waits, as it does for one seed. Never run two commands with different state directories at the same time:
+  their VMs could be on the same cores.
+- **Ctrl-C and cancel** take effect when the group has ended, which can take as long as one trial may. What it gave is kept, and no
+  new group starts.
+- **If Hairspring is killed** (SIGKILL, or a second Ctrl-C), up to three VMs are left. The next command with this setting
+  names each on standard error, with the command that destroys it, and starts nothing while one is there. It also
+  names copies of guest memory (`state_mem.bin`) that an earlier run left under the state directory; delete them when no command is running.
+- **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp runs one seed at a time, and says so.
+
+To check a finding, unset the variable and run its seed alone.
 
 ## Running without root
 

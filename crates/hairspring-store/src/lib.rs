@@ -21,6 +21,8 @@ mod pg_downgrade;
 #[cfg(feature = "postgres")]
 mod pg_explorer;
 #[cfg(feature = "postgres")]
+mod pg_failures;
+#[cfg(feature = "postgres")]
 mod pg_lineage;
 #[cfg(feature = "postgres")]
 mod pg_listing;
@@ -49,6 +51,7 @@ mod sqlite;
 mod sqlite_checks;
 mod sqlite_downgrade;
 mod sqlite_explorer;
+mod sqlite_failures;
 mod sqlite_index_check;
 mod sqlite_jobs;
 mod sqlite_lineage;
@@ -186,6 +189,16 @@ pub trait Store: Send + Sync {
 
     // failures and blobs
     fn add_failure(&self, new: &NewFailure, now: i64) -> Result<FailureRecord>;
+    /// Stores a failure of a run that is still going on, for the worker that holds its job. The run it is stored under is the
+    /// job's, whatever `new.run_id` says. Handing the same one over again changes nothing, and [`Store::finish_job`] does not
+    /// store it a second time.
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome>;
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>>;
     fn list_failures(&self, run_id: &str) -> Result<Vec<FailureRecord>>;
     fn list_recent_failures(&self, limit: u32) -> Result<Vec<FailureRecord>>;
@@ -259,6 +272,8 @@ pub trait Store: Send + Sync {
     // events
     fn add_event(&self, run_id: &str, kind: &str, payload_json: &str, now: i64) -> Result<i64>;
     fn list_events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>>;
+    /// The payload of the run's last event of `kind`.
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>>;
 
     // trials, the run catalog and per-property statistics (schema version 2)
     /// Stores one batch of catalog changes and trial rows for the job's run, all or nothing. Idempotent on `seq`: a
@@ -279,6 +294,8 @@ pub trait Store: Send + Sync {
         now: i64,
     ) -> Result<IngestOutcome>;
     fn count_trials(&self, run_id: &str) -> Result<u64>;
+    /// How many of the run's trials have this verdict.
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64>;
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>>;
     /// Trial rows in sequence order, after `after_seq` when given.
     fn list_trials(

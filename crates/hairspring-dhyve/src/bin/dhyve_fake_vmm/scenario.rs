@@ -14,6 +14,8 @@
 //! * `restored`   the names of the VMs started with `-r`, one per line.
 //! * `env-mode`   `vanish`: the fake `env` removes its own link after the first command, so a later start of it fails.
 //! * `vm-dir`     the directory with an entry for each VM that exists, as the real kernel's `/dev/vmm` has; none when absent.
+//! * `words.SEED` and `words.SEED.coreN` more words for a restore that reads this seed (on that host core), whatever its place in `modes`.
+//! * `beside.log` one line per guest run: its seed and how many VMs existed once its work was done (after `guest_ms`).
 //! * `run-dir`    the directory each `bhyve` start leaves a socket named for the VM in, as the real one does; none when absent.
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -52,8 +54,11 @@ impl Fake {
 
     /// The words of the line for this start of `bhyve`, counting starts from zero in the `bhyve.count` file.
     pub fn mode_words(&self) -> Vec<String> {
-        let n: usize = self.read("bhyve.count").trim().parse().unwrap_or(0);
-        let _ = std::fs::write(self.dir.join("bhyve.count"), (n + 1).to_string());
+        let n: usize = self.alone(|| {
+            let n = self.read("bhyve.count").trim().parse().unwrap_or(0);
+            let _ = std::fs::write(self.dir.join("bhyve.count"), (n + 1).to_string());
+            n
+        });
         let text = self.read("modes");
         let lines: Vec<&str> = text.lines().collect();
         let line = lines.get(n).or(lines.last()).copied().unwrap_or("");
@@ -125,11 +130,45 @@ impl Fake {
         if !text.is_empty() {
             text.push('\n');
         }
-        let _ = std::fs::write(self.dir.join("vms"), text);
+        // Put in place whole: another stand-in may be reading it.
+        let new = self.dir.join(format!("vms.{}", std::process::id()));
+        let _ = std::fs::write(&new, text);
+        let _ = std::fs::rename(new, self.dir.join("vms"));
+    }
+
+    /// One at a time: several stand-ins may change a shared file at the same moment.
+    fn alone<T>(&self, work: impl FnOnce() -> T) -> T {
+        let gate = self.dir.join("gate");
+        for _ in 0..1000 {
+            if std::fs::create_dir(&gate).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let out = work();
+        let _ = std::fs::remove_dir(&gate);
+        out
+    }
+
+    /// The words planned for `seed`, on any core or on `core`.
+    pub fn seed_words(&self, seed: &str, core: &str) -> Vec<String> {
+        [format!("words.{seed}"), format!("words.{seed}.core{core}")]
+            .iter()
+            .flat_map(|f| {
+                self.read(f)
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// Adds `name`; true when it already existed (a start of a name that exists attaches to it).
     pub fn register(&self, name: &str) -> bool {
+        self.alone(|| self.register_now(name))
+    }
+
+    fn register_now(&self, name: &str) -> bool {
         let mut names = self.registry();
         let existed = names.iter().any(|n| n == name);
         if !existed {
@@ -144,6 +183,10 @@ impl Fake {
 
     /// Removes `name`; true when it was there.
     pub fn unregister(&self, name: &str) -> bool {
+        self.alone(|| self.unregister_now(name))
+    }
+
+    fn unregister_now(&self, name: &str) -> bool {
         let names = self.registry();
         let kept: Vec<String> = names.iter().filter(|n| *n != name).cloned().collect();
         let was_there = kept.len() != names.len();

@@ -5,8 +5,9 @@ import { faultDone, isSlowed } from './timelineWording';
 const NAME_CHARS = 40;
 const NETWORK_CHARS = 24;
 /** A label is written out where it has room at the narrowest width the chart is drawn at; else it is the fault's number. */
-const NARROWEST_PX = 480;
+const NARROWEST_PX = 436;
 const LETTER_PX = 7;
+const SPACE_PX = 6;
 
 const place = (from: number, to: number, end: number) => ({ left: `${percent(from, end)}%`, width: `${percent(to, end) - percent(from, end)}%` });
 
@@ -16,7 +17,7 @@ function wordsOf(f: FaultSpan): string {
 
 function Fault({ fault, room, end }: { fault: FaultSpan; room: number; end: number }) {
   const length = wordsOf(fault).length + (fault.network === undefined ? 0 : 6 + Math.min(fault.network.length, NETWORK_CHARS));
-  const written = (percent(room, end) / 100) * NARROWEST_PX >= length * LETTER_PX;
+  const written = (percent(room, end) / 100) * NARROWEST_PX >= length * LETTER_PX + SPACE_PX;
   const slowed = isSlowed(fault.kind);
   return (
     <span className={`tl-fault${slowed ? ' tl-slowed' : ''}${fault.to === undefined ? ' tl-open' : ''}`} style={place(fault.from, fault.to ?? end, end)}>

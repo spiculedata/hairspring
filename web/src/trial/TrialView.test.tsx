@@ -186,6 +186,13 @@ describe('TrialView output', () => {
     expect(t).toContain('Raw event lines are not stored');
   });
 
+  it('tells output that was dropped from output that was never kept', () => {
+    const none = (kept: string) =>
+      text(view({ detail: detail({ trial: trialRow({ kept, has_output: false }), output_streams: [] }), tails: {} }));
+    expect(none('dropped_cap')).toContain('was dropped: its run had used its allowance');
+    expect(none('none')).toContain('No output was kept for this trial');
+  });
+
   it('says how many bytes the capture cut before it was kept', () => {
     const d = detail({ output_omitted_bytes: { stdout: 1234, stderr: 0 } });
     expect(text(view({ detail: d }))).toContain('1,234 bytes cut from the middle of the stream; its start and end were kept');

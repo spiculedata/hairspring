@@ -28,6 +28,7 @@ const ON_THE_WRITER: &[&str] = &[
     "finish_run_as_error",
     "heartbeat_job",
     "ingest_trials",
+    "keep_failure",
     "lease_job",
     "lease_run_job",
     "mark_running",
@@ -124,6 +125,8 @@ fn every_store_method_that_only_reads_uses_a_read_connection() {
         "list_failure_checks",
         "list_checks_of_failures",
         "list_events",
+        "last_event_payload",
+        "count_trials_with",
         "retention_scan",
     ] {
         assert!(

@@ -33,6 +33,7 @@ pub mod final_state;
 pub mod frames;
 pub mod fwcfg;
 mod gather;
+mod group;
 pub mod gzip;
 pub mod host;
 pub mod hostlock;

@@ -7,9 +7,12 @@ import { TimeStamp } from '../components/TimeStamp';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { formatDuration } from '../format';
 import { comparePath, failurePath, startPath, trialPath } from '../router';
+import { ranWithoutFaults } from '../runConfig';
 import type { FailureSummary, Run, RunCompletion } from '../types';
+import { plural } from '../wording';
 
 const SET_UP_CHARS = 400;
+const FAULTS_LEFT_OUT = 'left out: the same seed with nothing done to its services';
 
 function Fact({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -42,8 +45,9 @@ export function RunHeader({ run, completion, inputId, setUp, updatedAt }: Header
         <Fact term="Run"><code>{run.id}</code></Fact>
         <Fact term="Seed"><code>{run.seed}</code></Fact>
         <Fact term="Backend">{run.backend}</Fact>
+        {ranWithoutFaults(run) && <Fact term="Faults">{FAULTS_LEFT_OUT}</Fact>}
         {inputId !== undefined && <Fact term="Input id"><code>{inputId}</code></Fact>}
-        <Fact term="Progress">{`${run.steps.toLocaleString()} steps, ${run.trials} trials${duration}`}</Fact>
+        <Fact term="Progress">{`${plural(run.steps, 'step', 'steps')}, ${plural(run.trials, 'trial', 'trials')}${duration}`}</Fact>
         {setUp !== undefined && <Fact term="Now"><GuestText text={setUp} max={SET_UP_CHARS} expandable={false} /></Fact>}
         <Fact term="Created"><TimeStamp ms={run.created_at} /></Fact>
       </dl>

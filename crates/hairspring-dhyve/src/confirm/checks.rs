@@ -9,7 +9,9 @@ use crate::input_id::{InputId, UNKNOWN};
 use crate::run::input_now;
 use crate::session::Session;
 use hairspring_engine::config::{TargetKind, TargetSpec};
-use hairspring_engine::confirm::{CheckKind, CheckResult, CheckStatus, ENVIRONMENT_CHANGED_KEY};
+use hairspring_engine::confirm::{
+    CheckKind, CheckResult, CheckStatus, ENVIRONMENT_CHANGED_KEY, OTHER_FAILURE_KEY,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const NOTE_CLEAN: &str = "the fixed build does not fail at this seed; another program goes another way at a seed, so this says nothing about any other seed";
@@ -265,7 +267,9 @@ impl<'c> Checks<'c> {
         }
         self.ends.append(&mut ends);
         let open = case.open_miss(is);
-        let status = if tally.failed > 0 && open.is_none() {
+        // A run that failed in another way outranks one that did not fail: the seed is not fixed.
+        let is_a_miss = tally.failed > 0 && tally.other_failure.is_none();
+        let status = if is_a_miss && open.is_none() {
             CheckStatus::Fail
         } else if done < n || tally.failed + tally.inconclusive > 0 {
             CheckStatus::Inconclusive
@@ -295,7 +299,7 @@ impl<'c> Checks<'c> {
             result = result.with_detail("mismatch", why);
         }
         if let Some(how) = tally.other_failure {
-            result = result.with_detail("other_failure", how);
+            result = result.with_detail(OTHER_FAILURE_KEY, how);
         }
         if let Some(stop) = tally.stopped {
             result = result.with_detail("stopped", stop.text());

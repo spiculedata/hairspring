@@ -20,5 +20,5 @@ pub use result::{
 };
 pub use state::{
     environment_pinned, finding_status, standing, FindingStatus, Standing, ENVIRONMENT_CHANGED_KEY,
-    RAN_KEY,
+    OTHER_FAILURE_KEY, RAN_KEY,
 };

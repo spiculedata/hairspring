@@ -1,7 +1,7 @@
 /** Every phrase the time line writes itself. Text of the program is never in here. */
 import { formatCount, plural } from '../wording';
 import { atTheEnd, seconds, stepOf, type Timeline } from './model';
-import type { ServiceEnd, TrialEvent } from './types';
+import type { PlannedFault, TrialEvent } from './types';
 
 export const TITLE = 'What happened, in guest time';
 export const NOT_KEPT = 'This trial had faults, but its events were not kept, so there is nothing to draw.';
@@ -44,26 +44,32 @@ export const isExitCode = (e: TrialEvent): boolean => (e.kind === 'end' || e.kin
 
 export function carriedOutText(t: Timeline): string {
   if (t.planned === undefined) return `${plural(t.carriedOut, 'fault', 'faults')} carried out.`;
-  if (t.planned === 0) return 'This seed planned no faults.';
-  return `${formatCount(t.carriedOut)} of ${plural(t.planned, 'planned fault was', 'planned faults were')} carried out.`;
+  if (t.planned === 0) return 'No faults were planned for this trial.';
+  const verb = t.carriedOut === 1 || t.planned === 1 ? 'was' : 'were';
+  return `${formatCount(t.carriedOut)} of ${plural(t.planned, 'planned fault', 'planned faults')} ${verb} carried out.`;
 }
 
 /** Whether a fault was going on at the end, as far as the events say. */
 export function endText(t: Timeline, lost: number): string | undefined {
   if (t.carriedOut === 0 || lost > 0) return undefined;
-  const { active, since } = atTheEnd(t);
+  const { active, killed, since } = atTheEnd(t);
   if (active.length > 0) {
     const names = active.map((f) => f.number).join(', ');
     return active.length === 1 ? `No event says that fault ${names} ended.` : `No event says that faults ${names} ended.`;
   }
+  if (killed.length > 0) {
+    const names = killed.map((f) => f.number).join(', ');
+    return killed.length === 1 ? `Fault ${names} was a kill, so its service stayed away.` : `Faults ${names} were kills, so their services stayed away.`;
+  }
   return since === undefined ? undefined : `No fault was going on at the last event; the last one had ended ${seconds(since)} before.`;
 }
+
+/** Said of a planned fault without an event: why is not known, so nothing more is said. */
+export const notMetText = (f: PlannedFault): string => `No event tells of fault ${f.number}, planned for ${seconds(f.start_ns)}.`;
 
 export const lostText = (lost: number): string => `${plural(lost, 'later event was', 'later events were')} not kept, so the end of the trial is not shown.`;
 export const tableSummary = (n: number): string => (n === 1 ? 'The one event' : `All ${formatCount(n)} events in order`);
 export const keptSummary = (n: number): string => `The first ${formatCount(n)} events in order`;
-export const endOf = (e: ServiceEnd): string => ('code' in e ? `exit code ${e.code}` : `signal ${e.signal}`);
-export const ENDS_LEAD = 'Ended before the machine stopped: ';
 
 export const WITHOUT_FAULTS = 'Run again without the faults';
 export const WITHOUT_FAULTS_STARTING = 'Starting…';

@@ -261,7 +261,7 @@ fn a_panic_in_a_later_trial_leaves_both_bundles() {
     assert_eq!(said.matches("asked for by a test").count(), 1, "{said}");
     assert!(
         said.contains("not run again")
-            && said.contains("leave out the trials judged before the crash"),
+            && said.contains("the trials and findings judged before the crash are kept"),
         "{said}"
     );
     let files = rig.bundles();
@@ -472,11 +472,148 @@ fn a_long_violation_marker_is_still_a_finding_in_a_plain_test_and_a_sweep() {
     }
 }
 
+/// Three seeds at once, on a stand-in host that says it has memory enough.
+const THREE_AT_ONCE: [(&str, &str); 1] = [("HAIRSPRING_DHYVE_SEEDS_AT_ONCE", "3")];
+
+fn with_memory(rig: &Rig) {
+    for (name, value) in [
+        ("hw.pagesize", "4096"),
+        ("vm.stats.vm.v_free_count", "16777216"),
+        ("vm.stats.vm.v_inactive_count", "0"),
+    ] {
+        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
+    }
+}
+
+fn vms(rig: &Rig) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(rig.root.join("vmm"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn wait_for_three_vms(rig: &Rig) {
+    let until = Instant::now() + PATIENCE;
+    while vms(rig).len() < 3 {
+        assert!(Instant::now() < until, "three VMs never ran at once");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn ctrl_c_while_three_seeds_run_counts_them_starts_no_more_and_leaves_no_vm() {
+    let rig = Rig::new("sigint3", &["user", "user exit_odd guest_ms=1500"], 20);
+    with_memory(&rig);
+    let cli = rig.spawn(
+        &[
+            "test", "t", "--sweep", "--seeds", "1..9", "--format", "text",
+        ],
+        &THREE_AT_ONCE,
+    );
+    wait_for_three_vms(&rig);
+    let pid = cli.id().to_string();
+    assert!(Command::new("kill")
+        .args(["-INT", &pid])
+        .status()
+        .unwrap()
+        .success());
+    let o = cli.wait_with_output().unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(EXIT_INTERRUPTED), "{said}");
+    assert_eq!(seeds_of(&rig.bundles()), vec![1, 3], "{said}");
+    let starts = std::fs::read_to_string(rig.root.join("fake/starts.log")).unwrap();
+    assert_eq!(
+        starts.lines().count(),
+        4,
+        "a prepare and one group: {starts}"
+    );
+    assert!(vms(&rig).is_empty(), "{:?}", vms(&rig));
+}
+
+#[test]
+fn after_a_kill_the_next_run_of_several_names_what_is_left_and_starts_nothing() {
+    let rig = Rig::new("sigkill3", &["user", "user guest_ms=1500"], 20);
+    with_memory(&rig);
+    let args = [
+        "test", "t", "--sweep", "--seeds", "1..4", "--format", "text",
+    ];
+    let mut cli = rig.spawn(&args, &THREE_AT_ONCE);
+    wait_for_three_vms(&rig);
+    cli.kill().unwrap();
+    cli.wait().unwrap();
+    let left = vms(&rig);
+    assert_eq!(left.len(), 3);
+    let o = rig.spawn(&args, &THREE_AT_ONCE).wait_with_output().unwrap();
+    let said = text(&o);
+    assert_ne!(o.status.code(), Some(0), "{said}");
+    for name in &left {
+        assert!(said.contains(&format!("--destroy --vm={name}")), "{said}");
+    }
+    let starts = std::fs::read_to_string(rig.root.join("fake/starts.log")).unwrap();
+    assert_eq!(
+        starts.lines().count(),
+        4,
+        "nothing new was started: {starts}"
+    );
+    // The stand-ins end by themselves; the rig is not taken away under them.
+    std::thread::sleep(Duration::from_secs(3));
+}
+
+#[test]
+fn a_number_of_seeds_that_cannot_run_at_once_is_refused_by_name() {
+    let rig = Rig::new("four", &["user"], 3);
+    let o = rig
+        .spawn(
+            &["test", "t", "--sweep", "--seeds", "1..9"],
+            &[("HAIRSPRING_DHYVE_SEEDS_AT_ONCE", "4")],
+        )
+        .wait_with_output()
+        .unwrap();
+    let said = text(&o);
+    assert_ne!(o.status.code(), Some(0), "{said}");
+    assert!(said.contains("HAIRSPRING_DHYVE_SEEDS_AT_ONCE"), "{said}");
+    assert!(!rig.root.join("fake/starts.log").exists());
+}
+
+#[test]
+fn a_seed_that_hangs_beside_others_never_leaves_a_pass_when_the_time_of_the_run_is_used_up() {
+    // One seed at a time and three: with either, seeds 1 and 3 pass, seed 2 hangs, and the run is no pass.
+    for at_once in ["1", "3"] {
+        for sweep in [false, true] {
+            let rig = Rig::new("hang3", &["user"], 3);
+            with_memory(&rig);
+            std::fs::write(rig.root.join("fake/words.2"), "hang").unwrap();
+            let mut args = vec!["test", "t", "--seed", "1", "--budget-secs", "2"];
+            if sweep {
+                args.extend(["--sweep", "--trials", "3"]);
+            }
+            let o = rig
+                .spawn(&args, &[("HAIRSPRING_DHYVE_SEEDS_AT_ONCE", at_once)])
+                .wait_with_output()
+                .unwrap();
+            let said = text(&o);
+            assert_eq!(o.status.code(), Some(3), "{at_once} {args:?}: {said}");
+            assert!(said.contains("INCONCLUSIVE"), "{said}");
+            assert!(said.contains("1 ran out of time"), "{said}");
+            // What the server decided and stored is what is read back.
+            let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
+            assert!(listing.contains("inconclusive"), "{listing}");
+        }
+    }
+}
+
 /// A sweep that found seed 1, and its bundle and run id.
 fn swept(rig: &Rig) -> (PathBuf, String) {
+    swept_with(rig, &[])
+}
+
+fn swept_with(rig: &Rig, env: &[(&str, &str)]) -> (PathBuf, String) {
     let o = rig
-        .command(&["test", "t", "--sweep", "--seeds", "1..3"])
-        .output()
+        .spawn(&["test", "t", "--sweep", "--seeds", "1..3"], env)
+        .wait_with_output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
@@ -507,6 +644,22 @@ fn a_finding_is_confirmed_by_its_run_id_and_the_checks_are_stored() {
     assert!(said.contains("3 passed, 0 failed"), "{said}");
     let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
     assert!(shown.contains("verified"), "{shown}");
+}
+
+#[test]
+fn a_finding_of_three_seeds_at_once_is_replayed_and_confirmed_one_at_a_time() {
+    let rig = Rig::new("confirm3", &["user exit_odd"], 20);
+    with_memory(&rig);
+    let (bundle, run_id) = swept_with(&rig, &THREE_AT_ONCE);
+    let bundle = bundle.display().to_string();
+    let run = |args: &[&str]| rig.spawn(args, &THREE_AT_ONCE).wait_with_output().unwrap();
+    let o = run(&["replay", &bundle]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let o = run(&["confirm", &run_id, "--strict-verify"]);
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
+    assert!(vms(&rig).is_empty(), "{:?}", vms(&rig));
 }
 
 #[test]
@@ -641,4 +794,35 @@ fn a_confirmation_whose_strict_verify_fails_is_stored() {
     assert!(said.contains("finding: confirmed"), "{said}");
     let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
     assert!(shown.contains("confirmed"), "{shown}");
+}
+
+/// Nothing a guest prints may cost the run its rows, or a program could hide its own finding.
+#[test]
+fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
+    use hairspring_store::{RunState, SqliteStore, Store};
+    let event = |l: &str| format!("E HAIRSPRING_EVENT {l}\n");
+    let work = event(r#"{"v":1,"kind":"work","proc":"p1","ops":18446744073709551615}"#);
+    let line = event(
+        r#"{"v":1,"kind":"catalog","proc":"p1","id":"a.id","type":"always","must_hit":true,"loc":{"file":"a.c","line":18446744073709551615}}"#,
+    );
+    let text_of_a_finding = "O HAIRSPRING_VIOLATION: a\\xe2\\x80\\x8bb\n".to_string();
+    for (name, said) in [("work", work), ("line", line), ("text", text_of_a_finding)] {
+        let rig = Rig::new(&format!("cli-huge-{name}"), &["user exit_odd"], 20);
+        let console = [
+            event(r#"{"v":1,"kind":"hello","sdk":"c","sdk_version":"0.1.0","proc":"p1","catalog_hash":"x","signal_handlers":false}"#),
+            said,
+            event(r#"{"v":1,"kind":"end","proc":"p1","reason":"exit","status":0,"sites":0,"evals":0,"dropped":0,"threads":0}"#),
+        ]
+        .concat();
+        std::fs::write(rig.root.join("fake/events"), console).unwrap();
+        let out = rig
+            .command(&["test", "t", "--sweep", "--seeds", "1..4"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+        let run = store.list_runs(1).unwrap().remove(0);
+        assert_eq!((run.state, run.error), (RunState::Failed, None), "{name}");
+        assert_eq!(store.count_trials(&run.id).unwrap(), 3, "{name}");
+    }
 }

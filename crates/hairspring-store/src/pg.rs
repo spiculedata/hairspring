@@ -376,6 +376,16 @@ impl Store for PgStore {
         Ok(failure_from_row(&row))
     }
 
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome> {
+        crate::pg_failures::keep(&mut *self.client()?, job_id, worker_id, new, now)
+    }
+
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>> {
         Ok(self
             .client()?
@@ -532,10 +542,7 @@ impl Store for PgStore {
             .is_some_and(|s| !s.is_terminal());
         if open {
             for f in result.failure.iter().chain(&result.more_failures) {
-                tx.execute(
-                    "INSERT INTO failures(id,run_id,target,message,original_len,shrunk_len,bundle_hash,steps_json,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-                    &[&new_id("fail"), &run_id, &f.target, &f.message, &(f.original_len as i64), &(f.shrunk_len as i64), &f.bundle_hash, &f.steps_json, &now],
-                )?;
+                crate::pg_failures::insert_once(&mut tx, &run_id, f, now)?;
             }
             tx.execute(
                 "UPDATE runs SET state=$1, steps=$2, trials=$3, error=$4, finished_at=$5 WHERE id=$6",
@@ -627,6 +634,14 @@ impl Store for PgStore {
             .collect())
     }
 
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>> {
+        let row = self.client()?.query_opt(
+            "SELECT payload_json FROM events WHERE run_id=$1 AND kind=$2 ORDER BY id DESC LIMIT 1",
+            &[&run_id, &kind],
+        )?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
     fn ingest_trials(
         &self,
         job_id: &str,
@@ -646,6 +661,14 @@ impl Store for PgStore {
 
     fn count_trials(&self, run_id: &str) -> Result<u64> {
         trials::count_trials(&mut *self.client()?, run_id)
+    }
+
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64> {
+        let row = self.client()?.query_one(
+            "SELECT COUNT(*) FROM trials WHERE run_id=$1 AND verdict=$2",
+            &[&run_id, &verdict.as_str()],
+        )?;
+        Ok(row.get::<_, i64>(0) as u64)
     }
 
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {

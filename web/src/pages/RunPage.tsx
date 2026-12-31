@@ -20,7 +20,7 @@ import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
 import { WaysOfFailing } from '../ways/WaysOfFailing';
 import { STORED_FAILURES } from '../ways/waysWording';
-import { noFailuresText } from '../wording';
+import { noFailuresText, plural } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
 import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
@@ -127,10 +127,11 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
               </ErrorBoundary>
             )}
             {failures.length > 0 && <h2>{STORED_FAILURES}</h2>}
-            <ul>
+            <ul className="stored-failures">
               {failures.map((f) => (
                 <li key={f.id}>
-                  <Link to={`/failures/${f.id}`}>{f.message}</Link> <span className="muted">({f.shrunk_len} steps)</span>
+                  <Link to={`/failures/${f.id}`}>{f.message}</Link>
+                  {f.shrunk_len > 0 && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
                 </li>
               ))}
             </ul>

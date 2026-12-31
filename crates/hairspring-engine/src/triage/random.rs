@@ -12,6 +12,9 @@ const MIN_KEY_CHARS: usize = 16;
 const MIN_KEY_DIGIT_RUNS: usize = 3;
 /// A longer one is not looked at whole: every dash in it begins another look.
 const MAX_KEY_CHARS: usize = 128;
+/// Letters in a row that make a word within such an id, and how much may follow them: `Step12`.
+const MIN_WORD_CHARS: usize = 3;
+const MAX_WORD_TAIL: usize = 3;
 /// What `mktemp` and its like put after `tmp`.
 const MIN_TEMP_CHARS: usize = 6;
 /// The parts of a UUID, in characters.
@@ -45,7 +48,8 @@ fn temp_len(text: &str) -> Option<usize> {
     (random >= MIN_TEMP_CHARS).then_some("tmp".len() + joint + random)
 }
 
-fn key_len(text: &str) -> Option<usize> {
+/// The length of an id with dashes or underlines at the start of `text`.
+pub(super) fn key_len(text: &str) -> Option<usize> {
     let part = |b: &u8| b.is_ascii_alphanumeric() || b"_-+=".contains(b);
     let len = text
         .bytes()
@@ -67,6 +71,45 @@ fn key_len(text: &str) -> Option<usize> {
     fits.then_some(len)
 }
 
+/// The parts of an id with dashes, up to `len`, that stand before the first one with a meaning: `2026-12-30` in
+/// `2026-12-30-Paid`. 0 when that one comes first. `text` is what is left of the id.
+pub(super) fn meaningless_len(text: &str, len: usize) -> usize {
+    let mut at = 0usize;
+    for part in text[..len].split(|c: char| !c.is_ascii_alphanumeric()) {
+        if is_word(part) {
+            return at.saturating_sub(1);
+        }
+        at += part.len() + 1;
+    }
+    len
+}
+
+/// Whether a part of an id is a name that somebody chose, perhaps with a number after it: `OrderPaid`, `orderId`, `Step2`.
+/// Most of it is runs of at least three letters, each with no capital after its first. Random letters rarely look like that.
+fn is_word(part: &str) -> bool {
+    let letters = len_while(part, |c| c.is_ascii_alphabetic());
+    if part.len() - letters > MAX_WORD_TAIL.min(letters) {
+        return false;
+    }
+    let word = &part[..letters];
+    if word.bytes().all(|b| b.is_ascii_uppercase()) {
+        return letters >= MIN_WORD_CHARS;
+    }
+    let mut long = 0;
+    let mut run = 0;
+    for (i, b) in word.bytes().enumerate() {
+        run = if b.is_ascii_uppercase() { 1 } else { run + 1 };
+        let ends = word
+            .as_bytes()
+            .get(i + 1)
+            .is_none_or(u8::is_ascii_uppercase);
+        if ends && run >= MIN_WORD_CHARS {
+            long += run;
+        }
+    }
+    long * 2 > letters
+}
+
 /// A random name at the start of `text`: what of it stays, and how many bytes it takes. `before` is the character ahead of it.
 pub(super) fn random_part(before: Option<char>, text: &str) -> Option<(&'static str, usize)> {
     if let Some(len) = uuid_len(text) {
@@ -83,7 +126,7 @@ pub(super) fn random_part(before: Option<char>, text: &str) -> Option<(&'static 
             return Some(("", run.len()));
         }
     }
-    key_len(text).map(|len| ("", len))
+    None
 }
 
 /// A run of letters and digits that is an id.

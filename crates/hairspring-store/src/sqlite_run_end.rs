@@ -28,7 +28,8 @@ pub(crate) fn cancel(
     Ok(n > 0)
 }
 
-/// Moves a queued or running run to the error state and appends `event`, in one transaction.
+/// Moves a queued or running run to the error state and appends `event`, in one transaction. Its trial count is the rows it
+/// holds: a worker that died says nothing about the trials it did not hand over.
 pub(crate) fn finish_as_error(
     conn: &mut Connection,
     id: &str,
@@ -38,7 +39,7 @@ pub(crate) fn finish_as_error(
 ) -> Result<bool> {
     let tx = crate::sqlite_tx::write_tx(conn)?;
     let n = tx.execute(
-        "UPDATE runs SET state='error', steps=0, trials=0, error=?, finished_at=? WHERE id=? AND state IN ('queued','running')",
+        "UPDATE runs SET state='error', steps=0, trials=(SELECT COUNT(*) FROM trials WHERE run_id=runs.id), error=?, finished_at=? WHERE id=? AND state IN ('queued','running')",
         params![reason, now, id],
     )?;
     if n > 0 {

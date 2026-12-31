@@ -62,6 +62,8 @@ with `tmp`, and long ids of mixed letters and digits all become `#`. What stays,
 - `os error 28`, `ORA-00060`, `E11000`, SQLSTATE codes, and `ERROR 1213 (40001)` or `Error 1213:`;
 - the line in a source file, such as `stock.rs:12`.
 
+In an id with dashes or underlines the words stay: `OrderPaid-2026-12-30` becomes `OrderPaid-#`.
+
 Known to go wrong: a base64 id with a `/` in it, an id with no digits, and a random name that doesn't begin with `tmp` make two failures
 look different. An error number that the list above doesn't have, such as `Msg 2627` or `[1213]`, is taken out, so two errors look the same.
 
@@ -72,15 +74,61 @@ shared first, each with the first trial and the place where it was printed. Trea
 
 - Hermit keeps the output of failing trials until the run has used up its room for output, and of the first 32 trials and about one passing trial in a
   hundred after that. The answer says how many outputs were read, and why the others weren't.
-- The `dhyve` backend and `sim` and `wasm` targets store no output, exit code or property counts for a trial. There the groups come from the
+- The `dhyve` backend keeps output and exit codes by the same rules as Hermit. Its trials count in no property rate, so a failed property is
+  read from the trial's reason.
+- `sim` and `wasm` targets store no output, exit code or property counts for a trial. There the groups come from the
   reason alone, which names a property if one failed; no line is ever called new, and all trials that only say `exit code 1` are one group.
 - A passing trial is one whose verdict is a pass, whether or not it counts towards a failure rate.
 - A run made by a tool that does not write to the run store, such as the Dapr simulator, cannot be shown.
 - Output with a part missing is used, but a line that was cut in half is never called new.
+- Passing output whose middle was cut out counts as read. So a line that passing trials printed only in the part that was cut can be called new. The
+  answer says how many outputs had a part missing.
 - If a passing trial lost output before Hairspring could keep it (`incomplete` in its record), no line of the run is called new, because the lost part
   may have held it.
 - In a guest with several services, the lines of a service other than the one under test start with its name, as in `db: FATAL: ...`.
 - One answer reads for at most ten seconds, at most 32 MiB of output from passing trials and 32 MiB from failing ones. It shows the 50 groups with the
   most trials and counts them all. When it stopped at a limit it says which.
 
-The command can be used while a run goes on, but most backends store their trials only when the run ends, so there may be nothing to see until then.
+Trials are stored as they are judged, so the command can be used while a run goes on, and after a run that was cancelled or crashed.
+
+## Going on for a set time
+
+`--for` makes a sweep go on over new seeds until the time is spent, and shows each new way of failing when it is found:
+
+```bash
+hairspring test shop --sweep --for 8h
+hairspring test shop --sweep --for 30m --stop-after 3 --seed 1
+```
+
+For the demo `lock-lease`, `hairspring test lock-lease --sweep --for 5m --stop-after 1 --seed 7` prints something like
+
+```text
+hairspring: sweeping lock-lease from seed 7 for 5m
+  run run_0123456789abcdef, seeds from 7
+  new after 0s: seed 7: invariant violated after # steps
+hairspring: enough different ways of failing were found: 433 trials in 0s
+  1 way of failing in 433 failing trials
+  output read of 0 of 433 failing trials (433 not kept)
+  output read of 0 of 0 passing trials
+  no output of a passing trial could be read, so no line is called new, and trials that only ended with the same exit code are not told apart
+
+1. 433 trials, seeds 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 423 more
+   invariant violated after # steps
+   for example: invariant violated after 418 steps
+   run the first again: hairspring test lock-lease --sweep --seeds 7..8
+
+A group failed in the same way. That is not proof of one bug.
+Bundles are in .hairspring/bundles.
+```
+
+- The time has a unit: `90s`, `30m`, `8h` or `2d`, at most `30d`. It takes one target.
+- One stored run holds at most 10,000 trials, so a long search is several runs that follow each other, with no seed run twice. Each can be
+  read with `hairspring show` and `hairspring bugs`; the summary at the end covers them all.
+- Every minute a line says how many trials ran, how many ways of failing there are, and how long ago the last new one was found. A search
+  that finds nothing new for a long time may need another test more than it needs more time.
+- `--stop-after N` ends it once N different ways of failing were found. The run it was in is then stored as cancelled.
+- Ctrl-C ends it, keeps everything judged and prints the summary.
+- Each run starts its target afresh, and the time a backend needs before the first trial of a run (a prepare on `dhyve`) is not cut short, so the command can take longer than the time given.
+- It exits 1 if anything failed, 0 if nothing did, 3 if nothing failed and some trials gave no answer, 2 on an error and 130 on Ctrl-C or when its run was cancelled.
+
+It takes seeds in order. It does not learn from what it sees.

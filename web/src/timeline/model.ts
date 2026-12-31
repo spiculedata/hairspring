@@ -1,5 +1,8 @@
 /** From the events of a trial to what is drawn: lanes, gaps and quiet times. No words and no React. */
-import type { FaultPlan, TrialEvent, TrialEvents } from './types';
+import type { FaultPlan, PlannedFault, TrialEvent, TrialEvents } from './types';
+
+/** The one kind of fault that has no end: the service is not started again. */
+const KILL = 'kill';
 
 export type FaultStep = 'begins' | 'ends' | 'skipped';
 
@@ -105,11 +108,29 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
   };
 }
 
-/** The faults that no event ends, and the time from the end of the last one to the last event. */
-export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; readonly since?: number } {
+/** The faults that no event ends, the kills, which have no end, and the time from the end of the last fault to the last event. */
+export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; readonly killed: readonly FaultSpan[]; readonly since?: number } {
   const all = t.lanes.flatMap((l) => l.faults);
   const ended = all.flatMap((f) => (f.to === undefined ? [] : [f.to]));
-  return { active: all.filter((f) => f.to === undefined), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
+  const open = all.filter((f) => f.to === undefined);
+  return { active: open.filter((f) => f.kind !== KILL), killed: open.filter((f) => f.kind === KILL), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
+}
+
+/** The planned faults that no event tells of, not even that they were left out. Not known, so empty, when later events were lost. */
+export function notMet(events: TrialEvents, plan: FaultPlan | undefined): readonly PlannedFault[] {
+  const met = new Set(events.list.map((e) => e.fault));
+  return plan === undefined || events.lost > 0 ? [] : plan.planned.filter((f) => !met.has(f.number));
+}
+
+/** The services whose last word is that they ended by themselves, each with its exit code when the event has one. */
+export function ownEnds(events: TrialEvents): ReadonlyMap<string, string | undefined> {
+  const ends = new Map<string, string | undefined>();
+  for (const e of events.list) {
+    if (e.service === undefined) continue;
+    if (e.kind === 'end') ends.set(e.service, /^-?\d{1,10}$/.test(e.detail ?? '') ? e.detail : undefined);
+    else if (e.kind === 'start') ends.delete(e.service);
+  }
+  return ends;
 }
 
 const NS_PER_S = 1e9;

@@ -113,7 +113,8 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 Open a failure from Failures, from a run's Failures tab, or from the search box. The failure page shows the shortest
 failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
-recorded with it, or **Show every state**. **Replay** runs the stored steps once more on the server and says whether this bundle
+recorded with it, or **Show every state**. The `dhyve` backend
+stores a failing seed without steps, so its page is headed "a stored failure" and lists none. **Replay** runs the stored steps once more on the server and says whether this bundle
 fails again. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
@@ -277,8 +278,8 @@ underline as well as by colour, and on a phone the tab row scrolls sideways inst
 result in words, by a mark and by colour. Each seed links to its trial. A run of more than 40 trials has one line for
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
-infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run; points inside its trials are described [below](#ways-of-failing-points-faults-and-services). The section is shown only
+infrastructure error may never have started. The results are stored as the trials are judged, so a run still going, and one
+that was cancelled or ended in an error, shows those it had judged by then. There is one saved point in a run; points inside its trials are described [below](#ways-of-failing-points-faults-and-services). The section is shown only
 when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
@@ -306,16 +307,19 @@ are counted in words and are not in the list. It is the answer of [`GET /api/run
 also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
 
 **Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
-output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. When the repeat of the
-trial could not be shown to be the same run, nothing was run from there, and the page says so.
+output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. A branch
+whose trial was not repeated and checked has no result from its point: the page says so and gives no count of failures. A run that is itself a branch says where it starts, and
+says that its seeds start there only once that check is stored.
 
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
 slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. The sentence above it says how many of the planned faults were
-carried out, and whether one was still going on at the last event. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
+carried out, whether one was still going on at the last event, and which planned fault no event tells of. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
 **Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
+That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
 
-**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a target with several services it
-also lists them as one stored trial of the newest run left them: the faults each had and how it ended, or that this is not known.
+**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a Compose project it
+also lists the services that one stored trial of the newest run names: the faults each had, and the exit code of one that ended by itself. When not all events were kept it says that
+the end is not known. How the test itself ended is on the trial's page.
 
 ## Searching a run's output
 

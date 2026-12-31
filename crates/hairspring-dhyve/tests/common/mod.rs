@@ -350,21 +350,30 @@ impl Rig {
 
     /// Files and sockets left under the state directory with the given extension.
     pub fn left(&self, extension: &str) -> Vec<PathBuf> {
-        fn walk(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
+        self.left_where(|p| p.extension().is_some_and(|e| e == extension))
+    }
+
+    /// As [`Rig::left`], for files with just this name.
+    pub fn left_named(&self, name: &str) -> Vec<PathBuf> {
+        self.left_where(|p| p.file_name().is_some_and(|n| n == name))
+    }
+
+    fn left_where(&self, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        fn walk(dir: &Path, wanted: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
             };
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    walk(&path, extension, out);
-                } else if path.extension().is_some_and(|e| e == extension) {
+                    walk(&path, wanted, out);
+                } else if wanted(&path) {
                     out.push(path);
                 }
             }
         }
         let mut out = Vec::new();
-        walk(&self.host.state_dir, extension, &mut out);
+        walk(&self.host.state_dir, &wanted, &mut out);
         out
     }
 }

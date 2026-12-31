@@ -1,5 +1,6 @@
 import { formatCount, plural } from '../wording';
 import { isGoingOn, type Branch, type PointAt } from './branches';
+import type { PointRoot } from './SavedPointPanel';
 
 export const BRANCHES_TITLE = 'Points inside a trial';
 export const BRANCHES_LEAD = 'A point is a moment of a trial from which other seeds were run. The trial is run again up to it and checked first. The trial and its result stay as they are.';
@@ -21,17 +22,32 @@ export const COUNT_LABEL = 'Processor branches after the save';
 export const SEEDS_LABEL = 'Seeds to run';
 export const PROGRAM_SEED_NOTE = 'A new seed changes thread switches and the kernel’s random numbers from that moment on. A seed the program has already read does not change.';
 
-/** What stands in the place of "saved once, before any seed was used" when the run is a branch. */
-export const branchRoot = {
+const CHECKED_ROOT = {
   name: 'Chosen point',
   detail: 'The machine was saved at this moment of an earlier trial.',
   caption: 'The seeds of this run start from this one point.',
 } as const;
 
+const UNKNOWN_ROOT = {
+  name: 'Start not known',
+  detail: 'No record says that these seeds started from the chosen point.',
+} as const;
+
+/** What stands in the place of "saved once, before any seed was used" when the run is a branch. Only a checked one is said to start from its point. */
+export function branchRoot(b: Branch): PointRoot {
+  if (b.checked === true) return CHECKED_ROOT;
+  if (isGoingOn(b)) return { name: 'Chosen point', detail: 'The trial is run again up to this moment and checked first.', caption: 'The seeds of this run are to start from this one point.' };
+  if (b.state === 'cancelled') return { ...UNKNOWN_ROOT, caption: 'This branch was cancelled and stored no record of the check of its trial.' };
+  return { ...UNKNOWN_ROOT, caption: 'The trial this branch starts from was not repeated and checked, so these seeds are not used as results from the chosen point.' };
+}
+
+/** While it is not known whether the run is a branch, or has any. */
+export const ROOT_NOT_KNOWN: PointRoot = { detail: 'The machine was saved here.', caption: 'The seeds of this run start from one saved point.' };
+
 export const ROOT_WITH_BRANCHES = 'The seeds of this run start from this one saved point. Points inside its trials are listed below.';
 
-/** Said of a branch whose repeat did not come out as the trial did. */
-export const NOT_THE_SAME = 'The repeat could not be shown to be the same run, so nothing was run from here';
+/** Said of a branch that nobody showed to start from its point; the server then sends no count of failures. */
+export const NOT_CHECKED = 'Not repeated and checked: no result from this point';
 export const AFTER_LINE = 'Right after the line';
 export const CHOSEN_MOMENT = 'A chosen moment';
 
@@ -46,7 +62,7 @@ export const fromTrial = (b: Branch): string => `Trial ${b.trial}, seed ${b.tria
 
 export function branchResult(b: Branch): string {
   if (isGoingOn(b)) return b.state === 'queued' ? 'waiting for a worker' : 'running';
-  if (b.checked === false) return b.state === 'cancelled' ? 'cancelled' : NOT_THE_SAME;
+  if (b.checked !== true) return b.state === 'cancelled' ? 'cancelled' : NOT_CHECKED;
   const seeds = `${plural(b.trials, 'other seed', 'other seeds')} from here`;
   if (b.violations !== null && b.violations > 0) return `${seeds}: ${formatCount(b.violations)} failed`;
   return b.state === 'error' ? `${seeds}, ended in an error` : `${seeds}: no failure seen`;

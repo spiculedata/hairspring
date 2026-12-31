@@ -122,7 +122,7 @@ button.linklike { background: none; color: var(--fg); border: 0; font-weight: in
 .badge-good::before { content: '✓' / ''; } .badge-bad::before { content: '✕' / ''; } .badge-busy::before { content: '●' / ''; } .badge-idle::before { content: '–' / ''; } .badge-gap::before { content: '△' / ''; }
 .lead { font-size: 1.05rem; margin: .25rem 0 0; }
 .muted { color: var(--muted); } .error { color: var(--bad); }
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; } .facts dt { color: var(--muted); } .facts dd { margin: 0; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; } .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
 /* The facts that name a run: one quiet row under its title, which wraps between facts and not inside an id. */
 .facts.facts-row { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0 0 var(--space-4); font-size: var(--text-s); }
 .facts-row > div { display: flex; gap: .4rem; min-width: 0; } .facts-row dd { min-width: 0; overflow-wrap: anywhere; } .facts-row .time-relative { display: inline; margin-left: .25rem; }
@@ -167,3 +167,5 @@ ol.activity li { padding: .35rem 0; border-bottom: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+/* Each link alone on its line is a target of its own: 24 px high at least. */
+.stored-failures a { display: inline-block; min-height: 24px; overflow-wrap: anywhere; }

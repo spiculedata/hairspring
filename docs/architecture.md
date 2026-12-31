@@ -111,6 +111,7 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 | `sim` | yes | no | yes | no | no | no | no | no | not stated |
 | `wasm` | yes | no | yes | no | no | no | no | no | not stated |
 | `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
+| `dhyve` (experimental, off by default) | yes | yes | no | yes | no | no | yes | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -249,6 +250,17 @@ Stored run mode).
   simulation target), run in the same batches of `parallelism`, judged in seed order, bounded by the trial budget, the
   wall-clock budget and, for simulations, the step budget. The progress callback is called after every batch and a
   cancel keeps the trials judged so far.
+- **Stored as judged.** A backend hands over each row once nothing can change it any more (on Hermit a violation is
+  first confirmed), and each failure that will be in its result (`hairspring_engine::judged`). A thread beside the run
+  stores them: a failing trial at once, passing trials together at most about 100 ms later (a remote worker sends them
+  about once a second). The run never waits for the store. It does share the computer
+  with it: on a busy laptop, with a third of the trials failing, 10,000 trials that did nothing took about 0.1 ms each longer with SQLite and
+  1.5 ms with PostgreSQL in a container; with trials of 20 ms there was no difference. When the run ends, only the rows not stored yet are added,
+  so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
+  refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
+  later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
+  stored twice. A run that is killed loses at most what was judged in the last moment. A remote worker sends the bundle
+  of a failure with the run's result, so for a remote run that is cancelled the failing trial is kept, with its seed and reason, and the bundle is not.
 - **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout, `cut` for a trial the
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
   it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
@@ -289,7 +301,8 @@ Stored run mode).
   ended by itself or by the trial's own limit (`trial_timeout_secs`, its own fuel, or a whole simulation round of
   steps). A trial cut short by what was left of the run's budget, in wall-clock time or in steps, is stored with the
   verdict `cut`, written by the code that cuts it (Hermit, WebAssembly and simulation sweeps; the VM backend does not
-  shorten a trial, so it has none). `cut` counts with the inconclusive trials in every count, so the counts still add up,
+  shorten a trial, so it has none; a seed that ran out of time beside others and was not run again alone used the whole limit of a trial,
+  and is inconclusive). `cut` counts with the inconclusive trials in every count, so the counts still add up,
   and the seed is not run. A trial killed by the run's limit decides nothing, whatever it had printed (docs/guest-protocol.md): no violation and no bundle come from it. A simulation that found its violation before its step budget ended was not killed, and stays a violation. A sweep in which every trial was cut ran no seed: with a named range it is inconclusive (exit 3), with none it is the existing error that nothing was rated (exit 2); a simulation sweep under 100,000 steps ends the same way, because a round needs that many. A coverage line for seeds with a hole in them (one cut, later ones run) names the lowest seed not run and no range. `next_seed` is the lowest seed
   that did not run: with trials running side by side, seeds after it may already have run, and they run again if the
   sweep goes on from `next_seed`. A backend that cannot tell must record the trial as cut. The server reads the verdicts
@@ -365,7 +378,7 @@ Stored run mode).
   `get_run`, once the run is over.
 - **Memory.** A sweep keeps a record per trial until it finishes, so its in-memory log is bounded
   (`HermitSettings::sweep_kept_bytes` and `sweep_digest_bytes`). Kept detail and output stop at 64 MiB: the later rows
-  stay and leave those parts out. Digests are never altered or left out of a row (they carry the property statistics, and
+  stay, leave those parts out and say so (`kept_dropped`, stored as `dropped_cap`). Digests are never altered or left out of a row (they carry the property statistics, and
   a catalog update must reach the server before a digest refers to it). Instead, a sweep whose digests reach 64 MiB, the
   server's own per-run allowance (`MAX_DIGEST_BYTES_PER_RUN`; a test keeps the two equal), ends after the batch in
   progress, so it holds at most one batch more. It then holds fewer rows than its budget without having run out of time,

@@ -60,7 +60,9 @@ describe('the words', () => {
     expect(branchResult(branch())).toBe('10 other seeds from here: no failure seen');
     expect(branchResult(branch({ violations: 2 }))).toBe('10 other seeds from here: 2 failed');
     expect(branchResult(branch({ state: 'running', checked: null }))).toBe('running');
-    expect(branchResult(branch({ state: 'error', checked: false, trials: 0 }))).toMatch(/nothing was run from here/);
+    expect(branchResult(branch({ state: 'error', checked: false, trials: 0, violations: null }))).toBe('Not repeated and checked: no result from this point');
+    expect(branchResult(branch({ state: 'cancelled', checked: null, trials: 3, violations: null }))).toBe('cancelled');
+    expect(branchResult(branch({ state: 'passed', checked: null, trials: 3, violations: null }))).toBe('Not repeated and checked: no result from this point');
   });
 
   it('give the exact place once it is known', () => {

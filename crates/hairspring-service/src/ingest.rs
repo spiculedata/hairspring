@@ -12,7 +12,7 @@ use hairspring_engine::config::MAX_TRIALS_CAP;
 use hairspring_engine::kept_output::{
     INCOMPLETE_KEY, MAX_SERVICES, MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
 };
-use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+use hairspring_engine::trial_log::{ReportedVerdict, TrialReport, MAX_COUNTER};
 use hairspring_props::limits::MAX_IDS_PER_RUN;
 use hairspring_props::record::{TrialRecord, MAX_DETAIL_BYTES};
 use hairspring_props::trial::failure_basis;
@@ -213,7 +213,7 @@ fn check_report(
     }
     hash_field(&r.behaviour_hash, "behaviour hash").map_err(|e| label(&e.to_string()))?;
     fingerprint_field(&r.schedule_fp).map_err(|e| label(&e.to_string()))?;
-    let limit = i64::MAX as u64;
+    let limit = MAX_COUNTER;
     if r.syscalls > limit || r.work_ops > limit || r.elapsed_ms > limit {
         return Err(label("a counter is out of range"));
     }
@@ -265,6 +265,7 @@ fn check_report(
         digest: r.digest.clone(),
         detail: r.detail.as_ref().map(|d| d.clone().into_bytes()),
         output: r.output.as_ref().map(|o| o.clone().into_bytes()),
+        kept_dropped: r.kept_dropped,
         on_digest_cap: None,
     };
     let rows = r.catalog.iter().map(row_record).collect();

@@ -131,6 +131,11 @@ fn clean_step(step: &Step) -> Result<Step, ServiceError> {
     })
 }
 
+/// A failure handed over while its run goes on, cleaned as one in an outcome is.
+pub(crate) fn failure(f: &FailureReport, run_target: &str) -> Result<FailureReport, ServiceError> {
+    clean_failure(f, run_target)
+}
+
 fn clean_failure(f: &FailureReport, run_target: &str) -> Result<FailureReport, ServiceError> {
     if f.target != run_target {
         return Err(invalid("failure target does not match the run's target"));
@@ -315,6 +320,44 @@ mod tests {
         assert_eq!(public_text("a\nb\u{202E}c"), "a b c");
         let exact = "x".repeat(MAX_MESSAGE_CHARS);
         assert_eq!(public_text(&exact), exact);
+    }
+
+    #[test]
+    fn a_saved_point_that_is_not_in_its_form_is_not_kept() {
+        use hairspring_engine::branch::ReachedStep;
+        let good = SavedPoint {
+            input_id: "ab".repeat(32),
+            save_count: 9,
+            branch: Some(BranchReceipt {
+                run_id: "run_0123".into(),
+                trial: 0,
+                checked: true,
+                same_devices: true,
+                steps: vec![ReachedStep {
+                    seed: 1,
+                    branches: 5,
+                    behaviour: "b1".into(),
+                }],
+                line: Some("a\nb".into()),
+            }),
+            lines: vec![],
+        };
+        let kept = saved_point(&good).unwrap();
+        assert_eq!(kept.branch.unwrap().line.as_deref(), Some("a b"));
+        let without = |change: fn(&mut BranchReceipt)| {
+            let mut bad = good.clone();
+            change(bad.branch.as_mut().unwrap());
+            saved_point(&bad)
+        };
+        assert_eq!(without(|b| b.run_id = "run 1\u{202e}".into()), None);
+        assert_eq!(without(|b| b.run_id = String::new()), None);
+        assert_eq!(without(|b| b.steps.clear()), None);
+        assert_eq!(without(|b| b.steps[0].behaviour = "b 1".into()), None);
+        let short = SavedPoint {
+            input_id: "abab".into(),
+            ..good.clone()
+        };
+        assert_eq!(saved_point(&short), None);
     }
 
     #[test]

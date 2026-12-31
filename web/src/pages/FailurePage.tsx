@@ -35,6 +35,9 @@ export function FailurePage({ id }: { id: string }) {
   const ranNothing = replay?.ran === false;
   const stepsToShow = ranNothing ? steps : (replay?.steps ?? steps);
 
+  // The dhyve backend stores a failing seed without steps.
+  const hasSteps = record.shrunk_len > 0 || stepsToShow.length > 0;
+
   const runReplay = async () => {
     try {
       setReplayError(undefined);
@@ -46,7 +49,7 @@ export function FailurePage({ id }: { id: string }) {
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: record.target, to: runPath(record.run_id) }, { label: 'Failure' }]} />
-      <h1>{record.target}: shortest failing steps</h1>
+      <h1>{record.target}: {hasSteps ? 'shortest failing steps' : 'a stored failure'}</h1>
       <p>{record.message}</p>
       <div className="actions">
         {refusals.replay === undefined && <button onClick={runReplay}>Replay</button>}
@@ -63,7 +66,7 @@ export function FailurePage({ id }: { id: string }) {
         </p>
       )}
       {replay && !ranNothing && <ReplayVerdict replay={replay} />}
-      <FailureSteps steps={stepsToShow} />
+      {hasSteps && <FailureSteps steps={stepsToShow} />}
       <FailureConfirmation failureId={id} refusal={refusals.confirm} wallSecs={refusals.confirmWallSecs} />
       <h2>Bundle</h2>
       <pre className="log log-wrap" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>
