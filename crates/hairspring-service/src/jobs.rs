@@ -675,7 +675,6 @@ impl Service {
         );
 
         let (result, stored) = std::thread::scope(|scope| {
-            let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             scope.spawn(|| {
                 let mut last = Instant::now();
                 while !done.load(Ordering::SeqCst) {
@@ -708,22 +707,30 @@ impl Service {
                 }
                 true
             };
+            let spec = engine.config().targets.get(&job.target);
+            let turn = match spec.is_some_and(|s| is_dhyve(&s.kind)) {
+                false => Ok(Some(None)),
+                true => catch_unwind(AssertUnwindSafe(|| self.turns.run(&go_on).map(Some))),
+            };
+            let turn = match turn {
+                Ok(Some(turn)) => turn,
+                // Nothing was started, so there is nothing to store.
+                not_started => {
+                    done.store(true, Ordering::SeqCst);
+                    let stopped = || Ok(RunOutcome::error("stopped before it was started"));
+                    return (not_started.map(|_| stopped()), 0);
+                }
+            };
+            started.set(true);
+            let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                let spec = engine.config().targets.get(&job.target);
-                let _turn = match spec.is_some_and(|s| is_dhyve(&s.kind)) {
-                    false => None,
-                    true => match self.turns.run(&go_on) {
-                        None => return Ok(RunOutcome::error("stopped before it was started")),
-                        turn => turn,
-                    },
-                };
-                started.set(true);
                 engine.run(&req, &mut |p| {
                     let _ = self.report_progress(&job.run_id, &p);
                     let _ = self.heartbeat(&job.job_id, worker_id);
                     go_on()
                 })
             }));
+            drop(turn);
             // However the engine ended, what it had judged is stored first.
             judged.close();
             let stored = keeper.join().unwrap_or(0);
