@@ -71,7 +71,7 @@ in the list, and its page opens as soon as the server accepts it:
 
 ### 3. Read a run
 
-![A run page for pubsub-buggy: Failed, a panel of what the run shows and does not show, four tabs, an empty property table and a coverage section.](images/ui/run-properties-light.png)
+![A run page for pubsub-buggy: Failed, a panel of what the run shows and does not show, four of the five tabs (the picture is older than the Output tab), an empty property table and a coverage section.](images/ui/run-properties-light.png)
 
 *A run page, Properties tab. Simulation data: no named properties, so the table is empty.*
 
@@ -236,11 +236,12 @@ keyboard, with a link to the glossary entry. The definitions are shortened from 
 
 ## Tabs on the run page
 
-A run page shows the run's facts, its Cancel button and the "what this run shows" panel at the top, and below them four
+A run page shows the run's facts, its Cancel button and the "what this run shows" panel at the top, and below them five
 tabs: **Properties** (the property table and the coverage chart), **Seeds and trials** (a link to the seed explorer,
 and what the seeds start from),
+**Output** (a [search of what the trials wrote](#searching-a-runs-output)),
 **Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
-arrive). The chosen tab is kept in the address as `?tab=seeds`, `?tab=failures` or `?tab=activity`; the Properties tab
+arrive). The chosen tab is kept in the address as `?tab=seeds`, `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
 is the plain address `/runs/<run id>`, which also opens on it. An address with an unknown tab name opens Properties.
 Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
@@ -266,6 +267,37 @@ page's event stream (`/api/runs/{id}/events`) stays open for as long as the page
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
 tab is hidden. When the server ends the stream while the run is still going (it does after ten minutes) the page opens it again
 after the last event it read, less often while nothing new comes, and stops when an event says that the run is over.
+
+## Searching a run's output
+
+The **Output** tab of a run looks for a text in what the run's trials wrote to standard output and standard error. Type the
+text, choose which trials and which stream if you want fewer, and press **Search**. The text is looked for within a line and
+is not a pattern. The search is part of the address, so a link to it can be shared.
+
+- One sentence gives the answer. It says that no trial has the text only when all output of every trial was read. With a filter it
+  names what was searched, for example "No failed trial has the text in stderr", because it knows nothing about the rest.
+- Under it is a list of what was not read: trials that kept no output, output that was cut, trials that are not stored, or a run that has not
+  finished, was cancelled or ended in an error. Such a run may have run trials that were never reported.
+- **Seeds** splits the trials into those that have the text, those that do not and those for which it cannot be told, by
+  failed, passed and other, and lists the seeds of each. "Other" holds trials without an answer and those left out of the rates.
+- **Lines** shows each matching line with one line before and after it. Its link opens the trial's page at that line.
+
+Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
+[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped before anything is kept, and leave no trace. A long search is read in steps; when it stops before the end, the page says so
+and **Search the rest** goes on.
+
+Lines are listed by trial, then standard output before standard error, then by line number. That is the order each stream
+was recorded in. No time order between the two streams, or between threads or processes that share one, is recorded.
+
+Control characters are shown spelled out, for example a tab as `\u{9}`. You can search for text copied from the page: `\u{9}` in the text
+stands for the tab as well as for those five characters.
+
+A trial whose guest ran several services says for each line which one printed it, and the trial's page has a **Service** list to
+choose whose output is shown.
+
+On a trial's page the line numbers count the kept lines of the stream from 1. An address with
+`?stream=stderr&line=120` opens that stream, marks the line and scrolls to it, and shows the lines around it when it is not
+in the end part that the page shows otherwise. The page says so when the kept output has no such line.
 
 ## Comparing two runs
 

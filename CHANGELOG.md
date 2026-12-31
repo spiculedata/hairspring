@@ -14,6 +14,12 @@
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that no passing trial printed and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
+- Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
+  `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
+  each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
+  and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
+  answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
+  page at a line. See `docs/web-ui.md` and `docs/api.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with

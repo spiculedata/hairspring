@@ -17,6 +17,8 @@ Send `Accept: application/x-ndjson`. The header is the only switch (there is no 
 | `GET /api/runs/{id}/properties` | `properties` |
 | `GET /api/runs/{id}/trials` | `trials` |
 | `GET /api/runs/{id}/coverage` | `points` |
+| `GET /api/runs/{id}/output/search` | `hits` |
+| `GET /api/runs/{id}/output/seeds` | `trials` |
 
 The seed strip, single objects (a run, a property, a trial), downloads, and every `POST` ignore the header and answer
 as before. The response is JSON unless NDJSON is asked for more strongly than JSON: `application/json, application/x-ndjson`
@@ -88,5 +90,13 @@ serves; those messages are not under `guest` there either. Treat them as untrust
 {"_kind":"property","evals":4,"first_failing_seed":"2","guest":{...},"idx":0,"status":"violation",...}
 {"_next":null}
 ```
+
+`hairspring search-output <run> <text> --json` prints:
+
+1. One line with `"_kind":"search"`: the run, what was read (`read`, `read_everything`, and the reason in `unread` when that is false) and how many trials have the text,
+   do not have it or cannot be told (`trials`, by `failed`, `passed` and `other`).
+2. One line per matching line with `"_kind":"line"` (the objects of `GET /api/runs/{id}/output/search`), or with `--seeds`
+   one per trial with `"_kind":"trial"` (the objects of `GET /api/runs/{id}/output/seeds`).
+3. `{"_next":null}`, or a cursor when `--limit` left lines out.
 
 Keys are in sorted order in every line, so output is byte-stable for the same data.

@@ -12,6 +12,8 @@ pub mod init;
 pub mod inspect;
 pub mod json_out;
 pub mod replay;
+pub mod search_output;
+mod search_output_text;
 pub mod serve;
 mod sweep_note;
 pub mod test;
@@ -66,6 +68,7 @@ pub fn dispatch(
         Command::Results(a) => inspect::results(&ctx, &a, out),
         Command::Show(a) => inspect::show(&ctx, &a, out),
         Command::Bugs(a) => bugs::run(&ctx, &a, out),
+        Command::SearchOutput(a) => search_output::run(&ctx, &a, out),
         Command::Bundle { command } => inspect::bundle(&ctx, &command, out),
         Command::Serve(a) => serve::run(&ctx, &a, out),
         Command::Worker(a) => worker::run(&ctx, &a, out),
