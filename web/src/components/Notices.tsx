@@ -5,8 +5,14 @@ import { useConnectionLoss } from './useConnectionLoss';
 const ERROR_CHARS = 300;
 
 /** What a page shows while its data loads: it says what is loading. */
-export function Loading({ what }: { what: string }) {
-  return <p className="muted">{`Loading ${what}…`}</p>;
+export function Loading({ what, title }: { what: string; title?: string }) {
+  // A page about one record has no title until the record is there; `title` keeps a heading on it meanwhile.
+  return (
+    <>
+      {title !== undefined && <h1>{title}</h1>}
+      <p className="muted">{`Loading ${what}…`}</p>
+    </>
+  );
 }
 
 /** What a page shows when the thing it is about is not there: what is missing, why that may be, and where to go next. */

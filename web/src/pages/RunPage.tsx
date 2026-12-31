@@ -42,7 +42,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
 
   if (detail.notFound) return <NotFound what="run" />;
   if (detail.error && !run) return <LoadFailed what="this run" message={detail.error} network={detail.networkError} />;
-  if (!run) return <Loading what="run" />;
+  if (!run) return <Loading what="run" title="Run" />;
 
   const failures = detail.data?.failures ?? [];
   const firstFailingSeed = detail.data?.properties?.first_failing_seed;

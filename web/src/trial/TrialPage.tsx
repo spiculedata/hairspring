@@ -28,7 +28,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
 
   if (detail.notFound) return <NotFound what="trial" />;
   if (detail.error && !detail.data) return <LoadFailed what="this trial" message={detail.error} network={detail.networkError} />;
-  if (!detail.data) return <Loading what="trial" />;
+  if (!detail.data) return <Loading what="trial" title="Trial" />;
   const onDownload = (stream: StreamName) => {
     setDownloadError(undefined);
     downloadOutput(runId, seq, stream).catch((e: unknown) => setDownloadError(e instanceof Error ? e.message : String(e)));
@@ -69,7 +69,7 @@ export function SeedPage({ runId, seed }: { runId: string; seed: string }) {
   useReportMissing(lookup.notFound);
   if (lookup.notFound) return <NotFound what="run" />;
   if (lookup.error && !lookup.data) return <LoadFailed what="this seed" message={lookup.error} network={lookup.networkError} />;
-  if (!lookup.data) return <Loading what="seed" />;
+  if (!lookup.data) return <Loading what="seed" title="Trial" />;
   if (lookup.data.seq === undefined) {
     return (
       <>

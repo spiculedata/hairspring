@@ -7,6 +7,10 @@ describe('Loading', () => {
     expect(renderToString(<Loading what="run" />)).toContain('Loading run…');
     expect(renderToString(<Loading what="failure" />)).toContain('Loading failure…');
   });
+  it('gives a page about one record a heading before the record is there', () => {
+    expect(renderToString(<Loading what="run" title="Run" />)).toContain('<h1>Run</h1>');
+    expect(renderToString(<Loading what="runs" />)).not.toContain('<h1');
+  });
 });
 
 describe('NotFound', () => {
