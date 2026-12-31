@@ -676,7 +676,11 @@ Scripts that run as root set their own `PATH` and ignore the caller's `ENV`, `CD
    under `OUT` and `OUT-obj` (both must not exist or be empty). It installs nothing and refuses to run as root. It checks the
    hash of every patched file before the build and again after it (the tree is not a git checkout, so a stray extra file is
    not seen), and runs `make` with a fixed
-   environment (nothing you exported, such as `MAKEFLAGS`, `CC` or `CFLAGS`, reaches it). It prints each hash and says MATCH or
+   environment (nothing you exported, such as `MAKEFLAGS`, `CC` or `CFLAGS`, reaches it). The programs and libraries are
+   compiled with the kernel headers of the patched tree, not with those in `/usr/include`. The script checks this twice:
+   before anything is compiled (`... would be compiled with ... Nothing was compiled.`), and after each part, from the
+   compiler's own lists of the headers it used (`... was compiled with ...; the build is not usable`). Either message stops
+   the build. The lists are in `OUT/logs`. It prints each hash and says MATCH or
    DIFFERENT against the hashes we recorded; a difference is reported and is not an error, because a different compiler or
    patch level can change the bytes. It records the compiler, `freebsd-version` and `kern.version` in `OUT/build.manifest`.
 3. **`dhyve-host-check.sh [--state DIR]`**. Read only. Prints PASS, FAIL or NOTE for: VT-x with EPT and unrestricted guest in
