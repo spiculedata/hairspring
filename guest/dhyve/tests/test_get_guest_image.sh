@@ -321,5 +321,90 @@ rm -rf "$T/k5"
 expect "--from without --kit asks before downloading the kit" 1 -- sh "$SCRIPT" --out "$T/k5" --from "$T/dl" < "$T/no"
 has "the prompt names the kit" "hairspring-dhyve-guest-kit"
 
+# ---- --compose: one more package, one more kit, one more image; the ordinary image stays as it is ----
+M=$T/dl/linux-modules-6.17.0-42-generic_6.17.0-42.42_amd64.deb
+MODS="drivers/net/veth fs/overlayfs/overlay net/802/stp net/bridge/bridge net/llc/llc net/sched/sch_netem"
+MD=lib/modules/6.17.0-42-generic/kernel
+mkmods() { # mkmods LINKED: the data archive with six stand-in modules, one of them a link when it is named
+	rm -rf "$T/w"
+	for m in $MODS; do
+		mkdir -p "$T/w/root/$MD/$(dirname "$m")"
+		if [ "$m" = "${1:-}" ]; then ln -s /etc/passwd "$T/w/root/$MD/$m.ko.zst"; else printf 'module %s\n' "$m" > "$T/w/root/$MD/$m.ko.zst"; fi
+	done
+	(cd "$T/w/root" && tar -cf ../data.tar ./lib)
+	(cd "$T/w" && printf '2.0\n' > debian-binary && printf 'ctl\n' > control && tar -cf control.tar control && rm -f "$M" && ar rcS "$M" debian-binary control.tar data.tar)
+}
+composepins() { # composepins [KIT-BYTES KIT-SHA IMAGE-BYTES IMAGE-SHA]
+	cp "$T/pins" "$T/pinsm"
+	printf 'MODULES_DEB_BYTES=%s\nMODULES_DEB_SHA256=%s\n' "$(size "$M")" "$(sha "$M")" >> "$T/pinsm"
+	[ $# = 0 ] || printf 'COMPOSE_KIT_ARCHIVE_BYTES=%s\nCOMPOSE_KIT_ARCHIVE_SHA256=%s\nCOMPOSE_BYTES=%s\nCOMPOSE_SHA256=%s\n' "$1" "$2" "$3" "$4" >> "$T/pinsm"
+	usepins "$T/pinsm"
+	# The table of modules has several lines, so it is replaced as a whole.
+	for m in $MODS; do printf 'module %s\n' "$m" > "$T/one"; printf '%s %s %s\n' "$m" "$(size "$T/one")" "$(sha "$T/one")"; done > "$T/table"
+	awk -v table="$T/table" '/^MODULE_FILES="/ { printf "MODULE_FILES=\""; n = 0; while ((getline l < table) > 0) printf "%s%s", (n++ ? "\n" : ""), l; print "\""; skip = 1 }
+		skip { if (/"$/ && !/^MODULE_FILES="[^"]*$/) skip = 0; next } { print }' "$SCRIPT" > "$SCRIPT.n" && mv "$SCRIPT.n" "$SCRIPT"
+}
+FAKE_MODE="good"
+mkmods; composepins
+mkdir "$T/ckit"; printf 'stand-in hs-supervise\n' > "$T/ckit/hs-supervise"; printf 'notice\n' > "$T/ckit/NOTICE"
+expect "--compose without a pinned kit is refused" 2 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c0" --from "$T/dl" --compose
+has "it says how to build the kit" "build_kit.sh --compose"
+[ ! -e "$T/c0" ] && ok "and makes no folder" || bad "folder made"
+expect "--compose-kit without --compose is refused" 2 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c0" --from "$T/dl" --compose-kit "$T/ckit"
+expect "a Compose kit without the program is refused" 2 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c0" --from "$T/dl" --compose --compose-kit "$T/kit"
+expect "a run without --compose" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c1" --from "$T/dl"
+grep -q -i compose "$T/out" && bad "it speaks of Compose" || ok "it says nothing of Compose"
+[ ! -e "$T/c1/image/initrd-compose.cpio" ] && [ ! -e "$T/c1/dl/$(basename "$M")" ] && ok "and has nothing of it" || bad "Compose files without --compose"
+plain=$(sha "$T/c1/image/initrd-both.cpio")
+expect "--compose added to a finished image" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c1" --from "$T/dl" --compose --compose-kit "$T/ckit"
+has "the ordinary image is kept" "IMAGE-KEPT"
+has "the Compose image is built" "COMPOSE-IMAGE-BUILT"
+has "it names the setting" "HAIRSPRING_DHYVE_COMPOSE_INITRD="
+has "it says that the image has no pin" "no pin for the Compose image"
+expect "--compose from nothing" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c2" --from "$T/dl" --compose --compose-kit "$T/ckit"
+[ "$(sha "$T/c1/image/initrd-both.cpio")" = "$plain" ] && [ "$(sha "$T/c2/image/initrd-both.cpio")" = "$plain" ] && ok "the ordinary image has the same bytes" || bad "ordinary image changed"
+cmp -s "$T/c1/image/initrd-compose.cpio" "$T/c2/image/initrd-compose.cpio" && ok "both ways give the same Compose image" || bad "Compose images differ"
+expect "--compose again" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c2" --from "$T/dl" --compose --compose-kit "$T/ckit"
+has "the same Compose image is kept" "COMPOSE-IMAGE-KEPT"
+# The same bytes as the writer that build_image.sh uses.
+mkdir -p "$T/tree/hs-modules"; cp "$T/ckit/hs-supervise" "$T/tree/"; ln -s hs-supervise "$T/tree/hs-launch"
+for m in $MODS; do printf 'module %s\n' "$m" > "$T/tree/hs-modules/$(basename "$m").ko.zst"; chmod 644 "$T/tree/hs-modules/$(basename "$m").ko.zst"; done
+chmod 755 "$T/tree" "$T/tree/hs-modules" "$T/tree/hs-supervise"
+python3 -B "$HERE/tools/cpio_newc.py" write "$T/tree" "$T/tree.cpio" --policy canonical > /dev/null
+cat "$T/c2/image/initrd-both.cpio" "$T/tree.cpio" | cmp -s - "$T/c2/image/initrd-compose.cpio" && ok "the archive is the one build_image.sh writes" || bad "archive differs from cpio_newc.py"
+# Another program in the kit: the earlier image is moved aside.
+printf 'another hs-supervise\n' > "$T/ckit/hs-supervise"
+expect "another Compose kit" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c2" --from "$T/dl" --compose --compose-kit "$T/ckit"
+has "the earlier Compose image is not deleted" "not deleted"
+[ "$(sha "$T/c2/image/initrd-both.cpio")" = "$plain" ] && ok "the ordinary image is untouched" || bad "ordinary image changed"
+# Asking.
+expect "--compose asks before a download" 1 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c1" --compose --compose-kit "$T/ckit" < "$T/no"
+has "the package, its size and licence are shown" "linux-modules-6.17.0-42"
+grep -q "busybox-static" "$T/out" && bad "it asks for files it does not need" || ok "it asks only for what is missing"
+# A Compose kit from a release, once one is pinned.
+CA=hairspring-dhyve-compose-kit.tar.gz
+printf 'm\n' > "$T/ckit/MUSL-COPYRIGHT"; printf 's\n' > "$T/ckit/SHA256SUMS"
+(cd "$T/ckit" && tar -czf "$T/dl/$CA" MUSL-COPYRIGHT NOTICE SHA256SUMS hs-supervise)
+composepins "$(size "$T/dl/$CA")" "$(sha "$T/dl/$CA")" "$(size "$T/c2/image/initrd-compose.cpio")" "$(sha "$T/c2/image/initrd-compose.cpio")"
+expect "the Compose kit from a release" 0 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c3" --yes --compose
+cmp -s "$T/c2/image/initrd-compose.cpio" "$T/c3/image/initrd-compose.cpio" && ok "it gives the pinned image" || bad "image from the release kit"
+composepins "$(size "$T/dl/$CA")" "$(sha "$T/dl/$CA")" 1 x
+expect "a Compose image that is not the pinned one" 3 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c4" --yes --compose
+[ -f "$T/c4/image/initrd-both.cpio" ] && [ ! -e "$T/c4/image/initrd-compose.cpio" ] && ok "it is not installed, the ordinary one is" || bad "wrong image installed"
+(cd "$T/ckit" && printf 'x\n' > extra && tar -czf "$T/dl/$CA" MUSL-COPYRIGHT NOTICE SHA256SUMS extra); composepins "$(size "$T/dl/$CA")" "$(sha "$T/dl/$CA")" 1 x
+expect "a Compose kit with another file" 3 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c5" --yes --compose
+# A module that is a link, and one that is not the pinned one.
+mkmods net/llc/llc; composepins
+expect "a module that is a link" 3 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c6" --from "$T/dl" --compose --compose-kit "$T/ckit"
+has "it is refused as not a plain file" "not a plain file"
+mkmods; composepins; sed 's/^net\/802\/stp \([0-9]*\) ./net\/802\/stp \1 0/' "$SCRIPT" > "$SCRIPT.n" && mv "$SCRIPT.n" "$SCRIPT"
+expect "a module that is not the pinned one" 3 -- sh "$SCRIPT" --kit "$T/kit" --out "$T/c7" --from "$T/dl" --compose --compose-kit "$T/ckit"
+has "it is named" "the module stp.ko.zst"
+# This script works alone, so it has the pins of the modules a second time.
+# shellcheck source=/dev/null
+want=$(. "$HERE/compose.sh"; printf '%s\n' "$MODULE_PINS" | sort)
+have=$(awk '/^MODULE_FILES="/ { on = 1; sub(/^MODULE_FILES="/, "") } on { last = /"$/; sub(/"$/, ""); n = split($1, p, "/"); print p[n], $3; if (last) exit }' "$ORIG" | sort)
+[ -n "$want" ] && [ "$want" = "$have" ] && ok "the module pins are those of compose.sh" || bad "module pins differ from compose.sh"
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

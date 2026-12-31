@@ -81,8 +81,8 @@ def kernel_for(kernel, memory, folder):
     return copy
 
 
-def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120, extra_cmdline="", memory="256M"):
-    """Boots INITRD once and returns what the console held. A boot that is still running at TIMEOUT is killed by its own
+def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120, extra_cmdline="", memory="256M", icount=None):
+    """Boots INITRD once and returns what the console held. ICOUNT: what QEMU's -icount takes, for a clock that counts instructions. A boot that is still running at TIMEOUT is killed by its own
     handle and reported as timed out."""
     d = os.path.join(scratch, "boot-" + name)
     shutil.rmtree(d, ignore_errors=True)
@@ -91,6 +91,8 @@ def run_qemu(qemu, kernel, scratch, name, initrd, seed=42, off=None, timeout=120
     serial = os.path.join(d, "serial.txt")
     argv = [qemu, "-machine", machine_for(memory), "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", memory, "-accel", "tcg,thread=single",
             "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "file:" + serial, "-no-reboot", "-action", "panic=pause"]
+    if icount:
+        argv += ["-icount", icount]
     for k, v in fw.items():
         argv += ["-fw_cfg", f"name=opt/hs/{k},string={v}"]
     append = CMDLINE + (" HS_LAUNCH_OFF=" + off if off else "") + (" " + extra_cmdline if extra_cmdline else "")
