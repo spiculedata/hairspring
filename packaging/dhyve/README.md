@@ -455,7 +455,7 @@ It should fail again (`FAILED  lost-update (dhyve)`, `exit code 1`, the bundle t
 build and settings: do not carry a seed to another image or build.
 
 **Check that the failure is the planted race, and not a mistake in your set-up.** `hairspring test` says only `exit code 1`,
-because this backend stores none of the program's output on the server. A finding keeps the guest's console log, though, in the
+but the program's output is stored with the run, for the web UI and the API. A finding also keeps the guest's console log, in the
 state folder, and the program's own text is in it. Only if step 14 said `FAILED`, the newest one is the seed you just ran. If it
 said `PASSED`, its log is gone and this shows an older run:
 
