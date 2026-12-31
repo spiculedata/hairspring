@@ -10,14 +10,15 @@
 //!   are then those of the test service.
 //!
 //! A stream can also have lost its beginning with no key that says so; its length shows it.
+use crate::kept_output::{INCOMPLETE_KEY, SERVICES_KEY, SERVICE_NAME_KEY};
 use serde_json::{Map, Value};
 
 /// The streams of one program, in the order they are read. The records give no order between the two.
 pub const STREAMS: [&str; 2] = ["stdout", "stderr"];
 /// Most services read from a record. One with more is taken for one that lacks something.
-pub const MAX_SERVICES: usize = 32;
+pub const MAX_SERVICES: usize = crate::kept_output::MAX_SERVICES;
 /// The last line of each stream when output was lost before the host had it. Not a line of the program.
-pub const LOST_NOTE: &str = "[... some of this trial's output was lost, here or before ...]";
+pub const LOST_NOTE: &str = crate::kept_output::INCOMPLETE_NOTE;
 /// The longest end of a stream a worker keeps, in bytes, and how often it halves that to make a record fit. A longer
 /// stream loses its beginning, and the record does not say so; its length does.
 pub const KEPT_END_BYTES: usize = 64 * 1024;
@@ -198,7 +199,7 @@ impl Part<'_> {
     /// Whether output was lost before the host had it. Anything but a plain `false` says so.
     pub fn is_incomplete(&self) -> bool {
         self.fields
-            .get("incomplete")
+            .get(INCOMPLETE_KEY)
             .is_some_and(|v| v.as_bool() != Some(false))
     }
 
@@ -236,7 +237,7 @@ fn may_have_lost_its_beginning(len: usize) -> bool {
 
 fn service(number: usize, value: &Value) -> Option<Part<'_>> {
     let fields = value.as_object()?;
-    let name = fields.get("name")?.as_str()?.to_owned();
+    let name = fields.get(SERVICE_NAME_KEY)?.as_str()?.to_owned();
     Some(Part {
         service: Some(ServiceId { number, name }),
         fields,
@@ -251,7 +252,7 @@ pub fn parts(record: &Value) -> Option<(Vec<Part<'_>>, bool)> {
         service: None,
         fields,
     }];
-    let Some(services) = fields.get("services") else {
+    let Some(services) = fields.get(SERVICES_KEY) else {
         return Some((parts, true));
     };
     let list = services.as_array().map_or(&[][..], Vec::as_slice);

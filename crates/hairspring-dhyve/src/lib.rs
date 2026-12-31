@@ -61,6 +61,7 @@ mod spawn;
 mod startcheck;
 pub mod steps;
 pub mod trial;
+mod trial_record;
 pub mod user_judge;
 mod user_run;
 pub mod userdata;

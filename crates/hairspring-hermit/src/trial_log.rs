@@ -2,18 +2,13 @@
 //! detail and output tails.
 use crate::exec::Trial;
 use crate::trace::{behaviour_hash, Verdict};
-use hairspring_engine::trial_log::{one_line, ReportedVerdict, TrialReport, MAX_REASON_CHARS};
+use hairspring_engine::kept_output::{keeps_detail, MAX_OUTPUT_JSON_BYTES};
+use hairspring_engine::trial_log::{counter, one_line, TrialReport, MAX_REASON_CHARS};
 use hairspring_props::record::TrialRecord;
 use hairspring_props::{CatalogUpdate, DigestFlags, TrialDigest, TrialProps};
 
-/// The first trials of a run always keep their detail, so every run has a few examples to look at.
-pub const DETAIL_FIRST_TRIALS: u64 = 32;
-/// One trial in this many keeps its detail whatever it did, so passing trials are represented too.
-pub const DETAIL_SAMPLE_EVERY: u64 = 100;
 /// Most bytes kept from the end of each output stream.
-pub const OUTPUT_TAIL_BYTES: usize = 64 * 1024;
-/// Largest kept output record once serialised; the tails shrink until it fits.
-pub const MAX_OUTPUT_JSON_BYTES: usize = 128 * 1024;
+pub const OUTPUT_TAIL_BYTES: usize = hairspring_engine::kept_output::OUTPUT_STREAM_BYTES;
 /// Lines Hermit itself writes to stderr; they say nothing about the guest.
 const HERMIT_LINE_PREFIX: &str = "hermit:";
 
@@ -40,13 +35,6 @@ pub fn with_note(reason: &str, note: &str) -> String {
     let room = MAX_REASON_CHARS.saturating_sub(note.chars().count() + SEPARATOR.len());
     let head: String = reason.chars().take(room).collect();
     format!("{head}{SEPARATOR}{note}")
-}
-
-fn keeps_detail(seq: u64, seed: u64, verdict: ReportedVerdict, degraded: bool) -> bool {
-    verdict != ReportedVerdict::Pass
-        || degraded
-        || seq < DETAIL_FIRST_TRIALS
-        || seed.is_multiple_of(DETAIL_SAMPLE_EVERY)
 }
 
 /// The last `max` bytes of `text`, starting on a character boundary, without Hermit's own lines.
@@ -140,12 +128,13 @@ pub fn build(
         behaviour_hash: Some(behaviour_hash(trial)),
         schedule_fp: trial.schedule.as_ref().map(|s| s.fingerprint.clone()),
         syscalls: trial.schedule.as_ref().map_or(0, |s| s.syscalls),
-        work_ops: props.map_or(0, TrialProps::total_work),
+        work_ops: counter(props.map_or(0, TrialProps::total_work)),
         elapsed_ms: trial.elapsed_ms,
         catalog,
         digest: digest.encode(),
         detail,
         output: keep.then(|| output_json(trial)),
+        kept_dropped: false,
     }
 }
 

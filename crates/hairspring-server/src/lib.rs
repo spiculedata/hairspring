@@ -478,16 +478,25 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// What the server's `n` workers say of themselves: the backends this machine can run. With no workers no machine is asked.
+fn worker_caps(n: usize, engine: &Engine) -> String {
+    let backends = match n {
+        0 => Vec::new(),
+        _ => engine.ready_backend_ids(),
+    };
+    serde_json::json!({ "backends": backends }).to_string()
+}
+
 fn spawn_workers(
     n: usize,
     svc: &Service,
     engine: &Engine,
     stop: &Arc<AtomicBool>,
 ) -> Vec<JoinHandle<()>> {
+    let caps = worker_caps(n, engine);
     (0..n)
         .filter_map(|i| {
-            let caps = "{\"backends\":[\"embedded\"]}";
-            let worker = match svc.register_local_worker(&format!("embedded-{i}"), caps) {
+            let worker = match svc.register_local_worker(&format!("embedded-{i}"), &caps) {
                 Ok(w) => w,
                 Err(e) => {
                     eprintln!("hairspring-server: cannot register embedded worker {i}: {e}");
@@ -648,6 +657,16 @@ mod tests {
             organisation: None,
             trusted_proxies: Arc::new(TrustedProxies::default()),
         }
+    }
+
+    #[test]
+    fn the_servers_workers_say_which_backends_the_machine_can_run() {
+        let engine = state_with_window(WINDOW).engine;
+        let said = |n| serde_json::from_str::<serde_json::Value>(&worker_caps(n, &engine)).unwrap();
+        let ready = engine.ready_backend_ids();
+        assert!(!ready.is_empty() && !ready.contains(&"embedded"));
+        assert_eq!(said(1), serde_json::json!({ "backends": ready }));
+        assert_eq!(said(0), serde_json::json!({ "backends": [] }));
     }
 
     #[test]

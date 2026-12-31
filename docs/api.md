@@ -65,7 +65,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
@@ -243,7 +243,7 @@ been heard from for 24 hours is removed when the table is full. A real reply fro
 `run` token:
 
 ```json
-{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["embedded"]},"caps_json":"{\"backends\":[\"embedded\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
+{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["sim","wasm"]},"caps_json":"{\"backends\":[\"sim\",\"wasm\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
 ```
 
 and the shape of a worker that holds a job (a trimmed example, not a captured reply):
@@ -276,7 +276,9 @@ and the shape of a worker that holds a job (a trimmed example, not a captured re
 - `trusted` is the flag an administrator sets ([`POST /api/workers/{id}/trust`](#post-apiworkersidtrust)). Remote workers
   start untrusted; the server's own workers are trusted.
 - `capabilities` is what the worker sent when it registered, when that was valid JSON, and `null` otherwise. The
-  original text is `caps_json`. Capabilities are the worker's own statement and are not checked.
+  original text is `caps_json`. Capabilities are the worker's own statement and are not checked. `backends` names the
+  backends whose machine check (`hairspring doctor --backend ID`) found nothing missing when the worker started. Workers
+  of earlier versions sent `sim` (the server's own: `embedded`) whatever they could run.
 - `current_jobs` names up to three jobs the worker holds, oldest first: the run, the kind of job, when the lease ends
   and how many times the job has been leased. `leased_jobs` counts the live leases the server reads at once, which is at
   most 5000 in all, so a fleet holding more than that is undercounted.
@@ -385,7 +387,7 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
   it; `before_cut`, `after_cut` and `cut` say when there was more.
 
 **What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
-its beginning, and the `sim`, `wasm` and `dhyve` backends keep no output. Lines that start with `hermit:` are dropped from what a
+its beginning, and the `sim` and `wasm` backends keep no output. Lines that start with `hermit:` are dropped from what a
 `process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
 was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is

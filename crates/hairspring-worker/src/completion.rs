@@ -57,6 +57,7 @@ mod tests {
             digest: vec![1, 0, 0, 0],
             detail: None,
             output: Some("{}".to_string()),
+            kept_dropped: false,
         };
         let outcome = RunOutcome {
             trials_reported: Some(1),

@@ -524,6 +524,7 @@ fn store_past_the_checks(
         digest: last.digest.clone(),
         detail: None,
         output: Some(record.to_vec()),
+        kept_dropped: false,
         on_digest_cap: None,
     };
     let batch = TrialBatch {

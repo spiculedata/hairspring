@@ -321,6 +321,19 @@ fn a_kept_trial_reports_its_schedule_fields_and_how_much_output_was_cut() {
     );
     let json = serde_json::to_value(&d).unwrap();
     assert!(json["guest"]["schedule"]["sched_turns"].is_u64());
+    assert!(json.get("output_incomplete").is_none(), "nothing was lost");
+}
+
+#[test]
+fn a_kept_trial_says_when_output_was_lost_before_it_was_recorded() {
+    let record = serde_json::json!({ "stdout": "out", "stderr": "", "incomplete": true });
+    let (svc, run) = kept_run_json(record);
+    assert!(
+        svc.trial_detail(&run, 0)
+            .unwrap()
+            .unwrap()
+            .output_incomplete
+    );
 }
 
 #[test]
