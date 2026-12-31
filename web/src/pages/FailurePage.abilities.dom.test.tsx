@@ -53,7 +53,7 @@ describe('FailurePage and what the backend can do', () => {
     vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true, confirm: true }))]);
     render(<FailurePage id="f_abc" />);
     expect(await screen.findByText(/its bundle cannot be replayed/)).toBeTruthy();
-    expect(screen.getByText(/its bundle cannot be confirmed/)).toBeTruthy();
+    expect(await screen.findByText(/its bundle cannot be confirmed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
     expect(document.body.textContent).not.toContain('hairspring confirm');
   });

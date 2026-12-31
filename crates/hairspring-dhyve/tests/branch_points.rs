@@ -839,6 +839,11 @@ fn a_replay_of_a_target_with_branch_points_gives_the_guest_what_the_trial_had() 
     let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
     assert_eq!(replay(&rig, &spec, &bundle), Ok(true));
     assert_eq!(given(rig.trials().last().unwrap()), first);
+    // The run's prepare and trial, then the replay's: the guest of each has the number to look at.
+    let starts = rig.start_words();
+    let looks = |w: &Vec<String>| w.iter().any(|x| x.contains("opt/hs/look"));
+    assert_eq!(starts.len(), 4);
+    assert!(starts.iter().all(looks), "{starts:?}");
     nothing_left(&rig);
 }
 
