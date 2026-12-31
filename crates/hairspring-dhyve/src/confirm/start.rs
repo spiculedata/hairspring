@@ -117,7 +117,7 @@ impl<'m> Start<'m> {
                     _ => "the trial could not be judged".to_string(),
                 }),
             },
-            Err(e) => Seen::NoAnswer(text_of(&e)),
+            Err(e) => Seen::NoAnswer(text_of(e)),
         };
         if let Some(held) = &mut self.held {
             match (&seen, &judged) {
