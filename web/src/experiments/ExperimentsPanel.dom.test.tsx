@@ -81,7 +81,8 @@ describe('who sees the experiments of a trial', () => {
     expect(within(section).getAllByRole('listitem').filter((li) => li.className === 'experiment')).toHaveLength(1);
     expect(section.textContent).toContain('Exit code 7');
     expect(section.textContent).toContain('New experiments are off on this server');
-    expect(section.textContent).toContain('hairspring serve --allow-exec');
+    expect(section.textContent).not.toContain('may be missing');
+    expect(section.textContent).toContain('“hairspring serve --allow-exec”');
     expect(section.querySelector('form, details, input')).toBeNull();
     expect(within(section).queryByRole('button', { name: 'Start the experiment' })).toBeNull();
     // The heading, and the item in the navigation's list and in its picker for phones.
@@ -97,6 +98,17 @@ describe('who sees the experiments of a trial', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByText('Experiments')).toBeNull();
+  });
+
+  it.each<[string, number, number]>([
+    ['some are of this trial', 16, 100],
+    ['none is of this trial', 3, 0],
+  ])('says where they are off that older ones may be missing from a full list, when %s', async (_why, trial, shown) => {
+    await open(off, Array.from({ length: 100 }, (_, i) => record({ id: `exp_${i}`, trial })));
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Experiments' })).closest('section') as HTMLElement;
+    expect(section.textContent).toContain('older ones of this trial may be missing');
+    expect(section.querySelectorAll('li.experiment')).toHaveLength(shown);
+    expect(section.querySelectorAll('ul')).toHaveLength(shown === 0 ? 0 : 1);
   });
 
   it('says nothing where they are off and the list cannot be had, as from an older server', async () => {
