@@ -1,0 +1,11 @@
+[package]
+name = "hairspring-compose"
+version = "0.1.0"
+edition = "2021"
+description = "Reads a Docker Compose project and says which of its keys Hairspring can take: experimental, default-off"
+license = "Apache-2.0"
+
+# No YAML reader on purpose: `docker compose config` reads the file, fills in its variables and prints JSON.
+[dependencies]
+hairspring-core = { path = "../hairspring-core" }
+serde_json = "1.0.154"

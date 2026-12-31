@@ -1,4 +1,6 @@
 pub mod check;
+#[cfg(feature = "compose")]
+pub mod compose;
 pub mod confirm;
 mod confirm_text;
 pub mod doctor;
@@ -46,6 +48,10 @@ pub fn dispatch(
     if let Command::Init = cli.command {
         return init::run(&cli.config, out);
     }
+    #[cfg(feature = "compose")]
+    if let Command::Compose { command } = &cli.command {
+        return compose::run(command, out, err);
+    }
     let ctx = Ctx::load(registry, &cli.config, cli.db.clone())?;
     match cli.command {
         Command::Init => unreachable!("handled above"),
@@ -63,5 +69,7 @@ pub fn dispatch(
         Command::Worker(a) => worker::run(&ctx, &a, out),
         Command::Mcp => serve::run_mcp_stdio(&ctx),
         Command::Token(a) => token::run(&a, out),
+        #[cfg(feature = "compose")]
+        Command::Compose { .. } => unreachable!("handled above"),
     }
 }

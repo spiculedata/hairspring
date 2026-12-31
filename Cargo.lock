@@ -757,6 +757,7 @@ name = "hairspring-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "hairspring-compose",
  "hairspring-core",
  "hairspring-dhyve",
  "hairspring-engine",
@@ -770,6 +771,14 @@ dependencies = [
  "hairspring-worker",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "hairspring-compose"
+version = "0.1.0"
+dependencies = [
+ "hairspring-core",
+ "serde_json",
 ]
 
 [[package]]

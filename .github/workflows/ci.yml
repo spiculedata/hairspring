@@ -41,6 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       # The tests start the stand-in VM program, which is not built by the command line's own tests.
       - name: Build the stand-in VM programs
@@ -49,6 +51,12 @@ jobs:
         env:
           HAIRSPRING_TEST_FAKE_VMM: ${{ github.workspace }}/target/debug/dhyve-fake-vmm
         run: cargo test --locked -p hairspring-cli --features dhyve-fake --no-fail-fast
+      # Also off by default, so the workspace's own Clippy run does not see it. `docker` is a stand-in script in these tests,
+      # except in one that uses the real `docker compose config` and starts nothing.
+      - name: Clippy with the experimental compose command
+        run: cargo clippy --locked -p hairspring-cli --features compose --all-targets -- -D warnings
+      - name: Test the experimental compose command
+        run: cargo test --locked -p hairspring-cli --features compose --test compose
 
   rust:
     name: Rust (${{ matrix.os }})

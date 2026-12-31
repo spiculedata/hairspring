@@ -16,6 +16,11 @@
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
   run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
+- Experimental, off by default (build with `--features compose`): `hairspring compose check compose.yaml` says which keys of a Docker
+  Compose file could be taken, which would have no effect and which are refused, with a reason for each. It asks
+  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password. It cannot
+  pack or run the services yet. Not covered by the support matrix; see
+  `docs/experimental-compose.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
