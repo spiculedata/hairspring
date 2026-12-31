@@ -171,6 +171,10 @@ fn a_sweep_tells_findings_from_seeds_that_say_nothing() {
     assert_eq!(kept["services"][0]["name"], "db");
     assert_eq!(kept["services"][0]["stdout"], "the last row\n");
     assert_eq!(kept["services"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        kept["ends"][0],
+        serde_json::json!({"name": "db", "code": 1})
+    );
     shop.rig.reset();
     shop.rig
         .events(&["HS_SVC_OOM 0 guest", "HS_SVC_END 0 137", "HS_OOM"]);

@@ -228,7 +228,7 @@ the project.
 
 | What happened | Answer |
 |---|---|
-| The test ended with 0, and every other service was still running | pass |
+| The test ended with 0, and no other service ended after the save | pass |
 | The test ended with another status, or by a signal | finding, with its last line: `service check ended with code 1: "order 17 was paid twice"` |
 | A service that another one waits for with `service_completed_successfully` ended with 0 | no finding |
 | Any other service ended by itself after the save, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
@@ -242,6 +242,9 @@ A seed without an answer is never counted as a pass. A finding's bundle says for
 has its last lines (`service_output.NAME`). What packing left out or changed is repeated beside the finding, because it can be the reason for it.
 
 The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
+The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.
+Without the list nobody knows, for example because part of the console was missing.
+
 The test's output is the trial's own, and the other services are listed by name (`services`), each with a quarter of the test's room. Only what came
 after the save is in it. In the trial's record only the test's SDK properties are kept, though a failed one in any service is a finding.
 
@@ -254,7 +257,7 @@ These are errors, not findings, and no seed has run:
 | Message | What to do |
 |---|---|
 | `Service web never became healthy. ... The last output of web: ...` | Read the output. A service that needs the internet for its start (a licence, a download) can't get ready here |
-| `Service db ended with code 1 before all services were ready.` | Read the output. Start the project with Docker Compose from the same file and see whether it does the same |
+| `Service db ended with code 1 before all services were ready.` | Read the output. A service that ends with 0 also stops the start, unless another service waits for it with `service_completed_successfully`: add that to the `depends_on` of the one that needs it. Start the project with Docker Compose from the same file and see whether it does the same |
 | `The services were not ready within 900 seconds from power-on.` | It names what it waited for. Raise `ready_timeout_secs` if they are only slow |
 | `` `memory_mib` = 1024 is too small: ... `` | It names a memory that holds the files. Your services need some on top |
 | `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |

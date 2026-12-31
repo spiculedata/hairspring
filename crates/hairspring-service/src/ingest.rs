@@ -10,7 +10,8 @@ use crate::types::IngestReceipt;
 use crate::{Result, Service, ServiceError};
 use hairspring_engine::config::MAX_TRIALS_CAP;
 use hairspring_engine::kept_output::{
-    INCOMPLETE_KEY, MAX_SERVICES, MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
+    ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
+    MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
 };
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_props::limits::MAX_IDS_PER_RUN;
@@ -25,6 +26,8 @@ use hairspring_store::{
 
 /// Longest behaviour hash or schedule fingerprint a worker may send, in characters.
 const MAX_HASH_CHARS: usize = 64;
+/// The largest exit status, or number of a signal, that a service can have ended with.
+const MAX_EXIT_STATUS: u64 = 255;
 /// Prefix of the worker ids the process itself uses; remote workers get `wrk_` ids from the server.
 const LOCAL_WORKER_PREFIX: &str = "local-";
 
@@ -80,7 +83,7 @@ fn fingerprint_field(value: &Option<String>) -> Result<()> {
 /// The kept output must be `{"stdout": text, "stderr": text}`, plus, for a stream the worker had to cut, the number of
 /// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), `incomplete` (only ever
 /// `true`) when more was lost than those say, `services` (the same fields and a `name` for each other service), and an
-/// optional `schedule` object. Nothing else.
+/// optional `schedule` object, and `ends` (a name, and a `code` or a `signal`, for each service that ended). Nothing else.
 fn check_output(text: &str) -> Result<()> {
     if text.len() > MAX_KEPT_OUTPUT_BYTES {
         return Err(invalid("kept output is too large"));
@@ -95,13 +98,14 @@ fn check_output(text: &str) -> Result<()> {
         // the trial.
         "schedule" => v.is_object(),
         SERVICES_KEY => are_services(v),
+        ENDS_KEY => are_ends(v),
         _ => is_stream_field(k, v),
     });
     if shaped {
         Ok(())
     } else {
         Err(invalid(
-            "kept output may hold only stdout and stderr text, their omitted byte counts, and the same for other services",
+            "kept output may hold only stdout and stderr text, their omitted byte counts, the same for other services, and how services ended",
         ))
     }
 }
@@ -117,20 +121,39 @@ fn is_stream_field(key: &str, v: &serde_json::Value) -> bool {
 
 /// The other services of a guest that runs several: each has a name and the fields of its two streams.
 fn are_services(v: &serde_json::Value) -> bool {
-    let named = |v: &serde_json::Value| {
-        v.as_str()
-            .is_some_and(|n| !n.is_empty() && is_plain_text(n, MAX_SERVICE_NAME_BYTES))
-    };
     v.as_array().is_some_and(|list| {
         list.len() <= MAX_SERVICES
             && list.iter().all(|one| {
                 one.as_object().is_some_and(|o| {
-                    o.get(SERVICE_NAME_KEY).is_some_and(named)
+                    o.get(SERVICE_NAME_KEY).is_some_and(is_service_name)
                         && o.iter()
                             .all(|(k, v)| k == SERVICE_NAME_KEY || is_stream_field(k, v))
                 })
             })
     })
+}
+
+fn is_service_name(v: &serde_json::Value) -> bool {
+    v.as_str()
+        .is_some_and(|n| !n.is_empty() && is_plain_text(n, MAX_SERVICE_NAME_BYTES))
+}
+
+/// How services ended: each has a name, and a code or a signal.
+fn are_ends(v: &serde_json::Value) -> bool {
+    let is_status = |v: &serde_json::Value| v.as_u64().is_some_and(|n| n <= MAX_EXIT_STATUS);
+    let is_end = |one: &serde_json::Value| {
+        one.as_object().is_some_and(|o| {
+            let number = match (o.get(END_CODE_KEY), o.get(END_SIGNAL_KEY)) {
+                (Some(number), None) | (None, Some(number)) => number,
+                _ => return false,
+            };
+            o.len() == 2
+                && is_status(number)
+                && o.get(SERVICE_NAME_KEY).is_some_and(is_service_name)
+        })
+    };
+    v.as_array()
+        .is_some_and(|list| list.len() <= MAX_ENDS && list.iter().all(is_end))
 }
 
 fn check_detail(text: &str) -> Result<()> {

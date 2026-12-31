@@ -11,7 +11,7 @@ use crate::serial::Serial;
 use crate::user_judge::marks_of;
 use crate::BACKEND_ID;
 use hairspring_engine::claim_standing::trials_count_in_rates;
-use hairspring_engine::kept_output::{keeps_detail, output_json, Printed};
+use hairspring_engine::kept_output::{keeps_detail, output_json_with_ends, End, Printed};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::sweep::{MAX_DIGEST_BYTES_IN_MEMORY, MAX_KEPT_BYTES_IN_MEMORY};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
@@ -65,6 +65,8 @@ struct Read<'a> {
     main: Streams,
     /// The other services of a Compose project, by name.
     services: Vec<(&'a str, Streams)>,
+    /// How the services of a Compose project ended; None when that is not known for all of them.
+    ends: Option<Vec<(&'a str, End)>>,
 }
 
 fn read<'a>(serial: &Serial, framed: bool, project: Option<&'a Project>) -> Read<'a> {
@@ -80,6 +82,7 @@ fn read<'a>(serial: &Serial, framed: bool, project: Option<&'a Project>) -> Read
                 incomplete: serial.truncated,
             },
             services: Vec::new(),
+            ends: None,
         };
     }
     let decoded = decode(&serial.lines);
@@ -91,7 +94,37 @@ fn read<'a>(serial: &Serial, framed: bool, project: Option<&'a Project>) -> Read
             incomplete: serial.truncated || marks_of(&serial.lines).cut || decoded.malformed > 0,
         },
         services: Vec::new(),
+        ends: None,
     }
+}
+
+/// How each service ended, in the plan's order. A console with a part missing may lack an end, so then nothing is said.
+fn ends<'a>(
+    serial: &Serial,
+    log: &ComposeLog,
+    project: &'a Project,
+) -> Option<Vec<(&'a str, End)>> {
+    if serial.truncated || log.malformed > 0 || log.has_stray {
+        return None;
+    }
+    let end = |n: usize| {
+        if n == project.test {
+            let exit = serial.exit?;
+            return exit.signal.map(End::Signal).or(exit.code.map(End::Code));
+        }
+        // One that others wait for had ended with 0 before the save, or there would be no save.
+        let before_the_save = project.is_job[n].then_some(0);
+        log.services[n].end.or(before_the_save).map(End::Code)
+    };
+    let names = project.names.iter().enumerate();
+    let ends: Vec<_> = names
+        .filter_map(|(n, name)| Some((name.as_str(), end(n)?)))
+        .collect();
+    // No program ends with a larger number, and a record that has one is refused with all that is sent beside it.
+    let is_real = |(_, end): &(&str, End)| match end {
+        End::Code(number) | End::Signal(number) => (0..=255).contains(number),
+    };
+    ends.iter().all(is_real).then_some(ends)
 }
 
 fn read_services<'a>(serial: &Serial, project: &'a Project) -> Read<'a> {
@@ -110,6 +143,7 @@ fn read_services<'a>(serial: &Serial, project: &'a Project) -> Read<'a> {
             .filter(|(n, _)| *n != project.test)
             .map(|(_, (name, service))| (name.as_str(), streams(service)))
             .collect(),
+        ends: ends(serial, &log, project),
     }
 }
 
@@ -178,7 +212,11 @@ impl Records {
                 .filter(|p| has_events(p))
                 .and_then(TrialRecord::encode)
                 .and_then(|b| String::from_utf8(b).ok()),
-            output: Some(output_json(read.main.printed(), &others)),
+            output: Some(output_json_with_ends(
+                read.main.printed(),
+                &others,
+                read.ends.as_deref(),
+            )),
             ..counted
         })
     }

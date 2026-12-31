@@ -60,7 +60,7 @@ fn row_of(
 fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() {
     let console = "HS_SVC 0 db\nO0 before the save\nHS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\n\
         O0 a row\nE0+ a long\nE0  line\nO2 paid\nE2 slow\nO1 lost\nHS_CUT 1\nHS_SVC_END 0 1\nHS_EXIT 0 0\n";
-    let project = crate::compose_judge::tests::shop();
+    let mut project = crate::compose_judge::tests::shop();
     let serial = parse(console.as_bytes(), false);
     let evidence = Evidence {
         judged: &judged(0),
@@ -82,7 +82,31 @@ fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() 
         serde_json::json!({"name": "db", "stdout": "a row\n", "stderr": "a long line\n"})
     );
     assert_eq!(services[1]["name"], "web");
+    assert_eq!(
+        v["ends"],
+        serde_json::json!([{"name": "db", "code": 1}, {"name": "check", "code": 0}])
+    );
     assert_eq!(services[1][INCOMPLETE_KEY], true);
+
+    project.is_job[1] = true;
+    let ends = |console: &str| {
+        let serial = parse(console.as_bytes(), false);
+        let evidence = Evidence {
+            judged: &judged(0),
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        output(&Records::default().row(0, 7, PASS, "", 5, &evidence))["ends"].clone()
+    };
+    assert_eq!(
+        ends("HS_JOB 1 rc=0\nHS_EXIT 0 9\n"),
+        serde_json::json!([{"name": "web", "code": 0}, {"name": "check", "signal": 9}])
+    );
+    let broken = ends("HS_JOB 1 rc=0\nO0 half \\q\nHS_EXIT 0 0\n");
+    assert!(broken.is_null(), "an end may be missing: {broken}");
+    let absurd = ends("HS_JOB 1 rc=0\nHS_SVC_END 0 256\nHS_EXIT 0 0\n");
+    assert!(absurd.is_null(), "no program ends with that: {absurd}");
 }
 
 fn output(row: &TrialReport) -> Value {
