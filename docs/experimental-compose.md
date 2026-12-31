@@ -11,8 +11,7 @@ in one small virtual machine, and one of them is the test. There are three steps
 3. `hairspring test` runs that file on a FreeBSD machine that is set up for the
    [dhyve backend](experimental-dhyve-backend.md). No other backend can run it.
 
-**State of it:** the third step has been tested with stand-ins for the virtual machine only, and not yet on a real machine. The
-keys, the messages and the format of the file may change.
+**State of it:** an early version. The keys, the messages and the format of the file may change.
 
 The two commands are off by default, and no release has them. Build them from source:
 
