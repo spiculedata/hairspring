@@ -203,23 +203,50 @@ pub fn read(source: impl Read, visit: &mut dyn Visit) -> Result<String, String> 
     }
 }
 
-fn read_members(source: impl Read, visit: &mut dyn Visit) -> Result<(), String> {
-    let mut pack = tar::Reader::new(source);
-    let manifest = small(&mut pack, manifest::NAME, MAX_MANIFEST_BYTES)?;
+/// What is before the files of a pack, checked against each other.
+struct Start {
+    manifest: Manifest,
+    counts: [usize; 3],
+    plan: Plan,
+    text: String,
+}
+
+fn start<R: Read>(pack: &mut tar::Reader<R>) -> Result<Start, String> {
+    let manifest = small(pack, manifest::NAME, MAX_MANIFEST_BYTES)?;
     let manifest = Manifest::parse(&manifest)?;
     let counts = count_members(&manifest)?;
-    let mut members = manifest.members.iter();
-    let listed = members.next().ok_or("it has no plan")?;
-    member(&mut pack, listed, |data| {
-        let mut text = String::new();
+    let listed = manifest.members.first().ok_or("it has no plan")?;
+    let mut text = String::new();
+    member(pack, listed, |data| {
         let mut data = data.take(MAX_PLAN_BYTES as u64 + 1);
-        data.read_to_string(&mut text).map_err(io)?;
-        let plan = Plan::parse(&text).map_err(|why| format!("its plan cannot be used: {why}"))?;
-        compare(&manifest, &plan, counts)?;
-        visit.plan(&manifest, &plan, &text)
+        data.read_to_string(&mut text).map(|_| ()).map_err(io)
     })?;
+    let plan = Plan::parse(&text).map_err(|why| format!("its plan cannot be used: {why}"))?;
+    compare(&manifest, &plan, counts)?;
+    Ok(Start {
+        manifest,
+        counts,
+        plan,
+        text,
+    })
+}
+
+/// The plan of a pack, without reading the files after it. Enough to say what a pack is of; to use one, [`read`] all of it.
+pub fn read_plan(source: impl Read) -> Result<Plan, String> {
+    Ok(start(&mut tar::Reader::new(source))?.plan)
+}
+
+fn read_members(source: impl Read, visit: &mut dyn Visit) -> Result<(), String> {
+    let mut pack = tar::Reader::new(source);
+    let Start {
+        manifest,
+        counts,
+        plan,
+        text,
+    } = start(&mut pack)?;
+    visit.plan(&manifest, &plan, &text)?;
     let [images, binds, _] = counts;
-    for (place, listed) in members.enumerate() {
+    for (place, listed) in manifest.members.iter().skip(1).enumerate() {
         member(&mut pack, listed, |data| match place {
             _ if place < images => archive(data, Tree::Image(place), visit),
             _ if place < images + binds => archive(data, Tree::Bind(place - images), visit),

@@ -297,3 +297,19 @@ fn what_no_service_uses_is_refused() {
         assert!(said.contains("no service uses"), "{name}: {said}");
     }
 }
+
+#[test]
+fn the_plan_alone_is_read_without_the_files_after_it() {
+    let parts = parts();
+    let whole = parts.pack();
+    let padded = |bytes: usize| 512 + bytes.next_multiple_of(512);
+    let head = padded(parts.manifest.to_string().len()) + padded(PLAN.len());
+    let plan = read_plan(&whole[..head]).unwrap();
+    assert_eq!(plan.to_text().unwrap(), PLAN);
+
+    let mut changed = whole.clone();
+    let at = head - 512 + PLAN.len() % 512 - 1;
+    changed[at] ^= 1;
+    assert!(read_plan(&changed[..]).is_err());
+    assert!(read_plan(&b"not a pack"[..]).is_err());
+}
