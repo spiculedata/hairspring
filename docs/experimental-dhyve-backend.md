@@ -477,7 +477,8 @@ and the files of a save that was being written are removed.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
-hang, a host error) shows nothing. If the reason is that the machine did not stop at the count it was told to, you can simply run the command again. The bundle gives the CPU model and the release, not which machine it was.
+hang, a host error) shows nothing. If the reason is that the machine did not stop at the count it was told to, you can simply run the command again; until
+you do, a confirmed finding may be shown as a candidate. The bundle gives the CPU model and the release, not which machine it was.
 
 **What the bundle holds for this,** since the version that can replay: `failure_kind`, `failure_sha256` (of the failure's text), `exit_code` or
 `signal`, `final_regs`, `final_mem`, `final_devices`, `final_branches`, `output_sha256`, `prepare_seed` and `trial_timeout_secs`. They are not part of
