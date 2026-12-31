@@ -237,7 +237,7 @@ fn a_panic_in_a_later_trial_leaves_both_bundles() {
     assert_eq!(said.matches("asked for by a test").count(), 1, "{said}");
     assert!(
         said.contains("not run again")
-            && said.contains("leave out the trials judged before the crash"),
+            && said.contains("the trials and findings judged before the crash are kept"),
         "{said}"
     );
     let files = rig.bundles();

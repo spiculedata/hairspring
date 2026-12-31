@@ -16,6 +16,7 @@ mod format_rate;
 mod format_sweep;
 pub mod guest_env;
 pub mod hermit_args;
+pub mod judged;
 pub mod mode;
 pub mod no_answer;
 pub mod output_record;

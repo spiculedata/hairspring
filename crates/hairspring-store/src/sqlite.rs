@@ -375,6 +375,16 @@ impl Store for SqliteStore {
         Ok(conn.query_row("SELECT * FROM failures WHERE id=?", [&id], failure_from_row)?)
     }
 
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome> {
+        crate::sqlite_failures::keep(&mut self.conn(), job_id, worker_id, new, now)
+    }
+
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>> {
         self.read(|c| {
             Ok(

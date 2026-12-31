@@ -4,6 +4,7 @@ use crate::property_verdict;
 use crate::schedule_set::ScheduleSet;
 use crate::trace::Verdict;
 use crate::trial_log::{self, Counted};
+use hairspring_engine::backend::RunRequest;
 use hairspring_engine::report::{FailureReport, RunOutcome};
 use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd};
 use hairspring_engine::trial_log::TrialReport;
@@ -47,6 +48,8 @@ pub struct Tally {
     /// Bytes of kept detail and output, and of digests, the log holds so far.
     kept_bytes: u64,
     digest_bytes: u64,
+    /// How many rows of the log were handed over by [`Tally::hand_over`].
+    handed_over: usize,
 }
 
 /// The most bytes a sweep's trial log holds, so a long sweep cannot exhaust the host's memory.
@@ -137,6 +140,15 @@ impl Tally {
         let report = trial_log::build(seq, seed, trial, verdict, record);
         let report = self.bounded(report);
         self.log.push(report);
+    }
+
+    /// Hands the rows judged since the last call to `req`'s sink. A row can still be given a note or be marked as cut until
+    /// its trial is fully judged, so this is called after that and before the next trial is judged.
+    pub fn hand_over(&mut self, req: &RunRequest) {
+        for row in &self.log[self.handed_over..] {
+            req.judged_trial(row);
+        }
+        self.handed_over = self.log.len();
     }
 
     /// The records of the trials judged so far.

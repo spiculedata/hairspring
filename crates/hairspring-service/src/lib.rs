@@ -17,6 +17,7 @@ mod digest_cap;
 mod error;
 mod ingest;
 mod jobs;
+mod keeping;
 mod list_pages;
 pub mod ndjson;
 mod output_reader;

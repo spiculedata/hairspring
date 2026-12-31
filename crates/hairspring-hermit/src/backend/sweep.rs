@@ -69,6 +69,14 @@ impl Findings {
         }
     }
 
+    fn count(&self) -> usize {
+        self.failure.iter().count() + self.more.len()
+    }
+
+    fn newest(&self) -> Option<&FailureReport> {
+        self.more.last().or(self.failure.as_ref())
+    }
+
     /// Keeps a report: the first is the run's failure, the others follow it.
     fn keep(&mut self, report: FailureReport) {
         match self.failure {
@@ -155,7 +163,13 @@ impl HermitBackend {
                     started,
                     environment: &environment,
                 };
-                if let Some(why) = self.judge_sweep(&judged, &mut tally, &mut found, progress) {
+                let findings = found.count();
+                let stop = self.judge_sweep(&judged, &mut tally, &mut found, progress);
+                tally.hand_over(req);
+                if let Some(new) = found.newest().filter(|_| found.count() > findings) {
+                    req.judged_finding(new);
+                }
+                if let Some(why) = stop {
                     return Ok(tally.sweep_error(started, why));
                 }
             }

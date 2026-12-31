@@ -85,6 +85,13 @@ struct Tally {
 }
 
 impl Tally {
+    /// Hands over the row written last, which is final once it is in the log.
+    fn hand_over_last(&self, req: &RunRequest) {
+        if let Some(row) = self.log.last() {
+            req.judged_trial(row);
+        }
+    }
+
     /// The run's end when no trial was a finding. Trials that were all inconclusive, or none, tested nothing and are an
     /// error, never a pass.
     fn finish(self, started: Instant) -> RunOutcome {
@@ -603,6 +610,7 @@ fn run_loop(
                     trial_started.elapsed().as_millis() as u64,
                 ));
                 tally.trials += 1;
+                tally.hand_over_last(req);
                 return tally.sweep_end(failures, started, Some(text));
             }
             Err(e) => return tally.errored(e.to_string(), started),
@@ -654,6 +662,7 @@ fn run_loop(
             elapsed_ms,
         ));
         tally.trials += 1;
+        tally.hand_over_last(req);
         let streak_ends = streak.ends_sweep(kind);
         match &judged.verdict {
             Verdict::Hang(_) | Verdict::Inconclusive(_) => tally.inconclusive += 1,
@@ -674,6 +683,10 @@ fn run_loop(
                 let failed = failure(spec, seed, message, &prepared.record.hashes, &params);
                 // The finding goes to the caller now, before another VM starts: an interrupt or a crash later cannot lose it.
                 let kept = keep_finding(req, seed, &failed);
+                // Those beyond the summary's limit are not in the outcome; their rows are.
+                if failures.len() < MAX_FIRST_FAILING_SEEDS {
+                    req.judged_finding(&failed);
+                }
                 if !sweep {
                     let elapsed = started.elapsed().as_millis() as u64;
                     let outcome = RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)

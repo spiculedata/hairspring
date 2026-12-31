@@ -29,14 +29,12 @@ fn budget(max_trials: u64) -> Budget {
 }
 
 fn sweep(target: &str, trials: u64) -> RunOutcome {
-    engine()
-        .run(
-            &RunRequest::new(target, SEED)
-                .with_budget(budget(trials))
-                .with_mode(RunMode::Sweep),
-            &mut |_| true,
-        )
-        .unwrap()
+    let req = RunRequest::new(target, SEED)
+        .with_budget(budget(trials))
+        .with_mode(RunMode::Sweep);
+    hairspring_engine::judged::checked(|sink| {
+        engine().run(&req.with_judged_sink(sink), &mut |_| true)
+    })
 }
 
 /// Whether one trial of `lock-lease` at `seed` finds the bug, worked out without the engine.
