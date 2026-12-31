@@ -3,7 +3,10 @@ mod common;
 use common::*;
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_props::AssertKind::Always;
-use hairspring_service::{BugLimits, RunBugs, Service};
+use hairspring_service::{BugLimits, RunBugs, Service, ServiceConfig};
+use hairspring_store::{
+    NewTrial, TrialBatch, TrialVerdict, MAX_DIGEST_BYTES_PER_RUN, MAX_KEPT_BYTES_PER_RUN,
+};
 
 fn output(stdout: &str, stderr: &str) -> Option<String> {
     Some(serde_json::json!({ "stdout": stdout, "stderr": stderr }).to_string())
@@ -85,6 +88,11 @@ fn a_crash_is_told_apart_by_what_only_failing_trials_printed() {
     let g = &b.groups[0];
     assert_eq!(g.guest.new_lines[0].text, "ERROR stock is -1");
     assert_eq!((g.guest.new_lines[0].trials, g.outputs_read), (2, 2));
+    let first = &g.guest.new_lines[0];
+    assert_eq!(
+        (first.first_seq, first.stream, first.line),
+        (1, "stderr", 2)
+    );
     assert_eq!((b.passing.trials, b.passing.outputs_read), (1, 1));
 }
 
@@ -97,6 +105,127 @@ fn trials_with_no_answer_are_counted_and_never_grouped() {
     ]);
     assert_eq!((b.no_answer, b.failing.trials, b.groups.len()), (2, 1, 1));
     assert_eq!((b.failing.outputs_read, b.passing.outputs_read), (0, 0));
+}
+
+#[test]
+fn a_failure_without_its_output_is_shown_apart_and_counted() {
+    let crash = |seq, kept| plain(seq, Violation, "exit code 1", kept);
+    let b = bugs(&[
+        plain(0, Pass, "", output("started\n", "")),
+        crash(1, output("", "ERROR stock is -1\n")),
+        crash(2, None),
+        crash(3, output("", "ERROR stock is -2\n")),
+        crash(4, None),
+    ]);
+    assert_eq!(seeds(&b), [vec!["2", "4"], vec!["3", "5"]]);
+    assert!(b.groups[1].guest.failed[0].contains("cannot be told apart"));
+    assert_eq!((b.failing.outputs_read, b.failing.not_kept), (2, 2));
+    assert!(
+        b.can_compare && b.whole,
+        "nothing kept is not a limit reached"
+    );
+}
+
+#[test]
+fn why_an_output_is_missing_is_told() {
+    let (svc, store, engine) = setup();
+    let svc = svc.with_config(ServiceConfig {
+        kept_bytes_per_run: 100,
+        ..ServiceConfig::default()
+    });
+    let job = lease_sweep(&svc, &engine, &local(), 2);
+    let long = output(&"ERROR x\n".repeat(90), "");
+    let first = plain(0, Violation, "exit code 1", long);
+    svc.ingest_trials(&job.job_id, &local(), &[first]).unwrap();
+    let batch = TrialBatch {
+        catalog: Vec::new(),
+        trials: vec![not_a_record(1)],
+        kept_bytes_cap: MAX_KEPT_BYTES_PER_RUN,
+        digest_bytes_cap: MAX_DIGEST_BYTES_PER_RUN,
+    };
+    let now = hairspring_store::now_ms();
+    store
+        .ingest_trials(&job.job_id, &local(), true, &batch, now)
+        .unwrap();
+    let found = svc.run_bugs(&job.run_id, BugLimits::default());
+    let b = found.unwrap().unwrap();
+    let f = &b.failing;
+    assert_eq!((f.over_allowance, f.unreadable, f.not_kept), (1, 1, 0));
+    assert_eq!((f.trials, f.outputs_read, b.ways), (2, 0, 1));
+}
+
+/// A failed trial whose stored output is no record of output.
+fn not_a_record(seq: u64) -> NewTrial {
+    NewTrial {
+        seq,
+        seed: 1 + seq,
+        verdict: TrialVerdict::Violation,
+        reason: "exit code 1".into(),
+        exit_code: Some(1),
+        signal: None,
+        timed_out: false,
+        degraded: false,
+        perturbing: false,
+        report_missing: false,
+        rated: true,
+        claimable: true,
+        behaviour_hash: None,
+        schedule_fp: None,
+        syscalls: 1,
+        work_ops: 1,
+        elapsed_ms: 1,
+        max_idx: None,
+        digest: Vec::new(),
+        detail: None,
+        output: Some("not a record".into()),
+        on_digest_cap: None,
+    }
+}
+
+#[test]
+fn reading_stops_when_the_time_is_up_and_the_answer_says_so() {
+    let trials: Vec<_> = (0..20).map(|i| plain(i, Violation, "boom", None)).collect();
+    let (svc, run) = stored(&trials);
+    let limits = BugLimits {
+        time: std::time::Duration::ZERO,
+        ..BugLimits::default()
+    };
+    let b = svc.run_bugs(&run, limits).unwrap().unwrap();
+    assert_eq!((b.trials, b.whole), (1, false));
+    assert_eq!(b.limits, ["trials"]);
+}
+
+#[test]
+fn a_failed_run_with_no_trials_is_not_shown_as_one_with_no_failure() {
+    let (svc, _, engine) = setup();
+    let start = hairspring_service::StartRun {
+        target: "lock-lease".into(),
+        seed: Some(7),
+        budget: None,
+    };
+    let run = svc.run_sync(&engine, &start).unwrap().run;
+    let b = svc
+        .run_bugs(&run.id, BugLimits::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!((b.state, b.trials, b.ways), ("failed", 0, 0));
+    assert_eq!(b.failures_without_trials, 1);
+    assert!(!b.whole);
+}
+
+#[test]
+fn many_ways_of_failing_are_counted_and_the_answer_stays_small() {
+    let word = |i: u64| {
+        format!(
+            "lost {}",
+            ["a", "b", "c"][i as usize % 3].repeat(1 + i as usize / 3)
+        )
+    };
+    let trials: Vec<_> = (0..200)
+        .map(|i| plain(i, Violation, &word(i), None))
+        .collect();
+    let b = bugs(&trials);
+    assert_eq!((b.ways, b.groups.len()), (200, 50));
 }
 
 #[test]
@@ -152,9 +281,12 @@ fn a_limit_on_what_is_read_is_kept_to_and_said() {
     let limits = BugLimits {
         passing_bytes: 3000,
         failing_bytes: 3000,
+        ..BugLimits::default()
     };
     let b = svc.run_bugs(&run, limits).unwrap().unwrap();
     assert!(!b.whole);
+    assert_eq!(b.limits, ["passing_output"]);
+    assert!(b.passing.not_read > 0);
     assert!(b.passing.outputs_read < 9, "{}", b.passing.outputs_read);
     assert_eq!(b.groups.len(), 1, "a failure is counted whatever was read");
 }
