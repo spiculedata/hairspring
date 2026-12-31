@@ -37,8 +37,9 @@ pub struct ServeArgs {
     pub max_confirmations: usize,
     /// Experimental: callers with the admin role may run one command, or read one file out, in a copy of a finished
     /// trial's machine (`POST /api/runs/{id}/experiments`; dhyve targets with `branch_points = true`). The command is root
-    /// in that machine. Needs tokens and `--workers` above 0. Never beside a dhyve run of these workers; other processes
-    /// on the machine can still be in its way, and it in theirs. Each request is recorded with who made it: the command
+    /// in that machine. Needs tokens and `--workers` above 0. Never beside a dhyve run of these workers, and not
+    /// while one waits in the queue, also for another server on the same database; other processes on the machine can
+    /// still be in its way, and it in theirs. Each request is recorded with who made it: the command
     /// line is stored as typed and stays after `hairspring gc`, so put no password in it.
     #[arg(long)]
     pub allow_exec: bool,

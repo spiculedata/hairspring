@@ -731,7 +731,7 @@ is refused for a trial that a remote worker ran. There the record is in the resu
 and that is made by the first use. It holds the whole command and the caller's label, and not the output. `hairspring gc` does not remove it.
 
 **Beside other work.** An experiment needs the machine for itself, as a run does. A server does not start one while a dhyve run of its own workers is going or
-waiting to start, and lets such a run wait while an experiment goes. It knows nothing of other processes: `hairspring exec` or `copy` beside a server or a
+any dhyve run waits in the queue of its results database (also one for another server on the same database), and lets such a run wait while an experiment goes. It knows nothing of other processes: `hairspring exec` or `copy` beside a server or a
 local run, and a replay or a confirmation on the server, share the machine's lock with them. Whichever waits too long for the lock ends with an error; a sweep
 then ends early and says so. Use them when nothing else runs on the machine.
 

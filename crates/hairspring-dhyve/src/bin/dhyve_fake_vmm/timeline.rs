@@ -16,7 +16,7 @@
 //! `wrong_branch_line` and `two_branch_lines`.
 //!
 //! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
-//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed.
+//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed, or with `ask_killed` is ended by a signal.
 use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
 use super::scenario::Fake;
 use super::user;
@@ -251,6 +251,10 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
     }
     if vm.p.fwcfg.contains_key("ask") && vm.has("ask_hang") {
         return vm.idle_until_destroyed();
+    }
+    if vm.p.fwcfg.contains_key("ask") && vm.has("ask_killed") {
+        // A signal ends it, as when the host has no memory left: there is no exit status.
+        std::process::abort();
     }
     let stopped = fence < end;
     clock.to(vm, if stopped { fence } else { end });

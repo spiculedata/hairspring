@@ -1048,15 +1048,19 @@ fn an_answer_of_a_machine_that_was_stopped_from_outside_is_not_used() {
     let (_, mut request) = parent(&rig, &spec);
     request.ask = asked(What::Run(vec!["ls".into()]));
     std::fs::write(rig.fake.join("ask_answer"), "HS_ASK_END 0 0 0 0 0\n").unwrap();
-    // The last word means something only to the machine with the request.
-    rig.modes(&["user timeline ask_hang"]);
-    let ask = RunRequest::new("demo", 0).with_branch(request);
-    let out = run(&rig, &spec, ask, 1);
-    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
-    assert_eq!(out.status, RunStatus::Error);
-    let text = out.error.unwrap();
-    assert!(text.contains("before there was a whole answer"), "{text}");
-    nothing_left(&rig);
+    // The last word means something only to the machine with the request. Without one the same answer is good.
+    for (word, good) in [("", true), ("ask_hang", false), ("ask_killed", false)] {
+        rig.modes(&[&format!("user timeline {word}")]);
+        let ask = RunRequest::new("demo", 0).with_branch(request.clone());
+        let out = run(&rig, &spec, ask, 1);
+        let answered = out.saved_point.as_ref().is_some_and(|p| p.answer.is_some());
+        assert_eq!(answered, good, "{word}: {:?}", out.error);
+        if !good {
+            let text = out.error.unwrap();
+            assert!(text.contains("before there was a whole answer"), "{text}");
+        }
+        nothing_left(&rig);
+    }
 }
 
 #[test]

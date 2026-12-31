@@ -24,7 +24,7 @@ pub const DEFAULT_OUTPUT_KIB: u32 = 64;
 pub const MAX_EXPERIMENTS_LISTED: u32 = 100;
 const KIB: u32 = 1024;
 const QUEUE_PAGE: u32 = 200;
-const HOST_BUSY: &str = "a run of the dhyve backend is going or waiting to start on this server, and an experiment does not go beside one; try again when it has finished";
+const HOST_BUSY: &str = "a run of the dhyve backend is going on this server or waits in the queue of its database, which other servers may share, and an experiment does not go beside one; try again when it has finished";
 const REMOTE_TRIAL: &str = "the trial was run by a remote worker, and an experiment runs only on the machine of the server. Use `hairspring exec` or `hairspring copy` on the worker's machine";
 
 /// What to do, and where. Either `command` or `copy` is given.

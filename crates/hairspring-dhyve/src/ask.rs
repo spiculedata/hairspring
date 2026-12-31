@@ -42,8 +42,9 @@ pub(crate) fn answer(reached: &Reached, inputs: Inputs, ask: &Ask) -> Result<Ans
     if trial.new_seeds != [seed.to_string()] {
         return Err(NoPoint::Because(NOT_TAKEN.into()));
     }
-    // Of a machine that was stopped from outside, or a console that was cut, it is not known what else would have come.
-    let whole = matches!(trial.ended, Ended::Exited(_));
+    // Of a machine that was stopped from outside, or a console that was cut, it is not known what else would have come. The VM
+    // program ends every guest that ends itself with an exit status, so one without a status was ended by a signal.
+    let whole = matches!(trial.ended, Ended::Exited(Some(_)));
     let serial = trial.serial.as_ref().filter(|s| whole && !s.truncated);
     let lines = serial.map_or(&[][..], |s| &s.lines);
     read(lines, ask).map_err(NoPoint::Because)
