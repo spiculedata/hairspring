@@ -332,6 +332,20 @@ fn a_run_whose_every_row_was_refused_tested_nothing() {
     assert_eq!(run.state, RunState::Error, "{:?}", run.error);
 }
 
+/// A run may carry 20 warnings. A worker that sends as many does not push the server's own off the end.
+#[test]
+fn the_warning_about_refused_rows_comes_before_all_the_workers_own() {
+    let outcome = RunOutcome {
+        warnings: (0..20).map(|n| format!("worker's {n}")).collect(),
+        ..passed(4, Some(4))
+    };
+    let (svc, run) = ended(outcome, |r| r[1].work_ops = HUGE);
+    let said = svc.outcome(&run.id).unwrap().unwrap().warnings;
+    assert_eq!(said.len(), 20);
+    assert!(said[0].contains("not stored as sent"), "{said:?}");
+    assert_eq!((&*said[1], &*said[19]), ("worker's 0", "worker's 18"));
+}
+
 /// A trial that the run's own limit cut short is no reason to doubt a run, but one that was not stored as sent is.
 #[test]
 fn a_refused_row_that_its_worker_calls_cut_does_not_leave_the_run_passed() {
