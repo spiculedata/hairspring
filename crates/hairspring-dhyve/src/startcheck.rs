@@ -3,7 +3,7 @@
 //! network backend may make a library load a kernel module, and a device or a path hands the guest or the VM program a
 //! host resource. Every option is allowed once, with the one value the builder gives it, or a plain number where the value
 //! is a number, or a path that is exactly one of this run's own files.
-use crate::fwcfg::{FIELDS, LOOK};
+use crate::fwcfg::{ASK, FIELDS, LOOK};
 use crate::host::HostConfig;
 use crate::layout::StateLayout;
 use crate::vmargs::{guest_core, CMDLINE, CPUS, LOG_MASK, READY_PATTERN, UUID};
@@ -92,7 +92,9 @@ pub(crate) fn start_args_ok(
                 .strip_prefix("name=opt/hs/")
                 .and_then(|rest| rest.split_once(",file="))
                 .filter(|(field, file)| {
-                    FIELDS.iter().chain([&LOOK]).any(|(f, _)| f == field)
+                    let known = FIELDS.iter().chain([&LOOK]).any(|(f, _)| f == field);
+                    // A request goes only to a machine that starts from a save at a chosen count, so no prepare and no ordinary trial can have one.
+                    (known || (*field == ASK && restore_kind == "fence"))
                         && *file == shown(&run.fwcfg_dir.join(field))
                 })
                 .map(|(field, _)| format!("-f {field}")),

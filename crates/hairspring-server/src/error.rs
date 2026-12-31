@@ -19,6 +19,9 @@ pub struct ApiError {
 /// The `code` of a replay refused because the host's dynamic loader differs from the recording.
 pub const ENVIRONMENT_MISMATCH_CODE: &str = "environment_mismatch";
 
+/// The `code` of an experiment refused because a run needs the machine.
+const HOST_BUSY_CODE: &str = "exec_host_busy";
+
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> ApiError {
         ApiError {
@@ -81,6 +84,9 @@ impl From<ServiceError> for ApiError {
             // The text can repeat what the caller sent (a bundle's seed or path, a target name), so it is one short line.
             ServiceError::InvalidRequest(m) => ApiError::bad_request(public_text(&m)),
             ServiceError::NotFound(_) => ApiError::not_found(),
+            ServiceError::Busy(m) => {
+                ApiError::coded(StatusCode::CONFLICT, public_text(&m), HOST_BUSY_CODE)
+            }
             ServiceError::Engine(EngineError::Backend(m)) => ApiError::internal(m),
             // The caller can fix this (retry with the override), so say what it is, briefly.
             ServiceError::Engine(e @ EngineError::EnvironmentMismatch(_)) => ApiError {

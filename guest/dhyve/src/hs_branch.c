@@ -66,6 +66,8 @@ static void find_fields(hs_branch *b)
 	uint32_t count;
 	uint32_t i;
 
+	b->select = 0;
+	b->seed_select = 0;
 	b->ops->outw(FW_DIR, FW_SEL);
 	read_bytes(b->ops, head, sizeof(head));
 	count = ((uint32_t)head[0] << 24) | ((uint32_t)head[1] << 16) | ((uint32_t)head[2] << 8) | head[3];
@@ -105,9 +107,13 @@ int hs_branch_look(hs_branch *b, char *seed_text)
 	if (now < b->next_ns)
 		return 0;
 	b->next_ns = now + HS_BRANCH_LOOK_NS;
-	/* The directory is walked once: a look costs one selection and the field's twenty bytes. */
+	/* The directory is not walked at every look: one costs a selection and the field's twenty bytes. */
 	if (b->select == 0)
 		find_fields(b);
+	if (read_number(b->ops, b->select, text, &number) == 0 && number == b->number)
+		return 0;
+	/* Another machine than the one the keys were found in. It may have been given more files, which can move the keys. */
+	find_fields(b);
 	if (read_number(b->ops, b->select, text, &number) != 0)
 		return -1;
 	if (number == b->number)

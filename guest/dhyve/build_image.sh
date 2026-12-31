@@ -84,7 +84,7 @@ esac
 if [ -n "$LAUNCH_OFF" ]; then DEFS+=("-DHS_BUILD_OFF=\"$LAUNCH_OFF\""); fi
 SRC=(hs_launch.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hsctl3_core.c hsctl3_real.c)
 [ "$FEATURES" = 1a ] || SRC+=(hs_preempt.c)
-if [ "$BRANCH" = 1 ]; then DEFS+=(-DHS_BRANCH_POINTS=1); SRC+=(hs_branch.c); fi
+if [ "$BRANCH" = 1 ]; then DEFS+=(-DHS_BRANCH_POINTS=1); SRC+=(hs_branch.c hs_ask.c hs_ask_run.c); fi
 SRCPATHS=(); for s in "${SRC[@]}"; do SRCPATHS+=("$HERE/src/$s"); done
 "$CC" "${CFLAGS[@]}" "${DEFS[@]}" -o "$OUT/bin/hs-launch" "${SRCPATHS[@]}" "${LDFLAGS[@]}"
 if [ "$TESTPROGS" = 1 ]; then

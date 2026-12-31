@@ -66,9 +66,9 @@ pub fn unescape(text: &[u8]) -> (Vec<u8>, bool) {
     (out, valid)
 }
 
-/// A frame: which stream, whether the line continues, and the text after the mark.
-fn frame_of(line: &[u8]) -> Option<(u8, bool, &[u8])> {
-    let stream = *line.first().filter(|b| matches!(**b, STDOUT | STDERR))?;
+/// A frame of one of `streams`: which one, whether the line continues, and the text after the mark.
+pub(crate) fn frame_of(line: &[u8], streams: [u8; 2]) -> Option<(u8, bool, &[u8])> {
+    let stream = *line.first().filter(|b| streams.contains(b))?;
     let (continues, rest) = match line.get(1) {
         Some(&CONTINUES) => (true, &line[2..]),
         _ => (false, &line[1..]),
@@ -82,7 +82,7 @@ fn frame_of(line: &[u8]) -> Option<(u8, bool, &[u8])> {
 
 /// Whether `line` is a frame of the program's output (and so not one of the launcher's or the guest's own lines).
 pub fn is_frame(line: &[u8]) -> bool {
-    frame_of(line).is_some()
+    frame_of(line, [STDOUT, STDERR]).is_some()
 }
 
 #[derive(Default)]
@@ -95,7 +95,7 @@ pub fn decode(lines: &[Vec<u8>]) -> Decoded {
     let mut out = Decoded::default();
     let (mut o, mut e) = (Stream::default(), Stream::default());
     for line in lines {
-        let Some((stream, continues, text)) = frame_of(line) else {
+        let Some((stream, continues, text)) = frame_of(line, [STDOUT, STDERR]) else {
             continue;
         };
         let state = if stream == STDOUT { &mut o } else { &mut e };

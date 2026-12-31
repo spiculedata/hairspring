@@ -40,6 +40,11 @@ pub enum Command {
     /// Experimental: run other seeds from a chosen moment of a stored trial (targets of the dhyve backend with
     /// `branch_points = true`).
     Branch(BranchArgs),
+    /// Experimental, off unless HAIRSPRING_ALLOW_EXEC=1: run one command in a copy of a stored trial's machine, at a chosen moment (targets of
+    /// the dhyve backend with `branch_points = true`).
+    Exec(ExecArgs),
+    /// Experimental, off unless HAIRSPRING_ALLOW_EXEC=1: read one file out of a copy of a stored trial's machine, at a chosen moment.
+    Copy(CopyArgs),
     /// Visit every reachable state of a simulation target within stated limits; exit 1 if one violates.
     Check(CheckArgs),
     /// Replay a bundle (file, `-` for stdin, or stored hash); exit 1 if it still fails.
@@ -202,6 +207,59 @@ pub struct BranchArgs {
     /// Where to write bundle files for failures.
     #[arg(long, default_value = ".hairspring/bundles")]
     pub bundle_dir: PathBuf,
+}
+
+/// A chosen moment of a stored trial.
+#[derive(Args)]
+pub struct PointArgs {
+    /// The run that holds the trial (run_...). It must be finished.
+    pub run: String,
+    /// The trial, by its number in the run (the first is 0).
+    #[arg(long)]
+    pub trial: u64,
+    /// The point as a count of branches after the save the trial started from (`hairspring branch RUN --trial N --list-lines` shows some).
+    #[arg(long, value_name = "COUNT", conflicts_with = "after_line")]
+    pub at: Option<u64>,
+    /// The point as the moment right after an output line that holds TEXT.
+    #[arg(long, value_name = "TEXT")]
+    pub after_line: Option<String>,
+    /// Which of the lines that hold the text, counted from 1.
+    #[arg(long, default_value_t = 1, requires = "after_line")]
+    pub occurrence: u32,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "The trial is run again up to the point and checked, as for `hairspring branch`; then one more machine goes on from there, runs the command beside the program and ends. The run itself does not change. What the command shows is an experiment: it is no run and no finding, and counts in no rate. Each use is written to `exec.log` beside the local results database, with the whole command.\n\nExit codes: 0 there was an answer (the command's own exit code is printed), 2 error."
+)]
+pub struct ExecArgs {
+    #[command(flatten)]
+    pub point: PointArgs,
+    /// How long the command may take, in the guest's time.
+    #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u32).range(1..=i64::from(hairspring_engine::ask::MAX_TIME_MS)))]
+    pub time_ms: u32,
+    /// How much of its output is kept, in KiB.
+    #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u32).range(1..=i64::from(hairspring_engine::ask::MAX_OUTPUT_BYTES / 1024)))]
+    pub output_kib: u32,
+    /// The program in the guest and its arguments. It is run as it is, without a shell.
+    #[arg(last = true, required = true)]
+    pub command: Vec<String>,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "The trial is run again up to the point and checked, as for `hairspring branch`; then one more machine goes on from there, stops the program, sends the file and ends. The run itself does not change. Only a regular file of at most 1 MiB is read. Each use is written to `exec.log` beside the local results database.\n\nExit codes: 0 the file was written, 2 error."
+)]
+pub struct CopyArgs {
+    #[command(flatten)]
+    pub point: PointArgs,
+    /// The file in the guest, as an absolute path in the program's file system. A link is not read: name the file itself.
+    pub guest_path: String,
+    /// The file to write here. It must not exist yet.
+    pub local_file: PathBuf,
+    /// Write over LOCAL_FILE when it is a regular file. A link is never followed.
+    #[arg(long)]
+    pub overwrite: bool,
 }
 
 #[derive(Args)]

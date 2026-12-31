@@ -288,6 +288,10 @@ impl Session {
     ) -> Result<Running<'_>, InfraError> {
         let run = self.layout.run_paths(&stamp, &name);
         let fwcfg = inputs.write(&run.fwcfg_dir).map_err(inputs_error)?;
+        let fwcfg = match &self.ask {
+            Some(ask) => fwcfg.with_ask(ask, &run.fwcfg_dir).map_err(inputs_error)?,
+            None => fwcfg,
+        };
         spawner.destroy(&name)?;
         // A start may load a module by itself when none is loaded, and the module must be the one the checkpoint came
         // from, so it is checked each time, just before.

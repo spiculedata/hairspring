@@ -372,10 +372,14 @@ fn stops_session(session: &Session, first: &Prepared) -> Session {
 
 /// The files of one run of the checks: removed when they have been read, and also when the run fails, so it is made before the
 /// run starts.
-struct RunFiles(RunPaths);
+pub(crate) struct RunFiles(RunPaths);
 
 impl RunFiles {
-    fn before(session: &Session, base: &Prepared, run: u32) -> Result<RunFiles, InfraError> {
+    pub(crate) fn before(
+        session: &Session,
+        base: &Prepared,
+        run: u32,
+    ) -> Result<RunFiles, InfraError> {
         let name = VmName::new(&base.stamp, run)
             .map_err(|e| InfraError::new(InfraKind::Settings, e.to_string()))?;
         Ok(RunFiles(session.layout.run_paths(&base.stamp, &name)))
