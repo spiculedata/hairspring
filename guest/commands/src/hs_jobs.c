@@ -217,6 +217,10 @@ void hs_jobs_kill(hs_jobs *j)
 
 		if (job->pid == 0 || job->ended)
 			continue;
+		if (waitpid(job->pid, &status, WNOHANG) == job->pid) { /* it had ended by itself */
+			note_end(j, job->pid, status);
+			continue;
+		}
 		job->killed = 1;
 		(void)kill(-job->pid, SIGKILL);
 		(void)kill(job->pid, SIGKILL);

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 const GAP: Duration = Duration::from_secs(1);
 
 /// Sends what `buffer` gives until the run has ended, and says how many records the server took. When the server cannot be
-/// reached they are sent again with the next ones; when it refuses, nothing more is sent here.
+/// reached they are sent again after [`GAP`]; when it refuses, nothing more is sent here.
 pub(crate) fn send_judged(
     api: &Api,
     path: &str,
@@ -24,7 +24,7 @@ pub(crate) fn send_judged(
     let mut taken = 0;
     let mut waiting: Vec<TrialReport> = Vec::new();
     let mut last = Instant::now();
-    while let Some(items) = buffer.next(last, GAP) {
+    while let Some(items) = buffer.next(last, GAP, (!waiting.is_empty()).then_some(GAP)) {
         waiting.extend(items.into_iter().filter_map(|i| match i {
             Judged::Trial(t) => Some(*t),
             Judged::Finding(_) => None,

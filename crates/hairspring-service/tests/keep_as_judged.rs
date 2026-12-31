@@ -18,10 +18,11 @@ use std::time::{Duration, Instant};
 
 type BeforeTrial = dyn Fn(u64) + Send + Sync;
 
-/// Seeds that divide by three fail. `before` is called ahead of each trial with its number, and may wait or panic.
+/// Seeds that divide by three fail, as long as `fails` says so. `before` is called ahead of each trial with its number, and may wait or panic.
 struct Scripted {
     before: Box<BeforeTrial>,
     retries: bool,
+    fails: Arc<AtomicBool>,
 }
 
 fn finding(seed: u64) -> FailureReport {
@@ -67,7 +68,7 @@ impl Backend for Scripted {
             (self.before)(n);
             let seed = req.seed + n;
             let verdict = match seed % 3 {
-                0 => ReportedVerdict::Violation,
+                0 if self.fails.load(Ordering::SeqCst) => ReportedVerdict::Violation,
                 _ => ReportedVerdict::Pass,
             };
             let row = TrialReport::without_events(n, seed, verdict, "", 1);
@@ -103,6 +104,7 @@ struct Rig {
     store: Arc<dyn Store>,
     engine: Engine,
     run: String,
+    fails: Arc<AtomicBool>,
 }
 
 /// A queued sweep of `trials` seeds from 1.
@@ -121,9 +123,11 @@ fn rig_on(
     let config = Config::parse("[target.t]\nkind = \"wasm\"\nmodule = \"x.wasm\"\n")
         .unwrap()
         .with_registry_defaults(&registry);
+    let fails = Arc::new(AtomicBool::new(true));
     let engine = Engine::new(registry, config).with_backend(Arc::new(Scripted {
         before: Box::new(before),
         retries,
+        fails: fails.clone(),
     }));
     let start = StartRun {
         target: "t".into(),
@@ -143,6 +147,7 @@ fn rig_on(
         store,
         engine,
         run,
+        fails,
     }
 }
 
@@ -330,6 +335,77 @@ fn a_run_that_crashes_and_is_tried_again_holds_each_trial_and_finding_once() {
     assert!(!run.ingest_incomplete);
 }
 
+/// The second attempt fails no trial. Without the finding in its state the run would say that it passed.
+#[test]
+fn a_finding_of_a_crashed_attempt_is_not_hidden_by_a_later_attempt_that_passes() {
+    let crashed = Arc::new(AtomicBool::new(false));
+    let once = crashed.clone();
+    let r = rig(8, true, move |n| {
+        assert!(
+            n != 5 || once.swap(true, Ordering::SeqCst),
+            "a crash asked for by a test"
+        );
+    });
+    r.execute();
+    assert_eq!(r.findings(), ["seed 3 failed"]);
+    r.fails.store(false, Ordering::SeqCst);
+    wait_until("the retry", || {
+        r.execute();
+        r.state().is_terminal()
+    });
+    assert_eq!(r.state(), RunState::Failed);
+    let outcome = r.svc.outcome(&r.run).unwrap().unwrap();
+    assert!(outcome
+        .error
+        .unwrap()
+        .contains("an earlier attempt of this run found a failure"));
+    assert_eq!(outcome.failure.unwrap().message, "seed 3 failed");
+    let bugs = r
+        .svc
+        .run_bugs(&r.run, BugLimits::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (bugs.trials, bugs.failing.trials, bugs.state, bugs.whole),
+        (8, 0, "failed", false)
+    );
+}
+
+/// The store refuses findings for a while. They are handed to it again although no further trial comes, so a cancel later
+/// finds them stored.
+#[test]
+fn a_finding_that_the_store_failed_to_take_is_tried_again_without_another_trial() {
+    let file = std::env::temp_dir().join(format!("{}.db", hairspring_store::new_id("keep")));
+    let gate = Gate::new();
+    let r = rig_on(
+        Arc::new(hairspring_store::SqliteStore::open(&file).unwrap()),
+        100,
+        true,
+        held_at(3, &gate),
+    );
+    let by_hand = rusqlite::Connection::open(&file).unwrap();
+    by_hand.busy_timeout(Duration::from_secs(30)).unwrap();
+    by_hand
+        .execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON failures BEGIN SELECT RAISE(ABORT, 'refused by a test'); END")
+        .unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| r.execute());
+        wait_until("three rows", || r.rows().len() == 3);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(r.findings().is_empty());
+        by_hand.execute_batch("DROP TRIGGER refuse").unwrap();
+        let works_again = Instant::now();
+        wait_until("the finding", || r.findings() == ["seed 3 failed"]);
+        // The gate gives up after 60 seconds. The run then ends, and that stores the finding too.
+        assert!(works_again.elapsed() < Duration::from_secs(40));
+        assert!(r.svc.cancel_run(&r.run).unwrap());
+        gate.open();
+    });
+    assert_eq!((r.state(), r.findings().len()), (RunState::Cancelled, 1));
+    drop(by_hand);
+    let _ = std::fs::remove_file(&file);
+}
+
 #[test]
 fn a_worker_that_lost_its_claim_adds_nothing() {
     let gate = Gate::new();
@@ -341,10 +417,16 @@ fn a_worker_that_lost_its_claim_adds_nothing() {
             // Its result is refused, because the job is no longer its own.
             let _ = r.svc.execute_next_until(&r.engine, &me, &never);
         });
-        wait_until("four rows", || r.rows().len() == 4);
-        // Another worker takes the job over, as after a lease that ran out.
-        let taken = r.store.lease_job("other", 60, i64::MAX / 4).unwrap();
-        assert_eq!(taken.expect("the job").run_id, r.run);
+        // The finding is stored after its row.
+        wait_until("four rows and the finding", || {
+            r.rows().len() == 4 && r.findings().len() == 1
+        });
+        // Another worker takes the job over, as after a lease that ran out. A store may pass over a job whose row is locked at
+        // that moment, by a heartbeat for example, so it asks until it has it.
+        wait_until("the job is taken over", || {
+            let taken = r.store.lease_job("other", 60, i64::MAX / 4).unwrap();
+            taken.is_some_and(|job| job.run_id == r.run)
+        });
         gate.open();
     });
     assert_eq!(r.rows(), (0..4).collect::<Vec<_>>());

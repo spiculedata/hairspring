@@ -55,10 +55,13 @@ struct Search<'a> {
     /// When something failed in a new way for the last time.
     last_new: Option<Instant>,
     said: Instant,
+    /// Runs that failed although none of their trials did: an attempt found a failure and crashed, and the next one passed.
+    failed_unseen: Vec<String>,
 }
 
 pub fn run(
     ctx: &Ctx,
+    engine: &Engine,
     args: &TestArgs,
     names: &[String],
     time: Duration,
@@ -68,7 +71,7 @@ pub fn run(
     let [name] = names else {
         return Err("--for runs one target; name it".into());
     };
-    let targets = &ctx.engine.config().targets;
+    let targets = &engine.config().targets;
     let spec = targets
         .get(name)
         .ok_or_else(|| format!("unknown target `{name}`"))?;
@@ -78,7 +81,7 @@ pub fn run(
     let svc = ctx.service()?;
     let mut search = Search {
         svc: &svc,
-        engine: ctx.engine.clone().with_wall_cap_secs(LOCAL_WALL_SECS_CAP),
+        engine: engine.clone().with_wall_cap_secs(LOCAL_WALL_SECS_CAP),
         spec,
         args,
         started: Instant::now(),
@@ -91,6 +94,7 @@ pub fn run(
         ways: 0,
         last_new: None,
         said: Instant::now(),
+        failed_unseen: Vec::new(),
     };
     let first = args.seed.unwrap_or_else(random_seed);
     writeln!(
@@ -175,7 +179,12 @@ impl Search<'_> {
                     false => End::Broken,
                 });
             }
-            next += ran;
+            // Trials run side by side, so a seed that was cut short can lie below one that ran. It is left out: no seed runs twice.
+            next = match self.watch.last_seed().map(|s| s.checked_add(1)) {
+                Some(Some(seed)) => seed,
+                Some(None) => return Ok(End::SeedsUsedUp),
+                None => next + ran,
+            };
         }
     }
 
@@ -186,6 +195,7 @@ impl Search<'_> {
         budget: Budget,
         out: &mut dyn Write,
     ) -> CmdResult<(RunState, bool)> {
+        let failed_before = self.watch.failing().trials;
         let start = StartRun {
             target: self.spec.name.clone(),
             seed: Some(seed),
@@ -210,11 +220,18 @@ impl Search<'_> {
         watched?;
         let detail = detail.map_err(|_| "the sweep crashed")??;
         self.look(&run, out)?;
+        // One look reads for a limited time. The run has ended, so this comes to an end.
+        while !self.watch.at_end() {
+            self.look(&run, out)?;
+        }
         if let Some(outcome) = self.svc.outcome(&run)? {
             write_failure_bundles(&self.args.bundle_dir, &self.spec.name, &outcome)?;
             if let (RunState::Error, Some(e)) = (detail.run.state, &outcome.error) {
                 writeln!(out, "  run {run} ended with an error: {e}")?;
             }
+        }
+        if detail.run.state == RunState::Failed && self.watch.failing().trials == failed_before {
+            self.failed_unseen.push(run);
         }
         Ok((detail.run.state, self.enough()))
     }
@@ -320,6 +337,12 @@ impl Search<'_> {
                 out,
             )?;
         }
+        for run in &self.failed_unseen {
+            writeln!(
+                out,
+                "  run {run} failed, and none of its trials did: see hairspring show {run}"
+            )?;
+        }
         let undecided = self.watch.no_answer() - self.watch.cut();
         if undecided > 0 {
             writeln!(
@@ -335,7 +358,7 @@ impl Search<'_> {
         let rated = self.watch.passing().trials + self.watch.failing().trials;
         Ok(match end {
             End::Interrupted | End::Cancelled => crate::EXIT_INTERRUPTED,
-            _ if !groups.is_empty() => crate::EXIT_VIOLATION,
+            _ if !groups.is_empty() || !self.failed_unseen.is_empty() => crate::EXIT_VIOLATION,
             End::Broken => crate::EXIT_ERROR,
             _ if rated == 0 => crate::EXIT_ERROR,
             _ if undecided > 0 => crate::EXIT_INCONCLUSIVE,

@@ -60,6 +60,9 @@ enum Abort {
 /// Said when a run crashed and its backend does not start it again.
 const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was not run again, because this backend takes minutes to set up; the trials and findings judged before the crash are kept";
 
+/// Said when the last attempt of a run found nothing and the run holds a failure all the same.
+const FAILED_EARLIER: &str = "an earlier attempt of this run found a failure and did not finish; the failure is kept. The trials and counts are those of the last attempt, in which nothing failed";
+
 fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
     serde_json::json!({
         "state": state.as_str(),
@@ -276,6 +279,7 @@ impl Service {
             claimed_trials: clean.trials,
             claimed_inconclusive: clean.inconclusive,
             named: named_range(payload.as_ref(), &clean, reported),
+            holds_failure: !self.store.list_failures(&job.run_id)?.is_empty(),
         });
         let state = decision.state();
         let clean = match (decision, clean.error.is_none()) {
@@ -283,6 +287,10 @@ impl Service {
                 error: Some(format!(
                     "{NOTHING_RATED} (the server holds no rated trial of it); nothing was tested"
                 )),
+                ..clean
+            },
+            (Decision::FailedEarlier, _) => RunOutcome {
+                error: Some(FAILED_EARLIER.to_string()),
                 ..clean
             },
             (Decision::ViolationFromRows, _) => RunOutcome {

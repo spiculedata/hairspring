@@ -46,8 +46,9 @@ static int counts(hs_run *r, const hs_job *job)
 	return !hint;
 }
 
-/* Runs one command alone to its end. Gives its waitpid status, or -1 when it could not be started or hs-run was told to stop. */
-static int run_alone(hs_run *r, int command, uint64_t start)
+/* Runs one command alone to its end, or until `until_ns`, when it is killed. Gives its waitpid status, or -1 when it could not be
+ * started or hs-run was told to stop. */
+static int run_alone(hs_run *r, int command, uint64_t start, int64_t until_ns)
 {
 	hs_job *job = &r->jobs.job[0];
 
@@ -55,8 +56,10 @@ static int run_alone(hs_run *r, int command, uint64_t start)
 		return -1;
 	if (hs_jobs_start(&r->jobs, 0, &r->command[command], start) != 0)
 		return hs_misused("cannot start a process", strerror(errno));
-	while (!job->ended && !hs_jobs_told_to_stop())
-		hs_jobs_wait(&r->jobs, FOREVER_NS);
+	while (!job->ended && !hs_jobs_told_to_stop() && hs_now_ns() < until_ns)
+		hs_jobs_wait(&r->jobs, until_ns);
+	if (!job->ended && !hs_jobs_told_to_stop())
+		hs_jobs_kill(&r->jobs);
 	return job->ended ? job->status : -1;
 }
 
@@ -65,7 +68,7 @@ static int run_first(hs_run *r)
 	for (size_t i = 0; i < r->count; i++) {
 		if (r->command[i].kind != HS_FIRST)
 			continue;
-		if (run_alone(r, (int)i, 0) == -1)
+		if (run_alone(r, (int)i, 0, FOREVER_NS) == -1)
 			return hs_jobs_told_to_stop() ? STOPPED : FAILED;
 		if (counts(r, &r->jobs.job[0]))
 			return FAILED;
@@ -198,6 +201,18 @@ static int kills_at_end(const hs_run *r)
 	return r->mix.end >= 0 && r->command[r->mix.end].kind == HS_EVENTUALLY;
 }
 
+/* Kills what runs. A command that had ended by itself before that counts as at any other time. */
+static int end_middle(hs_run *r, const middle *m)
+{
+	int failed = 0;
+
+	hs_jobs_kill(&r->jobs);
+	for (unsigned i = 0; i < m->round.lanes; i++)
+		failed |= m->lanes[i].busy && counts(r, &r->jobs.job[i]);
+	failed |= m->any.busy && counts(r, &r->jobs.job[ANYTIME_PLACE]);
+	return failed ? FAILED : ALL_WELL;
+}
+
 /* Runs the middle part until its time is over; then nothing is started, and what runs is killed or finishes, by the end chosen. */
 static int run_middle(hs_run *r)
 {
@@ -231,8 +246,7 @@ static int run_middle(hs_run *r)
 		hs_jobs_wait(&r->jobs, next_due(&m, over));
 	}
 	hs_say(&r->jobs, "the middle part is over after %llu whole rounds", (unsigned long long)m.number);
-	hs_jobs_kill(&r->jobs);
-	return ALL_WELL;
+	return end_middle(r, &m);
 }
 
 /* Asks the machine to end every fault and waits until that is done. */
@@ -259,16 +273,21 @@ static int stop_faults(hs_run *r)
 static int ask(hs_run *r, int check)
 {
 	int64_t until = hs_now_ns() + r->wait_ms * NS_PER_MS;
+	int again = r->command[check].kind == HS_EVENTUALLY;
 	uint64_t start = 0;
 
 	for (;;) {
-		int status = run_alone(r, check, start++);
+		int status = run_alone(r, check, start++, again ? until : FOREVER_NS);
 
-		if (status == 0)
-			return ALL_WELL;
 		if (hs_jobs_told_to_stop())
 			return STOPPED;
-		if (status == -1 || r->command[check].kind == HS_FINALLY || hs_now_ns() + RETRY_MS * NS_PER_MS >= until)
+		if (status != -1 && r->jobs.job[0].killed) {
+			hs_say(&r->jobs, "failed: eventually `%s` had not ended when --wait was over", r->command[check].name);
+			return FAILED;
+		}
+		if (status == 0)
+			return ALL_WELL;
+		if (status == -1 || !again || hs_now_ns() + RETRY_MS * NS_PER_MS >= until)
 			break;
 		hs_jobs_wait(&r->jobs, hs_now_ns() + RETRY_MS * NS_PER_MS);
 	}

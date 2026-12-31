@@ -28,7 +28,7 @@ Each command is a line for `/bin/sh`. Without any, `hs-run` takes the executable
 | `parallel` | again and again, up to `--width` at once | other `parallel` commands and `anytime` |
 | `serial` | again and again | `anytime` only |
 | `anytime` | at moments the seed picks. What it checks must always hold | everything in the middle part |
-| `eventually` | at the end: running commands are killed, then it is asked again until it succeeds or `--wait` is over | nothing |
+| `eventually` | at the end: running commands are killed, then it is asked again until it succeeds or `--wait` is over; a try that still runs then is killed, and that is a failure | nothing |
 | `finally` | at the end: running commands finish, then it is asked once | nothing |
 
 - **A command that ends with anything but 0 ends the test**, and `hs-run` exits 1. A command that `hs-run` stopped itself doesn't count.
@@ -37,8 +37,14 @@ Each command is a line for `/bin/sh`. Without any, `hs-run` takes the executable
 - Each seed also leaves some of the `parallel` and `serial` commands out. A mix of everything, every time, hides what only a few commands do together.
 - Most rounds run `--width` commands side by side, about one in six runs fewer, and one in six is a `serial` command alone.
 - The middle part lasts `--for` (default `5s`), then nothing new is started. `--width` is 1 to 16 (default 4), `--wait` is `5s`. Times are like `500ms`, `5s` or `2m`.
-- A command that never ends is not stopped before an `eventually` check or the trial's own time limit.
+- **Only an `eventually` check has a time limit of its own**, `--wait`. A `first` command or a `finally` check that never ends is not stopped, and neither is a
+  command of the middle part before a `finally` check: the trial then ends at its own time limit, without an answer. Give such a command a limit yourself, such as
+  `timeout 10 ./shop check`. Choose `--wait` longer than one `eventually` check can take.
 - At most 64 commands. A mistake in the call exits 2.
+
+- If the machine has the file `/dev/hs/faults`, faults may be active in the middle part. A `parallel` or `serial` command that fails then is printed as `hint, faults are on` and
+  doesn't end the test, so `hs-run` can still say `all went well`. `first`, `anytime`, `eventually` and `finally` commands count as ever; the faults are stopped before the checks
+  at the end.
 
 Two settings are for suites that exist already, so that their files need no change:
 
@@ -64,8 +70,8 @@ Without a seed the choice is random, so the script runs on a laptop as it is. Wi
 
 The seed is `HAIRSPRING_SEED`, which Hairspring sets. If there is a file `/run/hairspring/seed`, the seed is the one in there, and `hs-run` reads it again before
 each command: a machine that goes on from a saved moment may get another seed, and from then on the plan follows that one. What was running goes on to its end.
-With neither, `hs-run` takes a random seed and prints it. The same seed and the same list of commands always
-give the same rounds, the same pauses and the same choices. **When** things happen, and how many rounds fit into the time, depends on
+With neither, `hs-run` takes a random seed and prints it. With the same build of `hs-run`, the same seed and the same list of commands always
+give the same rounds, the same pauses and the same choices; another version may plan differently. **When** things happen, and how many rounds fit into the time, depends on
 the computer, unless a backend makes time and threads repeatable too. So in plain Docker the same seed can end differently the next time.
 
 ## Where it works

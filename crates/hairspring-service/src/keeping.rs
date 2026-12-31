@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// Passing trials are stored this long after the last ones, together. A failing trial is stored at once.
 const GAP: Duration = Duration::from_millis(100);
 
+/// What the store failed to take is handed to it again after this long, also when no other trial comes.
+const AGAIN: Duration = Duration::from_millis(250);
+
 /// What was taken from the buffer and is not stored yet.
 #[derive(Default)]
 struct Waiting {
@@ -24,6 +27,10 @@ struct Waiting {
 }
 
 impl Waiting {
+    fn is_empty(&self) -> bool {
+        self.trials.is_empty() && self.findings.is_empty()
+    }
+
     fn add(&mut self, items: Vec<Judged>) {
         for item in items {
             match item {
@@ -36,7 +43,7 @@ impl Waiting {
 
 impl Service {
     /// Stores what `buffer` gives until the run has ended, and says how many trials were stored. A store that fails (busy, or
-    /// out of reach) is asked again with the next trials. A refusal ends it: finishing the job then sends the rest, and
+    /// out of reach) is asked again until it takes them. A refusal ends it: finishing the job then sends the rest, and
     /// says why it was refused.
     pub(crate) fn keep_judged(
         &self,
@@ -47,7 +54,7 @@ impl Service {
         let (mut stored, mut findings) = (0, 0);
         let mut waiting = Waiting::default();
         let mut last = Instant::now();
-        while let Some(items) = buffer.next(last, GAP) {
+        while let Some(items) = buffer.next(last, GAP, (!waiting.is_empty()).then_some(AGAIN)) {
             waiting.add(items);
             match self.store_waiting(job, worker_id, &mut waiting, &mut stored, &mut findings) {
                 Ok(()) | Err(ServiceError::Store(_)) => {}
@@ -58,7 +65,8 @@ impl Service {
             }
             last = Instant::now();
         }
-        // What the store failed to take the last time, once more. If it fails again the outcome still has it.
+        // What the store failed to take the last time, once more. If it fails again the outcome still has it, but the outcome
+        // of a cancelled run is not recorded: its last findings are lost if the store fails until then.
         let _ = self.store_waiting(job, worker_id, &mut waiting, &mut stored, &mut findings);
         stored
     }
