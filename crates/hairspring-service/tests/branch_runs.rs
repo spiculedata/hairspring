@@ -311,6 +311,13 @@ fn a_run_without_the_record_of_its_trials_or_of_its_save_is_refused_with_what_to
             "{text}"
         );
         assert!(svc.point_lines_request(&engine, &from.id, 1).is_err());
+        // Without a stored save the page still has the id that the run stated while it was going.
+        let points = svc.run_points(&engine, &from.id, None).unwrap().unwrap();
+        let stated = match plays == Plays::KnowsNoBranches {
+            true => &ID[..12],
+            false => ID,
+        };
+        assert_eq!(points.input_id.as_deref(), Some(stated));
         assert_eq!(store.list_runs(100).unwrap().len(), runs);
     }
 }
