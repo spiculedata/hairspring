@@ -94,7 +94,8 @@ typedef struct {
 	long long started_ns;
 	hs_memory_watch memory;
 	int events_fd;    /* its memory.events when it has a limit of its own, else -1: becomes ready at a kill */
-	int ooms_said;
+	int ooms_said; /* since the start, or since the save */
+	int many_files_said;
 	long long own_kills; /* its processes that were killed for its own limit */
 	unsigned failures;
 	pid_t check; /* a health check that is running, or 0 */
@@ -473,10 +474,18 @@ static unsigned long long file_bytes(int n)
 	return files >= 0 ? (unsigned long long)files : g_plan.services[n].memory;
 }
 
-static void say_oom(int n, const char *line)
+/* At most OOMS_SAID lines for a service before the save and as many after it. The first kill with many files is always said: without that line
+ * the host takes what follows for the service's own doing. */
+static void say_oom(int n, const char *line, int has_many_files)
 {
-	if (g_svc[n].ooms_said++ < OOMS_SAID)
-		say(line);
+	service *s = &g_svc[n];
+	int is_first = has_many_files && !s->many_files_said;
+
+	if (s->ooms_said >= OOMS_SAID && !is_first)
+		return;
+	s->ooms_said++;
+	s->many_files_said |= has_many_files;
+	say(line);
 }
 
 /* What a service's cgroup says about kills since the last look: says it, one line of each kind for each look. */
@@ -509,12 +518,15 @@ static void look_at_memory(int n)
 	g_limit_kills += own;
 	g_svc[n].own_kills += own;
 	if (own != 0) {
-		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d limit %llu %llu", n, file_bytes(n), g_plan.services[n].memory);
-		say_oom(n, line);
+		unsigned long long files = file_bytes(n);
+		unsigned long long limit = g_plan.services[n].memory;
+
+		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d limit %llu %llu", n, files, limit);
+		say_oom(n, line, files > limit / 10);
 	}
 	if (guests != 0) {
 		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d guest", n);
-		say_oom(n, line);
+		say_oom(n, line, 0);
 	}
 }
 
@@ -1322,6 +1334,8 @@ static int trial(unsigned off)
 	int rc;
 
 	g_trial = 1;
+	for (n = 0; n < g_plan.nservices; n++) /* the host reads a trial from the save on */
+		g_svc[n].ooms_said = g_svc[n].many_files_said = 0;
 	rc = after_restore(off, &rng, seed);
 	if (rc != 0) {
 		(void)kill(-1, SIGKILL);

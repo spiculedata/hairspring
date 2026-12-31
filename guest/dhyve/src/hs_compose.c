@@ -185,7 +185,7 @@ void hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, 
 
 int hs_kmsg_guest_kill(const char *record)
 {
-	static const char SAYS[] = "Out of memory";
+	static const char SAYS[] = "Out of memory: Killed process "; /* longer than any name of a process, which other records begin with */
 	const char *text = strchr(record, ';');
 	char *end;
 	unsigned long level = strtoul(record, &end, 10);

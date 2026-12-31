@@ -284,6 +284,33 @@ def files_count_against_the_limit(a):
     return ended(c, 0) and limit_kill(c, 32 << 20, files=True) and c.of(0) == ["dd 137"], dict(r, out=[c.of(0), c.our("HS_SVC_OOM")])
 
 
+def many_limit_kills(a, name, before, during):
+    """A service meets its limit `before` times during the start and `during` times in the trial, each time with memory and hardly a file.
+    Then its files fill the limit, and it ends with 1. What was said before and after the save, as (files above a tenth of the limit)."""
+    limit = 32 << 20
+    kills = "i=0; while [ $i -lt %d ]; do /hs-compose-case eat 200; i=$((i+1)); done; "
+    r = boot(a, name, plan([], [
+        service("small", sh(kills % before + "touch /v/up; while [ ! -e /v/go ]; do sleep 1; done; " + kills % during + "dd if=/dev/zero of=/f bs=1M count=100 2>/dev/null; exit 1"),
+                memory=limit, mounts=["volume v /v rw"], health=(5000, 100, 0, ["test", "-e", "/v/up"])),
+        service("check", sh("touch /v/go; n=0; while [ $n -lt 40 ]; do n=$((n+1)); sleep 1; done"), test=True, mounts=["volume v /v rw"]),
+    ]), [a.image], timeout=400, off="preempt")
+    c = r["console"]
+    said = [[int(l.split()[3]) * 10 > limit for l in c.our("HS_SVC_OOM 0 limit", after=when)] for when in (False, True)]
+    return ended(c, 0) and c.our("HS_SVC_END") == ["HS_SVC_END 0 1"] and not c.our("HS_OOM"), dict(r, out=said), said
+
+
+@case
+def kills_of_the_start_do_not_silence_the_trial(a):
+    ok, r, said = many_limit_kills(a, "limit-many-before", 11, 0)
+    return ok and said == [[False] * 10, [True]], r
+
+
+@case
+def many_kills_do_not_silence_the_one_for_files(a):
+    ok, r, said = many_limit_kills(a, "limit-many-during", 0, 11)
+    return ok and said == [[], [False] * 10 + [True]], r
+
+
 @case
 def its_own_limit_before_the_save_is_no_shortage(a):
     r = boot(a, "limit-early", plan([], [

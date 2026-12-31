@@ -153,6 +153,8 @@ static void memory(void)
 #undef LOOK
 		CHECK(hs_kmsg_guest_kill("3,812,9000,-;Out of memory: Killed process 71 (eat) total-vm:1kB\n"));
 		CHECK(!hs_kmsg_guest_kill("3,812,9000,-;Memory cgroup out of memory: Killed process 71 (Out of memory) total-vm:1kB\n"));
+		CHECK(!hs_kmsg_guest_kill("6,812,9000,-;Out of memory[71]: segfault at 0 ip 0 sp 0 error 6\n")); /* a process of that name */
+		CHECK(!hs_kmsg_guest_kill("6,812,9000,-;Out of memory: [71]: segfault at 0 ip 0 sp 0 error 6\n"));
 		CHECK(!hs_kmsg_guest_kill("12,812,9000,-;Out of memory: Killed process 71\n")); /* a program wrote it */
 		CHECK(!hs_kmsg_guest_kill("Out of memory") && !hs_kmsg_guest_kill("") && !hs_kmsg_guest_kill("3,1"));
 	}

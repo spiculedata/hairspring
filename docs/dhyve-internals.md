@@ -244,7 +244,7 @@ finding out of `HS_SVC_END`. All processes are killed at the end, and `HS_EXIT` 
 | `HS_SVC_WAIT <n>` | once a minute before the save: the start still waits for it |
 | `HS_SVC_END <n> <code>` | it ended by itself; never the test service |
 | `HS_SVC_OOM <n> guest` | a process of it was killed because the whole guest was short of memory |
-| `HS_SVC_OOM <n> limit <files> <limit>` | a process of it was killed at its own limit. In bytes: its files, read right after the kill, and the limit. At most ten `HS_SVC_OOM` lines for a service |
+| `HS_SVC_OOM <n> limit <files> <limit>` | a process of it was killed at its own limit. In bytes: its files, read right after the kill, and the limit. At most ten `HS_SVC_OOM` lines for a service before the save and ten after it; the first kill with files above a tenth of the limit is always said |
 | `HS_CUT <n>` | its output is cut from here on |
 | `HS_EVENT <seq> <time_ns> <kind> <n or n/network> <detail>` | something happened after the save: `start`, `end`, `stop`, `cut`, `heal`, `healthy`, `unhealthy` |
 | `HS_SVC_FAIL <n> <what> <number>`, then `HS_LAUNCH_FAIL <stage> <number>` | the start failed and no seed was run |
