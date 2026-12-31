@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import { LoadFailed, Loading } from '../components/Notices';
-import { Link } from '../components/Layout';
+import { RecordLink } from '../components/RecordLink';
 import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
 import { runsPage } from '../lists/listApi';
@@ -49,6 +49,50 @@ export function ChooseRuns({ a = '', b = '' }: { a?: string; b?: string }) {
   );
 }
 
+/** The newest runs of every target, each a link that makes it run A. It is what the page offers when nothing is chosen. */
+export function NewestRuns() {
+  const list = usePolling(() => runsPage({ limit: OTHERS_LIMIT }), OTHERS_POLL_MS);
+  const runs = list.data?.items;
+  if (runs === undefined) return list.error ? <LoadFailed what="runs" message={list.error} network={list.networkError} /> : <Loading what="runs" />;
+  return (
+    <section>
+      <h2>{w.CHOOSE_FIRST_TITLE}</h2>
+      <p className="muted">{runs.length === 0 ? w.NO_RUNS : w.CHOOSE_FIRST_NOTE}</p>
+      {runs.length > 0 && <RunChoices label={w.CHOOSE_FIRST_TITLE} runs={runs} to={(r) => comparePath(r.id)} />}
+    </section>
+  );
+}
+
+/** Runs to choose from, newest first: which, how it ended and when. */
+function RunChoices({ label, runs, to }: { label: string; runs: readonly Run[]; to: (run: Run) => string }) {
+  return (
+    <table className="runs" aria-label={label}>
+      <thead>
+        <tr>
+          <th scope="col">Compare with</th>
+          <th scope="col">State</th>
+          <th scope="col">Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map((r) => (
+          <tr key={r.id}>
+            <td>
+              <RecordLink to={to(r)} target={r.target} id={r.id} />
+            </td>
+            <td>
+              <StatusBadge kind="run" state={r.state} trials={r.trials} />
+            </td>
+            <td>
+              <TimeStamp ms={r.created_at} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** The newest runs of the same target as `run`, each a link that fills the empty side. */
 export function OtherRuns({ run, side }: { run: Run; side: w.SideName }) {
   const list = usePolling(() => runsPage({ target: run.target, limit: OTHERS_LIMIT }), OTHERS_POLL_MS);
@@ -59,30 +103,7 @@ export function OtherRuns({ run, side }: { run: Run; side: w.SideName }) {
       <h2>{w.chooseTitle(run.target)}</h2>
       <p className="muted">{others.length === 0 ? w.NO_OTHER_RUNS : w.OTHERS_NOTE}</p>
       {others.length > 0 && (
-        <table className="runs" aria-label={w.chooseTitle(run.target)}>
-          <thead>
-            <tr>
-              <th scope="col">Compare with</th>
-              <th scope="col">State</th>
-              <th scope="col">Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {others.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <Link to={side === 'A' ? comparePath(r.id, run.id) : comparePath(run.id, r.id)}>{r.id}</Link>
-                </td>
-                <td>
-                  <StatusBadge kind="run" state={r.state} trials={r.trials} />
-                </td>
-                <td>
-                  <TimeStamp ms={r.created_at} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <RunChoices label={w.chooseTitle(run.target)} runs={others} to={(r) => (side === 'A' ? comparePath(r.id, run.id) : comparePath(run.id, r.id))} />
       )}
     </section>
   );

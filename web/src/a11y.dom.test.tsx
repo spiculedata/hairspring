@@ -146,6 +146,7 @@ describe('axe-core over the main pages', () => {
   it.each([
     ['/', 'Overview'],
     ['/runs', 'Runs'],
+    ['/start', 'Start a run'],
     ['/failures', 'Failures'],
     ['/targets', 'Targets'],
     ['/workers', 'Workers'],
@@ -277,7 +278,6 @@ describe('axe-core over parts of pages that need data a route does not give here
     const html = renderToString(
       <SeedExplorerView
         runId="run_0123"
-        target="wal-reset"
         context={{ stoppedAtFirstFailure: false, completionLabel: 'complete', excluded: { degraded: 0, perturbing: 0, inconclusive: 0, report_missing: 0 } }}
         firstFailingSeed="1016"
         live={false}

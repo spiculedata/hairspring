@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use hairspring_engine::config::MAX_TRIALS_CAP;
-use hairspring_engine::trial_log::TrialReport;
+use hairspring_engine::kept_output::{output_json, Printed, MAX_SERVICES, MAX_SERVICE_NAME_BYTES};
+use hairspring_engine::trial_log::{counter, one_line, ReportedVerdict, TrialReport};
 use hairspring_props::{AssertKind, DigestEntry, TrialDigest, Witness};
 use hairspring_service::{LeasedJob, Service, ServiceError, ROW_REFUSED_REASON};
 use hairspring_store::Store;
@@ -260,6 +261,21 @@ fn a_kept_output_may_carry_omitted_byte_counts_and_is_stored() {
 }
 
 #[test]
+fn a_kept_output_may_hold_other_services_and_say_that_more_was_lost() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let half = Printed {
+        stdout: b"half",
+        stderr: b"",
+        incomplete: true,
+    };
+    let mut report = one(1);
+    report.output = Some(output_json(half, &[("db", half)]));
+    svc.ingest_trials(&job.job_id, &local(), &[report]).unwrap();
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
+}
+
+#[test]
 fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed() {
     let output = |extra: &str| {
         let mut r = one(1);
@@ -273,6 +289,14 @@ fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed
         "\"stdout_omitted_bytes\":null",
         "\"stdout_omitted_bytes\":[1]",
         "\"other_omitted_bytes\":1",
+        "\"incomplete\":false",
+        "\"services\":{}",
+        "\"services\":[{\"stdout\":\"no name\"}]",
+        "\"services\":[{\"name\":\"\"}]",
+        "\"services\":[{\"name\":\"a\\nb\"}]",
+        "\"services\":[{\"name\":\"a\",\"services\":[]}]",
+        "\"services\":[{\"name\":\"a\",\"stdout\":1}]",
+        "\"incomplete\":\"yes\"",
     ] {
         refused(output(extra));
     }
@@ -389,4 +413,63 @@ fn failure_text_in_a_declaration_is_held_to_the_same_limits_as_event_text() {
         r.digest = d.encode();
         refused(r);
     }
+}
+
+#[test]
+fn the_other_services_of_an_output_and_their_names_are_limited() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let with = |count: usize, name: &str| {
+        let list = vec![serde_json::json!({ "name": name, "stdout": "a" }); count];
+        let mut r = one(1);
+        r.output = Some(serde_json::json!({ "stdout": "a", "services": list }).to_string());
+        r
+    };
+    let longest = "n".repeat(MAX_SERVICE_NAME_BYTES);
+    refused(&svc, &store, &job, &[with(MAX_SERVICES + 1, "db")]);
+    refused(&svc, &store, &job, &[with(1, &format!("{longest}n"))]);
+    svc.ingest_trials(&job.job_id, &local(), &[with(MAX_SERVICES, &longest)])
+        .unwrap();
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
+}
+
+/// What a guest chose reaches a row only through these two, so no guest can have a batch refused with them.
+#[test]
+fn a_reason_and_a_counter_made_from_a_guests_words_are_taken() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let mut r = one(1);
+    let text = "HAIRSPRING_VIOLATION: a\u{200b}b\u{202e}c\u{0}\n\u{1b}[31m".repeat(40);
+    r.verdict = ReportedVerdict::Violation;
+    r.reason = one_line(&text);
+    r.work_ops = counter(u64::MAX);
+    svc.ingest_trials(&job.job_id, &local(), &[r]).unwrap();
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
+}
+
+#[test]
+fn a_trial_whose_output_the_worker_dropped_is_marked_as_over_the_allowance() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let mut dropped = one(1);
+    (dropped.output, dropped.detail) = (None, None);
+    let plain = TrialReport {
+        seq: 1,
+        ..dropped.clone()
+    };
+    dropped.kept_dropped = true;
+    let wire = serde_json::to_string(&plain).unwrap();
+    assert!(
+        !wire.contains("kept_dropped"),
+        "only a trial that lost it has the key"
+    );
+    for r in [dropped, plain] {
+        let sent: TrialReport = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        svc.ingest_trials(&job.job_id, &local(), &[sent]).unwrap();
+    }
+    let kept = |seq: u64| store.get_trial(&job.run_id, seq).unwrap().unwrap().kept;
+    assert_eq!(
+        (kept(0).as_str(), kept(1).as_str()),
+        ("dropped_cap", "none")
+    );
 }

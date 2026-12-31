@@ -21,6 +21,10 @@ pub struct Capabilities {
     pub fault_injection: bool,
     /// The target may be a tree of processes rather than one.
     pub multi_process: bool,
+    /// Every trial of a run starts from one state of the machine that is saved before the first of them. Callers cannot
+    /// choose that state; `snapshot_branch` is for when they can.
+    #[serde(default)]
+    pub shared_start: bool,
 }
 
 /// Bounds the backend states for what a caller may ask for. `None` means the backend states no bound.

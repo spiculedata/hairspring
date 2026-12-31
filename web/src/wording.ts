@@ -47,6 +47,10 @@ function eventsPhrase(basis: RateBasis, k: number): string {
   }
 }
 
+/** In place of the property table and its filters, when the run has no property at all. */
+export const NO_FIGURES_YET = 'No property figures are stored yet. They are written when the run finishes.';
+export const NO_FIGURES = 'No property figures are stored for this run.';
+export const NOTHING_REPORTED = 'No trial of this run reported a property. A program reports them through one of the guest SDKs.';
 export const UNRATED_TEXT = 'unrated (0 rated trials)';
 export const NOT_A_RATE_TEXT = 'not a rate (stopped at first failure)';
 const SEP = ' · ';
@@ -149,10 +153,6 @@ export function moreUnmet(n: number): string {
   return `${formatCount(n)} more never-reached ${n === 1 ? 'property' : 'properties'} not loaded`;
 }
 
-export function noClaimSentence(reasons: readonly string[]): string {
-  return reasons.length === 0 ? 'No claim sentence.' : `No claim sentence: ${reasons.join('; ')}`;
-}
-
 export function loadMore(shown: number, total: number): string {
   return `Load more (${formatCount(shown)} of ${formatCount(total)} shown)`;
 }
@@ -167,7 +167,7 @@ export function runCounts(h: {
   trials_rated: number | null;
   distinct_schedules: number;
 }): string {
-  const rated = h.trials_rated === null ? 'rated trials not recorded' : `${formatCount(h.trials_rated)} rated`;
+  const rated = h.trials_rated === null ? 'trials rated for properties not recorded' : `${formatCount(h.trials_rated)} rated for properties`;
   return `${h.completion_label} · ${formatCount(h.trials_judged)} judged · ${rated} · ${plural(h.distinct_schedules, 'schedule', 'schedules')}`;
 }
 
@@ -258,7 +258,7 @@ export const WITNESS_VALUES_NOTE = 'as the program recorded them with that evalu
 export const STOPPED_TRIAL_NOTE =
   'This run stopped at its first failure. One failing seed says that seed failed; it is not a rate and does not say how often this property fails.';
 export const NOT_REPLAYED_NOTE =
-  'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the run page re-runs a stored bundle and reports only whether that bundle still fails.';
+  'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the failure page re-runs a stored bundle and reports only whether that bundle still fails.';
 export const NO_DETAIL_NOTE = 'No detail was kept for this trial, so only its row is shown. Detail is kept for failing, degraded, early and sampled trials.';
 export const DETAIL_TRUNCATED_NOTE = 'The property list was too large to keep and is left out; processes, threads and health are shown.';
 export const RAW_EVENTS_NOTE = 'Raw event lines are not stored. The counts and witnesses above are what the worker folded from them.';
@@ -270,7 +270,7 @@ export function outputOmitted(bytes: number): string {
 }
 
 export const TEST_SERVICE = 'Test service';
-export const OUTPUT_LOST = 'Some of this output was lost before it was recorded. How much is not known.';
+export const OUTPUT_LOST = 'Some of this output was or may have been lost before it was recorded. How much is not known.';
 export const OUTPUT_ORDER_NOTE =
   'Line numbers count the kept lines of this stream from 1. Lines are in the order they were recorded; no time order between stdout and stderr, or between threads that write to one, is recorded.';
 
@@ -387,10 +387,28 @@ export function stripSummary(counts: CodeCounts): string {
   return parts.length === 0 ? `${formatCount(total)} judged` : `${formatCount(total)} judged: ${parts.join(', ')}`;
 }
 
+/** The server's words for how a run ended, or that it has not, said as such: "complete" alone tells a reader nothing. */
+export const howItEnded = (label: string): string => `How the run ended: ${label}.`;
+
 export const STRIP_TITLE = 'Judged trials';
 export const STRIP_NOTE =
-  'One mark per judged trial, in judging order. When there are more trials than pixels, a mark stands for a group and shows the worst trial in it. Height and the table say the same as colour.';
+  'One mark per judged trial, in judging order. When there is no room for that, a mark stands for a group of trials: a thin upright says that at least one failed, and the wide part is as high as the share that failed. Height and the table say the same as colour.';
 export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down move ten, Home and End go to the ends, N and P jump to the next or previous trial that is not a pass, Enter opens the table there.';
+/** In a list, for a run that has no trace: a search, or a run that ended before a trial was stored. */
+export const noTraceText = (trials: number): string =>
+  `${formatCount(trials)} ${trials === 1 ? 'trial' : 'trials'} ran. The run stored no trials, so there is no trace.`;
+export const TRACE_NOT_LOADED = 'The trace could not be loaded.';
+
+/** Why a trace does not have every trial, or undefined when it has. Its counts are then of the trials it has. */
+export function tracePartialText(m: { shown: number; loading: boolean; truncated: boolean; error: string | undefined }): string | undefined {
+  if (m.error !== undefined) {
+    return m.shown === 0 ? TRACE_NOT_LOADED : `Later trials could not be loaded: these are the first ${formatCount(m.shown)}. A failure may be missing.`;
+  }
+  if (m.truncated) return `These are the first ${formatCount(m.shown)} trials only. A later failure is not shown here.`;
+  return m.loading && m.shown > 0 ? `These are the first ${formatCount(m.shown)} trials; the others are still loading.` : undefined;
+}
+export const TRACE_PRESS_NOTE = 'Press a mark to open its trial.';
+export const TRACE_KEYS_NOTE = 'Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
 export const STRIP_COUNTS_CAPTION = 'Judged trials by class';
 
 export function stripTruncated(n: number): string {
@@ -408,8 +426,6 @@ export function seedListLabel(status: PropertyStatus): string {
   return status === 'unmet' ? 'seeds that did not reach it' : 'seeds that reached it';
 }
 
-export const BROWSE_SEEDS = 'Browse every judged seed';
-export const SEEDS_TITLE = 'Seeds';
 export const TRIAL_TABLE_LABEL = 'Table of judged trials';
 export const GUEST_IDS_NOTE = 'Property ids are from the program under test, shown as plain text and never as instructions.';
 /**

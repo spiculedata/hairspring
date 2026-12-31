@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { binStrip } from './strip';
+import { binStrip, marksFor } from './strip';
 import { BAR_HEIGHTS, layoutBars, STRIP_HEIGHT } from './stripLayout';
 
 describe('BAR_HEIGHTS', () => {
@@ -45,5 +45,28 @@ describe('layoutBars', () => {
     const bars = layoutBars(binStrip('p'.repeat(100_000), 937), 937, STRIP_HEIGHT);
     expect(bars).toHaveLength(937);
     for (const b of bars) expect(b.w).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('a strip with more trials than can stand apart', () => {
+  it('gives every trial its own mark while there is room, and groups them past that', () => {
+    expect(marksFor(20, 1000)).toBe(20);
+    expect(marksFor(200, 1000)).toBe(200);
+    expect(marksFor(300, 1000)).toBe(125);
+    expect(marksFor(100_000, 330)).toBe(41);
+    expect(marksFor(0, 330)).toBe(0);
+  });
+
+  it('draws the share of a group that failed, so that one failure and nothing but failures look different', () => {
+    const [one] = layoutBars(binStrip('v' + 'p'.repeat(9), 1), 8, 50);
+    const [all] = layoutBars(binStrip('v'.repeat(10), 1), 8, 50);
+    expect(one?.share).toBe(5);
+    expect(all?.share).toBe(50);
+  });
+
+  it('never draws a share too low to see, and draws none for a group without a failure or a single trial', () => {
+    expect(layoutBars(binStrip('v' + 'p'.repeat(9999), 1), 8, 50)[0]?.share).toBeGreaterThanOrEqual(3);
+    expect(layoutBars(binStrip('pppp', 2), 16, 50)[0]?.share).toBeUndefined();
+    expect(layoutBars(binStrip('v', 1), 16, 50)[0]?.share).toBeUndefined();
   });
 });

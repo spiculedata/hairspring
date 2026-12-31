@@ -77,6 +77,7 @@ pub(crate) fn stand_in(
         digest: excluded_digest(),
         detail: None,
         output: None,
+        kept_dropped: false,
         on_digest_cap: None,
     }
 }

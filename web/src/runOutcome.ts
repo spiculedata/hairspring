@@ -40,6 +40,7 @@ function limitedScope(completion: RunCompletion | undefined): string | undefined
  * of health. "No failure seen" needs two things: the run's completion is known and it finished, and at least one trial
  * ran. Until the completion is known the label is the neutral "Finished". The word "planned" is used only when the
  * server sent a planned count (a run cut short by a time or step limit). Every other state comes from the status table; one it does not know is a neutral "Unknown".
+ * The tone is neutral as well: green would say that all is well, and the trials that ran do not show that.
  * An inconclusive run that a limit cut short keeps its word and also says how much of the plan ran, which is often why.
  */
 export function runOutcome({ state, trials, completion }: RunOutcomeInput): RunOutcome {
@@ -70,5 +71,5 @@ export function runOutcome({ state, trials, completion }: RunOutcomeInput): RunO
         : { label: FINISHED, scope: trialsPhrase(trials), tone: 'idle', title };
   }
   if (trials === 0) return { label: NO_TRIALS_RUN, tone: 'idle', title };
-  return { label: NO_FAILURE_SEEN, scope: trialsPhrase(trials), tone: 'good', title };
+  return { label: NO_FAILURE_SEEN, scope: trialsPhrase(trials), tone: 'idle', title };
 }

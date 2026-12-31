@@ -74,6 +74,7 @@ mod tests {
             detail: Some(b"{}".to_vec()),
             output: None,
             on_digest_cap: None,
+            kept_dropped: false,
         }
     }
 

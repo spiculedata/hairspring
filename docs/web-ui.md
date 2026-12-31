@@ -26,34 +26,40 @@ can look at everything, and starting a run needs the `run` role.
 
 ### 1. Start from Overview
 
-![The Overview page in the light theme: failed runs and the newest failures under "Needs attention", then recent runs with status badges and a count of workers, beside a side navigation.](images/ui/overview-light.png)
+![The Overview page in the light theme: failed runs and the newest failures under "Needs attention", then recent runs with status badges and a count of workers, beside the left column with Start a run.](images/ui/overview-light.png)
 
 *Overview (light theme). The organisation name beside "Hairspring" was set with `--organisation`. Simulation data.*
 
-**Needs attention** lists runs that failed or errored among the newest 20, and the newest stored failures. It never says
-that anything is fine: when both lists are empty it says which runs it looked at. The side navigation has Overview, Runs,
-Failures, Targets and Workers. On a phone it becomes a row of links under the top bar.
+**Needs attention** lists runs that failed or errored among the newest 20, each with its trace (see "The trace" below) or, for a run whose trials were not stored, a line that says so, and
+the newest stored failures. Its first sentence says how many of these runs are from the last 24 hours. It never says that anything is fine: when both lists are empty it says which runs it looked at.
+**Other recent runs** lists the newest runs that are not already above.
 
 ![The same Overview page in the dark theme.](images/ui/overview-dark.png)
 
-*The same page in the dark theme. The Colour theme switch (System, Light, Dark) is at the top right; the choice is
-saved in your browser only.*
+*The same page in the dark theme.*
 
-![The top bar in the dark theme: the Hairspring name and organisation, the search box, and the System, Light and Dark buttons with Dark pressed.](images/ui/theme-switch-dark.png)
+**Finding your way.** The column at the left is the same on every page: **Start a run**; then what runs have left (Overview, Runs,
+Failures, Compare), what can be run and where (Targets, Workers), and the Glossary. On a narrow window it is behind the
+**Menu** button. A page below one of these starts with a trail, such as Runs / pubsub-buggy / Trial 0, and each part of it is a
+link. Each page has one filled button at most besides Start a run: the usual next step. Command and K, or Control and K, moves
+to the search box.
 
-*The top bar close up, dark theme, with Dark chosen.*
+![The left column in the dark theme: Start a run, the links in three groups, and the System, Light and Dark buttons at its foot with Dark pressed.](images/ui/theme-switch-dark.png)
+
+*The Colour theme switch (System, Light, Dark) is at the foot of the column. The choice is saved in your browser only.*
 
 ### 2. Start a run, or a sweep
 
-![The Runs page: a form with a Target menu set to pubsub-atomic, Run type set to "Measure how often (sweep)", a Trials box holding 5, the budget the server will enforce, then the filter bar and the list of runs.](images/ui/runs-start-form-light.png)
+![The Start a run page: a form with a Target menu set to pubsub-atomic, Run type set to "Measure how often (sweep)", a Trials box holding 5, and the budget the server will enforce.](images/ui/start-run-light.png)
 
-*The Runs page with the Start run form filled in for a sweep. Simulation data.*
+*The Start a run page, filled in for a sweep. Simulation data.*
 
-"Find a failure" is a search that ends at its first failure, so it has no rate. "Measure how often" is a sweep that runs
-the whole budget and stores every trial. The form shows the budget the server will enforce before you press the button,
-and opens the run's page once the server accepts it.
+**Start a run** opens this page from anywhere. A target on the Targets page and a run's own page link to it with the target
+chosen. "Find a failure" is a search that ends at its first failure, so it has no rate. "Measure how often" is a sweep that
+runs the whole budget and stores every trial. The form shows the budget the server will enforce before you press the button,
+and the run's page opens once the server accepts it.
 
-![The Runs page with a read token: the Start run button is greyed out and a line beside it says the read role cannot start runs or sweeps.](images/ui/runs-read-only-light.png)
+![The Start a run page with a read token: the Start run button is greyed out and a line beside it says the read role cannot start runs or sweeps.](images/ui/start-run-read-only-light.png)
 
 *With a `read` token, Start run is disabled and says why.*
 
@@ -62,20 +68,30 @@ and opens the run's page once the server accepts it.
 *Filters are kept in the address (here `/runs?state=failed`), so a filtered list can be bookmarked. Runs: state, run
 type and target. Failures: run id, property id prefix and state.*
 
-The list refreshes by itself every few seconds, and **Load more** adds older rows (Load more and the 100,000-row limit were checked in the web tests, not captured here). A sweep started from the form appears
-in the list, and its page opens as soon as the server accepts it:
+The list refreshes by itself every few seconds, and **Load more** adds older rows (Load more and the 100,000-row limit were checked in the web tests, not captured here).
 
-![The Runs page after a sweep started from the form: the newest run is a lock-lease run that failed, above a finished pubsub-atomic sweep of 10 trials and, below it, two failed searches and a failed sweep of pubsub-buggy.](images/ui/runs-list-light.png)
+![The Runs page: the newest run is a lock-lease sweep of 30 trials that failed, above a finished pubsub-atomic sweep of 10 trials and, below it, two failed searches and a failed sweep of pubsub-buggy.](images/ui/runs-list-light.png)
 
-*The list after a sweep was started from the form. Simulation data.*
+*The list after a sweep was started from the browser. Each row leads with the target, with the run's id under it. Simulation data.*
 
 ### 3. Read a run
 
-![A run page for pubsub-buggy: Failed, a panel of what the run shows and does not show, four of the five tabs (the picture is older than the Output tab), an empty property table and a coverage section.](images/ui/run-properties-light.png)
+![A run page for pubsub-buggy: Failed, a trace of 20 marks that all failed, the buttons Open the failure and Open the first failing trial, a panel of what the run shows and does not show, five tabs, and under Properties a line that says that no trial reported a property.](images/ui/run-properties-light.png)
 
-*A run page, Properties tab. Simulation data: no named properties, so the table is empty.*
+*A run page, Properties tab. Simulation data: no trial reports a property, so there is no table, and the run opens on its Failures tab.*
 
-The panel at the top states only what the server reports for the run: how many trials ran, the first failing seed, and,
+**The trace** under the title has one mark for each judged trial, in the order they were judged. A trial that did not fail is a
+short grey mark on the line. A failure is a tall red one, with a round head where there is room. A trial with no clear result
+stands in between. Press a mark to open its trial; the arrow keys, N and P move along the marks. The counts are in words under it. A run
+with no stored trials has no trace. When there is no room for a mark for each trial, a mark stands for a group: a thin upright says that
+at least one trial of the group failed, and the wide part is as high as the share that failed.
+When the page does not have every trial, a line beside the counts says so: the others are still loading, could not be loaded, or are past the
+first 250,000.
+
+**Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
+judging order. Each is shown only when there is one.
+
+The panel states only what the server reports for the run: how many trials ran, the first failing seed, and,
 for a finished sweep, the counts and the rate. "What it does not show" says what the numbers do not mean, for example
 that no failure of the run is confirmed. The **Properties** tab holds the property table and **Coverage over trials**,
 three small charts of what was reached and seen. For a simulation target there is nothing to count, and the page says so
@@ -85,10 +101,9 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 *The Failures tab lists the run's failure records; open one to see its steps.*
 
-![The run page in the dark theme at 390 pixels wide: the facts, the outcome panel and the start of the tab row, under a top bar with the theme switch and the search box.](images/ui/run-phone-dark.png)
+![The run page in the dark theme at 390 pixels wide: the facts, the trace, the buttons, the outcome panel and the tab row, under a top bar with the search box and the Menu button.](images/ui/run-phone-dark.png)
 
-*A phone-width window (390 pixels, dark theme): the navigation is a row under the top bar and the tab row scrolls
-sideways. The light theme is [run-phone-light.png](images/ui/run-phone-light.png).*
+*A phone-width window (390 pixels, dark theme): the left column is behind Menu and the tab row scrolls sideways. The light theme is [run-phone-light.png](images/ui/run-phone-light.png).*
 
 ### 4. Look at the failure
 
@@ -97,7 +112,8 @@ sideways. The light theme is [run-phone-light.png](images/ui/run-phone-light.png
 *The Failures page, newest first, filtered to Candidate. Simulation data.*
 
 Open a failure from Failures, from a run's Failures tab, or from the search box. The failure page shows the shortest
-failing steps and the bundle text. **Replay** runs the stored steps once more on the server and says whether this bundle
+failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
+recorded with it, or **Show every state**. **Replay** runs the stored steps once more on the server and says whether this bundle
 fails again. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
@@ -109,19 +125,19 @@ often the failure happens or that it is fixed.*
 
 ### 5. What the confirmation ladder means
 
-![The failure page for pubsub-buggy: the Confirmation section shows Candidate as the current step, with Rerun repeated, Confirmed and Verified marked Not reached, and the text "No checks recorded. This failure has not been confirmed."](images/ui/failure-confirmation-light.png)
+![The failure page for pubsub-buggy: the shortest failing steps, then a Confirmation section that says the sim backend has no confirmation checks, then the bundle text.](images/ui/failure-confirmation-light.png)
 
-*The Confirmation section of a simulation failure: Candidate, with no checks. Simulation data.*
+*A simulation failure. The backend has no confirmation checks, so the page says that and draws no ladder. Simulation data.*
 
-The server works the ladder out from the checks stored for the failure: **Candidate** (no check has repeated it),
+Where the target's backend can confirm a failure, or checks are stored for it, the section shows a ladder. The server works it out from those checks: **Candidate** (no check has repeated it),
 **Rerun repeated** (same-seed reruns repeat it, no replay yet), **Confirmed** (the reruns and the replay of its bundle
 repeat it) and **Verified** (confirmed, and Hermit's strict verify agrees). No step says the failure is fixed. Two states are ends of the
 ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixed build still fails at this seed) and
 "Not reproducible" (a rerun or the replay did not repeat it on the environment it was recorded in). By default the page cannot start a confirmation: run `hairspring confirm <failure id>` for that. (A server started with
 `--max-confirmations N` adds a Run confirmation control for callers with the `run` role; it runs on the server, for up to
 120 seconds, and its checks are trusted; a confirmation whose every check is inconclusive still counts as finished and can move a confirmed failure back to candidate. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
-A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure stays a
-candidate and the page shows the command it would need. The checks table, which lists each recorded check, appears once a failure has checks. It was
+A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure
+cannot be confirmed and its page says so. The checks table, which lists each recorded check, appears once a failure has checks. It was
 not captured here because that needs Hermit.
 
 ![The failure page with the word Confirmation pressed: a box defines it as recorded checks that a failure repeats, with a Glossary link.](images/ui/failure-term-popover-light.png)
@@ -132,18 +148,19 @@ not captured here because that needs Hermit.
 
 ![The seed explorer for a sweep of pubsub-buggy: a strip of 20 judged trials all marked failed, a count by class and a table filter.](images/ui/seeds-explorer-light.png)
 
-*The seed explorer (the run's "Seeds and trials" tab links to it): one mark per judged trial, with filters for verdict,
+*The seed explorer, the run's "Seeds and trials" tab: one mark per judged trial, with filters for verdict,
 property and schedule fingerprint. In this simulation sweep all 20 trials failed.*
 
 ![A trial page: "Seed 1 failed", a note that no detail was kept for this trial, and the schedule figures from its row.](images/ui/trial-light.png)
 
-*A trial page, opened from a row of the explorer. This simulation trial kept no detail, and the page says so.*
+*A trial page. The trace marks the place of this trial, and links lead to the previous and the next failing one. This simulation
+trial kept no detail, and the page says so.*
 
 ### 7. Targets, workers, search and the glossary
 
 ![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, budget and description.](images/ui/targets-light.png)
 
-*Targets: name, kind, budget and description, as the server lists them.*
+*Targets: name, kind, budget and description, as the server lists them, each with a link that starts a run of it.*
 
 ![The Workers page with a read token: a queue line, then a table with embedded-0 (Idle, Trusted) and remote-1 (Idle, Untrusted), their capabilities, what they hold and when they were last seen.](images/ui/workers-light.png)
 
@@ -159,6 +176,10 @@ and open a match; Escape closes the list.*
 ![The Glossary page with the first entries: Bundle, Confirmation, Control, Deterministic, Finding.](images/ui/glossary-light.png)
 
 *The Glossary page at `/glossary`.*
+
+![The Compare page with one run chosen: a box for each run id and the other runs of pubsub-buggy to choose from.](images/ui/compare-choose-light.png)
+
+*Compare lists the newest runs to choose the first one from, then the other runs of its target.*
 
 ### Regenerating the pictures
 
@@ -178,12 +199,13 @@ if they are large.
 
 ## The Overview page
 
-With `hairspring serve` running, the web UI opens on the Overview page (the address `/`). The list of runs, with the form
-that starts one, is the Runs page at `/runs`. Overview shows only what the server sends:
+With `hairspring serve` running, the web UI opens on the Overview page (the address `/`). The list of runs is the Runs page at
+`/runs`, and the form that starts one is at `/start` (`/start?target=<name>` opens it with that target chosen). Overview shows only what the server sends:
 
 - **Needs attention**: runs whose state is `failed` or `error` among the newest 20 runs, and the newest stored failures.
   When neither list has an entry it says which runs it looked at; it does not say that anything is fine.
-- **Recent runs**: the newest five runs, each with its status badge.
+- **Other recent runs**: the newest five of the other runs, each with its status badge. When nothing failed they are called
+  **Recent runs**.
 - **Workers**: how many workers the server lists and when one was last heard from. It does not say what they are doing;
   the Workers page (see "The Workers page" below) does.
 - **No runs yet**: when the server has no stored runs, the page lists the next steps from this guide
@@ -236,15 +258,17 @@ keyboard, with a link to the glossary entry. The definitions are shortened from 
 
 ## Tabs on the run page
 
-A run page shows the run's facts, its Cancel button and the "what this run shows" panel at the top, and below them five
-tabs: **Properties** (the property table and the coverage chart), **Seeds and trials** (a link to the seed explorer,
-and what the seeds start from), **Output** (a [search of what the trials wrote](#searching-a-runs-output)),
+A run page shows the run's title and state, its facts, its trace, what to do next (with Cancel while it is running) and the
+"what this run shows" panel at the top, and below them five tabs: **Properties** (the property table and the coverage chart),
+**Seeds and trials** (the seed explorer, and what the seeds start from), **Output** (a [search of what the trials wrote](#searching-a-runs-output)),
 **Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
-arrive). The chosen tab is kept in the address as `?tab=seeds`, `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
-is the plain address `/runs/<run id>`, which also opens on it. An address with an unknown tab name opens Properties.
+arrive). The chosen tab is kept in the address as `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
+is the plain address `/runs/<run id>`, which also opens on it. A failed run of which no trial reported a property opens on **Failures** instead, which
+is then the first tab, and Properties is `?tab=properties`. An address with an unknown tab name opens the first tab. Filters are shown only when there is
+something to filter.
 Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
-keeps its own address, `/runs/<run id>/seeds`, with its filters. The selected tab is marked by a bold label and a thicker
+has an address of its own, `/runs/<run id>/seeds`, which also holds its filters; `?tab=seeds` leads there too. The selected tab is marked by a bold label and a thicker
 underline as well as by colour, and on a phone the tab row scrolls sideways instead of wrapping.
 
 **Where the seeds start**, on the Seeds and trials tab, draws the saved point of a run on the dhyve backend
@@ -253,8 +277,8 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. Other backends do
-not start their seeds from a shared saved point, and the page says so and draws nothing.
+that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. The section is shown only
+when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
 is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run
@@ -282,7 +306,8 @@ is not a pattern. The search is part of the address, so a link to it can be shar
 - **Lines** shows each matching line with one line before and after it. Its link opens the trial's page at that line.
 
 Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
-[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped before anything is kept, and leave no trace. A long search is read in steps; when it stops before the end, the page says so
+[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
+trace. What a program of the experimental dhyve backend printed before it said `ready` is in no trial's output. A long search is read in steps; when it stops before the end, the page says so
 and **Search the rest** goes on.
 
 Lines are listed by trial, then standard output before standard error, then by line number. That is the order each stream
@@ -300,8 +325,8 @@ in the end part that the page shows otherwise. The page says so when the kept ou
 
 ## Comparing two runs
 
-**Compare with another run** on a run's page opens the page at `/compare`, which lists the newest runs of the same target
-to choose from and has a box for each run id. The address `/compare?a=<run id>&b=<run id>` opens a comparison directly,
+**Compare** in the left column opens the page at `/compare` with the newest runs to choose the first one from. **Compare with
+another run** on a run's page opens it with that run chosen. It then lists the newest runs of the same target to choose from and has a box for each run id. The address `/compare?a=<run id>&b=<run id>` opens a comparison directly,
 so it can be bookmarked or shared. The page needs the `read` role and starts nothing.
 
 - **Were the inputs the same?** comes first. When the targets or the backends differ, the page says the inputs differ.
@@ -387,9 +412,9 @@ table is inside a scroll region, so on a narrow screen it scrolls sideways and t
 
 ## Side navigation and colour theme
 
-The web UI has a side navigation column with links to Overview, Runs, Failures, Targets and Workers; the link for the
-section you are in is marked. On a narrow window (860 pixels wide or less) it becomes a row of links under the top bar.
-The top bar has a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
+The web UI has a side navigation column with **Start a run** and links to Overview, Runs, Failures, Compare, Targets, Workers and the Glossary; the link for the
+section you are in is marked. On a narrow window (860 pixels wide or less) it is behind the **Menu** button; Escape closes it.
+At the foot of the column is a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
 the default), Light and Dark. The choice is saved in your browser's local storage, so it is remembered per browser and
 is not shared between browsers or machines. If the browser blocks storage (some private windows do), the choice still
 works but lasts only until you close or reload the page.
@@ -456,7 +481,7 @@ To run Hairspring in CI, see [ci.md](ci.md).
 
 ## Start a run or a sweep from the web UI
 
-With `hairspring serve` running, the Runs page of the web UI has a form that starts a run through [`POST /api/runs`](api.md#post-apiruns). Pick
+With `hairspring serve` running, the Start a run page of the web UI (`/start`) has a form that starts a run through [`POST /api/runs`](api.md#post-apiruns). Pick
 a target and a run type. A search (`Find a failure`) ends at its first confirmed failure, so it has no rate. A sweep
 (`Measure how often`) runs every trial of its budget, continues after a failure and stores every trial, so a rate can
 be stated for the trials it ran; a sweep with no failure says only that those trials did not fail.
@@ -477,3 +502,9 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
   role is (an older server, an error, or no answer within 5 seconds), the button stays available and the server
   decides: it answers 403 ("this endpoint requires the run role") and the form says the token cannot start runs.
 - Once the server accepts the run, the browser opens its page. Confirming a failure is not started from the browser unless the server was started with `--max-confirmations`.
+
+## Typefaces and licence
+
+The pages use Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono, in which 0 and O, and 1, l and I, are easy to tell apart.
+Both are served by `hairspring serve` itself; the pages load nothing from another host. They are under the SIL Open Font
+License 1.1, whose text the server has at `/fonts-licence.txt`.

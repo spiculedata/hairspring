@@ -221,18 +221,19 @@ fn sleep_unless_stopped(stop: &AtomicBool, total: Duration) {
     }
 }
 
-/// Registers and returns the worker id with the secret the server issued for it. The secret proves later requests
+/// Registers, saying which `backends` can run on this machine, and returns the worker id with the secret the server issued for it. The secret proves later requests
 /// that carry trial records come from this worker and not from someone who read its id.
 fn register(
     api: &Api,
     cfg: &WorkerConfig,
+    backends: &[&str],
     stop: &AtomicBool,
 ) -> Result<(String, String), WorkerError> {
     let mut backoff = Duration::from_millis(200);
     loop {
         match api.post(
             "/api/worker/register",
-            &json!({ "name": cfg.name, "caps": { "backends": ["sim"] } }),
+            &json!({ "name": cfg.name, "caps": { "backends": backends } }),
         ) {
             Ok((_, body)) => {
                 let parsed = serde_json::from_str::<Value>(&body).ok();
@@ -393,7 +394,9 @@ pub fn run_loop_notify(
     on_registered: &mut dyn FnMut(&str),
 ) -> Result<(), WorkerError> {
     let api = Api::new(cfg)?;
-    let (mut worker_id, mut secret) = register(&api, cfg, stop)?;
+    // What this machine can run, asked once: the checks may start programs.
+    let backends = engine.ready_backend_ids();
+    let (mut worker_id, mut secret) = register(&api, cfg, &backends, stop)?;
     on_registered(&worker_id);
     let mut backoff = Duration::from_millis(200);
     let mut reregister = ReregisterBackoff::default();
@@ -424,7 +427,7 @@ pub fn run_loop_notify(
                 );
                 sleep_unless_stopped(stop, reregister.delay());
                 reregister = reregister.after_attempt();
-                (worker_id, secret) = register(&api, cfg, stop)?;
+                (worker_id, secret) = register(&api, cfg, &backends, stop)?;
             }
             Err(e) => {
                 check_auth(&e)?;

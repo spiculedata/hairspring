@@ -1,5 +1,6 @@
 import { api } from '../api';
-import { NO_CHECKS_HINT, NO_CHECKS_TEXT, noChecksCommand } from '../confirmationWording';
+import { LADDER_HEADING, NO_CHECKS_HINT, NO_CHECKS_TEXT, noChecksCommand } from '../confirmationWording';
+import { Term } from '../glossary/Term';
 import { usePolling } from '../usePolling';
 import { CheckTable } from './CheckTable';
 import { ConfirmationLadder } from './ConfirmationLadder';
@@ -26,6 +27,17 @@ export function FailureConfirmation({ failureId, refusal }: { failureId: string;
       <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />
     );
   }
+  // With no checks to run and none stored, there is nothing to climb: the reason stands alone, and no ladder is drawn.
+  if (refusal !== undefined && data.checks.length === 0) {
+    return (
+      <section aria-labelledby="confirmation-heading">
+        <Term term="confirmation" heading={{ id: 'confirmation-heading' }}>
+          {LADDER_HEADING}
+        </Term>
+        <p>{refusal}</p>
+      </section>
+    );
+  }
   return (
     <>
       {checks.error !== undefined && <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />}
@@ -34,14 +46,8 @@ export function FailureConfirmation({ failureId, refusal }: { failureId: string;
       {data.checks.length === 0 ? (
         <>
           <p>{NO_CHECKS_TEXT}</p>
-          {refusal === undefined ? (
-            <>
-              <p className="muted">{NO_CHECKS_HINT}</p>
-              <pre className="state">{noChecksCommand(failureId)}</pre>
-            </>
-          ) : (
-            <p className="muted">{refusal}</p>
-          )}
+          <p className="muted">{NO_CHECKS_HINT}</p>
+          <pre className="state">{noChecksCommand(failureId)}</pre>
         </>
       ) : (
         <CheckTable checks={data.checks} confirmationId={data.confirmation_id} />

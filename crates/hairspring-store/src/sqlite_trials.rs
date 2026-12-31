@@ -278,7 +278,11 @@ fn keep(tx: &Transaction, t: &NewTrial, used: i64, cap: u64) -> Result<Kept> {
         (t.detail.as_ref().map_or(0, Vec::len) + t.output.as_ref().map_or(0, Vec::len)) as i64;
     if t.detail.is_none() && t.output.is_none() {
         return Ok(Kept {
-            state: KeptState::NotKept,
+            state: if t.kept_dropped {
+                KeptState::DroppedCap
+            } else {
+                KeptState::NotKept
+            },
             detail_ref: None,
             output_ref: None,
             bytes: 0,

@@ -62,6 +62,7 @@ pub(super) fn trial(seq: u64) -> NewTrial {
         detail: None,
         output: None,
         on_digest_cap: None,
+        kept_dropped: false,
     }
 }
 
@@ -569,6 +570,17 @@ fn kept_detail_goes_to_blobs_under_a_per_run_cap(s: &dyn Store) {
         capped.verdict,
         TrialVerdict::Pass,
         "the row itself is still stored"
+    );
+    let dropped = NewTrial {
+        kept_dropped: true,
+        ..trial(3)
+    };
+    s.ingest_trials(&job.id, "w1", true, &small(dropped), 22)
+        .unwrap();
+    assert_eq!(
+        s.get_trial(&r.id, 3).unwrap().unwrap().kept,
+        KeptState::DroppedCap,
+        "the worker had dropped what it kept"
     );
 }
 

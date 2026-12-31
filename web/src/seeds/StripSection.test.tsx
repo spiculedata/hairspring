@@ -34,13 +34,13 @@ describe('StripSection', () => {
     const text = textOf(render('ppe'));
     expect(text).toMatch(/◌ excluded\s+1/);
     expect(text).toMatch(/✓ held\s+2/);
-    expect(text).not.toContain('failed');
+    expect(text).not.toMatch(/✕ failed/);
   });
 
   it('explains the keys and how a group of trials is drawn', () => {
     const text = textOf(render('pp'));
     expect(text).toContain('Arrow keys');
-    expect(text).toContain('worst trial');
+    expect(text).toContain('at least one failed');
   });
 
   it('says so when the strip was cut at its cap', () => {

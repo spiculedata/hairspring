@@ -3,7 +3,8 @@
 //! `probe()` says whether this machine could run it, by reading facts (`gather`) and judging them (`assess`). The run
 //! path is the smallest test shape: one prepare (a cold boot to a stop, a checkpoint, a shutdown) and then one restore
 //! for each trial. It never loads or unloads a kernel module, and it only ever starts the pinned VM programs, through
-//! the argument lists in [`commands`]. Every capability is `false` and the determinism class is [`DETERMINISM_CLASS`].
+//! the argument lists in [`commands`]. Of the capabilities `multi_process` and `shared_start` are `true`; the
+//! determinism class is [`DETERMINISM_CLASS`].
 //!
 //! The modules below the backend are public so that the session driver and the tests against the fake can use them;
 //! they are not a stable interface.
@@ -60,6 +61,7 @@ mod spawn;
 mod startcheck;
 pub mod steps;
 pub mod trial;
+mod trial_record;
 pub mod user_judge;
 mod user_run;
 pub mod userdata;

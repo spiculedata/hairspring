@@ -94,6 +94,15 @@ impl Engine {
         self.backends.iter().map(|b| b.id()).collect()
     }
 
+    /// The ids of the registered backends whose machine check finds nothing missing here, in registration order. The checks
+    /// only read, and each returns in bounded time, but they may start programs: ask once, not on every request.
+    pub fn ready_backend_ids(&self) -> Vec<&'static str> {
+        self.backend_ids()
+            .into_iter()
+            .filter(|id| self.probe_backend(id).is_ok_and(|r| r.is_ready()))
+            .collect()
+    }
+
     /// Runs the machine probe of the backend registered as `id`. A probe that panics comes back as a report that is not
     /// ready, never as a panic here. An id nothing is registered as is an error that lists the ids there are.
     pub fn probe_backend(&self, id: &str) -> Result<ProbeReport, EngineError> {
