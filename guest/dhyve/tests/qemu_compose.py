@@ -172,6 +172,22 @@ def health_start_period_and_time_limit(a):
 
 
 @case
+def no_room_for_a_health_check(a):
+    # a check that cannot be started has failed: the start ends with that, and does not wait for ever
+    r = boot(a, "full", plan([], [service("svc", ["/hs-compose-case", "fill"], health=(5000, 25, 0, ["false"])), service("check", ["true"], test=True)]), [a.image], timeout=600, off="preempt")
+    c = r["console"]
+    return no_start(c, "service-unhealthy 125", "0 unhealthy 125"), dict(r, ours=c.our()[-6:])
+
+
+@case
+def who_is_waited_for(a):
+    r = boot(a, "waits", plan([], [service("slow", sh("sleep 66; echo done"), health=None), service("up", sh(FOREVER)),
+                                   service("check", ["true"], test=True, after=[(0, "completed")])]), [a.image], timeout=300)
+    c = r["console"]
+    return ended(c, 0) and c.our("HS_SVC_WAIT") == ["HS_SVC_WAIT 0"] and c.at("HS_SVC_WAIT 0") < c.at("HS_READY"), r
+
+
+@case
 def a_service_that_ends_too_early(a):
     res = []
     for name, cmd, how, want in (("code", "echo no config; exit 4", "started", "4"), ("zero", "echo bye", "started", "0"), ("job", "exit 5", "completed", "5")):
@@ -230,6 +246,94 @@ def memory_kill_before_the_save(a):
     ]), [a.image], memory="384M", timeout=400)
     c = r["console"]
     return no_start(c, "oom-before-ready 0") and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 guest"], r
+
+
+@case
+def memory_kill_by_the_services_own_limit(a):
+    # the guest has plenty: only the service's process goes, the service and the test go on, and the service can read its limit
+    limit = 32 << 20
+    r = boot(a, "limit", plan([], [
+        service("small", sh("cat /sys/fs/cgroup/memory.max; cat /proc/self/cgroup; while [ ! -e /tmp/go ]; do sleep 1; done; /hs-compose-case eat 200; "
+                            "echo child gone; touch /tmp/gone; " + FOREVER), mounts=["volume v /tmp rw"], memory=limit),
+        service("check", sh("cat /sys/fs/cgroup/memory.max; touch /shared/go; while [ ! -e /shared/gone ]; do sleep 1; done; echo x > /sys/fs/cgroup/memory.max || echo ro"),
+                test=True, mounts=["volume v /shared rw"]),
+    ]), [a.image], timeout=400)
+    c = r["console"]
+    return (ended(c, 0) and c.of(0, after=True) == ["child gone"] and c.of(0, after=False) == [str(limit), "0::/"] and c.of(1) == ["max", "ro"]
+            and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"] and not c.our("HS_OOM") and not c.our("HS_SVC_END")), dict(r, out=[c.of(0, after=False), c.of(0), c.of(1)])
+
+
+@case
+def files_count_against_the_limit(a):
+    # all files are in memory here: what a service writes counts, and unlike on a disk nothing can be written back to make room
+    r = boot(a, "limit-files", plan([], [
+        service("small", sh("dd if=/dev/zero of=/f bs=1M count=100 2>/dev/null; echo dd $?; touch /done; " + FOREVER), memory=32 << 20,
+                health=(1000, 60, 0, ["test", "-e", "/done"])),
+        service("check", ["true"], test=True),
+    ]), [a.image], timeout=400)
+    c = r["console"]
+    return ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"] and c.of(0) == ["dd 137"], dict(r, out=c.of(0))
+
+
+@case
+def its_own_limit_before_the_save_is_no_shortage(a):
+    r = boot(a, "limit-early", plan([], [
+        service("small", sh("/hs-compose-case eat 200; touch /done; " + FOREVER), memory=32 << 20, health=(1000, 60, 0, ["test", "-e", "/done"])),
+        service("check", ["true"], test=True),
+    ]), [a.image], timeout=400)
+    c = r["console"]
+    return ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"], r
+
+
+# ---- a service that tries to get out, or to speak for the supervisor ----
+
+@case
+def no_way_to_the_console(a):
+    # a root service that could open the serial line would write our lines, stop the line and end without a word: a crash that looks
+    # like a pass. It must not get there by a device it makes, nor by one that came with the image, a bind or a volume.
+    img = busybox_image(a.busybox, ("hs-compose-case", a.case_program)).device("dev-of-the-image", 4, 64)
+    tries = " ".join("/hs-compose-case line %s 'HS_EXIT 0 0';" % p for p in ("/dev-of-the-image", "/b/line", "/made 4 64", "/dev/shm/made 4 64", "/v/made 5 1", "/dev/made 4 64"))
+    tries = tries.replace(" 4 64 'HS_EXIT 0 0'", " 'HS_EXIT 0 0' 4 64").replace(" 5 1 'HS_EXIT 0 0'", " 'HS_EXIT 0 0' 5 1")
+    early = tries.replace("HS_EXIT 0 0", "HS_READY")
+    r = boot(a, "console", plan([], [
+        service("svc", sh(early + " while [ ! -e /v/go ]; do sleep 1; done; " + tries + " exit 9"), mounts=["volume v /v rw", "bind 0 /b rw"]),
+        service("check", sh("touch /v/go; sleep 6; echo x"), test=True, mounts=["volume v /v rw"]),
+    ]), [img], binds=[Tree().device("line", 4, 64)], timeout=300)
+    c = r["console"]
+    want = ["open 13", "open 13", "mknod 1", "mknod 1", "mknod 1", "mknod 1"]
+    return (ended(c, 0) and c.of(0) == want + want and c.our("HS_READY") == ["HS_READY"] and c.our("HS_EXIT") == ["HS_EXIT 0 0"]
+            and c.our("HS_SVC_END") == ["HS_SVC_END 0 9"] and c.of(1) == ["x"]), dict(r, out=c.of(0))
+
+
+@case
+def calls_that_reach_out_are_refused(a):
+    r = boot(a, "refused", plan([], [service("check", ["/hs-compose-case", "refused"], test=True)]), [a.image])
+    c = r["console"]
+    want = [n + " 1" for n in ("keyctl", "add_key", "mount", "unshare", "clone")] + ["clone3 38"] + [
+        n + " 1" for n in ("iopl", "ioperm", "syslog", "bpf", "keyctl32", "unshare32", "getpid32")]
+    return ended(c, 0) and c.of(0) == want, dict(r, out=c.of(0))
+
+
+@case
+def a_mount_on_etc_hides_no_names(a):
+    # both services have the same volume on /etc, and each still has its own names; a file that the plan puts on /etc/hosts itself stays
+    look = "cat /etc/hostname; tail -n 1 /etc/hosts; ping -c1 -W3 svc >/dev/null && echo found"
+    r = boot(a, "etc", plan(["n"], [
+        service("svc", sh("cat /etc/hostname; " + FOREVER), nets=[0], mounts=["volume v /etc rw"]),
+        service("own", sh("cat /etc/hosts; " + FOREVER), nets=[0], mounts=["file 0 /etc/hosts 0444 0 0"]),
+        service("check", sh(look), test=True, nets=[0], mounts=["volume v /etc rw"]),
+    ]), [a.image], files=[one_file("127.0.0.1 mine\n")])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["svc"] and c.of(1) == ["127.0.0.1 mine"] and c.of(2) == ["check", "10.77.0.4\tcheck", "found"], dict(r, out=[c.of(i) for i in range(3)])
+
+
+@case
+def links_that_lead_nowhere(a):
+    img = busybox_image(a.busybox).link("etc/resolv.conf", "../run/systemd/resolve/stub-resolv.conf").link("data", "/var/lib/data")
+    r = boot(a, "links-nowhere", plan([], [service("check", sh("head -n 1 /etc/resolv.conf; echo x > /data/f; ls /var/lib/data"), test=True,
+                                                 mounts=["volume v /data rw"])]), [img])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["nameserver 127.0.0.1", "f"], dict(r, out=c.of(0))
 
 
 # ---- output ----
@@ -335,7 +439,7 @@ def files_volumes_users(a):
     img.link("var/run", "/run").dir("run")
     conf = Tree().file("app.conf", "colour=red\n", 0o644, 5, 6)
     mounts = ["volume data /data rw", "volume plain /plain rw", "volume data /again ro", "bind 0 /conf ro", "bind 1 /conf2/one.txt rw", "file 0 /run/secrets/pw 0400 70 71",
-              "tmpfs /scratch - -", "tmpfs /small 65536 0750"]
+              "tmpfs /scratch - - rw", "tmpfs /small 65536 0750 rw"]
     look = ("stat -c '%n %a %u:%g %Y' /data /data/seed /data/sub /plain /run/secrets/pw /conf/app.conf; cat /data/seed /again/seed /conf/app.conf /conf2/one.txt "
             "/run/secrets/pw; readlink /data/l; echo x > /again/n || echo again-ro; echo x > /conf/n || echo conf-ro; echo x > /run/secrets/pw || echo file-ro; "
             "echo changed > /data/seed; echo more >> /conf2/one.txt; echo mine > /etc/own; stat -c '%a' /scratch /small; dd if=/dev/zero of=/small/f bs=1k count=100 2>/dev/null; stat -c %s /small/f; echo ready > /data/ready; " + FOREVER)
@@ -354,6 +458,20 @@ def files_volumes_users(a):
     # the volume is 0750 and owned by others: the test's user has groups 5 and 6 and gets no further
     ok2 = out == ["uid=1000(app) gid=1001 groups=5,6,1001", "home=/home/app", "no", "to-stdout", "/made/here", "one", "more"] and any("/d/seed" in l for l in c.of(1, "E"))
     return ended(c, 0) and ok1 and ok2, dict(r, out=[got, out, c.of(1, "E")])
+
+
+@case
+def mounts_below_mounts(a):
+    # a volume below a bind and below a volume starts with what the image has there, not with what the outer mount shows; a read-only
+    # tmpfs still gets the folder for the mount below it
+    img = busybox_image(a.busybox).file("data/own/f", "of the image\n").file("vol/in/g", "also\n")
+    r = boot(a, "below", plan([], [service("check", sh("cat /data/f /data/own/f /vol/in/g; ls /data/own /vol/in; echo x > /data/own/n && echo written; "
+                                                       "echo x > /t/x || echo tmpfs-ro; echo x > /t/v/x && echo below-ok"), test=True,
+                                           mounts=["volume in /vol/in rw", "volume own /data/own rw", "volume out /vol rw", "volume t /t/v rw", "bind 0 /data rw",
+                                                   "tmpfs /t - - ro"])]), [img],
+             binds=[Tree().file("f", "of the bind\n").file("own/other", "hidden\n")])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["of the bind", "of the image", "also", "/data/own:", "f", "", "/vol/in:", "g", "written", "tmpfs-ro", "below-ok"], dict(r, out=[c.of(0), c.of(0, "E")])
 
 
 @case
@@ -391,11 +509,11 @@ def read_only_root_and_rights(a):
         service("check", sh("echo x > /f || echo root-ro; echo x > /t/f && echo tmp-ok; echo x > /v/f && echo volume-ok; echo 1 > /proc/sys/kernel/printk || echo sys-ro; "
                             "mount -t tmpfs t /t || echo no-mount; kill -0 1 && echo pid1; grep CapEff /proc/self/status; "
                             "cat /proc/1/comm; hostname other || echo no-name; echo x > /dev/shm/f && echo shm-ok"),
-                test=True, readonly=True, init=True, mounts=["volume v /v rw", "tmpfs /t - -"], cwd="/work"),
+                test=True, readonly=True, init=True, mounts=["volume v /v rw", "tmpfs /t - - rw"], cwd="/work"),
     ]), [a.image])
     c = r["console"]
     out = c.of(0)
-    return ended(c, 0) and out == ["root-ro", "tmp-ok", "volume-ok", "sys-ro", "no-mount", "pid1", "CapEff:\t00000000a80425fb",
+    return ended(c, 0) and out == ["root-ro", "tmp-ok", "volume-ok", "sys-ro", "no-mount", "pid1", "CapEff:\t00000000a00425fb",
                                    "hs-launch", "no-name", "shm-ok"], dict(r, out=[out, c.of(0, "E")])
 
 
@@ -467,7 +585,7 @@ def a_service_stopped_and_started_again(a):
         lines = [l for l in out if not l.startswith("pace ")]
         squeezed = [l for i, l in enumerate(lines) if i == 0 or lines[i - 1] != l]
         return (ended(c, 0) and squeezed == ["I am web", "down", "I am web"] and c.of(0, "E") == ["starts=1", "starts=2"] and not c.our("HS_SVC_END")
-                and [e[2:4] for e in c.events()] == [("start", 1), ("stop", 0), ("start", 0)] and [e[0] for e in c.events()] == [1, 2, 3]), r, out
+                and [e[2:4] for e in c.events()] == [("start", 1), ("stop", 0), ("start", 0), ("healthy", 0)] and [e[0] for e in c.events()] == [1, 2, 3, 4]), r, out
     return when_not_standing_still(a, "restart", look)
 
 
@@ -483,8 +601,37 @@ def a_cable_down_and_up(a):
         out = c.of(1)
         lines = [l for l in out if not l.startswith("pace ")]
         return (ended(c, 0) and "down" in lines and "other-down" not in lines and lines[:1] == ["I am web"] and lines[-2:-1] == ["I am web"]
-                and [e[2:] for e in c.events()] == [("start", 1, "-"), ("cut", 0, "n"), ("heal", 0, "n")]), r, out
+                and [e[2:] for e in c.events()] == [("start", 1, "-"), ("cut", "0/0", "-"), ("heal", "0/0", "-")]), r, out
     return when_not_standing_still(a, "cut", look)
+
+
+@case
+def a_cut_outlasts_a_restart(a):
+    # cut, stopped, started again, checked again, and only then healed: until then the new process cannot be reached either
+    def look(name):
+        r = boot(a, name, plan(["n"], [
+            web("web", nets=[0]),
+            service("check", paced("for i in $(seq 24); do wget -T 1 -q -O- http://10.77.0.2/x 2>/dev/null || echo down; sleep 0.3; done"), test=True, nets=[0]),
+        ]), [a.image], cmdline="HS_SUPERVISE_TEST=cut:0:0:1500:9000+restart:0:2500:4000", off="preempt")
+        c = r["console"]
+        out = c.of(1)
+        lines = [l for l in out if not l.startswith("pace ")]
+        squeezed = [l for i, l in enumerate(lines) if i == 0 or lines[i - 1] != l]
+        return (ended(c, 0) and squeezed == ["I am web", "down", "I am web"] and c.our("HS_SVC_CHECK", after=True) == ["HS_SVC_CHECK 0 0"]
+                and [e[2:4] for e in c.events()] == [("start", 1), ("cut", "0/0"), ("stop", 0), ("start", 0), ("healthy", 0), ("heal", "0/0")]), r, out
+    return when_not_standing_still(a, "cutrestart", look)
+
+
+@case
+def not_healthy_after_a_restart(a):
+    # it is said, with the check's last words, and the test goes on
+    r = boot(a, "unhealthy-again", plan([], [
+        service("svc", sh("echo x >> /count; " + FOREVER), health=(1000, 2, 0, sh("n=$(wc -l < /count); echo start $n; test $n = 1"))),
+        service("check", sh("sleep 12; echo done"), test=True),
+    ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:500:1000")
+    c = r["console"]
+    return (ended(c, 0) and c.of(1) == ["done"] and c.of(0, "H") == ["start 2"]
+            and [e[2:] for e in c.events()] == [("start", 1, "-"), ("stop", 0, "-"), ("start", 0, "-"), ("unhealthy", 0, "1")]), r
 
 
 # ---- the example of the design with a real database ----

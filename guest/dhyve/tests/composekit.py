@@ -49,6 +49,12 @@ class Tree:
         self.entries[path] = other
         return self
 
+    def device(self, path, major, minor):
+        """A character device: an image or a mounted folder may hold one, and it must not work."""
+        self._parents(path)
+        self.entries[path] = (stat.S_IFCHR | 0o666, 0, 0, 0, (major, minor))
+        return self
+
     def link(self, path, target):
         self._parents(path)
         self.entries[path] = (stat.S_IFLNK | 0o777, 0, 0, 0, target.encode())
@@ -80,7 +86,9 @@ def newc(entries):
     out = bytearray()
 
     def one(ino, mode, uid, gid, nlink, mtime, body, name):
-        head = b"070701" + b"".join(b"%08X" % v for v in (ino, mode, uid, gid, nlink, mtime, len(body), 0, 0, 0, 0, len(name) + 1, 0)) + name + b"\0"
+        major, minor = body if isinstance(body, tuple) else (0, 0)
+        body = b"" if isinstance(body, tuple) else body
+        head = b"070701" + b"".join(b"%08X" % v for v in (ino, mode, uid, gid, nlink, mtime, len(body), 0, 0, major, minor, len(name) + 1, 0)) + name + b"\0"
         out.extend(head + b"\0" * (-len(head) % 4) + body + b"\0" * (-len(body) % 4))
 
     names, inos = {}, {}  # a hard link is (the first name's place in the archive); its bytes go with that name
@@ -119,7 +127,7 @@ def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None):
 
 
 def service(name, args, image=0, test=False, env=(), cwd=None, user=None, groups=None, hostname=None, nets=(), hosts=(), mounts=(), readonly=False,
-            init=False, health=None, after=()):
+            init=False, memory=None, health=None, after=()):
     """One service's lines, without its number. nets: (network, "alias,alias") or a number; mounts: plan lines; health: (timeout_ms,
     retries, start_ms, [args]); after: (service, how)."""
     out = ["image %d" % image] + ["arg " + word(a) for a in args] + ["env " + word(e) for e in env]
@@ -130,6 +138,7 @@ def service(name, args, image=0, test=False, env=(), cwd=None, user=None, groups
     out += ["net %d" % n if isinstance(n, int) else "net %d %s" % n for n in nets]
     out += ["host %s %s" % h for h in hosts]
     out += list(mounts) + (["readonly"] if readonly else []) + (["init"] if init else [])
+    out += ["memory %d" % memory] if memory else []
     if health:
         out += ["health %d %d %d" % health[:3]] + ["harg " + word(a) for a in health[3]]
     out += ["after %d %s" % a for a in after]
@@ -178,8 +187,8 @@ class Console:
         return self.lines.index(line) if line in self.lines else -1
 
     def events(self):
-        """(seq, time, kind, service, detail) of every event."""
-        return [(int(s), int(t), k, int(n), d) for _, s, t, k, n, d in (l.split(" ", 5) for l in self.our("HS_EVENT "))]
+        """(seq, time, kind, service, detail) of every event. The service is its number, or a word: `<n>/<network>`, or `-`."""
+        return [(int(s), int(t), k, int(n) if n.isdigit() else n, d) for _, s, t, k, n, d in (l.split(" ", 5) for l in self.our("HS_EVENT "))]
 
 
 def boot(a, name, plan_text, images, seed=42, off=None, timeout=240, cmdline="", memory="512M", **kw):
