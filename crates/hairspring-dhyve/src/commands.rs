@@ -12,7 +12,7 @@
 //! A crash-point session (`with_crash_saves`) has four saves instead: the prepare's, into the checkpoint directory, and one
 //! for each of three slices, each into the slice's own point directory and nowhere else; its recoveries never save.
 use crate::host::{HostConfig, ALLOWED_CORES};
-use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS};
+use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS, STOPS};
 use crate::shape::LimitFrom;
 use crate::startcheck::{start_args_ok, LimitRule};
 use crate::vmname::{Stamp, VmName};
@@ -121,6 +121,9 @@ pub const MAX_CRASH_RUN: u32 = 10;
 /// stage's job.
 pub const MAX_CRASH_STARTS: u32 = 10;
 
+/// The highest run number, and the VM starts, of a session that stops at chosen branch counts (see `middle_stop`).
+pub const MAX_STOP_RUN: u32 = 40;
+
 /// The saves a chained session may run, shared by every copy of the commands that were given it: two for a chained session,
 /// one into each checkpoint directory; four for a crash-point session (bit 0 the prepare's, bit `k` slice `k`'s), and its
 /// count of VM starts. A save is used up when it is run (`Commands::check_run`), not when it is asked about, and a save
@@ -167,6 +170,10 @@ struct CrashMode {
     slice: Option<u8>,
     /// Where each point's checkpoint is kept: the only directories a slice may save into, one each.
     point_dirs: Vec<PathBuf>,
+    /// The VM starts the session may run.
+    max_starts: u32,
+    /// A session that stops at chosen branch counts: its point directories hold saves at a branch count, which are restored as such.
+    at_count: bool,
 }
 
 /// Builds argument lists and checks them, for one session stamp.
@@ -260,19 +267,51 @@ impl Commands {
             crash: Some(CrashMode {
                 slice: None,
                 point_dirs,
+                max_starts: MAX_CRASH_STARTS,
+                at_count: false,
             }),
             max_run: Some(MAX_CRASH_RUN),
             ..self
         }
     }
 
+    /// The same commands for a session that stops at chosen branch counts (experimental, off unless asked for): as a
+    /// crash-point session, with `STOPS` slices, `MAX_STOP_RUN` names and starts, and a save of a slice restored with
+    /// `kind=fence`. No other commands may restore with that kind.
+    pub fn with_stop_saves(self, saves: Arc<SaveBudget>) -> Commands {
+        let layout = StateLayout::new(&self.host.state_dir, self.host.session_stamp.is_some());
+        let point_dirs = (1..=STOPS)
+            .filter_map(|k| layout.stop_checkpoint_dir(&self.stamp, k))
+            .collect();
+        Commands {
+            saves: Some(saves),
+            crash: Some(CrashMode {
+                slice: None,
+                point_dirs,
+                max_starts: MAX_STOP_RUN,
+                at_count: true,
+            }),
+            max_run: Some(MAX_STOP_RUN),
+            ..self
+        }
+    }
+
+    /// The one kind of stop these commands may restore: `fence` when they restore one of such a session's saves at a branch count.
+    fn restore_kind(&self) -> &'static str {
+        match &self.crash {
+            Some(c) if c.at_count && c.point_dirs.contains(&self.checkpoint_dir) => "fence",
+            _ => "ready",
+        }
+    }
+
     /// These commands as slice `point`'s: a restore of the prepare's checkpoint that may save once into that point's
     /// directory. Call it after `with_checkpoint_dir`, which takes it away; a point outside 1 to `POINTS` gives no save.
     pub fn with_slice(self, point: u8) -> Commands {
-        let valid = (1..=POINTS).contains(&point);
         Commands {
             crash: self.crash.map(|c| CrashMode {
-                slice: valid.then_some(point),
+                slice: (1..=c.point_dirs.len())
+                    .contains(&usize::from(point))
+                    .then_some(point),
                 ..c
             }),
             ..self
@@ -495,7 +534,7 @@ impl Commands {
     /// Takes one VM start of a crash-point session's ten; every other session has no such count.
     fn take_crash_start(&self) -> bool {
         match (&self.crash, &self.saves) {
-            (Some(_), Some(saves)) => saves.take_start(MAX_CRASH_STARTS),
+            (Some(crash), Some(saves)) => saves.take_start(crash.max_starts),
             _ => true,
         }
     }
@@ -565,6 +604,7 @@ impl Commands {
             &self.checkpoint_dir,
             self.max_run,
             self.expected_limit(),
+            self.restore_kind(),
             args,
         ) {
             return Err(Refusal::NotAllowed);

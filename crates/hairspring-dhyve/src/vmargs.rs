@@ -103,6 +103,18 @@ pub fn restore_args(
     name: &VmName,
 ) -> Result<Vec<String>, String> {
     let limit = host.shape.trial_limit(record.keys.branch_count)?;
+    Ok(restore_args_at(host, run, fwcfg, record, name, limit))
+}
+
+/// [`restore_args`] with the branch limit given by the caller.
+pub(crate) fn restore_args_at(
+    host: &HostConfig,
+    run: &RunPaths,
+    fwcfg: &Files,
+    record: &CheckpointRecord,
+    name: &VmName,
+    limit: u64,
+) -> Vec<String> {
     let mut args = control_options(run);
     args.extend([
         "-r".to_string(),
@@ -112,7 +124,7 @@ pub fn restore_args(
         args.extend(pair(&format!("dhyve.director.restore.{key}"), value));
     }
     args.extend(base(host, run, fwcfg, name, Some(limit)));
-    Ok(args)
+    args
 }
 
 #[cfg(test)]
@@ -155,6 +167,7 @@ mod tests {
             hashes: ["a".into(), "b".into(), "c".into()],
             memory_seal: String::new(),
             keys: RestoreKeys {
+                kind: crate::wire::Kind::Ready,
                 stop_seq: 3,
                 branch_count: 1000,
                 vtime_ns: 5,

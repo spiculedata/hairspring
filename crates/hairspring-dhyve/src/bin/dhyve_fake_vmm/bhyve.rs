@@ -27,6 +27,10 @@
 //! stop line) and `chain_stopped` (a STOPPED event in place of the READY). `second_exit4` and `second_sigpipe` make a
 //! VM whose Director has closed the socket write its second READY into it and end by status 4 or by SIGPIPE.
 //!
+//! `fence_stop` is a VM that reaches the branch count it was given: the fence exit, the state files and their hashes, then a
+//! STOPPED at that count (kind 2) in place of the second READY; the other chain words shape it too. `rip=N`, `rcx=N`, `r14=N` and `cs=N`
+//! (decimal) are what its register file says; `events=NAME` takes the guest's lines from another file.
+//!
 //! These encode a reading of source nobody has run, not a measurement: that the second READY carries `stop_seq + 1`
 //! (`next_stop_seq = stop_seq + 1` on a restore), that a write into a closed socket ends by status 4 or by SIGPIPE
 //! (there is no SIGPIPE guard in the source read, so the process may die by the signal), that a second READY can come
@@ -35,7 +39,8 @@
 use super::scenario::{environment_ok, Fake};
 use super::user;
 use hairspring_dhyve::ckptmeta::restored_rip;
-use hairspring_dhyve::runlog::{connect_text, stop_text};
+use hairspring_dhyve::middle_stop::StopRegs;
+use hairspring_dhyve::runlog::{connect_text, stop_text, stop_text_of};
 use hairspring_dhyve::vmname::VmName;
 use hairspring_dhyve::wire::{Kind, Message, RESUME_BRANCH_TARGET, SIZE};
 use std::collections::BTreeMap;
@@ -62,7 +67,8 @@ const CHAIN_VTIME_NS: u64 = 888;
 const CHAIN_LATE_FOR: Duration = Duration::from_millis(300);
 const CHAIN_EARLY_GAP: Duration = Duration::from_millis(200);
 /// The chain words that make a restored VM stop a second time.
-const CHAIN_WORDS: [&str; 9] = [
+const CHAIN_WORDS: [&str; 10] = [
+    "fence_stop",
     "chain_stuck",
     "chain_drop",
     "chain_stop",
@@ -510,8 +516,14 @@ fn keys_of(vm: &Vm) -> Option<Message> {
             .parse::<u64>()
             .ok()
     };
+    // As `director_runtime_restore_stop` reads it: a save at a branch count is replayed as a STOPPED.
+    let kind = if vm.option("dhyve.director.restore.kind") == "fence" {
+        Kind::Stopped
+    } else {
+        Kind::Ready
+    };
     Some(Message {
-        kind: Kind::Ready.code(),
+        kind: kind.code(),
         stop_seq: get("stop_seq")?,
         branch_count: get("branch_count")?,
         vtime_ns: get("vtime_ns")?,
@@ -565,11 +577,11 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     let armed = format!("fence armed at target={logged}");
     // `late_fence`: the stop line first, as a real log has shown now and then.
     if vm.has("late_fence") {
-        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+        vm.det(&stop_line(&stop));
         vm.det(&armed);
     } else {
         vm.det(&armed);
-        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+        vm.det(&stop_line(&stop));
     }
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {
@@ -661,10 +673,31 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     guest(vm, conn)
 }
 
+/// The stop line of an event of either kind.
+fn stop_line(event: &Message) -> String {
+    let kind = event.kind().unwrap_or(Kind::Ready);
+    stop_text_of(kind, event.stop_seq, event.branch_count)
+}
+
+/// The register file of a stop, in bhyve's layout (see `hairspring_dhyve::middle_stop::StopRegs`).
+fn write_regs(vm: &Vm) {
+    let get = |k: &str, d: u64| big_word_value(&vm.words, k).unwrap_or(d);
+    let regs = StopRegs {
+        rip: get("rip", 0x40_1000),
+        rcx: get("rcx", 5),
+        r14: get("r14", 0),
+        cs: get("cs", 0x33),
+    };
+    let _ = std::fs::write(vm.option("deterministic.state_regs"), regs.synthetic());
+    // The save made next holds the same address.
+    vm.fake.append("stop_rip", &regs.rip.to_string());
+}
+
 /// The VM's second event, as `chain_wrong_seq` and `chain_stopped` shape it.
 fn second_stop(first: &Message, vm: &Vm) -> Message {
     let ahead = if vm.has("chain_wrong_seq") { 5 } else { 1 };
-    let kind = if vm.has("chain_stopped") {
+    let fence = vm.has("fence_stop");
+    let kind = if vm.has("chain_stopped") || fence {
         Kind::Stopped
     } else {
         Kind::Ready
@@ -672,7 +705,11 @@ fn second_stop(first: &Message, vm: &Vm) -> Message {
     Message {
         kind: kind.code(),
         stop_seq: first.stop_seq + ahead,
-        branch_count: CHAIN_BRANCH,
+        branch_count: if fence {
+            fence_target(&vm.p)
+        } else {
+            CHAIN_BRANCH
+        },
         vtime_ns: CHAIN_VTIME_NS,
         ..*first
     }
@@ -693,8 +730,24 @@ fn chain(vm: &mut Vm, conn: &mut UnixStream, first: &Message) -> i32 {
     if vm.has("chain_late") {
         sleep(CHAIN_LATE_FOR);
     }
-    vm.uart_line("HS_READY");
-    vm.det(&stop_text(second.stop_seq, second.branch_count));
+    if vm.has("fence_stop") {
+        // As bhyve does when the fence fires with the state files asked for: the exit, the state (once), then the stop.
+        // With `events=NAME`, the program printed those lines on its way to the stop.
+        if let Some(name) = word_text(&vm.words, "events").map(str::to_string) {
+            vm.uart_line("HS_JOB 00000000000000000001 rc=0");
+            for line in vm.fake.events_of(&name, seed_read(vm)) {
+                vm.uart_line(&line);
+            }
+        }
+        vm.det("VMEXIT reason=DET_FENCE(29) rip=0x401000");
+        write_regs(vm);
+        for name in ["final_regs", "final_mem", "final_devices"] {
+            vm.det(&format!("STATE_HASH {name}=0xd9bde4cf51dc27f2"));
+        }
+    } else {
+        vm.uart_line("HS_READY");
+    }
+    vm.det(&stop_line(&second));
     if vm.has("chain_not_held") {
         vm.det("VMEXIT reason=HLT");
     }
@@ -864,7 +917,10 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         vm.det("director stop kind=1 stop_seq=5 branch_count=7 probe_id=0");
         return 0;
     }
-    for line in vm.fake.events(seed) {
+    let events = word_text(&vm.words, "events")
+        .unwrap_or("events")
+        .to_string();
+    for line in vm.fake.events_of(&events, seed) {
         vm.uart_line(&line);
     }
     // `limit_log`: the program spins until the fence fires. As bhyve does (`bhyverun.c`, the DET_FENCE case): the exit and the
