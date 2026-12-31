@@ -142,4 +142,60 @@ describe('Tabs', () => {
     expect(row.scrollLeft).toBe(20);
     vi.restoreAllMocks();
   });
+
+  describe('when a tab changes its size after it is drawn, as when the font arrives late', () => {
+    let resized: () => void = () => undefined;
+    const watched = new Set<Element>();
+    let width = 100;
+    const setUp = () => {
+      width = 100;
+      watched.clear();
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resized = callback;
+          }
+          observe = (el: Element) => watched.add(el);
+          disconnect = () => watched.clear();
+        },
+      );
+      const rect = (left: number, right: number) => ({ left, right }) as DOMRect;
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        if (this.getAttribute('role') === 'tablist') return rect(0, 150);
+        const place = [...(this.parentElement?.children ?? [])].indexOf(this);
+        const moved = this.parentElement?.scrollLeft ?? 0;
+        return rect(place * width - moved, (place + 1) * width - moved);
+      });
+      const drawn = render(
+        <Tabs label="Sections" idPrefix="t" tabs={TABS} selected="three" onSelect={() => undefined}>
+          <p>panel</p>
+        </Tabs>,
+      );
+      return { ...drawn, row: screen.getByRole('tablist') };
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps the chosen tab in view', () => {
+      const { row, unmount } = setUp();
+      expect(row.scrollLeft).toBe(150);
+      expect([...watched]).toEqual(expect.arrayContaining([row, ...screen.getAllByRole('tab')]));
+      width = 105;
+      resized();
+      expect(row.scrollLeft).toBe(165);
+      unmount();
+      expect(watched.size).toBe(0);
+    });
+
+    it('leaves a row that the reader has scrolled where it is', () => {
+      const { row } = setUp();
+      row.scrollLeft = 20;
+      width = 105;
+      resized();
+      expect(row.scrollLeft).toBe(20);
+    });
+  });
 });
