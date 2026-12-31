@@ -533,7 +533,7 @@ fn spawn_workers(
                 .spawn(move || {
                     let mut last_touch = Instant::now();
                     while !stop.load(Ordering::SeqCst) {
-                        match svc.execute_next(&engine, &worker.id) {
+                        match svc.execute_next_serving(&engine, &worker.id, &stop) {
                             Ok(true) => continue,
                             Ok(false) => std::thread::sleep(WORKER_IDLE),
                             Err(e) => {

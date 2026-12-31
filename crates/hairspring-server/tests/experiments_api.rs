@@ -45,7 +45,7 @@ impl Backend for Answers {
         _: &TargetSpec,
         req: &RunRequest,
         _: Budget,
-        _: &mut dyn FnMut(Progress) -> bool,
+        go_on: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<RunOutcome, EngineError> {
         let Some(asked) = req.branch.as_ref() else {
             self.runs.fetch_add(1, Ordering::SeqCst);
@@ -68,6 +68,18 @@ impl Backend for Answers {
         let (end, lines, file) = match &ask.what {
             What::Run(c) if c[0] == "broken" => {
                 return Err(EngineError::Backend("no machine\nsecond line".into()))
+            }
+            What::Run(c) if c[0] == "until-stopped" => {
+                let said = || Progress {
+                    steps: 0,
+                    trials: 0,
+                    message: String::new(),
+                    input_id: None,
+                };
+                while go_on(said()) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                return Ok(RunOutcome::error("cancelled"));
             }
             What::Run(c) if c[0] == "none" => {
                 let step = "exec".into();
@@ -618,4 +630,24 @@ fn a_client_that_leaves_early_leaves_no_record_of_something_that_never_ran() {
         rig.store.list_experiments(&rig.run, 1000).unwrap().len(),
         rig.ran.load(Ordering::SeqCst)
     );
+}
+
+#[test]
+fn a_run_that_waits_for_an_experiment_is_not_started_by_stopping_the_server() {
+    let rig = rig(config(true, 1), false);
+    rig.started(run(&["until-stopped"]));
+    let waiting = rig.start_run();
+    let state = || rig.store.get_run(&waiting).unwrap().unwrap().state;
+    until("a worker has the run", || state() == RunState::Running);
+    // A run that is started all the same ends at once, so that the test does.
+    drop(rig.go);
+    rig.server.shutdown();
+    assert_eq!(rig.runs.load(Ordering::SeqCst), 0, "it was started");
+    assert_eq!(
+        rig.store.queued_job_count().unwrap(),
+        1,
+        "for the next server"
+    );
+    let state = rig.store.get_run(&waiting).unwrap().unwrap().state;
+    assert!(!state.is_terminal(), "{state:?}");
 }

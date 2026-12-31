@@ -587,3 +587,55 @@ fn an_experiment_waits_for_no_run_and_a_dhyve_run_waits_for_the_experiment() {
     assert_eq!(state(&held), RunState::Passed);
     assert_eq!(state(&dropped), RunState::Cancelled);
 }
+
+/// On both stores: with `HAIRSPRING_TEST_PG_URL` this runs on PostgreSQL.
+#[test]
+fn a_run_that_waits_for_an_experiment_goes_back_to_the_queue_when_the_server_stops() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let start = StartExperiment {
+        trial: 1,
+        at: PointAt::Branches(5000),
+        command: Some(vec!["ls".into()]),
+        copy: None,
+        time_ms: None,
+        output_kib: None,
+    };
+    let begun = svc
+        .begin_experiment(&engine, &from.id, &start, "test")
+        .unwrap();
+    let req = StartRun {
+        target: "p".into(),
+        seed: Some(1),
+        budget: None,
+    };
+    let waiting = svc.start_run(&engine, &req).unwrap().id;
+    let run = || store.get_run(&waiting).unwrap().unwrap();
+    let stopping = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        // Dropped when this fails, so that the worker does not wait for ever.
+        let begun = begun;
+        let worker = s.spawn(|| svc.execute_next_serving(&engine, "w1", &stopping).unwrap());
+        let until = |what: &str, is: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while !is() {
+                assert!(Instant::now() < end, "not in time: {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        until("the worker has it", &|| run().state == RunState::Running);
+        stopping.store(true, Ordering::SeqCst);
+        until("the worker gives it back", &|| worker.is_finished());
+        assert!(worker.join().unwrap());
+        assert_eq!(store.queued_job_count().unwrap(), 1);
+        assert!(!run().state.is_terminal() && run().trials == 0);
+        drop(begun);
+    });
+    // Another worker has it at once. The flag alone ends no run that has nothing to wait for.
+    assert!(svc.execute_next_serving(&engine, "w2", &stopping).unwrap());
+    assert_eq!(run().state, RunState::Passed);
+    assert_eq!(store.queued_job_count().unwrap(), 0);
+}
