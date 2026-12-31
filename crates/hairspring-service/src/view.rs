@@ -150,6 +150,10 @@ pub struct TrialRow {
     /// Derived from the stored reason, which only the server writes with that start (workers cannot send it), not from
     /// a stored flag: a database written by a build that wrote a different marker would not show it here.
     pub digest_capped: bool,
+    /// The worker's record of this trial broke a rule, so only its number, seed, verdict and, where it may be shown,
+    /// its reason were kept, and the trial counts toward no statistic. `failing_count` is zero because nothing was kept.
+    /// Derived from the stored reason, as `digest_capped` is.
+    pub refused: bool,
     pub timed_out: bool,
     pub degraded: bool,
     pub perturbing: bool,
