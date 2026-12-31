@@ -58,6 +58,7 @@ fn trial(seq: u64, verdict: TrialVerdict) -> NewTrial {
         detail: None,
         output: None,
         on_digest_cap: None,
+        kept_dropped: false,
     }
 }
 

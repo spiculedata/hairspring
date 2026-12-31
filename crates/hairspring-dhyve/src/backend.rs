@@ -1,5 +1,5 @@
-//! The `dhyve` backend as the engine sees it: an identity, an empty capability row and a machine check. It runs
-//! nothing yet; `run` and `replay` say so.
+//! The `dhyve` backend as the engine sees it: its identity, what it can do, its settings and a machine check. A run is in
+//! `run`; replay and confirmation are refused.
 use crate::host::{HostConfig, SettingError, Timings};
 use crate::logs::Bounds;
 use crate::session::Session;
@@ -102,7 +102,7 @@ fn settings_error(e: SettingError) -> EngineError {
 
 fn not_built_yet(what: &str) -> EngineError {
     EngineError::BackendUnavailable(format!(
-        "`{what}` is not available on the {BACKEND_ID} backend yet: it can check this machine and nothing more"
+        "`{what}` is not available on the {BACKEND_ID} backend yet"
     ))
 }
 
@@ -124,9 +124,11 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// Only the shared start is stated: every other flag stays `false` until it has a stage of its own and its tests.
+    /// The guest is a whole Linux machine, so a program may start others, and every seed starts from one saved state. Every
+    /// other flag stays `false` until the feature is there: no caller can ask for a branch.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            multi_process: true,
             shared_start: true,
             ..Capabilities::default()
         }
@@ -203,16 +205,17 @@ mod tests {
     }
 
     #[test]
-    fn it_names_itself_and_claims_only_the_shared_start() {
+    fn it_names_itself_and_says_what_it_can_do() {
         let b = DhyveBackend::new();
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        let only_shared_start = Capabilities {
+        let what_it_has = Capabilities {
+            multi_process: true,
             shared_start: true,
             ..Capabilities::default()
         };
-        assert_eq!(info.capabilities, only_shared_start);
+        assert_eq!(info.capabilities, what_it_has);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
         assert_eq!(info.version.binary_sha256, None);
@@ -259,11 +262,10 @@ mod tests {
     }
 
     #[test]
-    fn it_states_only_that_the_trials_share_their_start() {
+    fn what_it_cannot_do_yet_is_false() {
         let c = DhyveBackend::new().capabilities();
-        assert!(c.shared_start);
         assert!(!c.replay && !c.confirm && !c.shrink && !c.strict_verify);
-        assert!(!c.snapshot_branch && !c.fault_injection && !c.multi_process);
+        assert!(!c.snapshot_branch && !c.fault_injection);
     }
 
     #[test]

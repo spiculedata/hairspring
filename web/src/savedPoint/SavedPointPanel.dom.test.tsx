@@ -60,7 +60,7 @@ describe('SavedPointPanel', () => {
     mount();
     await screen.findByRole('list');
     expect(document.body.textContent).not.toMatch(/\bheld\b|\bpassed\b/);
-    expect(document.body.textContent).toContain('not counted in any rate');
+    expect(document.body.textContent).toContain('not counted in any property rate');
   });
 
   it('stays short with hundreds of seeds and says how many each line stands for', async () => {

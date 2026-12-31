@@ -178,6 +178,7 @@ fn not_a_record(seq: u64) -> NewTrial {
         digest: Vec::new(),
         detail: None,
         output: Some("not a record".into()),
+        kept_dropped: false,
         on_digest_cap: None,
     }
 }

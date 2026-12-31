@@ -76,6 +76,7 @@ fn reports(trials: &[(u64, TrialProps)]) -> Vec<TrialReport> {
                 digest: rec.digest.encode(),
                 detail: None,
                 output: None,
+                kept_dropped: false,
             }
         })
         .collect()

@@ -88,6 +88,7 @@ mod tests {
             detail: None,
             output: None,
             on_digest_cap: stand_in.map(Box::new),
+            kept_dropped: false,
         }
     }
 
