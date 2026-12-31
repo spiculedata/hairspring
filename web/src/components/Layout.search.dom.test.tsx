@@ -75,6 +75,32 @@ describe('the Menu button of a narrow window', () => {
   });
 });
 
+describe('the focus of a keyboard reader inside the open menu', () => {
+  const opened = async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
+    const view = render(<Layout path="/">body</Layout>);
+    await settle();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    fireEvent.click(menu);
+    const link = screen.getByRole('link', { name: 'Targets' });
+    link.focus();
+    return { ...view, menu, link };
+  };
+
+  it('goes to the Menu button when Escape hides what had it', async () => {
+    const { menu, link } = await opened();
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('goes to the new page when a link of the menu is followed', async () => {
+    const { rerender } = await opened();
+    rerender(<Layout path="/targets"><p>targets</p></Layout>);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+});
+
 describe('where the focus goes when a link is followed', () => {
   const mounted = async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));

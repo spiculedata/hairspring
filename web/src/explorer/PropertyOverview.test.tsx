@@ -113,3 +113,30 @@ describe('PropertyOverviewView controls', () => {
     expect(textOf(render(p))).toContain('Properties (37)');
   });
 });
+
+describe('a run with no property figures', () => {
+  const none = { degraded: 0, perturbing: 0, inconclusive: 0, report_missing: 0 };
+  const shown = (over: Parameters<typeof header>[0]) => textOf(render(page({ header: header({ excluded: none, ...over }), counts_by_status: {}, properties: [], total: 0 })));
+
+  it('says that no trial reported one only when every trial of a complete run is known to have sent none', () => {
+    expect(shown({})).toContain('No trial of this run reported a property');
+    expect(shown({})).toContain('Properties (0)');
+  });
+
+  it('says of a live run that the figures are not there yet', () => {
+    expect(shown({ completion: { kind: 'running' } })).toContain('No property figures are stored yet');
+  });
+
+  it.each([
+    ['no stored trials', { trials_judged: 0 }],
+    ['no worker that sent trials', { workers_contributing: 0 }],
+    ['trials without a report', { excluded: { ...none, report_missing: 1 } }],
+    ['trials that lost events', { excluded: { ...none, degraded: 1 } }],
+    ['data that is not whole', { ingest_incomplete: true }],
+    ['an early end', { completion: { kind: 'ended_early' as const } }],
+  ])('says only that none are stored: %s', (_, over) => {
+    const t = shown(over);
+    expect(t).toContain('No property figures are stored for this run.');
+    expect(t).not.toMatch(/No trial of this run reported|Properties \(0\)/);
+  });
+});

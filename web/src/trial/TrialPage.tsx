@@ -53,7 +53,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         onService={setService}
         actions={
           <>
-            <Trace runId={runId} codes={strip.strip.codes} here={seq} />
+            <Trace runId={runId} model={strip} here={seq} />
             <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
             <TrialActions runId={runId} trial={detail.data.trial} context={context} target={target} hadFaults={(detail.data.guest.faults?.planned.length ?? 0) > 0} />
           </>

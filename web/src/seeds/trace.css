@@ -6,3 +6,5 @@
 .trace-glance-line[hidden] { display: none; }
 .trace-glance-line { flex: 1 1 14rem; max-width: 32rem; min-width: 0; border-bottom: 1px solid var(--border-strong); }
 .trace-glance canvas { display: block; }
+/* Says that the counts are of a part of the run, so it is as plain to see as they are. */
+.trace-partial { margin: var(--space-1) 0 0; font-size: var(--text-s); font-weight: 600; color: var(--gap); }

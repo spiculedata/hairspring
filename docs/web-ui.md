@@ -85,6 +85,8 @@ short grey mark on the line. A failure is a tall red one, with a round head wher
 stands in between. Press a mark to open its trial; the arrow keys, N and P move along the marks. The counts are in words under it. A run
 with no stored trials has no trace. When there is no room for a mark for each trial, a mark stands for a group: a thin upright says that
 at least one trial of the group failed, and the wide part is as high as the share that failed.
+When the page does not have every trial, a line beside the counts says so: the others are still loading, could not be loaded, or are past the
+first 250,000.
 
 **Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
 judging order. Each is shown only when there is one.
@@ -435,9 +437,9 @@ table is inside a scroll region, so on a narrow screen it scrolls sideways and t
 
 ## Side navigation and colour theme
 
-The web UI has a side navigation column with links to Overview, Runs, Failures, Targets and Workers; the link for the
-section you are in is marked. On a narrow window (860 pixels wide or less) it becomes a row of links under the top bar.
-The top bar has a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
+The web UI has a side navigation column with **Start a run** and links to Overview, Runs, Failures, Compare, Targets, Workers and the Glossary; the link for the
+section you are in is marked. On a narrow window (860 pixels wide or less) it is behind the **Menu** button; Escape closes it.
+At the foot of the column is a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
 the default), Light and Dark. The choice is saved in your browser's local storage, so it is remembered per browser and
 is not shared between browsers or machines. If the browser blocks storage (some private windows do), the choice still
 works but lasts only until you close or reload the page.
