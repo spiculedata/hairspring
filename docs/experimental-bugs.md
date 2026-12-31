@@ -74,7 +74,9 @@ shared first, each with the first trial and the place where it was printed. Trea
 
 - Hermit keeps the output of failing trials until the run has used up its room for output, and of the first 32 trials and about one passing trial in a
   hundred after that. The answer says how many outputs were read, and why the others weren't.
-- The `dhyve` backend and `sim` and `wasm` targets store no output, exit code or property counts for a trial. There the groups come from the
+- The `dhyve` backend (experimental) keeps the output of failing trials and of some passing ones by the same rule; see "What is stored of a
+  trial" in [its page](experimental-dhyve-backend.md). Runs stored by an earlier version have none.
+- `sim` and `wasm` targets store no output, exit code or property counts for a trial. There the groups come from the
   reason alone, which names a property if one failed; no line is ever called new, and all trials that only say `exit code 1` are one group.
 - A passing trial is one whose verdict is a pass, whether or not it counts towards a failure rate.
 - A run made by a tool that does not write to the run store, such as the Dapr simulator, cannot be shown.
