@@ -69,6 +69,14 @@ impl Findings {
         }
     }
 
+    fn count(&self) -> usize {
+        self.failure.iter().count() + self.more.len()
+    }
+
+    fn newest(&self) -> Option<&FailureReport> {
+        self.more.last().or(self.failure.as_ref())
+    }
+
     /// Keeps a report: the first is the run's failure, the others follow it.
     fn keep(&mut self, report: FailureReport) {
         match self.failure {
@@ -155,7 +163,13 @@ impl HermitBackend {
                     started,
                     environment: &environment,
                 };
-                if let Some(why) = self.judge_sweep(&judged, &mut tally, &mut found, progress) {
+                let findings = found.count();
+                let stop = self.judge_sweep(&judged, &mut tally, &mut found, progress);
+                tally.hand_over(req);
+                if let Some(new) = found.newest().filter(|_| found.count() > findings) {
+                    req.judged_finding(new);
+                }
+                if let Some(why) = stop {
                     return Ok(tally.sweep_error(started, why));
                 }
             }
@@ -300,5 +314,29 @@ impl HermitBackend {
         let c = self.confirm_violation(j.p, j.seed, j.trial, kind, j.timeout);
         tally.note_confirmation(j.index, &confirmation_note(&c, total));
         (c, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trial_log::with_note;
+    use hairspring_engine::triage::reason_without_note;
+
+    #[test]
+    fn every_note_a_sweep_writes_is_known_to_the_grouping_of_failures() {
+        let c = Confirmation {
+            reproduced: 1,
+            inconclusive: 1,
+            first_error: None,
+        };
+        for note in [
+            confirmation_note(&c, 3),
+            not_confirmed_note(),
+            OUT_OF_BUDGET_NOTE.to_string(),
+            CANCELLED_NOTE.to_string(),
+        ] {
+            assert_eq!(reason_without_note(&with_note("boom", &note)), "boom");
+        }
     }
 }

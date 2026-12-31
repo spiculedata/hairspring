@@ -775,7 +775,12 @@ impl Backend for HermitBackend {
                     started,
                     environment: &environment,
                 };
-                if let Some(outcome) = self.judge(&judged, &mut tally) {
+                let ended = self.judge(&judged, &mut tally);
+                tally.hand_over(req);
+                if let Some(outcome) = ended {
+                    if let Some(failure) = &outcome.failure {
+                        req.judged_finding(failure);
+                    }
                     return Ok(outcome);
                 }
             }

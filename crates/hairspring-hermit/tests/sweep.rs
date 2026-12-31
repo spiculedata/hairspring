@@ -23,8 +23,8 @@ fn opts(trials: u64) -> Opts {
 }
 
 fn run(e: &Engine, mode: RunMode) -> RunOutcome {
-    e.run(&RunRequest::new("svc", 1).with_mode(mode), &mut |_| true)
-        .unwrap()
+    let req = RunRequest::new("svc", 1).with_mode(mode);
+    hairspring_engine::judged::checked(|sink| e.run(&req.with_judged_sink(sink), &mut |_| true))
 }
 
 fn verdicts(out: &RunOutcome) -> Vec<ReportedVerdict> {

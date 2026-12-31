@@ -166,6 +166,13 @@ fn fit_failure(f: FailureReport) -> FailureReport {
     }
 }
 
+impl FailureReport {
+    /// The report with its texts cut as [`RunOutcome::with_texts_fitted`] cuts them.
+    pub fn with_texts_fitted(self) -> Self {
+        fit_failure(self)
+    }
+}
+
 impl RunOutcome {
     /// The same outcome with its error text cut to what the server accepts, so a long reason (a backend's refusal, say)
     /// is reported with a mark at the end and not refused whole. Every outcome the program itself reports passes here.

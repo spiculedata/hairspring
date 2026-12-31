@@ -49,6 +49,8 @@ pub enum Command {
     Results(ResultsArgs),
     /// Show one stored run.
     Show(ShowArgs),
+    /// Experimental: the failures of a stored run, each way of failing shown once.
+    Bugs(BugsArgs),
     /// Search what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
     SearchOutput(SearchOutputArgs),
     /// Inspect or export stored bundles.
@@ -137,6 +139,20 @@ pub struct TestArgs {
     /// The seeds a sweep runs, as FIRST..END with END left out (for example 100..200 is 100 trials).
     #[arg(long, requires = "sweep", conflicts_with_all = ["seed", "trials"])]
     pub seeds: Option<SeedRange>,
+    /// Experimental: go on over new seeds until this much time is spent, for example 90s, 30m, 8h or 2d (at most 30d). Each
+    /// new way of failing is shown as it is found. Runs of up to 10000 seeds follow each other, each stored on its own.
+    /// One target; the seeds go on from --seed.
+    #[arg(
+        long = "for",
+        value_name = "TIME",
+        requires = "sweep",
+        value_parser = crate::seed_range::parse_time,
+        conflicts_with_all = ["seeds", "trials", "budget_secs", "confirm", "format"]
+    )]
+    pub run_for: Option<std::time::Duration>,
+    /// Experimental: with --for, stop as soon as this many different ways of failing were found.
+    #[arg(long, requires = "run_for", value_parser = clap::value_parser!(u64).range(1..))]
+    pub stop_after: Option<u64>,
     /// After the sweep, run the confirmation pipeline on every failure row it stored (the defaults of `hairspring
     /// confirm`) and print the results. Needs --sweep and text output; the exit status stays the sweep's. Command line
     /// only: servers and workers do not do this.
@@ -227,6 +243,18 @@ pub struct ShowArgs {
     /// A run id (run_...).
     pub id: String,
     /// Print NDJSON: the run, one line per property, then `{"_next":null}`.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Failing trials are put together by the property that failed, or else by their reason without its numbers. One that only ended with an exit code or a signal is told apart by an error line that was in none of the passing outputs read. Not every trial keeps its output; the answer says how many were read. A group is not proof of one bug: two bugs can fail alike, and one bug can fail in two ways.\n\nExit codes:\n  0 shown, whether or not anything failed\n  2 error"
+)]
+pub struct BugsArgs {
+    /// A run id (run_...).
+    pub id: String,
+    /// Print one JSON document instead of text.
     #[arg(long)]
     pub json: bool,
 }

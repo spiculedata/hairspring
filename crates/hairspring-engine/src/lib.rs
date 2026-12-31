@@ -17,6 +17,7 @@ mod format_sweep;
 pub mod guest_env;
 pub mod head_tail;
 pub mod hermit_args;
+pub mod judged;
 pub mod kept_output;
 pub mod mode;
 pub mod no_answer;
@@ -28,6 +29,7 @@ pub mod sim_backend;
 pub mod sim_check;
 mod sim_sweep;
 pub mod sweep;
+pub mod triage;
 pub mod trial_log;
 pub mod verdict;
 

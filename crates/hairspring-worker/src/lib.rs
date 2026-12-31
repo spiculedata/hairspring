@@ -3,12 +3,14 @@
 //! reports progress and results back.
 mod completion;
 mod inputs;
+mod keeping;
 mod reregister;
 mod trials;
 
 use completion::completion_body;
 use hairspring_engine::backend::Progress;
 use hairspring_engine::engine::{Engine, RunRequest};
+use hairspring_engine::judged::{JudgedBuffer, JudgedSink};
 use hairspring_engine::report::RunOutcome;
 use hairspring_service::LeasedJob;
 use reregister::ReregisterBackoff;
@@ -17,6 +19,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trials::request_batches;
 
@@ -272,17 +275,22 @@ fn execute(
     stop: &AtomicBool,
 ) -> Result<(), WorkerError> {
     let job_path = |action: &str| format!("/api/worker/jobs/{}/{action}", job.job_id);
+    let judged = Arc::new(JudgedBuffer::default());
     let req = RunRequest {
         target: job.target.clone(),
         seed: job.seed,
         budget: job.budget,
         mode: job.mode,
         finding_sink: None,
+        judged_sink: Some(JudgedSink::new(&judged)),
     };
     inputs::report(api, engine, worker_id, secret, job);
     let interrupted = Cell::new(false);
     let done = AtomicBool::new(false);
-    let result = std::thread::scope(|scope| {
+    let trials_path = job_path("trials");
+    let (result, sent) = std::thread::scope(|scope| {
+        let sender =
+            scope.spawn(|| keeping::send_judged(api, &trials_path, (worker_id, secret), &judged));
         scope.spawn(|| {
             let mut last = Instant::now();
             while !done.load(Ordering::SeqCst) {
@@ -313,8 +321,10 @@ fn execute(
                 }
             })
         }));
+        judged.close();
+        let sent = sender.join().unwrap_or(0);
         done.store(true, Ordering::SeqCst);
-        outcome
+        (outcome, sent)
     });
     let (path, body) = match result {
         Ok(Ok(_)) if interrupted.get() => (
@@ -322,7 +332,7 @@ fn execute(
             json!({ "worker_id": worker_id, "worker_secret": secret, "error": "interrupted by worker shutdown" }),
         ),
         Ok(Ok(outcome)) => {
-            let outcome = deliver_trials(api, worker_id, secret, job, outcome);
+            let outcome = deliver_trials(api, worker_id, secret, job, outcome, sent);
             (
                 job_path("complete"),
                 completion_body(worker_id, secret, outcome),
@@ -348,21 +358,25 @@ fn execute(
     Ok(())
 }
 
-/// Sends the run's per-trial records, batch by batch, and says in the outcome how many there were. A batch that cannot
-/// be delivered is reported and skipped: the count in the outcome then disagrees with the rows the server holds, and
-/// the server marks the run incomplete rather than treating the missing trials as passes.
+/// Sends the run's per-trial records after the first `sent`, which the server has already, batch by batch, and says in the
+/// outcome how many there were in all. A batch that cannot be delivered is reported and skipped: the count in the outcome
+/// then disagrees with the rows the server holds, and the server marks the run incomplete rather than treating the missing
+/// trials as passes.
 fn deliver_trials(
     api: &Api,
     worker_id: &str,
     secret: &str,
     job: &LeasedJob,
     outcome: RunOutcome,
+    sent: usize,
 ) -> RunOutcome {
-    if outcome.trial_log.is_empty() {
+    let total = outcome.trial_log.len();
+    if total == 0 && sent == 0 {
         return outcome;
     }
+    let rest = &outcome.trial_log[sent.min(total)..];
     let path = format!("/api/worker/jobs/{}/trials", job.job_id);
-    for batch in request_batches(&outcome.trial_log) {
+    for batch in request_batches(rest) {
         let body = json!({ "worker_id": worker_id, "worker_secret": secret, "trials": batch });
         if let Err(e) = api.post_reliably(&path, &body, &AtomicBool::new(false)) {
             eprintln!(
@@ -373,7 +387,7 @@ fn deliver_trials(
         }
     }
     RunOutcome {
-        trials_reported: Some(outcome.trial_log.len() as u64),
+        trials_reported: Some(total.max(sent) as u64),
         ..outcome
     }
 }

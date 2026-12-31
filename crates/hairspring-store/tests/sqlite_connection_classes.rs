@@ -28,6 +28,7 @@ const ON_THE_WRITER: &[&str] = &[
     "finish_run_as_error",
     "heartbeat_job",
     "ingest_trials",
+    "keep_failure",
     "lease_job",
     "lease_run_job",
     "mark_running",

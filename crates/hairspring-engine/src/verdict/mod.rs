@@ -20,7 +20,7 @@ pub use markers::{
     is_marker_line, marker_reason, without_marker_note, LEGACY_VIOLATION_MARKER, MARKER_NOTE,
     VIOLATION_MARKER,
 };
-pub use properties::describe_failures;
+pub use properties::{describe_failures, failed_ids};
 
 /// What one trial means for the run.
 #[derive(Debug, Clone, PartialEq, Eq)]

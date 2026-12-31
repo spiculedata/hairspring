@@ -156,6 +156,11 @@ impl Stream {
             .collect()
     }
 
+    /// Whether output was lost before the host had it, whatever else is missing. `gap` names only the most important reason.
+    pub fn lost_output(&self) -> bool {
+        self.lost
+    }
+
     fn gap(&self) -> Option<Gap> {
         if self.cut_note.is_some() || self.lost_its_start {
             Some(Gap::Cut)

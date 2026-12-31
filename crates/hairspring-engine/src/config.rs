@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-const MAX_STEPS_CAP: u64 = 50_000_000;
+pub const MAX_STEPS_CAP: u64 = 50_000_000;
 /// Most trials one run may be asked for. The server also bounds the trial rows it stores for a run by it.
 pub const MAX_TRIALS_CAP: u64 = 10_000;
 /// Longest wall clock a run is held to unless its caller built the engine to allow more (see
