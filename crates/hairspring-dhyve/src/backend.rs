@@ -122,14 +122,15 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false` until the feature is
-    /// there: seeds start from one saved state, but no caller can ask for a branch.
+    /// The guest is a whole Linux machine, so a program may start others, and every seed starts from one saved state. Every
+    /// other flag stays `false` until the feature is there: no caller can ask for a branch.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             replay: true,
             confirm: true,
             strict_verify: true,
             multi_process: true,
+            shared_start: true,
             ..Capabilities::default()
         }
     }
@@ -229,14 +230,15 @@ mod tests {
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        let several_processes = Capabilities {
+        let what_it_has = Capabilities {
             replay: true,
             confirm: true,
             strict_verify: true,
             multi_process: true,
+            shared_start: true,
             ..Capabilities::default()
         };
-        assert_eq!(info.capabilities, several_processes);
+        assert_eq!(info.capabilities, what_it_has);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
         assert_eq!(info.limits.default_confirm_seconds, Some(1_800));

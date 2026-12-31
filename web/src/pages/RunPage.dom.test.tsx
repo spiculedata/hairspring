@@ -37,6 +37,7 @@ function serve(detail: RunDetail, events?: string) {
     const u = String(url);
     if (u.includes('/events') && events !== undefined) return new Response(events);
     if (u.includes('/events')) return new Promise<Response>(() => undefined);
+    if (u === '/api/targets') return json({ targets: [{ name: 'g', kind: 'process', description: '', budget: {}, backend: 'dhyve', capabilities: { shared_start: true } }] });
     if (u.includes('/properties')) return json(page());
     if (u.includes('/coverage')) return json({}, 404);
     if (u.startsWith('/api/runs/run_1')) return json(detail);
@@ -142,12 +143,15 @@ describe('RunPage tabs', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Activity' })).toBeNull();
   });
 
-  it('says on the Seeds tab what the seeds start from, and only there', async () => {
-    await mount('?tab=seeds');
-    expect(screen.getByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeTruthy();
-    expect(screen.getByText(/The sim backend does not start its seeds from a shared saved point/)).toBeTruthy();
+  it('says on the Seeds tab what the seeds start from, when the backend starts them from one saved state, and only there', async () => {
+    const dhyve: RunDetail = { run: { ...run, backend: 'dhyve' }, failures: [] };
+    await mount('?tab=seeds', dhyve);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeTruthy();
     cleanup();
-    await mount('');
+    await mount('', dhyve);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeNull();
+    cleanup();
+    await mount('?tab=seeds');
     expect(screen.queryByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeNull();
   });
 

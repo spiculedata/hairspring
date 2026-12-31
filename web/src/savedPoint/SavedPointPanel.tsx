@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useSharesStart } from '../abilities';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
 import { trialPath } from '../router';
@@ -8,7 +9,7 @@ import { useSeedTrials } from '../seeds/useSeedTrials';
 import { useStrip } from '../seeds/useStrip';
 import type { TrialVerdict } from '../trial/types';
 import { codeMark } from '../wording';
-import { hasSharedPoint, linesOf, MAX_SINGLE_LINES, type PointLine } from './pointModel';
+import { linesOf, MAX_SINGLE_LINES, type PointLine } from './pointModel';
 import * as w from './pointWording';
 import './savedPoint.css';
 
@@ -95,16 +96,16 @@ function PointGraph({ runId, live }: { runId: string; live: boolean }) {
   );
 }
 
-/** The run page's picture of what its seeds start from: one saved point and a line for each seed, or why there is none. */
+/**
+ * The run page's picture of what its seeds start from: one saved point and a line for each seed. Only for a backend that the
+ * server says starts them so; for any other the section is left out.
+ */
 export function SavedPointPanel({ runId, backend, live }: { runId: string; backend: string; live: boolean }) {
+  if (!useSharesStart(backend)) return null;
   return (
     <section className="saved-point" aria-labelledby="saved-point-title">
       <h2 id="saved-point-title">{w.POINT_TITLE}</h2>
-      {hasSharedPoint(backend) ? (
-        <PointGraph runId={runId} live={live} />
-      ) : (
-        <p className="muted">{w.noTree(backend)}</p>
-      )}
+      <PointGraph runId={runId} live={live} />
     </section>
   );
 }
