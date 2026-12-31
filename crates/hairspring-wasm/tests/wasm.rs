@@ -640,11 +640,8 @@ fn replay_clamps_the_fuel_a_bundle_asks_for() {
 // ---- sweep mode ----
 fn sweep(wat: &str, name: &str, trials: u64) -> hairspring_engine::report::RunOutcome {
     let (e, _p) = engine_for(wat, name, budget(trials));
-    e.run(
-        &RunRequest::new("w", 1).with_mode(RunMode::Sweep),
-        &mut |_| true,
-    )
-    .unwrap()
+    let req = RunRequest::new("w", 1).with_mode(RunMode::Sweep);
+    hairspring_engine::judged::checked(|sink| e.run(&req.with_judged_sink(sink), &mut |_| true))
 }
 
 /// Whether the lost-update module fails at `seed`, worked out on the VM without the engine.

@@ -412,8 +412,8 @@ and its bundle are kept, and the checkpoint is removed:
   reported as failed (exit 1). A pass or any other verdict between them starts the count again. A sweep that ends this way
   prints counts and no summary line of its own; they cover the trials judged, not the seeds asked for.
 - The wall budget ends it between trials, and the summary says how many seeds were run.
-- A crash of Hairspring (a panic) is different: the trials judged before it are not stored, so the counts leave them
-  out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
+- A crash of Hairspring (a panic) keeps the trials and findings judged before it, and the run is stored as an error that
+  says so, with their counts. Because a prepare takes
   minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
 
 *"The machine did not stop at the count it was told to; this trial gives no answer."* A seed with this error is run once more by itself, if

@@ -14,8 +14,11 @@
 //! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `first_drift_mem`
 //! and `first_drift_regs` (the state at the end differs after any restore), `no_branch_line`,
 //! `wrong_branch_line`, `two_branch_lines` and `wrong_stop` (a run to its end is as it should be, but the VM then says that it did
-//! not stop where it was told to).
-use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
+//! not stop where it was told to). `hold_seed=N` makes seed N wait for as long as the file `hold` is there, so that a test can
+//! look at a run that goes on.
+use super::bhyve::{
+    big_word_value, connect_line, fence_target, recv, send, word_value, write_regs, Vm,
+};
 use super::scenario::Fake;
 use super::user;
 use hairspring_dhyve::runlog::stop_text_of;
@@ -204,6 +207,11 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
         "trials.log",
         &format!("seed={seed} from={from} look={look} name={}", vm.p.name),
     );
+    if word_value(&vm.words, "hold_seed").is_some_and(|h| i32::try_from(seed).ok() == Some(h)) {
+        while vm.fake.dir.join("hold").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     let (lines, end, code) = script(vm, &guest);
     let end = end + u64::from(middle && vm.has("drift_end")) * 5;
     let fence = fence_target(&vm.p);

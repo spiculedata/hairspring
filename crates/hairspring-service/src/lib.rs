@@ -17,6 +17,7 @@ mod digest_cap;
 mod error;
 mod ingest;
 mod jobs;
+mod keeping;
 mod list_pages;
 pub mod ndjson;
 mod output_reader;
@@ -94,7 +95,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome, RunStatus, Step};
 use hairspring_store::{
     now_ms, random_seed, EventRecord, FailureRecord, NewEvent, NewRun, RunRecord, RunState, Store,
-    WorkerRecord,
+    WorkerRecord, FAILING_TRIAL_DROPPED,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -523,6 +524,21 @@ impl Service {
             // The state stored now says this itself. It is worked out again for runs stored as passed before it did.
             .named_if(sweep::range_named_of(&run.config_json)),
         ))
+    }
+
+    /// Whether a failing trial of an earlier attempt was removed when a later one started the run's trials over.
+    pub(crate) fn dropped_a_failing_trial(&self, run_id: &str) -> Result<bool> {
+        let mut after = 0;
+        loop {
+            let events = self.store.list_events(run_id, after, MAX_EVENTS)?;
+            let Some(last) = events.last() else {
+                return Ok(false);
+            };
+            after = last.id;
+            if events.iter().any(|e| e.kind == FAILING_TRIAL_DROPPED) {
+                return Ok(true);
+            }
+        }
     }
 
     pub fn events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>> {

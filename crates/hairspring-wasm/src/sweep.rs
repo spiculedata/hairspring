@@ -54,7 +54,9 @@ pub(crate) fn run(
         let result = vm.run_with_wall(wall_left);
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
         let row = |verdict, reason: &str| {
-            TrialReport::without_events(i, seed, verdict, reason, elapsed_ms)
+            let row = TrialReport::without_events(i, seed, verdict, reason, elapsed_ms);
+            loaded.req.judged_trial(&row);
+            row
         };
         if result == RunResult::TimedOut {
             let reason = describe(&result, loaded.fuel);
@@ -70,14 +72,16 @@ pub(crate) fn run(
                     &describe(&result, loaded.fuel),
                 ));
                 if failure.is_none() {
-                    failure = Some(backend.failure_report(Failing {
+                    let first = backend.failure_report(Failing {
                         loaded,
                         seed,
                         key,
                         result,
                         vm,
                         wall_left,
-                    }));
+                    });
+                    loaded.req.judged_finding(&first);
+                    failure = Some(first);
                 }
             }
         }

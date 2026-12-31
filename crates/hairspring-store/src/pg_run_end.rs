@@ -30,7 +30,8 @@ pub(crate) fn cancel(
     Ok(n > 0)
 }
 
-/// Moves a queued or running run to the error state and appends `event`, in one transaction.
+/// Moves a queued or running run to the error state and appends `event`, in one transaction. Its trial count is the rows it
+/// holds: a worker that died says nothing about the trials it did not hand over.
 pub(crate) fn finish_as_error(
     c: &mut Client,
     id: &str,
@@ -40,7 +41,7 @@ pub(crate) fn finish_as_error(
 ) -> Result<bool> {
     let mut tx = c.transaction()?;
     let n = tx.execute(
-        "UPDATE runs SET state='error', steps=0, trials=0, error=$1, finished_at=$2 WHERE id=$3 AND state IN ('queued','running')",
+        "UPDATE runs SET state='error', steps=0, trials=(SELECT COUNT(*) FROM trials WHERE run_id=runs.id), error=$1, finished_at=$2 WHERE id=$3 AND state IN ('queued','running')",
         &[&reason, &now, &id],
     )?;
     if n > 0 {

@@ -4,9 +4,11 @@ use crate::backend_info::{
 use crate::branch::BranchRequest;
 use crate::config::{Budget, TargetKind, TargetSpec};
 use crate::confirm::{CheckResult, ConfirmRequest};
+use crate::judged::JudgedSink;
 use crate::mode::RunMode;
 use crate::probe::ProbeReport;
 use crate::report::{DoctorReport, FailureReport, ReplayOutcome, RunOutcome};
+use crate::trial_log::TrialReport;
 use crate::EngineError;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::IdentityDraft;
@@ -62,6 +64,8 @@ pub struct RunRequest {
     /// Off by default. A backend that can hand findings over as it judges them (dhyve does; the others return them only
     /// when the run ends) calls it for each one.
     pub finding_sink: Option<FindingSink>,
+    /// Told of every trial and finding as it is judged, by every backend that stores trial rows (see [`crate::judged`]).
+    pub judged_sink: Option<JudgedSink>,
     /// Set for a run that starts its seeds at a chosen moment of an earlier trial (see [`crate::branch`]).
     pub branch: Option<BranchRequest>,
 }
@@ -74,6 +78,7 @@ impl RunRequest {
             budget: None,
             mode: RunMode::Search,
             finding_sink: None,
+            judged_sink: None,
             branch: None,
         }
     }
@@ -96,6 +101,24 @@ impl RunRequest {
         RunRequest {
             finding_sink: Some(sink),
             ..self
+        }
+    }
+    pub fn with_judged_sink(self, sink: JudgedSink) -> Self {
+        RunRequest {
+            judged_sink: Some(sink),
+            ..self
+        }
+    }
+    /// Hands over a judged trial, whose row must be final, when somebody asked for it.
+    pub fn judged_trial(&self, row: &TrialReport) {
+        if let Some(sink) = &self.judged_sink {
+            sink.trial(row);
+        }
+    }
+    /// Hands over a finding that will be in the outcome, when somebody asked for it.
+    pub fn judged_finding(&self, finding: &FailureReport) {
+        if let Some(sink) = &self.judged_sink {
+            sink.finding(finding);
         }
     }
 }

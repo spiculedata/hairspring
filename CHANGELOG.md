@@ -46,6 +46,11 @@
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
+- Experimental: `hairspring test TARGET --sweep --for 8h` goes on over new seeds until the time is spent and shows each new way of
+  failing when it is found; `--stop-after N` ends it after N of them. See `docs/experimental-bugs.md`.
+- Experimental: `hs-run` and `hs-choose` (`guest/commands`), two small static programs for x86-64 Linux. `hs-run` runs the test commands you already have in an
+  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed.
+  No results are published. See `docs/experimental-commands.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
@@ -143,6 +148,11 @@
 - A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
   nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
   (experimental) now says that a target may have several processes.
+- Trials, and the failures of a run on this machine, are stored as they are judged, on every backend, instead of when the run ends. A run that is
+  cancelled from the web page or the API, or that crashes, keeps what it had judged, and its trials can be read while it goes on. A finished
+  run holds the same rows as before. A run that is started again after a crash and then fails nothing is stored as failed if its first attempt had found a failure. The bundle of a failure found by a remote worker still arrives with the run's result.
+- A run that crashed after it had seen a failure, and passes when it is tried again, now ends as failed instead of passed. If only the failing
+  trial was stored, and no failure record, a new `failing_trial_dropped` event of the run names its seed, trial and reason.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the
