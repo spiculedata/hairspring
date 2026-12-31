@@ -5,6 +5,7 @@
 
 #include "hs_compose.h"
 #include "hs_copy.h"
+#include "hs_filter.h"
 #include "hs_net.h"
 #include "hs_preempt.h"
 #include "hs_root.h"
@@ -39,6 +40,7 @@
 #define MOVE_FROM_FD 0x04u
 #define MOVE_TO_LINKS 0x10u
 #define ATTR_RDONLY 1u
+#define ATTR_NODEV 4u
 struct attr_change {
 	uint64_t set;
 	uint64_t clear;
@@ -51,8 +53,10 @@ struct attr_change {
 #define OPEN_FILES_HARD 524288
 static const char DEFAULT_PATH[] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-/* The rights a container has when nothing else is asked for. */
-static const int KEEP_CAPS[] = {CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FSETID, CAP_FOWNER, CAP_MKNOD, CAP_NET_RAW, CAP_SETGID, CAP_SETUID,
+/* The rights a container has when nothing else is asked for, but one: CAP_MKNOD. A container has it together with a list of the
+ * devices that can be opened. There is no such list here, and who can make the serial line's device can write our lines and stop them.
+ * For the same reason no file system of a box but its own /dev can hold a device that works. */
+static const int KEEP_CAPS[] = {CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FSETID, CAP_FOWNER, CAP_NET_RAW, CAP_SETGID, CAP_SETUID,
 				CAP_SETFCAP, CAP_SETPCAP, CAP_NET_BIND_SERVICE, CAP_SYS_CHROOT, CAP_KILL, CAP_AUDIT_WRITE};
 #define NKEEP (sizeof(KEEP_CAPS) / sizeof(KEEP_CAPS[0]))
 
@@ -207,7 +211,7 @@ int hs_box_prepare(const hs_plan *p, int n, hs_word *w)
 	(void)snprintf(opts, sizeof(opts), "lowerdir=%s,upperdir=%s,workdir=" HS_RUN "/s%d/work,index=off,metacopy=off,redirect_dir=off,uuid=null",
 		       image, up, n);
 	(void)snprintf(path, sizeof(path), HS_RUN "/s%d/root", n);
-	if (mount("overlay", path, "overlay", 0, opts) != 0)
+	if (mount("overlay", path, "overlay", MS_NODEV, opts) != 0)
 		return word(w, "overlay");
 	return own_files(p, n) != 0 ? word(w, "box-files") : 0;
 }
@@ -219,18 +223,51 @@ static int tree_fd(const char *path)
 	return (int)syscall(SYS_open_tree, AT_FDCWD, path, TREE_CLONE | (unsigned)O_CLOEXEC);
 }
 
-static int make_readonly(int fd, const char *path)
+static int set_attr(int fd, const char *path, uint64_t what)
 {
 	struct attr_change a;
 
 	memset(&a, 0, sizeof(a));
-	a.set = ATTR_RDONLY;
+	a.set = what;
 	return (int)syscall(SYS_mount_setattr, fd, path, path[0] == '\0' ? (unsigned)AT_EMPTY_PATH : 0u, &a, sizeof(a));
+}
+
+static int make_readonly(int fd, const char *path)
+{
+	return set_attr(fd, path, ATTR_RDONLY);
+}
+
+/* Where a path leads when its last part is a link to something that is not there, as an image's /etc/resolv.conf often is. */
+static int follow_dangling(char *path, size_t cap)
+{
+	char to[HS_PLAN_PATH_MAX + 1];
+	char *slash;
+	int links;
+	ssize_t n;
+
+	for (links = 0; links < 40; links++) {
+		n = readlink(path, to, sizeof(to) - 1);
+		if (n < 0)
+			return errno == EINVAL || errno == ENOENT ? 0 : -1;
+		to[n] = '\0';
+		slash = strrchr(path, '/');
+		if (to[0] == '/')
+			slash = path;
+		else
+			slash++;
+		if (snprintf(slash, cap - (size_t)(slash - path), "%s", to) >= (int)(cap - (size_t)(slash - path))) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+	}
+	errno = ELOOP;
+	return -1;
 }
 
 /* Makes what a mount goes on, if the image does not have it: a folder, or an empty file. */
 static int make_target(const char *path, int is_dir)
 {
+	char target[HS_PLAN_PATH_MAX + 1];
 	char dir[HS_PLAN_PATH_MAX + 1];
 	struct stat st;
 	char *slash;
@@ -238,16 +275,19 @@ static int make_target(const char *path, int is_dir)
 
 	if (stat(path, &st) == 0)
 		return 0;
+	(void)snprintf(target, sizeof(target), "%s", path);
+	if (follow_dangling(target, sizeof(target)) != 0)
+		return -1;
 	if (is_dir)
-		return make_dirs(path);
-	(void)snprintf(dir, sizeof(dir), "%s", path);
+		return make_dirs(target);
+	(void)snprintf(dir, sizeof(dir), "%s", target);
 	slash = strrchr(dir, '/');
 	if (slash != dir) {
 		*slash = '\0';
 		if (make_dirs(dir) != 0)
 			return -1;
 	}
-	fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	fd = open(target, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
 	return fd < 0 ? -1 : close(fd);
 }
 
@@ -258,7 +298,7 @@ static int attach(int fd, const char *path, int readonly)
 
 	if (fstat(fd, &st) != 0 || make_target(path, S_ISDIR(st.st_mode)) != 0)
 		return -1;
-	if (readonly && make_readonly(fd, "") != 0)
+	if (set_attr(fd, "", ATTR_NODEV | (readonly ? ATTR_RDONLY : 0u)) != 0)
 		return -1;
 	if (syscall(SYS_move_mount, fd, "", AT_FDCWD, path, MOVE_FROM_FD | MOVE_TO_LINKS) != 0)
 		return -1;
@@ -344,17 +384,33 @@ static void enter_root(const hs_box *b)
 		give_up(b, "box-root");
 }
 
-static void mount_all(const hs_box *b)
+/* Before anything is mounted: what a volume starts with is the image's own, also when the volume lies below another mount. */
+static void fill_volumes(const hs_box *b)
 {
 	const hs_service *s = &b->plan->services[b->n];
 	unsigned char filled[HS_PLAN_MOUNTS] = {0};
+	int i;
+
+	for (i = 0; i < s->nmounts; i++) {
+		const hs_mount *m = &s->mounts[i];
+
+		if (g_sources[i].volume < 0)
+			continue;
+		if (!filled[m->source] && fill_volume(g_sources[i].volume, m->path) != 0)
+			give_up(b, "volume-copy");
+		filled[m->source] = 1;
+		(void)close(g_sources[i].volume);
+	}
+}
+
+static void mount_all(const hs_box *b)
+{
+	const hs_service *s = &b->plan->services[b->n];
 	int depth;
 	int left = s->nmounts;
 	int i;
+	int k;
 
-	for (i = 0; i < 3; i++)
-		if (attach(g_own[i], OWN_TO[i], 0) != 0)
-			give_up(b, "box-names");
 	for (depth = 1; left > 0; depth++) /* the outer ones first, whatever the order of the plan */
 		for (i = 0; i < s->nmounts; i++) {
 			const hs_mount *m = &s->mounts[i];
@@ -373,15 +429,22 @@ static void mount_all(const hs_box *b)
 					give_up(b, "tmpfs");
 				continue;
 			}
-			if (g_sources[i].volume >= 0) {
-				if (!filled[m->source] && fill_volume(g_sources[i].volume, m->path) != 0)
-					give_up(b, "volume-copy");
-				filled[m->source] = 1;
-				(void)close(g_sources[i].volume);
-			}
 			if (attach(g_sources[i].fd, m->path, m->readonly) != 0)
 				give_up(b, m->kind == HS_MOUNT_VOLUME ? "volume" : m->kind == HS_MOUNT_BIND ? "bind" : "file");
 		}
+	/* The box's own hosts file and the like, on top of whatever the plan put on /etc, so that no service sees another's. Only what the
+	 * plan puts at that very place stays. */
+	for (k = 0; k < 3; k++) {
+		for (i = 0; i < s->nmounts && strcmp(s->mounts[i].path, OWN_TO[k]) != 0; i++)
+			;
+		if (i < s->nmounts)
+			(void)close(g_own[k]);
+		else if (attach(g_own[k], OWN_TO[k], 0) != 0)
+			give_up(b, "box-names");
+	}
+	for (i = 0; i < s->nmounts; i++) /* last: a mount below one of these needs its folder made first */
+		if (s->mounts[i].kind == HS_MOUNT_TMPFS && s->mounts[i].readonly && make_readonly(AT_FDCWD, s->mounts[i].path) != 0)
+			give_up(b, "tmpfs");
 }
 
 /* As in a container: the kernel's settings can be read, not changed. */
@@ -581,7 +644,7 @@ static void __attribute__((noreturn)) run_program(const hs_box *b, char **argv)
 		groups[i + 1] = s->groups[i];
 	if (setgroups((size_t)s->ngroups + 1, groups) != 0 || setresgid(s->gid, s->gid, s->gid) != 0)
 		give_up(b, "user");
-	if (limit_rights(s->uid) != 0)
+	if (hs_filter_calls() != 0 || limit_rights(s->uid) != 0)
 		give_up(b, "rights");
 	execve(program, argv, g_env);
 	give_up(b, "exec");
@@ -620,6 +683,8 @@ static void __attribute__((noreturn)) be_init(const hs_box *b, char **argv)
 		_exit(125);
 	for (fd = 0; fd < FD_SCAN_MAX; fd++) /* the program's pipes end when the program does */
 		(void)close(fd);
+	if (hs_filter_calls() != 0 || limit_rights(0) != 0)
+		_exit(125);
 	for (;;) {
 		int status;
 		pid_t w = wait(&status);
@@ -631,20 +696,27 @@ static void __attribute__((noreturn)) be_init(const hs_box *b, char **argv)
 	}
 }
 
+/* Lets go of all that is the supervisor's, but for its console on 0 to 2, which run_program replaces. */
+static void close_others(const hs_box *b)
+{
+	int fd;
+
+	for (fd = 3; fd < FD_SCAN_MAX; fd++)
+		if (fd != b->go_fd && fd != b->word_fd && fd != b->out_fd && fd != b->err_fd)
+			(void)close(fd);
+}
+
 /* Leaves the supervisor's protection from memory kills, joins the service's cgroup and lets go of what it does not need. */
 static void join(const hs_box *b)
 {
 	char path[64];
-	int fd;
 
 	if (set_kernel("/proc/self/oom_score_adj", "0") != 0)
 		give_up(b, "oom-score");
 	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.procs", b->n);
-	if (set_kernel(path, "0") != 0)
+	if (set_kernel(path, "0") != 0 || unshare(CLONE_NEWCGROUP) != 0)
 		give_up(b, "cgroup");
-	for (fd = 3; fd < FD_SCAN_MAX; fd++)
-		if (fd != b->go_fd && fd != b->word_fd && fd != b->out_fd && fd != b->err_fd)
-			(void)close(fd);
+	close_others(b);
 }
 
 void hs_box_child(const hs_box *b)
@@ -667,10 +739,14 @@ void hs_box_child(const hs_box *b)
 	open_sources(b);
 	enter_root(b);
 	had_tmp = lstat("/tmp", &st) == 0;
+	fill_volumes(b);
 	if (hs_root_mounts(&f) != 0) {
 		errno = f.err;
 		give_up(b, f.stage);
 	}
+	/* Its own part of the cgroup tree and nothing above it, read only: programs such as a Java machine read their limit there. */
+	if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL) != 0)
+		give_up(b, "cgroup-mount");
 	if (!had_tmp && rmdir("/tmp") != 0) /* an image without /tmp has none in a container either */
 		give_up(b, "tmp");
 	if (box_network(b) != 0)
@@ -701,12 +777,12 @@ void hs_box_health_child(const hs_box *b, pid_t service)
 	static const struct {
 		const char *name;
 		int flag;
-	} SPACES[] = {{"net", CLONE_NEWNET}, {"uts", CLONE_NEWUTS}, {"ipc", CLONE_NEWIPC}, {"mnt", CLONE_NEWNS}};
+	} SPACES[] = {{"cgroup", CLONE_NEWCGROUP}, {"net", CLONE_NEWNET}, {"uts", CLONE_NEWUTS}, {"ipc", CLONE_NEWIPC}, {"mnt", CLONE_NEWNS}};
 	const hs_service *s = &b->plan->services[b->n];
-	int fd[4];
+	int fd[5];
 	size_t i;
 
-	for (i = 0; i < 4; i++) { /* all of them first: after the last one the supervisor's /proc is gone */
+	for (i = 0; i < 5; i++) { /* all of them first: after the last one the supervisor's /proc is gone */
 		char path[64];
 
 		(void)snprintf(path, sizeof(path), "/proc/%d/ns/%s", (int)service, SPACES[i].name);
@@ -723,9 +799,10 @@ void hs_box_health_child(const hs_box *b, pid_t service)
 		if (set_kernel(path, "0") != 0)
 			_exit(125);
 	}
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 5; i++)
 		if (setns(fd[i], SPACES[i].flag) != 0)
 			_exit(125);
+	close_others(b); /* before any right is dropped: from then on the service could look into this process */
 	if (setsid() < 0)
 		_exit(125);
 	build_env(s, "");

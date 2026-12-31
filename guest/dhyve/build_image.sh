@@ -108,7 +108,7 @@ cmp <(tail -c +"$((BASE_BYTES + 1))" "$OUT/initrd.cpio") "$OUT/extra.cpio"
 
 COMPOSE_OUT=()
 if [ -n "$MODULES" ]; then
-	SUP=(hs_supervise.c hs_plan.c hs_compose.c hs_box.c hs_net.c hs_copy.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hs_preempt.c hsctl3_core.c hsctl3_real.c)
+	SUP=(hs_supervise.c hs_plan.c hs_compose.c hs_box.c hs_filter.c hs_net.c hs_copy.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hs_preempt.c hsctl3_core.c hsctl3_real.c)
 	SUPPATHS=(); for s in "${SUP[@]}"; do SUPPATHS+=("$HERE/src/$s"); done
 	"$CC" "${CFLAGS[@]}" "${DEFS[@]}" -DHS_PREEMPT_SKIP -DHS_TREE_SHARED -o "$OUT/bin/hs-supervise" "${SUPPATHS[@]}" "${LDFLAGS[@]}"
 	mkdir -p "$OUT/root-compose/hs-modules"
