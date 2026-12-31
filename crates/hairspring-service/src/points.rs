@@ -27,6 +27,7 @@ use serde_json::Value;
 /// Branches one list answers with when the caller does not say, and at most.
 pub const DEFAULT_BRANCHES_LISTED: u32 = 100;
 pub const MAX_BRANCHES_LISTED: u32 = 200;
+const NO_POINT: &str = "the run did not record its input and the save its trials started from, so nothing can be branched from it. Run it again";
 const STRIP_PAGE: u32 = 500;
 
 /// A branch to start.
@@ -99,7 +100,8 @@ pub struct BranchView {
     pub line: Option<String>,
     /// The hash of the input, the seeds and the counts that lead to the point: equal for the same point in any run.
     pub point: Option<String>,
-    /// Whether the worker repeated the trial and found it the same; absent while the run has no result.
+    /// Whether the worker repeated the trial and found the stored result, output, branch count, registers and
+    /// memory again; absent while the run has no result.
     pub checked: Option<bool>,
     pub first_seed: String,
     pub seeds: u64,
@@ -175,6 +177,7 @@ fn step_of(trial: &TrialRecord, at: PointAt) -> BranchStep {
         at,
         verdict: verdict(trial.verdict),
         reason: trial.reason.clone(),
+        behaviour: trial.behaviour_hash.clone(),
     }
 }
 
@@ -375,26 +378,22 @@ impl Service {
         trial: &TrialRecord,
         at: &PointAt,
     ) -> Result<BranchRequest> {
-        let said = self.said_by(&parent.id)?;
-        let point = said.saved_point();
+        let point = self
+            .stored_saved_point(&parent.id)?
+            .ok_or_else(|| invalid(NO_POINT))?;
         let new = step_of(trial, at.clone());
         let Some(origin) = origin else {
-            let input_id = point
-                .map(|p| p.input_id)
-                .or(said.input_id)
-                .ok_or_else(|| {
-                    invalid("the run did not record the id of its input, so nothing can be branched from it")
-                })?;
             return Ok(BranchRequest {
                 run_id: parent.id.clone(),
                 trial: trial.seq,
                 run_seed: parent.seed,
-                input_id,
+                input_id: point.input_id,
+                save_count: point.save_count,
                 steps: vec![new],
                 check_only: false,
             });
         };
-        let point = point
+        let point = Some(point)
             .filter(|p| p.answers(&origin.request))
             .ok_or_else(|| {
                 invalid("this branch did not repeat and check the trial it starts from, so nothing can be branched from it")
@@ -416,6 +415,7 @@ impl Service {
             trial: trial.seq,
             run_seed: origin.request.run_seed,
             input_id: point.input_id,
+            save_count: point.save_count,
             steps,
             check_only: false,
         })
@@ -574,10 +574,7 @@ impl Service {
         let point = said.saved_point();
         let why_not = self
             .no_branches_because(engine, &run, origin.as_ref())
-            .or_else(|| {
-                (point.is_none() && said.input_id.is_none())
-                    .then(|| "the run did not record the id of its input".to_string())
-            });
+            .or_else(|| point.is_none().then(|| NO_POINT.to_string()));
         let limit = limit
             .unwrap_or(DEFAULT_BRANCHES_LISTED)
             .clamp(1, MAX_BRANCHES_LISTED) as usize;

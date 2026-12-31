@@ -216,7 +216,12 @@ pub fn check_more_failures(outcome: &RunOutcome, is_sweep: bool) -> Result<(), S
 pub fn saved_point(point: &SavedPoint) -> Option<SavedPoint> {
     let whole_id = point.input_id.len() == MAX_INPUT_ID_CHARS && is_input_id(&point.input_id);
     let receipt_ok = point.branch.as_ref().is_none_or(|b| {
-        input_id(&b.run_id).is_some() && (1..=MAX_BRANCH_LEVELS).contains(&b.steps.len())
+        input_id(&b.run_id).is_some()
+            && (1..=MAX_BRANCH_LEVELS).contains(&b.steps.len())
+            && b.steps.iter().all(|s| {
+                s.behaviour.len() <= MAX_INPUT_ID_CHARS
+                    && s.behaviour.bytes().all(|c| c.is_ascii_alphanumeric())
+            })
     });
     (whole_id && receipt_ok).then(|| SavedPoint {
         branch: point.branch.as_ref().map(|b| BranchReceipt {

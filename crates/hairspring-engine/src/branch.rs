@@ -15,6 +15,7 @@ pub const MAX_BRANCH_SEEDS: u64 = 1000;
 pub const MAX_BRANCH_RUNS: u32 = 1000;
 /// The longest text a point may be named by, in characters.
 pub const MAX_POINT_LINE_CHARS: usize = 200;
+const NO_BEHAVIOUR: &str = "the trial has no record of its output and its state at the end, so its repeat could not be compared with it: the run is of an older version, or the trial did not come to an end of its own, or it printed more than is read. Run it again, and branch from a trial of the new run";
 const SHORT_ID_CHARS: usize = 12;
 const FULL_ID_CHARS: usize = 64;
 
@@ -47,6 +48,10 @@ pub struct BranchStep {
     pub at: PointAt,
     pub verdict: ReportedVerdict,
     pub reason: String,
+    /// What the trial stored of its behaviour ([`TrialReport::behaviour_hash`](crate::trial_log::TrialReport)). A trial
+    /// without it cannot be branched from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behaviour: Option<String>,
 }
 
 /// What a branch run is asked to do before its own seeds.
@@ -60,6 +65,9 @@ pub struct BranchRequest {
     pub run_seed: u64,
     /// The input id the first run stated, whole or its first twelve digits.
     pub input_id: String,
+    /// The branch count of the save the first run's trials started from. A point is counted from it, so from a save at
+    /// another count the same number is another moment.
+    pub save_count: u64,
     /// The stops, first to last. The last is the new point; one before it is the point the trial's own run started from.
     pub steps: Vec<BranchStep>,
     /// Only repeat the trial and list its output lines with their counts: nothing is saved and no seed is run.
@@ -100,6 +108,9 @@ impl BranchRequest {
             ) {
                 return Err("a trial with no usable result cannot be branched from, because there is nothing to compare its repeat with".into());
             }
+            if step.behaviour.is_none() {
+                return Err(NO_BEHAVIOUR.into());
+            }
         }
         if self.check_only {
             return Ok(());
@@ -138,11 +149,13 @@ fn check_point(at: &PointAt) -> Result<(), String> {
 }
 
 /// One stop that was made: the seed that ran to it and the count, in branches after the save it started from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReachedStep {
     #[serde(with = "crate::trial_log::decimal")]
     pub seed: u64,
     pub branches: u64,
+    /// The record of the trial's repeat, which must be the one the trial stored ([`BranchStep::behaviour`]).
+    pub behaviour: String,
 }
 
 /// One line the repeated trial printed, and the count right after it.
@@ -157,7 +170,7 @@ pub struct PointLine {
 pub struct BranchReceipt {
     pub run_id: String,
     pub trial: u64,
-    /// The trial of every step ran to its end again and gave the stored result; its save was made at the count; and the
+    /// The trial of every step ran to its end again with the stored result, output, branch count, registers and memory; its save was made at the count; and the
     /// trial went on from that save, with the same seed, to the same output, branch count, registers and memory.
     pub checked: bool,
     /// Whether the machine's devices were in the same state at the end too. Said and not required.
@@ -192,6 +205,7 @@ impl SavedPoint {
             && done.steps.iter().zip(&request.steps).all(|(d, r)| {
                 d.seed == r.seed
                     && d.branches > 0
+                    && Some(&d.behaviour) == r.behaviour.as_ref()
                     && match &r.at {
                         PointAt::Branches(n) => *n == d.branches,
                         PointAt::AfterLine { .. } => true,
@@ -201,6 +215,7 @@ impl SavedPoint {
             && steps_agree
             && done.run_id == request.run_id
             && done.trial == request.trial
+            && self.save_count == request.save_count
             && self.input_id.len() == FULL_ID_CHARS
             && same_input(&request.input_id, &self.input_id)
     }
@@ -216,6 +231,7 @@ mod tests {
             at,
             verdict: ReportedVerdict::Pass,
             reason: String::new(),
+            behaviour: Some("ab".into()),
         }
     }
 
@@ -225,6 +241,7 @@ mod tests {
             trial: 7,
             run_seed: 1,
             input_id: "0123456789ab".into(),
+            save_count: 395_000,
             steps: vec![step(8, PointAt::Branches(500))],
             check_only: false,
         }
@@ -242,6 +259,7 @@ mod tests {
                 steps: vec![ReachedStep {
                     seed: 8,
                     branches: 500,
+                    behaviour: "ab".into(),
                 }],
                 line: None,
             }),
@@ -266,6 +284,7 @@ mod tests {
             &|r| r.steps[0].verdict = ReportedVerdict::Infra,
             "no usable",
         );
+        refuse(&|r| r.steps[0].behaviour = None, "Run it again");
         for (text, occurrence, part) in [
             ("x", 0, "from 1"),
             (" ", 1, "1 to 200"),
@@ -304,9 +323,11 @@ mod tests {
         no(&|r| r.branch.as_mut().unwrap().run_id = "run_b".into());
         no(&|r| r.branch.as_mut().unwrap().steps[0].branches = 501);
         no(&|r| r.branch.as_mut().unwrap().steps[0].seed = 9);
+        no(&|r| r.branch.as_mut().unwrap().steps[0].behaviour = "ac".into());
         no(&|r| r.branch.as_mut().unwrap().steps.clear());
         no(&|r| r.input_id = "0123456789ab".into());
         no(&|r| r.input_id = "f".repeat(64));
+        no(&|r| r.save_count += 1);
     }
 
     #[test]

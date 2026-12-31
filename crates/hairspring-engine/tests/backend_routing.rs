@@ -440,11 +440,13 @@ fn a_branch_is_never_given_to_a_backend_that_would_run_its_seeds_from_the_usual_
         trial: 0,
         run_seed: 1,
         input_id: "0123456789ab".into(),
+        save_count: 9,
         steps: vec![BranchStep {
             seed: 1,
             at: PointAt::Branches(5),
             verdict: ReportedVerdict::Pass,
             reason: String::new(),
+            behaviour: None,
         }],
         check_only: false,
     };

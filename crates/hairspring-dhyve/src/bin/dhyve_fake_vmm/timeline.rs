@@ -11,7 +11,8 @@
 //! number `look` after a restore: with another one than before it takes the seed and says so with `HS_BRANCH <seed>`.
 //!
 //! Words that make a VM misbehave: `drift_line` (the output after a restore of a middle stop differs), `drift_mem`, `drift_regs`
-//! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `no_branch_line`,
+//! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `first_drift_mem`
+//! and `first_drift_regs` (the state at the end differs after any restore), `no_branch_line`,
 //! `wrong_branch_line` and `two_branch_lines`.
 use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
 use super::scenario::Fake;
@@ -245,7 +246,8 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
         ("final_mem", "drift_mem"),
         ("final_devices", "drift_devices"),
     ] {
-        let drift = if middle && vm.has(word) { "drift" } else { "" };
+        let drifts = (middle && vm.has(word)) || vm.has(&format!("first_{word}"));
+        let drift = if drifts { "drift" } else { "" };
         let h = hash(&[name, &state, &clock.count.to_string(), drift]);
         vm.det(&format!("STATE_HASH {name}=0x{h:016x}"));
     }
