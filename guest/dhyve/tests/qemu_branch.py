@@ -28,7 +28,7 @@ SAVE_AFTER = "tick 40 "
 class Machine:
     """One QEMU with a control socket. It is stopped by its own handle."""
 
-    def __init__(self, a, folder, initrd, seed, look, incoming=None, memory="256M"):
+    def __init__(self, a, folder, initrd, seed, look, incoming=None, memory="256M", ask=None):
         os.makedirs(folder)
         self.serial = os.path.join(folder, "serial.txt")
         # A socket's path is short, so it is named from inside its folder.
@@ -39,6 +39,10 @@ class Machine:
         for k, v in fw.items():
             argv += ["-fw_cfg", "name=opt/hs/%s,string=%020d" % (k, v)]
         argv += ["-fw_cfg", "name=opt/hs/plan,string=" + "-" * 64, "-fw_cfg", "name=opt/hs/override,string=" + qemu_boot.OVERRIDE]
+        if ask is not None:
+            with open(os.path.join(folder, "ask"), "wb") as f:
+                f.write(ask)
+            argv += ["-fw_cfg", "name=opt/hs/ask,file=ask"]
         argv += ["-kernel", a.kernel, "-initrd", initrd, "-append", qemu_boot.CMDLINE]
         if incoming:
             argv += ["-incoming", "file:" + incoming]

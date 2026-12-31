@@ -2,6 +2,7 @@
 use crate::completion::hit_time_or_step_limit;
 use crate::decide::{decide, Decision, Evidence, NamedRange};
 use crate::keeping::without_stored;
+use crate::points::is_dhyve;
 use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
@@ -46,6 +47,8 @@ type EngineResult =
 enum OnStop<'a> {
     /// Give the job up for another attempt (a server shutting down).
     Requeue,
+    /// The same, but only while the run still waits to be started.
+    RequeueWaiting,
     /// Lease only the job of the run named, and cancel that run (a foreground command interrupted from the terminal).
     Cancel(&'a str),
 }
@@ -603,6 +606,17 @@ impl Service {
         self.execute_next_until(engine, worker_id, &AtomicBool::new(false))
     }
 
+    /// Like [`Service::execute_next`], for a worker of a server. When `stopping` becomes true, a run that still waits for an
+    /// experiment is not started and goes back to the queue. One that was started is run to its end.
+    pub fn execute_next_serving(
+        &self,
+        engine: &Engine,
+        worker_id: &str,
+        stopping: &AtomicBool,
+    ) -> Result<bool> {
+        self.execute_next_on_stop(engine, worker_id, stopping, OnStop::RequeueWaiting)
+    }
+
     /// Like [`Service::execute_next`], but stops the job (and requeues it) when `stop` becomes true.
     /// A heartbeat keeps the lease alive while the run is silent; cancelling the run stops it too.
     pub fn execute_next_until(
@@ -637,7 +651,7 @@ impl Service {
         // A foreground command leases only the job of its own run; a worker leases the oldest of any run.
         let leased = match on_stop {
             OnStop::Cancel(own_run) => self.lease_run(worker_id, own_run)?,
-            OnStop::Requeue => self.lease(worker_id)?,
+            OnStop::Requeue | OnStop::RequeueWaiting => self.lease(worker_id)?,
         };
         let Some(job) = leased else {
             return Ok(false);
@@ -654,13 +668,13 @@ impl Service {
             branch: job.branch.clone(),
         };
         let abort = Cell::new(Abort::None);
+        let started = Cell::new(false);
         let done = AtomicBool::new(false);
         let heartbeat_every = Duration::from_millis(
             (self.cfg.lease_secs * 1000 / HEARTBEAT_DIVISOR).max(MIN_HEARTBEAT.as_millis() as u64),
         );
 
         let (result, stored) = std::thread::scope(|scope| {
-            let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             scope.spawn(|| {
                 let mut last = Instant::now();
                 while !done.load(Ordering::SeqCst) {
@@ -672,30 +686,51 @@ impl Service {
                     }
                 }
             });
+            let go_on = || {
+                let may_stop = on_stop != OnStop::RequeueWaiting || !started.get();
+                if may_stop && stop.load(Ordering::SeqCst) {
+                    abort.set(match on_stop {
+                        OnStop::Requeue | OnStop::RequeueWaiting => Abort::Stop,
+                        OnStop::Cancel(_) => Abort::Cancelled,
+                    });
+                    return false;
+                }
+                if self
+                    .store
+                    .get_run(&job.run_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|r| r.state == RunState::Cancelled)
+                {
+                    abort.set(Abort::Cancelled);
+                    return false;
+                }
+                true
+            };
+            let spec = engine.config().targets.get(&job.target);
+            let turn = match spec.is_some_and(|s| is_dhyve(&s.kind)) {
+                false => Ok(Some(None)),
+                true => catch_unwind(AssertUnwindSafe(|| self.turns.run(&go_on).map(Some))),
+            };
+            let turn = match turn {
+                Ok(Some(turn)) => turn,
+                // Nothing was started, so there is nothing to store.
+                not_started => {
+                    done.store(true, Ordering::SeqCst);
+                    let stopped = || Ok(RunOutcome::error("stopped before it was started"));
+                    return (not_started.map(|_| stopped()), 0);
+                }
+            };
+            started.set(true);
+            let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 engine.run(&req, &mut |p| {
                     let _ = self.report_progress(&job.run_id, &p);
                     let _ = self.heartbeat(&job.job_id, worker_id);
-                    if stop.load(Ordering::SeqCst) {
-                        abort.set(match on_stop {
-                            OnStop::Requeue => Abort::Stop,
-                            OnStop::Cancel(_) => Abort::Cancelled,
-                        });
-                        return false;
-                    }
-                    if self
-                        .store
-                        .get_run(&job.run_id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|r| r.state == RunState::Cancelled)
-                    {
-                        abort.set(Abort::Cancelled);
-                        return false;
-                    }
-                    true
+                    go_on()
                 })
             }));
+            drop(turn);
             // However the engine ended, what it had judged is stored first.
             judged.close();
             let stored = keeper.join().unwrap_or(0);

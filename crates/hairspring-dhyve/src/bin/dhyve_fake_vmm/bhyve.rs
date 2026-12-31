@@ -254,7 +254,7 @@ impl Vm<'_> {
         let _ = std::io::stderr().write_all(&line);
     }
 
-    fn idle_until_destroyed(&self) -> i32 {
+    pub(super) fn idle_until_destroyed(&self) -> i32 {
         if self.has("ignore_destroy") {
             // A VM that does not go when it is destroyed. It ends by itself after a short while, so a test leaves nothing.
             sleep(IGNORE_DESTROY_FOR);
@@ -343,7 +343,9 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         return 64;
     };
     if VmName::parse(&p.name).is_none()
-        || p.fwcfg.len() != 6 + usize::from(p.fwcfg.contains_key("look"))
+        || p.fwcfg.len()
+            != 6 + usize::from(p.fwcfg.contains_key("look"))
+                + usize::from(p.fwcfg.contains_key("ask"))
     {
         eprintln!("bad name or input files");
         return 64;

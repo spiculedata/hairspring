@@ -474,12 +474,17 @@ pub(crate) fn run_trials(
     let started = Instant::now();
     if let Some(request) = &req.branch {
         let checked = request.check(req.seed, budget.max_trials);
-        let sweep = req.mode.is_sweep() || request.check_only;
+        let sweep = req.mode.is_sweep() || request.check_only || request.ask.is_some();
         if let Err(why) = checked.and_then(|()| match sweep {
             true => Ok(()),
             false => Err("a branch runs every one of its seeds: use a sweep".to_string()),
         }) {
             return Ok(Tally::default().errored(why, started));
+        }
+        if request.ask.is_some() {
+            if let Err(e) = crate::ask::check_image(&session.host.initrd) {
+                return Ok(Tally::default().errored(e.to_string(), started));
+            }
         }
     }
     let mut stopped = None;
@@ -810,6 +815,7 @@ fn run_loop(
             save_count: prepared.record.keys.branch_count,
             branch: None,
             lines: Vec::new(),
+            answer: None,
         });
     }
     let judge = |trial: &TrialRun| {
@@ -866,6 +872,32 @@ fn run_loop(
                 if let Some(saved) = saved_point.as_mut() {
                     saved.branch = Some(reached.receipt.clone());
                 }
+                if let Some(ask) = &request.ask {
+                    let going_on = say("running the command from the point");
+                    let answer = match going_on {
+                        true => crate::ask::answer(&reached, inputs, ask),
+                        false => Err(NoPoint::Cancelled),
+                    };
+                    drop(saves);
+                    return match answer {
+                        Ok(_) if !prepared.record.unchanged() => tally.errored(
+                            "the save of the run was changed while the command ran, so its answer is not used",
+                            started,
+                        ),
+                        Ok(answer) => {
+                            if let Some(saved) = saved_point.as_mut() {
+                                saved.answer = Some(answer);
+                            }
+                            RunOutcome::passed(0, 0, started.elapsed().as_millis() as u64)
+                        }
+                        Err(NoPoint::Cancelled) => {
+                            tally.sweep_end(Vec::new(), started, Some(CANCELLED.to_string()))
+                        }
+                        Err(NoPoint::Because(why)) => {
+                            tally.errored(format!("no answer came from the point: {why}"), started)
+                        }
+                    };
+                }
                 params.extend(branch_params(&reached.receipt));
                 from_point = Some((reached, saves));
             }
@@ -879,7 +911,11 @@ fn run_loop(
                 return tally.sweep_end(Vec::new(), started, Some(CANCELLED.to_string()))
             }
             Err(NoPoint::Because(why)) => {
-                return tally.errored(format!("no seed was run from the point: {why}"), started)
+                let what = match request.ask {
+                    Some(_) => "the command was not run",
+                    None => "no seed was run from the point",
+                };
+                return tally.errored(format!("{what}: {why}"), started);
             }
         }
         // The kept save has been restored and judged; what the seeds of a branch do says nothing of it.

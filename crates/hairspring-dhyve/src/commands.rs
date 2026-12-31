@@ -780,6 +780,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_machine_from_a_save_at_a_count_may_be_given_a_request() {
+        let point = Path::new("/w/state/ckpt-s1/x");
+        let n = name(4);
+        let args = |file: &str| {
+            let mut args = start_args(&n);
+            let field = format!("name=opt/hs/ask,file={file}");
+            args.splice(0..0, strings(&["-f", &field]));
+            args
+        };
+        let run = format!("/w/state/runs/{}/r04", n.stamp().as_str());
+        let own = format!("{run}/fwcfg/ask");
+        let approved = |c: &Commands, file: &str| c.check(&c.bhyve(&args(file))).is_ok();
+        let from_point = commands()
+            .with_point_dir(Some(point))
+            .with_checkpoint_dir(point);
+        assert!(approved(&from_point, &own));
+        assert!(!approved(&from_point, "/etc/passwd"));
+        assert!(!approved(&commands(), &own), "the prepare or a trial");
+        let trial = commands().with_point_dir(Some(point));
+        assert!(!approved(&trial, &own));
+    }
+
+    #[test]
     fn the_vm_commands_have_exactly_the_clean_environment_wrapper_shape() {
         let c = commands();
         let wrapper = ["/usr/bin/env", "-i", "LD_LIBRARY_PATH=/w/lib"];

@@ -8,6 +8,7 @@ mod types;
 mod checks;
 mod digest_allowance;
 mod downgrade;
+mod experiments;
 #[macro_use]
 mod lineage;
 mod lineage_fields;
@@ -18,6 +19,8 @@ mod pg;
 mod pg_checks;
 #[cfg(feature = "postgres")]
 mod pg_downgrade;
+#[cfg(feature = "postgres")]
+mod pg_experiments;
 #[cfg(feature = "postgres")]
 mod pg_explorer;
 #[cfg(feature = "postgres")]
@@ -50,6 +53,7 @@ mod search;
 mod sqlite;
 mod sqlite_checks;
 mod sqlite_downgrade;
+mod sqlite_experiments;
 mod sqlite_explorer;
 mod sqlite_failures;
 mod sqlite_index_check;
@@ -73,6 +77,7 @@ mod trials;
 pub use checks::*;
 pub use digest_allowance::*;
 pub use downgrade::*;
+pub use experiments::{ExperimentRecord, NewExperiment};
 pub use lineage::*;
 pub use lineage_fields::{is_bounded_json, is_sha256_hex, nesting_depth};
 pub use listing::{FailureFilter, RunFilter, FAILURE_PROPERTY_RUNS};
@@ -432,6 +437,15 @@ pub trait Store: Send + Sync {
     /// The inputs recorded for a run, or `None` (a run stored before schema version 8, or one whose worker recorded
     /// none).
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>>;
+
+    // experiments (experimental; see `experiments.rs`)
+    /// Records that an experiment is about to start. It must not start when this fails.
+    fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord>;
+    /// Records how it ended, once. Returns false (changing nothing) for one that has an end or is not there.
+    fn end_experiment(&self, id: &str, end_json: &str, now: i64) -> Result<bool>;
+    fn get_experiment(&self, id: &str) -> Result<Option<ExperimentRecord>>;
+    /// The newest `limit` experiments made with a run, newest first.
+    fn list_experiments(&self, run_id: &str, limit: u32) -> Result<Vec<ExperimentRecord>>;
 
     // retention
     /// Every run whose age is before `cutoff_ms`, in any state, oldest first (the run's finish time, or its creation

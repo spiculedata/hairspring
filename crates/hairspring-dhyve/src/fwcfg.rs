@@ -15,6 +15,9 @@ pub const FIELDS: [(&str, usize); 6] = [
 ];
 /// A seventh field, which only a target with branch points is given (experimental). See [`Inputs::look`].
 pub const LOOK: (&str, usize) = ("look", 20);
+/// The request of a command (experimental), which only the one machine that runs it is given. It comes last, so that the others keep
+/// their places. See `ask`.
+pub const ASK: &str = "ask";
 /// The value of the `job` input every session gives: the guest image's fixture needs it to run.
 pub const GUEST_JOB: u64 = 1;
 /// The value of `runner` that says the guest runs under this kind of VM.
@@ -144,6 +147,18 @@ impl Files {
         }
     }
 
+    /// These files and the request `text`, last.
+    pub(crate) fn with_ask(mut self, text: &str, dir: &Path) -> Result<Files, FwcfgError> {
+        let io = |e: std::io::Error| FwcfgError::Io(e.kind().to_string());
+        let path = dir.join(ASK);
+        std::fs::write(&path, text).map_err(io)?;
+        if std::fs::read(&path).map_err(io)? != text.as_bytes() {
+            return Err(FwcfgError::Mismatch(ASK));
+        }
+        self.entries.push((ASK, path, sha256_hex(text.as_bytes())));
+        Ok(self)
+    }
+
     /// `-f` items for the VM's argument list, in field order.
     pub fn items(&self) -> Vec<String> {
         self.entries
@@ -210,6 +225,17 @@ mod tests {
             std::fs::read_to_string(path).unwrap(),
             "00000000000000000002"
         );
+    }
+
+    #[test]
+    fn a_request_comes_last_and_leaves_the_other_files_alone() {
+        let dir = scratch("ask");
+        let plain = Inputs::new(1, 0).with_look(2).write(&dir).unwrap();
+        let asked = plain.clone().with_ask("hs-ask 1", &dir).unwrap();
+        assert_eq!(asked.entries[..7], plain.entries[..]);
+        assert_eq!(asked.items().len(), 8);
+        assert!(asked.items()[7].starts_with("name=opt/hs/ask,file="));
+        assert_eq!(std::fs::read(dir.join("ask")).unwrap(), b"hs-ask 1");
     }
 
     #[test]
