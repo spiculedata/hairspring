@@ -12,6 +12,13 @@
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
   one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
+- The web UI has a new look and a clearer way through it. There is a mark and a pair of bundled typefaces (served by the program
+  itself). Starting a run has a page of its own (`/start`, from the Start a run button on every page), and Compare and the Glossary are in
+  the navigation. Pages below a section start with a trail back. A run's page shows a mark for every judged trial and leads to its
+  failure in one step, its seeds are in their own tab, a trial links to the failing ones beside it, and a failure's page starts
+  with its steps. Run states: "No failure seen" is grey, not green. See `docs/web-ui.md`.
+- A run whose trials sent no usable property report now says "No property was rated" instead of "Nothing was rated", in the web UI and
+  wherever else that headline is shown: its sweep can still have rated trials. The counts have not changed.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one

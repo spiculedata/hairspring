@@ -188,6 +188,7 @@ async function newPage(browser, { token, theme, phone }) {
   await context.addInitScript((t) => sessionStorage.setItem('hairspring.token', t), token);
   const page = await context.newPage();
   await page.goto(base + '/');
+  if (phone) await page.getByRole('button', { name: 'Menu', exact: true }).click(); // the theme buttons are behind it
   await page.getByRole('button', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true }).click();
   return { page, context };
 }
@@ -197,18 +198,30 @@ async function go(page, route, readyText) {
   if (readyText) await page.getByText(readyText).first().waitFor({ timeout: MAX_WAIT_MS });
 }
 
+/** The part of the page round the Confirmation heading, whose definition is open. */
+async function aroundConfirmation(page) {
+  const box = await page.getByRole('button', { name: 'Confirmation', exact: true }).boundingBox();
+  const top = await page.evaluate(() => window.scrollY);
+  return { x: 200, y: Math.max(0, Math.round(box.y + top) - 40), width: 1080, height: 420 };
+}
+
 async function capturePages(browser, theme, ids) {
   const { page, context } = await newPage(browser, { token: tokens.admin, theme });
   const t = theme;
   await go(page, '/', 'Needs attention');
   await shot(page, `overview-${t}`);
-  if (t === 'dark') await shot(page, 'theme-switch-dark', { screenshot: { clip: { x: 0, y: 0, width: 1280, height: 120 } } });
+  if (t === 'dark') {
+    // The rail is as tall as the window, so its foot is in the window's lower left corner.
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await shot(page, 'theme-switch-dark', { screenshot: { clip: { x: 0, y: 0, width: 640, height: 480 } } });
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
 
-  await go(page, '/runs', 'Budget the server will enforce');
+  await go(page, '/start', 'Budget the server will enforce');
   await page.locator('form.start-run select').selectOption('pubsub-atomic');
   await page.locator('form.start-run').getByLabel('Measure how often').check();
   await page.locator('form.start-run').getByLabel(/^Trials/).fill('5');
-  await shot(page, `runs-start-form-${t}`);
+  await shot(page, `start-run-${t}`);
 
   await go(page, `/runs/${ids.buggySweep}`, 'What this run shows');
   await shot(page, `run-properties-${t}`, {});
@@ -236,10 +249,12 @@ async function capturePages(browser, theme, ids) {
   await shot(page, 'targets-light');
   await go(page, '/glossary', 'Bundle');
   await shot(page, 'glossary-light');
+  await go(page, `/compare?a=${ids.buggySweep}`, 'Other runs of');
+  await shot(page, 'compare-choose-light');
 
   await go(page, `/failures/${ids.failure}`, 'Candidate');
   await page.getByRole('button', { name: 'Confirmation', exact: true }).click();
-  await shot(page, 'failure-term-popover-light', { keepFocus: true, screenshot: { clip: { x: 200, y: 60, width: 1080, height: 560 } } });
+  await shot(page, 'failure-term-popover-light', { keepFocus: true, screenshot: { fullPage: true, clip: await aroundConfirmation(page) } });
   await go(page, `/failures/${ids.failure}`, 'Candidate');
   await page.getByRole('button', { name: 'Replay', exact: true }).click();
   await page.getByText(/Failed again on replay|Did not fail on replay/).first().waitFor({ timeout: MAX_WAIT_MS });
@@ -253,10 +268,10 @@ async function capturePages(browser, theme, ids) {
   await context.close();
 }
 
-/** Starts a sweep from the Runs form as a person would, waits for it to end, and shows the list with it in. */
+/** Starts a sweep from the Start a run page as a person would, waits for it to end, and shows the list with it in. */
 async function captureStartedFromForm(browser) {
   const { page, context } = await newPage(browser, { token: tokens.admin, theme: 'light' });
-  await go(page, '/runs', 'Budget the server will enforce');
+  await go(page, '/start', 'Budget the server will enforce');
   await page.locator('form.start-run select').selectOption('lock-lease');
   await page.locator('form.start-run').getByLabel('Measure how often').check();
   await page.locator('form.start-run').getByLabel(/^Trials/).fill('30');
@@ -279,9 +294,9 @@ async function captureStartedFromForm(browser) {
 
 async function captureReadOnly(browser) {
   const { page, context } = await newPage(browser, { token: tokens.read, theme: 'light' });
-  await go(page, '/runs', 'Budget the server will enforce');
+  await go(page, '/start', 'Budget the server will enforce');
   await page.getByText(/cannot start runs/).first().waitFor({ timeout: MAX_WAIT_MS });
-  await shot(page, 'runs-read-only-light');
+  await shot(page, 'start-run-read-only-light');
   await go(page, '/workers', 'Queue:');
   await page.getByText('embedded-0').first().waitFor({ timeout: MAX_WAIT_MS });
   await page.getByText('remote-1').first().waitFor({ timeout: MAX_WAIT_MS });
