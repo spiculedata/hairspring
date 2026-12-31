@@ -19,6 +19,6 @@ pub use result::{
     MAX_DETAIL_VALUE_CHARS, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_VALUE_CHARS,
 };
 pub use state::{
-    environment_pinned, finding_status, standing, FindingStatus, Standing, ENVIRONMENT_CHANGED_KEY,
-    OTHER_FAILURE_KEY, RAN_KEY,
+    answer_of, environment_pinned, finding_status, saw_another_failure, standing, FindingStatus,
+    Standing, ENVIRONMENT_CHANGED_KEY, OTHER_FAILURE_KEY, RAN_KEY,
 };

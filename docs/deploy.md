@@ -142,7 +142,7 @@ hairspring serve --addr 0.0.0.0:7878 --tokens-file /etc/hairspring/tokens --work
   with `--max-confirmations N` (default 0, off): then any `run` token can start up to N of them at once, each for up to
   two minutes, and the checks it stores are trusted. Leave it off unless every `run` token holder is someone you would
   let move a claim either way. A failure's state is read from its newest finished confirmation (one with no skipped check), so a
-  later finished confirmation replaces the state shown; the earlier checks stay stored and listed. The slots are shared, so
+  later one replaces the state shown, unless it is passed over because of inconclusive checks (see "The finding" in [determinism.md](determinism.md#confirming-a-failure)); the earlier checks stay stored and listed. The slots are shared, so
   a `run` token can keep every one busy.
 - `--config` names the `hairspring.toml` that defines the targets (default `./hairspring.toml`; without one the
   built-in demo targets are offered). Callers of the API choose a target by name only; the commands behind a name

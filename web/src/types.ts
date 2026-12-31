@@ -113,8 +113,10 @@ export interface CheckView {
 export interface FailureChecks {
   failure_id: string;
   finding: FindingStatus;
-  /** The confirmation `finding` is derived from: the newest that finished, or the newest when none did. */
+  /** The confirmation `finding` is derived from: see `docs/api.md` for which one that is. */
   confirmation_id: string | null;
+  /** The newest confirmation, when it left `finding` as it was because checks of it were inconclusive. Absent from an old server. */
+  latest_without_answer?: string | null;
   environment_pinned: boolean;
   checks: CheckView[];
 }
