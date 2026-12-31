@@ -292,6 +292,8 @@ pub trait Store: Send + Sync {
         now: i64,
     ) -> Result<IngestOutcome>;
     fn count_trials(&self, run_id: &str) -> Result<u64>;
+    /// The numbers of the run's trials whose reason starts with exactly `start`, lowest first.
+    fn trials_with_reason_start(&self, run_id: &str, start: &str) -> Result<Vec<u64>>;
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>>;
     /// Trial rows in sequence order, after `after_seq` when given.
     fn list_trials(

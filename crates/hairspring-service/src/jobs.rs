@@ -279,6 +279,10 @@ impl Service {
             left.is_some_and(|s| s.violations > 0) || self.dropped_a_failing_trial(&run.id)?;
         let held = counts.filter(|_| !stale);
         let holds_failure = !self.store.list_failures(&job.run_id)?.is_empty();
+        let refused = match stale {
+            true => Vec::new(),
+            false => self.refused_rows(&run.id)?,
+        };
         let decision = decide(&Evidence {
             claim: clean.status,
             rows: held.as_ref(),
@@ -311,6 +315,17 @@ impl Service {
             },
             _ => clean,
         };
+        let clean = match self.refused_rows_text(&run.id, &refused)? {
+            // First, and in place of the last when the run has as many as it may.
+            Some(text) => {
+                let warnings = std::iter::once(text).chain(clean.warnings);
+                RunOutcome {
+                    warnings: warnings.take(sanitize::MAX_WARNINGS).collect(),
+                    ..clean
+                }
+            }
+            None => clean,
+        };
         let failure = clean
             .failure
             .as_ref()
@@ -321,7 +336,14 @@ impl Service {
             .iter()
             .map(|f| self.new_failure(&job.run_id, f))
             .collect::<Result<Vec<_>>>()?;
-        let stats = self.run_stats(&job.run_id, job.attempts, &clean, reported, (budget, mode))?;
+        let stats = self.run_stats(
+            &job.run_id,
+            job.attempts,
+            &clean,
+            reported,
+            (budget, mode),
+            !refused.is_empty(),
+        )?;
         let event_payload_json = finished_payload(state, Some(&clean));
         let result = JobResult {
             state,
@@ -446,6 +468,7 @@ impl Service {
         clean: &RunOutcome,
         reported: Option<u64>,
         (budget, mode): (Option<Budget>, RunMode),
+        has_refused: bool,
     ) -> Result<RunStats> {
         // Rows an earlier attempt left belong to a run that is over; they are removed when this job finishes.
         let stale = self
@@ -485,9 +508,9 @@ impl Service {
             _ => false,
         };
         // A trial whose digest was replaced saw things the folded statistics do not include, so the run cannot say
-        // nothing is missing.
+        // nothing is missing. The same holds for a trial that was not stored as sent.
         let capped = !stale && self.store.run_digest_use(run_id)?.capped_trials > 0;
-        let mut incomplete = !counts_match || (short && !limited) || capped;
+        let mut incomplete = !counts_match || (short && !limited) || capped || has_refused;
         let (properties, property_summary_json) = if held == 0 {
             (Vec::new(), None)
         } else {

@@ -1041,3 +1041,79 @@ fn a_trial_that_does_not_pass_leaves_no_copy_of_the_guests_memory_behind() {
     find_named(&rig.host.state_dir, "state_mem.bin", &mut found);
     assert!(found.is_empty(), "left behind: {found:?}");
 }
+
+fn starts(rig: &Rig) -> usize {
+    rig.start_words().len()
+}
+
+const WRONG_STOP: &str =
+    "the machine did not stop at the count it was told to; this trial gives no answer (told 1000, stopped at 1007)";
+
+#[test]
+fn a_seed_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_more_and_only_that_counts() {
+    let rig = Rig::new("ub-wrong-once");
+    rig.modes(&["user", "user", "user wrong_stop", "user exit=3", "user"]);
+    rig.events(&["O HAIRSPRING_VIOLATION: from the first go"]);
+    let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
+    let budget = Budget {
+        max_trials: 3,
+        ..Budget::default()
+    };
+    let out = backend
+        .run(
+            &user_spec(&rig, 2),
+            &sweep_request(100),
+            budget,
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(out.trials, 3, "{:?}", out.error);
+    assert_eq!(
+        starts(&rig),
+        5,
+        "the prepare, three seeds, and one once more"
+    );
+    let seeds: Vec<u64> = out.trial_log.iter().map(|r| r.seed).collect();
+    assert_eq!(seeds, [100, 101, 102]);
+    assert!(out
+        .trial_log
+        .iter()
+        .all(|r| r.verdict == ReportedVerdict::Violation));
+    let said = backend.notices().join("\n");
+    assert!(
+        said.contains(&format!("seed 101: {WRONG_STOP}. It is run once more")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_seed_whose_vm_did_so_twice_has_no_answer() {
+    let rig = Rig::new("ub-wrong-twice");
+    rig.modes(&["user", "user wrong_stop", "user wrong_stop", "user"]);
+    rig.events(&["O HAIRSPRING_VIOLATION: not to be used"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(out.error.as_deref(), Some(WRONG_STOP));
+    assert!(out.failure.is_none());
+    assert_eq!(starts(&rig), 3, "no third go");
+}
+
+#[test]
+fn a_session_with_a_stamp_of_its_own_has_no_name_for_a_second_go() {
+    let mut rig = Rig::new("ub-wrong-stamp");
+    rig.host.session_stamp = Some(Stamp::from_counter(77));
+    rig.modes(&["user", "user wrong_stop", "user"]);
+    let out = run(&rig, 1);
+    assert_eq!(out.error.as_deref(), Some(WRONG_STOP));
+    assert_eq!(starts(&rig), 2);
+}
+
+#[test]
+fn a_prepare_whose_vm_did_not_stop_where_it_was_told_to_says_so() {
+    let rig = Rig::new("ub-wrong-prepare");
+    rig.modes(&["user shutdown_exit=6"]);
+    let out = run(&rig, 1);
+    let said = "the machine did not stop at the count it was told to; this trial gives no answer";
+    assert_eq!(out.error.as_deref(), Some(said));
+    assert_eq!(out.trials, 0);
+}

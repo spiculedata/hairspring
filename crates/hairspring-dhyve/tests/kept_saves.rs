@@ -137,6 +137,28 @@ fn a_damaged_save_is_never_used_and_is_replaced() {
 }
 
 #[test]
+fn a_save_from_before_starts_were_checked_is_made_anew_once_and_then_used() {
+    let rig = keeping("ks-unchecked", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    // As the version before wrote it: whole, with a checksum that is right.
+    let path = kept(&rig)[0].join("record");
+    let record = std::fs::read_to_string(&path).unwrap();
+    let (body, _) = record.trim_end().rsplit_once('\n').unwrap();
+    let old = format!("{body}\n").replace("kept v2", "kept v1");
+    let sum = hairspring_core::point::encoding::sha256_hex(old.as_bytes());
+    std::fs::write(&path, format!("{old}{sum}\n")).unwrap();
+    let notices = passed(&rig, &spec, 100);
+    let why = "was not used: it was made before the start of a save was checked; preparing again";
+    let said = notices.iter().filter(|l| l.contains(why)).count();
+    assert_eq!(said, 1, "{notices:?}");
+    assert_eq!(prepares(&rig), 2);
+    let notices = passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2, "the new save is used: {notices:?}");
+    assert_eq!(kept(&rig).len(), 1);
+}
+
+#[test]
 fn no_more_than_the_number_asked_for_are_kept_and_the_one_used_longest_ago_goes() {
     let rig = keeping("ks-limit", 1);
     let spec = user_spec(&rig, 2);

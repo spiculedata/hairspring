@@ -190,14 +190,72 @@ fn an_exit_report_with_an_end_that_does_not_agree_with_it_is_not_a_pass() {
         err.to_string(),
         "the VM ended without reporting an exit status"
     );
-    // The finding in the output of such a trial is still a finding.
+}
+
+const FINDING: &str = "E HAIRSPRING_VIOLATION: broken";
+
+#[test]
+fn a_finding_before_an_end_of_the_vm_that_is_not_normal_is_an_error_and_not_a_finding() {
+    for (words, kind) in [
+        ("exit_halt", InfraKind::ExitReportMismatch),
+        ("vm_status=1", InfraKind::ExitReportMismatch),
+        ("exit=3 vm_status=4", InfraKind::ExitReportMismatch),
+        ("no_exit", InfraKind::NoExitStatus),
+        ("halt_end", InfraKind::NoExitStatus),
+        ("limit_cut", InfraKind::NoExitStatus),
+        ("limit_noise", InfraKind::NoExitStatus),
+        ("wrong_stop", InfraKind::WrongStop),
+        ("wrong_stop_quiet", InfraKind::WrongStop),
+    ] {
+        let tag = format!("u-odd-{}", words.replace(['=', ' '], "-"));
+        let answer = judged(&tag, words, &[FINDING]);
+        assert_eq!(answer.map_err(|e| e.kind), Err(kind), "{words}");
+    }
+}
+
+#[test]
+fn a_finding_before_a_normal_end_of_the_vm_is_still_a_finding() {
+    for words in [
+        "",
+        "exit=3",
+        "signal=9",
+        "limit_log",
+        "limit_exit4",
+        "exit_status_differs",
+    ] {
+        let tag = format!("u-normal-{}", words.replace('=', "-"));
+        let verdict = judged(&tag, words, &[FINDING]).unwrap();
+        assert!(
+            matches!(verdict, Verdict::Violation(_)),
+            "{words}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn a_vm_that_did_not_stop_where_it_was_told_to_is_named_with_its_two_counts() {
+    let text = |words| {
+        judged(&format!("u-{words}"), words, &[])
+            .unwrap_err()
+            .to_string()
+    };
+    let said = "the machine did not stop at the count it was told to; this trial gives no answer";
+    assert_eq!(
+        text("wrong_stop"),
+        format!("{said} (told 1000, stopped at 1007)")
+    );
+    assert_eq!(text("wrong_stop_quiet"), said);
+}
+
+#[test]
+fn a_program_that_could_not_be_started_keeps_its_own_error_whatever_the_end_of_the_vm() {
     let verdict = judged(
-        "u-halt-finding",
-        "exit_halt",
-        &["E HAIRSPRING_VIOLATION: broken"],
+        "u-launch-odd",
+        "halt_end",
+        &["HS_LAUNCH_FAIL exec 8", FINDING],
     )
     .unwrap();
-    assert!(matches!(verdict, Verdict::Violation(_)), "{verdict:?}");
+    assert!(matches!(verdict, Verdict::Infra(_)), "{verdict:?}");
 }
 
 #[test]

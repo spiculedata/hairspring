@@ -555,9 +555,9 @@ fn the_ingest_endpoint_checks_who_is_calling_and_what_they_send() {
     if let Ok(resp) = big {
         assert_eq!(resp.status().as_u16(), 413);
     }
-    let mut forged = reports(1);
-    forged[0].digest = vec![9, 9];
-    assert_eq!(post_trials(&run, &l, &forged).status, 400);
+    let mut elsewhere = reports(1);
+    elsewhere[0].seq = u64::MAX;
+    assert_eq!(post_trials(&run, &l, &elsewhere).status, 400);
     let too_many = reports(257);
     assert_eq!(post_trials(&run, &l, &too_many).status, 400);
     assert_eq!(

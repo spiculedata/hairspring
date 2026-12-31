@@ -90,6 +90,7 @@ pub fn run_all_trials(make: &dyn Fn() -> std::sync::Arc<dyn Store>) {
     ingest_is_idempotent_on_sequence_number(&*make());
     ingest_requires_the_lease_and_an_open_run(&*make());
     ingest_refuses_digests_that_point_past_the_catalog(&*make());
+    trials_are_found_by_the_start_of_their_reason(&*make());
     ingest_enforces_the_catalog_rules(&*make());
     ingest_enforces_batch_and_field_limits(&*make());
     a_new_attempt_replaces_the_previous_attempts_rows(&*make());
@@ -317,6 +318,32 @@ fn ingest_requires_the_lease_and_an_open_run(s: &dyn Store) {
         IngestOutcome::RunNotOpen
     );
     assert_eq!(s.count_trials(&r.id).unwrap(), 0);
+}
+
+fn trials_are_found_by_the_start_of_their_reason(s: &dyn Store) {
+    let (r, job) = leased(s, "w1");
+    let said = |seq: u64, reason: &str| NewTrial {
+        reason: reason.to_owned(),
+        max_idx: None,
+        ..trial(seq)
+    };
+    let rows = vec![
+        said(4, "a_b% \u{e9}: x"),
+        said(0, "a_b% \u{e9}: "),
+        said(1, "aXbY \u{e9}: x"),
+        said(2, "A_B% \u{e9}: x"),
+        said(3, "x a_b% \u{e9}: "),
+        said(5, ""),
+    ];
+    s.ingest_trials(&job.id, "w1", true, &batch(vec![], rows), 20)
+        .unwrap();
+    let found = |start: &str| s.trials_with_reason_start(&r.id, start).unwrap();
+    assert_eq!(found("a_b% \u{e9}: "), [0, 4]);
+    assert_eq!(found("none"), Vec::<u64>::new());
+    assert!(s
+        .trials_with_reason_start("no-such-run", "a")
+        .unwrap()
+        .is_empty());
 }
 
 fn ingest_refuses_digests_that_point_past_the_catalog(s: &dyn Store) {
