@@ -1263,8 +1263,9 @@ so a long replay or an event stream is not cut off by it.
 Two routes need nothing from their body: `POST /api/runs/{id}/cancel` and `POST /api/failures/{id}/confirm`. After the
 token check they do their work, then read and throw away what the client still sends, up to 2 MiB and for at most 3
 seconds, and only then answer. A body that is larger, or does not end in that time, changes nothing about the answer
-except that it says `Connection: close`. Without this the server would close the connection as soon as it had answered,
-and a client whose body came a moment after the head could lose the answer.
+except that it says `Connection: close`; a client that goes on sending can still lose it. Without this the server would
+close the connection as soon as it had answered, and a client whose body came a moment after the head could lose the
+answer.
 
 Any other request body is read only by the handler's own extractor (at most 2 MiB, `413` beyond), which runs after the
 open-mode checks, the rate limit and the token check. So a request that is refused by any of those, or sent to a route

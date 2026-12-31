@@ -185,3 +185,43 @@ fn a_body_of_unknown_length_that_grows_too_large_ends_the_connection() {
         check(&path, conn.answer(), status, text, true);
     }
 }
+
+#[test]
+fn a_client_that_waits_to_be_told_to_send_and_one_that_sends_two_requests_at_once_are_answered() {
+    let (srv, run) = boot();
+    for (path, status, text) in routes(&run) {
+        let mut conn = Conn::open(&srv);
+        conn.post_head(&path, "content-length: 2\r\nexpect: 100-continue\r\n");
+        assert_eq!(conn.line().unwrap(), "http/1.1 100 continue");
+        assert_eq!(conn.line().unwrap(), "");
+        conn.send("{}");
+        check(&path, conn.answer(), status, text, false);
+        conn.next_request_is_answered(&path);
+        // Too large: the client is not told to send it.
+        let mut conn = Conn::open(&srv);
+        conn.post_head(&path, "content-length: 3000000\r\nexpect: 100-continue\r\n");
+        let got = conn.answer().unwrap();
+        assert!(got.status != 100 && got.says_close);
+        // The body's end and the next request in one write.
+        let mut conn = Conn::open(&srv);
+        conn.post_head(&path, "transfer-encoding: chunked\r\n");
+        std::thread::sleep(BODY_DELAY);
+        conn.send("2\r\n{}\r\n0\r\n\r\nGET /api/health HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n");
+        assert!(!conn.answer().unwrap().says_close);
+        assert_eq!(conn.answer().unwrap().status, 200);
+    }
+}
+
+#[test]
+fn a_cancel_whose_client_leaves_while_the_body_is_awaited_still_counts() {
+    let (srv, run) = boot();
+    let mut conn = Conn::open(&srv);
+    conn.post_head(&format!("/api/runs/{run}/cancel"), "content-length: 2\r\n");
+    std::thread::sleep(BODY_DELAY);
+    drop(conn);
+    let mut conn = Conn::open(&srv);
+    conn.send(&format!(
+        "GET /api/runs/{run} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n"
+    ));
+    assert!(conn.answer().unwrap().body.contains("\"cancelled\""));
+}
