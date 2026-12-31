@@ -57,18 +57,25 @@ export function Layout({
   // Narrow windows only: the stylesheet always shows the navigation on a wide one. Following a link closes it.
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
   const shownPath = useRef(path);
   useEffect(() => {
     setMenuOpen(false);
     if (shownPath.current === path) return;
     shownPath.current = path;
-    // The link that was followed is gone with its page. Without this a keyboard reader would start again at the top bar.
-    if (document.activeElement === null || document.activeElement === document.body) main.current?.focus({ preventScroll: true });
+    // The link that was followed is gone with its page, or with the menu that this closes. Without this a keyboard reader
+    // would start again at the top bar.
+    const at = document.activeElement;
+    if (at === null || at === document.body || (menuOpen && rail.current?.contains(at))) main.current?.focus({ preventScroll: true });
+    // `menuOpen` is read as it was when the path changed; opening the menu is not a reason to move the focus.
   }, [path]);
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key !== 'Escape') return;
+      if (rail.current?.contains(document.activeElement)) menuButton.current?.focus();
+      setMenuOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -97,6 +104,7 @@ export function Layout({
         <SearchBox />
         <button
           type="button"
+          ref={menuButton}
           className="secondary menu-button"
           aria-expanded={menuOpen}
           aria-controls="main-nav"
@@ -109,7 +117,7 @@ export function Layout({
         {announcement}
       </div>
       <div className="frame">
-        <div className={menuOpen ? 'rail rail-open' : 'rail'} id="main-nav">
+        <div className={menuOpen ? 'rail rail-open' : 'rail'} id="main-nav" ref={rail}>
           <nav className="sidenav" aria-label="Main">
             <Link to={START_PATH} className="button nav-start" current={path === START_PATH}>
               Start a run

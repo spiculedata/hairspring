@@ -43,7 +43,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         onDownload={onDownload}
         actions={
           <>
-            <Trace runId={runId} codes={strip.strip.codes} here={seq} />
+            <Trace runId={runId} model={strip} here={seq} />
             <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
             <TrialActions runId={runId} trial={detail.data.trial} context={context} />
           </>

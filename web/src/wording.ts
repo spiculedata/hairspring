@@ -48,6 +48,8 @@ function eventsPhrase(basis: RateBasis, k: number): string {
 }
 
 /** In place of the property table and its filters, when the run has no property at all. */
+export const NO_FIGURES_YET = 'No property figures are stored yet. They are written when the run finishes.';
+export const NO_FIGURES = 'No property figures are stored for this run.';
 export const NOTHING_REPORTED = 'No trial of this run reported a property. A program reports them through one of the guest SDKs.';
 export const UNRATED_TEXT = 'unrated (0 rated trials)';
 export const NOT_A_RATE_TEXT = 'not a rate (stopped at first failure)';
@@ -385,6 +387,15 @@ export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down 
 export const noTraceText = (trials: number): string =>
   `${formatCount(trials)} ${trials === 1 ? 'trial' : 'trials'} ran. The run stored no trials, so there is no trace.`;
 export const TRACE_NOT_LOADED = 'The trace could not be loaded.';
+
+/** Why a trace does not have every trial, or undefined when it has. Its counts are then of the trials it has. */
+export function tracePartialText(m: { shown: number; loading: boolean; truncated: boolean; error: string | undefined }): string | undefined {
+  if (m.error !== undefined) {
+    return m.shown === 0 ? TRACE_NOT_LOADED : `Later trials could not be loaded: these are the first ${formatCount(m.shown)}. A failure may be missing.`;
+  }
+  if (m.truncated) return `These are the first ${formatCount(m.shown)} trials only. A later failure is not shown here.`;
+  return m.loading && m.shown > 0 ? `These are the first ${formatCount(m.shown)} trials; the others are still loading.` : undefined;
+}
 export const TRACE_PRESS_NOTE = 'Press a mark to open its trial.';
 export const TRACE_KEYS_NOTE = 'Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
 export const STRIP_COUNTS_CAPTION = 'Judged trials by class';

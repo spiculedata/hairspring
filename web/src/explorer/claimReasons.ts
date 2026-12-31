@@ -15,7 +15,7 @@ const PLAIN: readonly (readonly [string, string])[] = [
   ['no trial was rated for properties', 'No trial sent a property report that can be rated.'],
   ['the rated-trial count is not recorded', 'The server did not store how many trials can be rated.'],
   ['a failure with no confirming replay', 'The failure has not been confirmed. Its page says whether that can be done here, and how.'],
-  ['a failure has no ', 'No trusted worker has seen the failure again. Its page says whether it can be confirmed here, and how.'],
+  ['a failure has no ', 'A failure has no confirmation that counts. A trusted worker must see it fail again; where there are several, one other than the worker that reported it. Its page says whether it can be confirmed here, and how.'],
   ['some trials came from a worker that is not trusted', 'Some trials came from a worker that is not trusted. An administrator can mark a worker as trusted.'],
   ['no trial data was stored', 'No trials were stored for this run. A sweep stores them.'],
   ['the run did not complete', 'The run stopped before it was complete. Run the target again for a full result.'],

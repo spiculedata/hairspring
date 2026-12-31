@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from '../explorer/fixtures';
+import { header, page } from '../explorer/fixtures';
 import { NO_FAILURES_YET } from '../wording';
 import type { FailureSummary, Run, RunDetail } from '../types';
 import { stripPage } from '../seeds/fixtures';
@@ -137,7 +137,8 @@ describe('RunPage tabs', () => {
   });
 
   it('opens a failed run that reported no property on its failures, with no filters over nothing', async () => {
-    const empty = { ...page(), counts_by_status: {}, properties: [], total: 0 };
+    const none = { degraded: 0, perturbing: 0, inconclusive: 0, report_missing: 0 };
+    const empty = { ...page({ header: header({ excluded: none }) }), counts_by_status: {}, properties: [], total: 0 };
     const others = serve({ run: { ...run, state: 'failed' }, failures: [failure] });
     window.history.replaceState({}, '', '/runs/run_1');
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/properties') ? json(empty) : others(url))));
@@ -204,6 +205,14 @@ describe('RunPage tabs', () => {
     expect(window.location.pathname).toBe('/runs/run_1/seeds');
     fireEvent.click(tab(/^Failures/));
     expect(window.location.pathname + window.location.search).toBe('/runs/run_1?tab=failures');
+  });
+
+  it('keeps the address of filtered seeds when the tab that is open is pressed again', async () => {
+    window.history.replaceState({}, '', '/runs/run_1/seeds?verdict=violation');
+    vi.stubGlobal('fetch', serve({ run, failures: [failure] }, undefined, 'ppv'));
+    render(<RunPage id="run_1" seeds />);
+    fireEvent.click(await screen.findByRole('tab', { name: /^Seeds/ }));
+    expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds?verdict=violation');
   });
 
   it('moves between tabs with the arrow keys', async () => {

@@ -72,7 +72,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
       {run.error && <p className="error" role="alert">{run.error}</p>}
       {tab !== 'seeds' && (
         <ErrorBoundary label="Trials at a glance" onRetry={strip.reload}>
-          <Trace runId={run.id} codes={strip.strip.codes} />
+          <Trace runId={run.id} model={strip} />
         </ErrorBoundary>
       )}
       <RunNextSteps run={run} failures={failures} firstFailing={firstFailing < 0 ? undefined : firstFailing} onCancel={live ? cancel : undefined} />
@@ -87,7 +87,8 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
         idPrefix="run"
         tabs={runTabsFrom(first).map((t) => (t.id === 'failures' ? { ...t, count: failures.length } : t))}
         selected={tab}
-        onSelect={(next: string) => navigate(runTabPath(run.id, next as RunTabId, first))}
+        // The open tab may have put more into the address, such as the filters of the seeds: pressing it again keeps that.
+        onSelect={(next: string) => next !== tab && navigate(runTabPath(run.id, next as RunTabId, first))}
       >
         {tab === 'properties' && (
           <>
