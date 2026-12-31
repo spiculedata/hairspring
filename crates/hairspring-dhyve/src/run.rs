@@ -580,7 +580,6 @@ fn run_loop(
         held,
         trials_started: Instant::now(),
         wall: Duration::from_secs(budget.wall_secs),
-        not_counted: Vec::new(),
     };
     let at_once = u64::from(session.seeds_at_once());
     let mut ordinal = 0;
@@ -606,7 +605,7 @@ fn run_loop(
             } else {
                 session.restore_trial(&prepared, ordinal32, inputs)
             };
-            match count.one(seed, trial, began) {
+            match count.one(seed, trial, began, None) {
                 Some(Stop::Now(outcome)) => return *outcome,
                 Some(Stop::Sweep(text)) => return count.end(Some(text)),
                 None => continue,
@@ -647,9 +646,8 @@ impl Drop for Uncounted<'_> {
 /// error, and what the later seeds gave is dropped, because one at a time would not have run them. A sweep counts every seed it has
 /// started, whatever ends it. So does a run that was asked to stop.
 ///
-/// A seed that ran out of time beside others and was not run again alone is not counted, and the run names it. It has a row that says
-/// so (`Cut`) when the time budget is why, or when a later seed of its group is counted: the rows are read by their place, so without
-/// it that seed would be taken for one that ran.
+/// A seed that ran out of time beside others and was not run again alone has no answer: it ran for as long as a trial may, and that may
+/// be the hang that is looked for. It is counted as inconclusive, so that the run is no pass, and the run names it.
 fn count_group(
     count: &mut Count,
     prepared: &crate::prepare::Prepared,
@@ -677,10 +675,10 @@ fn count_group(
         }
         let mut began = Instant::now();
         let before = |took| began.checked_sub(took).unwrap_or(began);
+        let mut no_second_go = None;
         match &run {
             Ok(trial) if trial.ended == Ended::Cap => {
-                // Its time ran while it shared the host with others, so this says nothing about what the seed does alone.
-                session.clean_trial(trial, false);
+                // Its time ran while it shared the host with others, so alone it may well end in time.
                 let why = if cancelled || stop.is_some() {
                     Some("the run ended")
                 } else if count.time_is_used() {
@@ -695,31 +693,48 @@ fn count_group(
                     let text = format!(
                         "it ran out of time beside other seeds, and {why} before it could run again alone"
                     );
-                    session.say(format!("seed {seed} is not counted: {text}"));
-                    count.not_counted.push((*seed, text, trial.elapsed));
-                    continue;
+                    session.say(format!("seed {seed} has no answer: {text}"));
+                    began = before(trial.elapsed);
+                    no_second_go = Some(text);
+                } else {
+                    session.clean_trial(trial, false);
+                    session.say(format!(
+                        "seed {seed} ran out of time beside other seeds; it is run again alone, and only that counts"
+                    ));
+                    run = session.restore_again(prepared, inputs.with_seed(*seed));
                 }
-                session.say(format!(
-                    "seed {seed} ran out of time beside other seeds; it is run again alone, and only that counts"
-                ));
-                run = session.restore_again(prepared, inputs.with_seed(*seed));
             }
             Ok(trial) => began = before(trial.elapsed),
             // An error does not say how long its seed took. It is no more than the group did.
             Err(_) => began = before(group_took),
         }
-        match count.one(*seed, run, began) {
+        match count.one(*seed, run, began, no_second_go) {
             Some(Stop::Now(outcome)) => return Some(Stop::Now(outcome)),
             // The first reason is the one that would have ended the sweep.
             Some(why) => stop = stop.or(Some(why)),
             None => {}
         }
     }
-    if stop.is_none() && !cancelled {
-        count.log_not_counted();
-    }
     let was_cancelled = || Stop::Sweep(CANCELLED.to_string());
     stop.or_else(|| cancelled.then(was_cancelled))
+}
+
+/// The judgement of a trial that ran out of time beside others and was not run again alone, for `why`. What its own judgement says of
+/// the time-out is kept, because that names a violation marker the program had printed.
+fn ran_out_beside_others(why: String, judged: Result<Judged, InfraError>) -> Judged {
+    let reason = match judged {
+        Ok(Judged {
+            verdict: Verdict::Hang(own),
+            ..
+        }) => format!("{why}; {own}"),
+        _ => why,
+    };
+    Judged {
+        verdict: Verdict::Hang(reason),
+        exit_code: None,
+        signal: None,
+        started: true,
+    }
 }
 
 /// What a run has counted so far, and what it needs to count one more trial.
@@ -742,30 +757,12 @@ struct Count<'a> {
     held: Option<crate::kept::InUse<'a>>,
     trials_started: Instant,
     wall: Duration,
-    /// The seeds that ran out of time beside others and have no row yet, with why, and the time each took.
-    not_counted: Vec<(u64, String, Duration)>,
 }
 
 impl Count<'_> {
     /// Whether the time budget for the trials is used, so that no VM is to be started.
     fn time_is_used(&self) -> bool {
         self.trials_started.elapsed() >= self.wall
-    }
-
-    /// Gives the seeds that are not counted the rows of seeds that did not run.
-    fn log_not_counted(&mut self) {
-        for (seed, why, took) in std::mem::take(&mut self.not_counted) {
-            self.tally.log.push(TrialReport::without_events(
-                self.tally.trials,
-                seed,
-                ReportedVerdict::Cut,
-                &why,
-                took.as_millis() as u64,
-            ));
-            self.tally.trials += 1;
-            self.tally.inconclusive += 1;
-            self.streak.ends_sweep(ReportedVerdict::Cut);
-        }
     }
 
     /// Says that the next trial is about to be counted; false when the run was asked to stop.
@@ -777,10 +774,7 @@ impl Count<'_> {
         progress(Progress {
             steps: self.tally.trials,
             trials: self.tally.trials,
-            message: format!(
-                "trial {}{how}",
-                self.tally.trials + self.not_counted.len() as u64 + 1
-            ),
+            message: format!("trial {}{how}", self.tally.trials + 1),
             input_id: None,
         })
     }
@@ -801,13 +795,15 @@ impl Count<'_> {
     }
 
     /// Judges and counts the trial of `seed`, which began at `began`. `Some` when no trial is to be started after it.
+    /// `no_second_go` says why a trial that ran out of time beside others was not run again alone: it is inconclusive, whatever its
+    /// output says.
     fn one(
         &mut self,
         seed: u64,
         trial: Result<TrialRun, InfraError>,
         began: Instant,
+        no_second_go: Option<String>,
     ) -> Option<Stop> {
-        self.log_not_counted();
         let sweep = self.req.mode.is_sweep();
         // An error here is about the host (it is busy, or a VM would not end) and is not held against a kept save.
         let trial = match trial {
@@ -828,6 +824,10 @@ impl Count<'_> {
             Err(e) => return self.errored(e.to_string()),
         };
         let judged = judge_for(self.user, self.ready, &trial, self.timeout_secs);
+        let judged = match no_second_go {
+            Some(why) => Ok(ran_out_beside_others(why, judged)),
+            None => judged,
+        };
         if let Some(held) = &mut self.held {
             match &judged {
                 Ok(j) if !j.started => held.failed(),

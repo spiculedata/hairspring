@@ -114,7 +114,7 @@ impl Session {
     }
 
     /// [`restore_trial`](Session::restore_trial) for the last seed of a run of several at once, when it is the only one of its group:
-    /// no other VM may be there, as for any group.
+    /// no other VM may be there and the memory has to be enough, as for any group.
     pub(crate) fn restore_alone(
         &self,
         prepared: &Prepared,
@@ -159,7 +159,12 @@ impl Session {
         if !prepared.record.unchanged() {
             return Err(InfraError::bare(InfraKind::CheckpointChanged));
         }
-        self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
+        if alone {
+            self.room_for(1, &spawner, &prepared.record.dir)
+                .inspect_err(|_| self.clean_run(&run, false))?;
+        } else {
+            self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
+        }
         let running = self.start_restore(prepared, spawner, stamp, name, inputs, limit, started)?;
         // A VM that will not end is an error, and nobody removes its files later: its logs are left, the copy of its memory is not.
         let ended = self

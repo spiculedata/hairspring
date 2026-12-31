@@ -937,6 +937,36 @@ fn a_seed_the_run_cut_short_is_not_one_that_gave_no_answer_in_the_stored_run() {
 }
 
 #[test]
+fn a_seed_that_ran_out_of_time_beside_others_keeps_the_stored_run_from_a_pass_whatever_the_worker_says(
+) {
+    // What the dhyve backend sends when one of several seeds at once was not run again alone, from a worker that says PASSED.
+    let mut sent = rows(&[Pass, Inconclusive, Pass]);
+    sent[1].reason = "it ran out of time beside other seeds, and the run's time was used up before it could run again alone".into();
+    let (out, state) = finished_as_reported(sent.clone(), RunStatus::Passed);
+    assert_eq!(
+        (out.status, state),
+        (RunStatus::Inconclusive, RunState::Inconclusive)
+    );
+    let coverage = out.coverage.unwrap();
+    assert_eq!((coverage.seeds_run, coverage.next_seed), (3, None));
+    // A search, with its rows held and with none of them.
+    for held in [true, false] {
+        let (svc, store, engine) = setup();
+        let job = lease(&svc, &engine, WORKER);
+        if held {
+            svc.ingest_trials(&job.job_id, WORKER, &sent).unwrap();
+        }
+        let claim = RunOutcome {
+            trials_reported: held.then_some(3),
+            ..RunOutcome::passed(3, 3, 5).with_inconclusive(u64::from(!held))
+        };
+        svc.complete(&job.job_id, WORKER, &claim).unwrap();
+        let state = store.get_run(&job.run_id).unwrap().unwrap().state;
+        assert_eq!(state, RunState::Inconclusive, "rows held: {held}");
+    }
+}
+
+#[test]
 fn a_violation_beats_a_seed_with_no_answer_in_the_stored_run() {
     let (out, state) = finished_as_reported(rows(&[Violation, Unusable]), RunStatus::Failed);
     assert_eq!((out.status, state), (RunStatus::Failed, RunState::Failed));

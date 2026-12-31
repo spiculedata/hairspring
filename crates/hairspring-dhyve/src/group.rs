@@ -170,10 +170,19 @@ impl Session {
     }
 
     /// Whether the memory and the disk are enough for `vms` VMs together.
-    fn room_for(&self, vms: u64, spawner: &Spawner, saved: &Path) -> Result<(), InfraError> {
+    pub(crate) fn room_for(
+        &self,
+        vms: u64,
+        spawner: &Spawner,
+        saved: &Path,
+    ) -> Result<(), InfraError> {
         let memory = self.host.shape.memory_bytes();
         let need = memory_needed_mib(vms, memory);
-        let what_to_do = format!("for {vms} seeds at once; set {ENV_SEEDS_AT_ONCE} lower");
+        let what_to_do = if vms == 1 {
+            "for one seed".to_string()
+        } else {
+            format!("for {vms} seeds at once; set {ENV_SEEDS_AT_ONCE} lower")
+        };
         match memory_available_mib(|name| spawner.sysctl_line(name)) {
             Some(free) if free >= need => {}
             Some(free) => {

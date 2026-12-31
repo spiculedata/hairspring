@@ -553,3 +553,30 @@ fn a_number_of_seeds_that_cannot_run_at_once_is_refused_by_name() {
     assert!(said.contains("HAIRSPRING_DHYVE_SEEDS_AT_ONCE"), "{said}");
     assert!(!rig.root.join("fake/starts.log").exists());
 }
+
+#[test]
+fn a_seed_that_hangs_beside_others_never_leaves_a_pass_when_the_time_of_the_run_is_used_up() {
+    // One seed at a time and three: with either, seeds 1 and 3 pass, seed 2 hangs, and the run is no pass.
+    for at_once in ["1", "3"] {
+        for sweep in [false, true] {
+            let rig = Rig::new("hang3", &["user"], 3);
+            with_memory(&rig);
+            std::fs::write(rig.root.join("fake/words.2"), "hang").unwrap();
+            let mut args = vec!["test", "t", "--seed", "1", "--budget-secs", "2"];
+            if sweep {
+                args.extend(["--sweep", "--trials", "3"]);
+            }
+            let o = rig
+                .spawn(&args, &[("HAIRSPRING_DHYVE_SEEDS_AT_ONCE", at_once)])
+                .wait_with_output()
+                .unwrap();
+            let said = text(&o);
+            assert_eq!(o.status.code(), Some(3), "{at_once} {args:?}: {said}");
+            assert!(said.contains("INCONCLUSIVE"), "{said}");
+            assert!(said.contains("1 ran out of time"), "{said}");
+            // What the server decided and stored is what is read back.
+            let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
+            assert!(listing.contains("inconclusive"), "{listing}");
+        }
+    }
+}

@@ -15,9 +15,7 @@ use hairspring_engine::backend::{Backend, FindingSink, RunRequest};
 use hairspring_engine::config::Budget;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
-use hairspring_engine::trial_log::ReportedVerdict::{
-    self, Cut, Inconclusive, Infra, Pass, Violation,
-};
+use hairspring_engine::trial_log::ReportedVerdict::{self, Inconclusive, Infra, Pass, Violation};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -424,14 +422,20 @@ fn no_seed_is_run_again_alone_once_the_time_budget_is_used() {
     }
     .go();
     assert_eq!(rig.starts().len(), 4, "the prepare and one group");
-    // The rows are read by their place in the sweep, so a seed that is not counted has one, and says that it did not run.
-    assert_eq!(run.verdicts(), [(100, Cut), (101, Violation), (102, Cut)]);
-    for seed in [100, 102] {
+    // Each of them ran for as long as a trial may, so each has a row that says that it gave no answer.
+    assert_eq!(
+        run.verdicts(),
+        [(100, Inconclusive), (101, Violation), (102, Inconclusive)]
+    );
+    assert_eq!((run.seen.trials, run.seen.inconclusive), (3, 2));
+    for (seed, at) in [(100, 0), (102, 2)] {
         assert!(
-            run.says(&format!("seed {seed} is not counted")),
+            run.says(&format!("seed {seed} has no answer")),
             "{:?}",
             run.notices
         );
+        let reason = &run.seen.rows[at].3;
+        assert!(reason.contains("the run's time was used up"), "{reason}");
     }
     assert_eq!(run.seen.failures.len(), 1);
     let said: Vec<&str> = run.seen.events[2..].iter().map(|e| &*e.2).collect();
@@ -453,6 +457,81 @@ fn a_search_whose_seeds_all_ran_out_of_time_beside_others_is_no_pass() {
     .go();
     assert_eq!(rig.starts().len(), 4);
     assert_eq!(run.seen.status, RunStatus::Error);
+}
+
+#[test]
+fn a_run_in_which_one_seed_ran_out_of_time_and_the_others_passed_is_no_pass() {
+    // One seed of the group hangs and is not run again, because the time of the run is used up. That may be the bug that is looked
+    // for, so the run is no pass, as it is none with one seed at a time.
+    for mode in [RunMode::Search, RunMode::Sweep] {
+        for hung in [100, 101, 102] {
+            let mut rig = rig("so-green", 3);
+            words(&rig, &hung.to_string(), "hang");
+            let run = Ask {
+                wall_secs: 1,
+                mode,
+                ..ask(&rig, 3)
+            }
+            .go();
+            assert_eq!(rig.starts().len(), 4, "the prepare and one group");
+            assert_eq!(run.seen.status, RunStatus::Inconclusive, "{mode:?} {hung}");
+            assert_eq!((run.seen.trials, run.seen.inconclusive), (3, 1));
+            let expected =
+                [100, 101, 102].map(|s| (s, if s == hung { Inconclusive } else { Pass }));
+            assert_eq!(run.verdicts(), expected);
+            nothing_left(&rig);
+            // The same run one at a time, with time for all three.
+            rig.reset();
+            rig.host.seeds_at_once = 1;
+            let alone = Ask {
+                mode,
+                ..ask(&rig, 3)
+            }
+            .go();
+            assert_eq!(alone.seen.status, run.seen.status);
+            assert_eq!(alone.verdicts(), run.verdicts());
+        }
+    }
+}
+
+#[test]
+fn what_a_seed_printed_before_it_ran_out_of_time_beside_others_is_still_said() {
+    let rig = rig("so-marker", 3);
+    rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
+    words(&rig, "101", "events_hang");
+    let run = Ask {
+        wall_secs: 1,
+        ..ask(&rig, 3)
+    }
+    .go();
+    assert_eq!(
+        run.verdicts(),
+        [(100, Violation), (101, Inconclusive), (102, Violation)]
+    );
+    let reason = &run.seen.rows[1].3;
+    assert!(
+        reason.contains("beside other seeds")
+            && reason.contains("UNPROVEN")
+            && reason.contains("planted"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_last_seed_on_its_own_needs_the_memory_too() {
+    let rig = rig("so-lone-mem", 3);
+    // One guest of 256 MiB with 128 MiB beside it, and 4 GiB for the host.
+    let need = 256 + 128 + 4096;
+    memory(&rig, need - 4);
+    let run = sweep(&rig, 1);
+    let error = run.seen.error.unwrap();
+    assert!(error.contains(InfraKind::LowMemory.text()), "{error}");
+    assert!(error.contains(&format!("{need} MiB")), "{error}");
+    assert_eq!(rig.starts().len(), 1, "the prepare's");
+    nothing_left(&rig);
+    rig.reset();
+    memory(&rig, need);
+    assert_eq!(sweep(&rig, 1).seen.status, RunStatus::Passed);
 }
 
 #[test]
@@ -663,10 +742,11 @@ fn a_seed_is_not_run_again_once_the_sweep_has_a_reason_to_end() {
     let run = sweep(&rig, 9);
     let seeds: Vec<u64> = run.seen.rows.iter().map(|r| r.1).collect();
     assert_eq!(seeds, [100, 101, 102, 103, 104, 105]);
-    assert_eq!(run.verdicts()[4], (104, Cut), "a finding may follow it");
+    assert_eq!(run.verdicts()[4], (104, Inconclusive));
+    assert!(run.seen.rows[4].3.contains("the run ended"));
     let last = &run.seen.events.last().unwrap().2;
     assert_eq!(last, "trial 6", "each seed has its own number");
-    assert!(run.says("seed 104 is not counted"), "{:?}", run.notices);
+    assert!(run.says("seed 104 has no answer"), "{:?}", run.notices);
     assert_eq!(rig.starts().len(), 7);
     nothing_left(&rig);
 }
@@ -711,8 +791,12 @@ fn a_stop_asked_for_is_not_kept_waiting_by_a_second_go_alone() {
         ..ask(&rig, 3)
     }
     .go();
-    assert_eq!(run.verdicts(), [(100, Pass), (101, Cut), (102, Pass)]);
-    assert!(run.says("seed 101 is not counted"), "{:?}", run.notices);
+    assert_eq!(run.seen.error.as_deref(), Some("cancelled"));
+    assert_eq!(
+        run.verdicts(),
+        [(100, Pass), (101, Inconclusive), (102, Pass)]
+    );
+    assert!(run.says("seed 101 has no answer"), "{:?}", run.notices);
     assert_eq!(rig.starts().len(), 4);
     nothing_left(&rig);
 }

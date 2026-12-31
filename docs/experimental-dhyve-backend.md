@@ -893,8 +893,7 @@ saves when you work on Hairspring itself.
 
 ## Several seeds at once
 
-**Experimental, not covered by the support matrix, no results published.** Off by default. This setting has been tested only against
-stand-ins for the VM programs, not on a real machine.
+**Experimental, not covered by the support matrix, no results published.** Off by default.
 
 Set `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` to 2 or 3 and a command runs its seeds in groups of that size. Each seed has a VM of its own, and
 the next group starts when the last VM of a group has ended. The prepare still runs alone. `parallelism` in the target file stays 1.
@@ -908,8 +907,9 @@ the next group starts when the last VM of a group has ended. The prepare still r
 - **The save is checked before every group, and once more after it.** No result of a group counts before the second check. If the save
   has changed, every seed of the group is an error of the host, and the run ends.
 - **A seed that runs out of time beside others is run again alone,** and only that counts. The run says so on standard error. When
-  the run ends before that, because of an error, because you stopped it or because its time budget is used, the seed is not counted, and the
-  run names it. Its row then says `cut`, if it has one: the seed did not run.
+  the run ends before that, because of an error, because you stopped it or because its time budget is used, the seed gives no answer: it
+  counts as inconclusive, its row says why, and the run names it. It may be a hang, so a run in which every other seed passed is then
+  inconclusive (exit 3) and not a pass, as it is with one seed at a time. Run that seed again alone to know.
 - **The time budget (`--budget-secs`) is looked at between groups,** and before a seed is run again alone. It counts from the first group, not from the
   prepare. What has started runs to its end, so a run can pass its budget by the length of one group or of one second run: at most the
   time limit of a trial, and the time to check the save, load the VMs and end them. With one seed at a time it can pass it by one trial.
@@ -920,7 +920,8 @@ the next group starts when the last VM of a group has ended. The prepare still r
   for three guests of 3072 MiB. Under the state directory it must have, for each VM, its logs at their bounds and a copy of the guest's memory,
   and once the size of the save and 2 GiB. If there is too little, the run ends with an error that names both figures, and no VM of
   the group is started. It never runs fewer at once by itself.
-- **A last group of one seed** also starts only when no other VM is there.
+- **A last group of one seed,** and a seed that is run again alone, also start only when no other VM is there and the memory and the disk
+  are enough for one.
 - **The host lock** is taken once for a group and held until its last VM has gone and the save has been checked again. Another
   command that uses the same state directory waits, as it does for one seed. Never run two commands with different state directories at the same time:
   their VMs could be on the same cores.
