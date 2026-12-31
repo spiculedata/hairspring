@@ -19,7 +19,7 @@
 #              comma separated), for a control run. The kernel command line is fixed on the target machine, so a
 #              control image has to carry this itself. It is written in MANIFEST.txt as `launch-off:`, and the image says
 #              so on the console (HS_IMAGE ... off=LIST), so a run prints a TEST IMAGE line and records it in its bundle.
-# --branch-points   EXPERIMENTAL: the launcher looks at its seed again while the program runs and takes a new one, which targets
+# --branch-points   EXPERIMENTAL: the launcher (with --compose the supervisor too) looks at its seed again while the program runs and takes a new one, which targets
 #              with `branch_points = true` need. Without it the launcher is byte for byte the one of the guest kit.
 # --test-programs   also build hs-case, lost-update and hs-ready-case into DIR/bin/test (for test targets; never in the image).
 # --compose MODULES   also build the image for Compose targets (experimental): DIR/initrd-compose.cpio, which is DIR/initrd.cpio
@@ -108,6 +108,7 @@ COMPOSE_OUT=()
 if [ -n "$MODULES" ]; then
 	SUPPATHS=(); for s in $SUPERVISE_SOURCES; do SUPPATHS+=("$HERE/src/$s"); done
 	# shellcheck disable=SC2086
+	[ "$BRANCH" = 0 ] || SUPPATHS+=("$HERE/src/hs_branch.c")
 	"$CC" "${CFLAGS[@]}" "${DEFS[@]}" $SUPERVISE_DEFS -o "$OUT/bin/hs-supervise" "${SUPPATHS[@]}" "${LDFLAGS[@]}"
 	mkdir -p "$OUT/root-compose/hs-modules"
 	install -m 0755 "$OUT/bin/hs-supervise" "$OUT/root-compose/hs-supervise"

@@ -106,8 +106,8 @@ def newc(entries):
     return bytes(out)
 
 
-def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None):
-    """The archive of one target: hs/plan.txt, hs/ready, hs/tree and hs/root/{images,binds,files}/<k>."""
+def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None, branch=None):
+    """The archive of one target: hs/plan.txt, hs/ready, hs/tree, hs/branch when it is given and hs/root/{images,binds,files}/<k>."""
     d = (stat.S_IFDIR | 0o755, 0, 0, 0, b"")
     f = lambda text: (stat.S_IFREG | 0o600, 0, 0, 0, text if isinstance(text, bytes) else text.encode())
     below = []
@@ -123,7 +123,8 @@ def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None):
     # every name is an entry; the bytes of a file with several names count once
     nbytes = sum(-(-len(e[4]) // PAGE) * PAGE if stat.S_ISREG(e[0]) else PAGE if stat.S_ISLNK(e[0]) else 0 for _, e in below if not isinstance(e, str))
     counted = tree if tree is not None else "entries=%d bytes=%d\n" % (len(below), nbytes)
-    return newc([("hs", d), ("hs/plan.txt", f(plan)), ("hs/ready", f(ready)), ("hs/tree", f(counted)), ("hs/root", d)] + below)
+    return newc([("hs", d), ("hs/plan.txt", f(plan)), ("hs/ready", f(ready)), ("hs/tree", f(counted))]
+                + ([("hs/branch", f(branch))] if branch is not None else []) + [("hs/root", d)] + below)
 
 
 def service(name, args, image=0, test=False, env=(), cwd=None, user=None, groups=None, hostname=None, nets=(), hosts=(), mounts=(), readonly=False,

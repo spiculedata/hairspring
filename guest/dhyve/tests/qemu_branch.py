@@ -2,7 +2,8 @@
 """The launcher's second look at its seed, in a real kernel under QEMU, for FUNCTION ONLY: a machine is saved while the
 program runs (QEMU's own migration to a file) and is started again from there with the same or another number in opt/hs/look. QEMU's time is not deterministic, so nothing here says that two runs are equal; the machine tests show that.
 
-Needs an image built with `build_image.sh --branch-points --test-programs`.
+Needs an image built with `build_image.sh --branch-points --test-programs`. When it was built with --compose too, two services of a
+Compose plan are saved and started again in the same way.
   qemu_branch.py --image-dir DIR --kernel VMLINUZ --cc MUSL_CC --scratch NEW_DIR [--qemu QEMU]"""
 import argparse
 import json
@@ -16,6 +17,7 @@ import time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import composekit  # noqa: E402
 import qemu_boot  # noqa: E402
 
 GUEST = os.path.dirname(HERE)
@@ -26,12 +28,12 @@ SAVE_AFTER = "tick 40 "
 class Machine:
     """One QEMU with a control socket. It is stopped by its own handle."""
 
-    def __init__(self, a, folder, initrd, seed, look, incoming=None):
+    def __init__(self, a, folder, initrd, seed, look, incoming=None, memory="256M"):
         os.makedirs(folder)
         self.serial = os.path.join(folder, "serial.txt")
         # A socket's path is short, so it is named from inside its folder.
         fw = {"runner": 1, "seed": seed, "job": seed, "trigger": 0, "look": look}
-        argv = [a.qemu, "-machine", "pc-q35-8.2", "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", "256M",
+        argv = [a.qemu, "-machine", "pc-q35-8.2", "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", memory,
                 "-accel", "tcg,thread=single", "-nic", "none", "-display", "none", "-monitor", "none", "-no-reboot",
                 "-serial", "file:serial.txt", "-qmp", "unix:qmp,server=on,wait=off"]
         for k, v in fw.items():
@@ -125,8 +127,7 @@ class Machine:
 def case(a, mode, check):
     root = qemu_boot.make_target(a.scratch, mode, a.image_dir, ["/hs-branch-case", mode], ready=a.ready_text if mode == "ready" else None)
     program = os.path.join(root, "hs", "root", "hs-branch-case")
-    subprocess.run([a.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-static", "-D_GNU_SOURCE", "-o", program,
-                    os.path.join(GUEST, "programs", "hs_branch_case.c")], check=True)
+    build(a, program)
     with open(os.path.join(root, "hs", "branch"), "w") as f:
         f.write("seed\n")
     qemu_boot.hstree.write_tree_file(root)
@@ -163,6 +164,65 @@ def case(a, mode, check):
             m.stop()
 
 
+def build(a, program):
+    subprocess.run([a.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-static", "-D_GNU_SOURCE", "-o", program,
+                    os.path.join(GUEST, "programs", "hs_branch_case.c")], check=True)
+
+
+def compose_case(a, check):
+    """Two services that each print random bytes of the kernel all the time. After the save the numbers go on as they would have
+    when the machine is given nothing new, and both services get others when it is."""
+    program = os.path.join(a.scratch, "hs-branch-case")
+    build(a, program)
+    with open(program, "rb") as f:
+        image = composekit.Tree().file("x", f.read(), 0o755).dir("tmp", 0o1777).dir("etc")
+    run = ["/x", "plain"]
+    text = composekit.plan([], [composekit.service("side", run), composekit.service("check", run, test=True)])
+    initrd = os.path.join(a.scratch, "compose-initrd.cpio")
+    with open(initrd, "wb") as out, open(os.path.join(a.image_dir, "initrd-compose.cpio"), "rb") as f:
+        out.write(f.read())
+        out.write(composekit.archive(text, [image], branch="seed\n"))
+    save = os.path.join(a.scratch, "compose.save")
+    machines = []
+
+    def machine(name, seed, look, incoming=None):
+        machines.append(Machine(a, os.path.join(a.scratch, "compose-" + name.replace(" ", "-")), initrd, seed, look, incoming, "512M"))
+        return machines[-1]
+
+    def numbers(text, n):
+        return [l.split()[2] for l in composekit.Console(text).of(n) if l.startswith("tick ")]
+
+    def ok(what, right):
+        check("compose", what, right)
+
+    try:
+        first = machine("first", 42, 0)
+        first.wait_for("O1 " + SAVE_AFTER)
+        first.save(save)
+        ok("nothing is said before the save", "HS_BRANCH" not in first.text())
+        after = {}
+        for name, seed, look in (("unchanged", 42, 0), ("unchanged again", 42, 0), ("same seed", 42, 1), ("other", 77, 1)):
+            text = machine(name, seed, look, save).go_on().finish()
+            c = composekit.Console(text)
+            said = c.our("HS_BRANCH")
+            after[name] = [numbers(text, n) for n in (0, 1)]
+            ok(name + ": the test ran to its end", c.our()[-1:] == ["HS_EXIT 0 0"] and "O1 tick 199 " in text)
+            ok(name + ": nothing started again", not c.our("HS_READY") and not c.our("HS_JOB") and not c.our("HS_SVC 0") and not c.our("HS_SVC 1"))
+            ok(name + ": said " + repr(said), said == ([] if look == 0 else ["HS_BRANCH %d" % seed]))
+        # The two services take turns at one source, so the numbers of both are looked at together. A few may differ when the turns do.
+        first_ten = {name: set(both[0][:10] + both[1][:10]) for name, both in after.items()}
+        shared = len(first_ten["unchanged"] & first_ten["unchanged again"])
+        ok("the numbers go on as before when nothing is new (%d of 20)" % shared, shared >= 10)
+        known = {x for name in ("unchanged", "unchanged again", "same seed") for s in after[name] for x in s}
+        for n, who in ((0, "side"), (1, "test")):
+            mine = after["other"][n]
+            old = len([x for x in mine if x in known])
+            ok("%s: other numbers with the other seed (%d of %d are old)" % (who, old, len(mine)), len(mine) > 100 and old <= 2)
+    finally:
+        for m in machines:
+            m.stop()
+
+
 def main():
     p = argparse.ArgumentParser()
     for name in ("image-dir", "kernel", "cc", "scratch"):
@@ -181,6 +241,8 @@ def main():
 
     for mode in ("plain", "ready"):
         case(a, mode, check)
+    if os.path.exists(os.path.join(a.image_dir, "initrd-compose.cpio")):
+        compose_case(a, check)
     return 1 if failed else 0
 
 

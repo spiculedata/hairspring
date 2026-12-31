@@ -265,13 +265,19 @@ taken a moment after the kill: a service that removes its files in that moment c
 an empty file `hosts`, `hostname` and `resolv.conf` in it (`HS_SVC_FAIL <n> etc-readonly 30`), and a service whose volumes start with more than
 its `mem_limit` (`HS_SVC_FAIL <n> setup-memory 12`).
 
+**Branch points (only in an image built with `--branch-points`).** The supervisor looks every 10 ms of guest time at a number the host
+gave the machine, as the launcher does, when the target's archive holds `hs/branch`. With a new number it reads the seed again, prints `HS_BRANCH <seed>`, and starts the
+kernel's random numbers, the start phase and the seeded holds again from that seed. Nothing is started again: a service that has read its seed or
+drawn its random numbers before keeps them. The host does not use this for a Compose target yet.
+
 **Not done:** a name server, IPv6, a way out to the internet, publishing ports to the host. Restarts, stops and link cuts of a service are in the supervisor,
 and only tests use them so far.
 
 **Tests.** `guest/dhyve/tests/run_unit.sh` has the rules without Linux calls. `guest/dhyve/tests/qemu_pack.py` boots a file that
 `hairspring compose pack` wrote, with the host's own code to build the image and to judge the console. `guest/dhyve/tests/qemu_compose.py` boots the image with
-plans made by hand; it covers the start order, health checks, networks, memory kills, stops and link cuts, attempts to leave a box, and with `--postgres`, `--java` and `--go` a small shop with a real
-database, the memory limit as Java sees it, and Go programs of 64 and 32 bits. A boot in QEMU has no save and no restore: the trial goes on from `HS_READY`, and time is the computer's own.
+plans made by hand; it covers the start order, health checks, networks, memory kills, stops and link cuts, attempts to leave a box, the I/O ports after the save, and with `--postgres`, `--java` and `--go` a small shop with a real
+database, the memory limit as Java sees it, and Go programs of 64 and 32 bits. A boot of these has no save and no restore: the trial goes on from `HS_READY`, and time is the computer's own.
+`guest/dhyve/tests/qemu_branch.py` does save and restore, by QEMU's own means: two services go on with new random numbers when they are given another seed.
 
 ## The program's archive and the memory rule
 
