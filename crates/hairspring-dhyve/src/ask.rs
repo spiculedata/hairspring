@@ -124,7 +124,7 @@ fn output(lines: &[Vec<u8>]) -> Vec<AnswerLine> {
     let mut out = Vec::new();
     let mut open: [Option<Vec<u8>>; 2] = [None, None];
     for line in lines {
-        let Some((stream, continues, text)) = frame_of(line, [b'A', b'B']) else {
+        let Some((stream, continues, text)) = frame_of(line, *b"AB") else {
             continue;
         };
         let stderr = stream == b'B';
