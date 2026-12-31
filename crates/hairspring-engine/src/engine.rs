@@ -184,6 +184,12 @@ impl Engine {
             .get(&req.target)
             .ok_or_else(|| EngineError::UnknownTarget(req.target.clone()))?;
         let backend = self.backend_for(spec)?;
+        if req.branch.is_some() && !(backend.takes_branches() && spec.kind.branch_points()) {
+            return Err(EngineError::InvalidRequest(format!(
+                "target `{}` cannot be branched from: that needs the dhyve backend and `branch_points = true`",
+                req.target
+            )));
+        }
         let budget = req
             .budget
             .unwrap_or(spec.budget)

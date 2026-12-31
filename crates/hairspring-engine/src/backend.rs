@@ -1,4 +1,5 @@
 use crate::backend_info::{BackendInfo, BackendLimits, BackendVersion, Capabilities};
+use crate::branch::BranchRequest;
 use crate::config::{Budget, TargetKind, TargetSpec};
 use crate::confirm::{CheckResult, ConfirmRequest};
 use crate::judged::JudgedSink;
@@ -63,6 +64,8 @@ pub struct RunRequest {
     pub finding_sink: Option<FindingSink>,
     /// Told of every trial and finding as it is judged, by every backend that stores trial rows (see [`crate::judged`]).
     pub judged_sink: Option<JudgedSink>,
+    /// Set for a run that starts its seeds at a chosen moment of an earlier trial (see [`crate::branch`]).
+    pub branch: Option<BranchRequest>,
 }
 
 impl RunRequest {
@@ -74,6 +77,13 @@ impl RunRequest {
             mode: RunMode::Search,
             finding_sink: None,
             judged_sink: None,
+            branch: None,
+        }
+    }
+    pub fn with_branch(self, branch: BranchRequest) -> Self {
+        RunRequest {
+            branch: Some(branch),
+            ..self
         }
     }
     pub fn with_budget(self, budget: Budget) -> Self {
@@ -158,6 +168,11 @@ pub trait Backend: Send + Sync {
     /// says no: the run then ends as an error at once.
     fn retries_after_crash(&self) -> bool {
         true
+    }
+    /// Whether [`RunRequest::branch`] is understood. A backend that does not say so is never given such a request, so that
+    /// its seeds cannot run from the usual start and be taken for a branch's.
+    fn takes_branches(&self) -> bool {
+        false
     }
     fn run(
         &self,

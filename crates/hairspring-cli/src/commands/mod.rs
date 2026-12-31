@@ -1,3 +1,4 @@
+pub mod branch;
 mod bugs;
 pub mod check;
 #[cfg(feature = "compose")]
@@ -61,6 +62,7 @@ pub fn dispatch(
         Command::Init => unreachable!("handled above"),
         Command::Targets => inspect::targets(&ctx, out),
         Command::Check(a) => check::run(&ctx, &a, out, err),
+        Command::Branch(a) => branch::run(&ctx, &a, out, err),
         Command::Test(a) => test::run(&ctx, &a, out, err),
         Command::Replay(a) => replay::run(&ctx, &a, out, err),
         Command::Confirm(a) => confirm::run(&ctx, &a, out, err),

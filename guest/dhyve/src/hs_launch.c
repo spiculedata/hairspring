@@ -9,6 +9,7 @@
  * Console lines written here: "O ..." and "E ..." frames (hs_frame.h), HS_LAUNCH_FAIL <stage> <errno>, HS_CUT, HS_OOM,
  * and the one HS_EXIT <code> <signal> last. The exit status of hs-launch is the program's (128 + signal when killed),
  * 125 for its own failure and 126 for a program that did not start; init passes it to hsctl3 exit.
+ * HS_BRANCH <seed> when branch points are built in (HS_BRANCH_POINTS, off by default) and a new seed was taken (hs_branch.h).
  * Features: HS_RNG_PHASE (1a: random stream and start phase) and HS_PREEMPT (1b: seeded preemption), both default on. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -53,6 +54,13 @@
 #endif
 #if HS_PREEMPT
 #include "hs_preempt.h"
+#endif
+#ifndef HS_BRANCH_POINTS
+#define HS_BRANCH_POINTS 0
+#endif
+#if HS_BRANCH_POINTS
+#include "hs_branch.h"
+#include "hsctl3_real.h"
 #endif
 
 #define FD_SCAN_MAX 256
@@ -333,6 +341,14 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 	int realtime_early = ready && !(off & HS_OFF_PREEMPT);
 #endif
 
+#if HS_BRANCH_POINTS
+	hs_branch look;
+	int look_on = hs_branch_wanted(HS_BRANCH_FILE);
+
+	if (look_on < 0)
+		return report_fail("branch", errno);
+#endif
+
 	memset(&rs, 0, sizeof(rs));
 	close_inherited();
 	if (load_target(&f) != 0)
@@ -475,6 +491,13 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 		deadline = now_ns() + (long long)pt.interval_ns;
 	}
 #endif
+#if HS_BRANCH_POINTS
+	if (!ready)
+		(void)snprintf(seedtxt, sizeof(seedtxt), "%s", seed_text);
+	/* Only now: a program that was started later would have the I/O ports too. */
+	if (look_on && hs_branch_start(&look, &hs_real_ops, seedtxt) != 0)
+		return ready_fail("branch", EPERM);
+#endif
 	while (!reaped) {
 		long long wait_ns = POLL_TICK_NS;
 		pid_t w;
@@ -490,7 +513,33 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 #endif
 		if (ready && !rs.offered && wait_ns > SEED_TICK_NS)
 			wait_ns = SEED_TICK_NS;
+#if HS_BRANCH_POINTS
+		if (look_on && wait_ns > HS_BRANCH_LOOK_NS)
+			wait_ns = HS_BRANCH_LOOK_NS;
+#endif
 		wait_and_pump(&pp, wait_ns, &orig);
+#if HS_BRANCH_POINTS
+		if (look_on) {
+			int fresh = hs_branch_look(&look, seedtxt);
+
+			if (fresh < 0)
+				return ready_fail("branch", EIO);
+			if (fresh > 0) { /* every seeded part starts again from the new seed, in the order of a start */
+				hs_rng_seed(&rng, look.seed);
+				hs_plan_prelude(&rng, &pre);
+				if (HS_RNG_PHASE && !(off & HS_OFF_RNG) && add_entropy(&pre) != 0)
+					return ready_fail("entropy", errno);
+				if (HS_RNG_PHASE && !(off & HS_OFF_PHASE))
+					hs_burn(pre.phase_branches);
+#if HS_PREEMPT
+				if (!(off & HS_OFF_PREEMPT)) {
+					hs_plan_point(&rng, &pt);
+					deadline = now_ns() + (long long)pt.interval_ns;
+				}
+#endif
+			}
+		}
+#endif
 		if (ready) {
 			int rc = ready_service(&rs, seedtxt);
 

@@ -11,7 +11,7 @@
 //!   `director_chain`): a READY at `stop_seq + 1` is checkpointed by the callback, checked held and answered SHUTDOWN.
 //!
 //! Any STOPPED event is answered with SHUTDOWN and counted: it is how a trial that ran into the branch limit looks.
-use crate::runlog::{stop_held_in, RestoreScan, RestoreScanKeys, ScanState};
+use crate::runlog::{line_held_in, stop_text_of, RestoreScan, RestoreScanKeys, ScanState};
 use crate::safe_open::open_regular;
 use crate::wire::{Kind, Message, WireError, SIZE};
 use std::io::{BufReader, Read, Write};
@@ -30,6 +30,8 @@ pub enum Mode {
     Make,
     Restore,
     Chain,
+    /// As `Chain`, but the second stop is a STOPPED at the count the resume asked for (`branch_target`).
+    StopAt,
 }
 
 /// Everything the endpoint needs to know.
@@ -169,7 +171,7 @@ fn progress_of(report: &Report, mode: Mode) -> u8 {
     let done = match mode {
         Mode::Make => report.shutdown_sent && report.close == Some(CloseWhy::Delay),
         Mode::Restore => report.resume == ResumeResult::Seen,
-        Mode::Chain => {
+        Mode::Chain | Mode::StopAt => {
             report.resume == ResumeResult::Seen
                 && report.shutdown_sent
                 && report.close == Some(CloseWhy::Delay)
@@ -440,7 +442,20 @@ fn handle(
     on_ready: &mut OnReady,
     report: &mut Report,
 ) -> Result<(), ControlError> {
-    match event.kind() {
+    // The replay of a save at a branch count is a STOPPED; it is this restore's first event, as READY is another's.
+    let replay = event.kind() == Some(Kind::Stopped)
+        && report.resume_sent == 0
+        && ctx
+            .spec
+            .restore
+            .as_ref()
+            .is_some_and(|k| k.kind == Kind::Stopped);
+    let kind = if replay {
+        Some(Kind::Ready)
+    } else {
+        event.kind()
+    };
+    match kind {
         Some(Kind::Ready) => {
             report.ready += 1;
             ctx.ready_seen.store(true, Ordering::SeqCst);
@@ -450,7 +465,7 @@ fn handle(
             match ctx.spec.mode {
                 Mode::Make => make(ctx, conn, event, on_ready, report),
                 Mode::Restore => restore(ctx, conn, event, report, None),
-                Mode::Chain => restore(ctx, conn, event, report, Some(on_ready)),
+                Mode::Chain | Mode::StopAt => restore(ctx, conn, event, report, Some(on_ready)),
             }
         }
         Some(Kind::Stopped) => {
@@ -487,9 +502,11 @@ fn shutdown_and_close(
     check_held: bool,
 ) -> Result<(), ControlError> {
     if check_held {
-        let held = open_regular(&ctx.spec.run_log)
-            .ok()
-            .and_then(|f| stop_held_in(BufReader::new(f), event.stop_seq, event.branch_count));
+        let held = open_regular(&ctx.spec.run_log).ok().and_then(|f| {
+            let kind = event.kind().unwrap_or(Kind::Ready);
+            let stop = stop_text_of(kind, event.stop_seq, event.branch_count);
+            line_held_in(BufReader::new(f), &stop)
+        });
         report.held = Some(held == Some(true));
         if held != Some(true) {
             close(report, conn, CloseWhy::NotHeld);
@@ -529,7 +546,8 @@ fn restore(
         return Ok(());
     };
     // The replayed stop must be the one the checkpoint recorded; answering another would be answering the wrong stop.
-    if event.stop_seq != keys.stop_seq
+    if event.kind() != Some(keys.kind)
+        || event.stop_seq != keys.stop_seq
         || event.branch_count != keys.branch_count
         || event.vtime_ns != keys.vtime_ns
         || event.vcpu_id != keys.vcpu_id
@@ -609,6 +627,11 @@ fn restore(
             return Ok(());
         }
         if let Some(event) = poll_event(ctx, conn, &mut closed)? {
+            if event.kind() == Some(Kind::Stopped) && ctx.spec.mode == Mode::StopAt {
+                // The count that was asked for was reached while the log was still being read.
+                pending = Some(event);
+                continue;
+            }
             if event.kind() == Some(Kind::Stopped) {
                 report.stopped += 1;
                 report.resume = ResumeResult::Unseen("the VM stopped again".to_string());

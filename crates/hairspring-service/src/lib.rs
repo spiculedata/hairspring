@@ -23,6 +23,7 @@ pub mod ndjson;
 mod output_reader;
 mod output_search;
 mod output_view;
+mod points;
 mod properties;
 mod property_query;
 mod query;
@@ -62,6 +63,9 @@ pub use output_search::{
     DEFAULT_CONTEXT_LINES, DEFAULT_OUTPUT_HITS, DEFAULT_OUTPUT_TRIALS, MAX_CONTEXT_LINES,
     MAX_NEEDLE_CHARS, MAX_OUTPUT_HITS, MAX_OUTPUT_TRIALS,
 };
+pub use points::{
+    BranchView, RunPoints, StartBranch, DEFAULT_BRANCHES_LISTED, MAX_BRANCHES_LISTED,
+};
 pub use query::{
     PropertyQuery, SeedQuery, StripQuery, TrialQuery, DEFAULT_PAGE, MAX_PAGE, MAX_PREFIX_BYTES,
     MAX_SEED_PAGE, MAX_STRIP_PAGE,
@@ -85,6 +89,7 @@ pub use workers_view::{
 
 use hairspring_core::bundle::Bundle;
 pub use hairspring_engine::backend::ReplayOptions;
+use hairspring_engine::branch::BranchRequest;
 use hairspring_engine::engine::Engine;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome, RunStatus, Step};
@@ -162,6 +167,19 @@ fn new_secret() -> Result<String> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| ServiceError::Internal(format!("cannot read random bytes: {e}")))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The notes a run finished with, from its `finished` event. A run without any, or one stored before they were kept,
+/// has none; text that is not as expected is left out, never trusted.
+fn warnings_in(finished: &serde_json::Value) -> Vec<String> {
+    let listed = finished.get("warnings").and_then(|w| w.as_array());
+    listed
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .take(sanitize::MAX_WARNINGS)
+        .map(sanitize::public_text)
+        .collect()
 }
 
 fn summary(f: &FailureRecord) -> FailureSummary {
@@ -251,6 +269,20 @@ impl Service {
         mode: RunMode,
         range_named: bool,
     ) -> Result<RunRecord> {
+        self.queue_run(engine, req, mode, range_named, None, |_| Ok(()))
+    }
+
+    /// Creates the run and queues its job. `link` is called between the two; when it fails the run ends as an error, and
+    /// no worker ever sees it.
+    fn queue_run(
+        &self,
+        engine: &Engine,
+        req: &StartRun,
+        mode: RunMode,
+        range_named: bool,
+        branch: Option<BranchRequest>,
+        link: impl FnOnce(&RunRecord) -> Result<()>,
+    ) -> Result<RunRecord> {
         if req.target.is_empty() || req.target.len() > MAX_TARGET_LEN {
             return Err(ServiceError::InvalidRequest(
                 "target must be 1-64 characters".to_string(),
@@ -276,6 +308,7 @@ impl Service {
             ),
             mode,
             range_named,
+            branch,
         };
         let json = serde_json::to_string(&payload)
             .map_err(|e| ServiceError::InvalidRequest(e.to_string()))?;
@@ -289,6 +322,10 @@ impl Service {
             },
             now,
         )?;
+        if let Err(e) = link(&run) {
+            self.finalise_run_as_error(&run.id, &sanitize::public_text(&e.to_string()))?;
+            return Err(e);
+        }
         self.store.enqueue_job(&run.id, JOB_KIND_RUN, &json, now)?;
         Ok(run)
     }
@@ -320,7 +357,7 @@ impl Service {
                 run.state,
                 RunState::Passed | RunState::Inconclusive | RunState::Failed
             );
-        let warnings = self.stored_warnings(id)?;
+        let warnings = warnings_in(&self.finished_event(id)?);
         Ok(Some(RunDetail {
             run,
             failures,
@@ -453,6 +490,7 @@ impl Service {
             false => None,
         };
         let cuts = self.cut_rows(&run, inconclusive)?;
+        let finished = self.finished_event(run_id)?;
         let coverage = match rows_held {
             Some(_) => None,
             None => completion::seed_coverage(&run, trials, cuts),
@@ -479,7 +517,8 @@ impl Service {
                 coverage,
                 no_answer,
                 rows_held,
-                warnings: self.stored_warnings(run_id)?,
+                warnings: warnings_in(&finished),
+                saved_point: points::saved_point_in(&finished),
             }
             // The state stored now says this itself. It is worked out again for runs stored as passed before it did.
             .named_if(sweep::range_named_of(&run.config_json)),
@@ -497,35 +536,6 @@ impl Service {
             after = last.id;
             if events.iter().any(|e| e.kind == FAILING_TRIAL_DROPPED) {
                 return Ok(true);
-            }
-        }
-    }
-
-    /// The notes the run finished with, from its `finished` event. A run without any, or one stored before they were kept,
-    /// has none; text that is not as expected is left out, never trusted.
-    fn stored_warnings(&self, run_id: &str) -> Result<Vec<String>> {
-        let mut after = 0;
-        loop {
-            let events = self.store.list_events(run_id, after, MAX_EVENTS)?;
-            let Some(last) = events.last() else {
-                return Ok(Vec::new());
-            };
-            after = last.id;
-            let found = events.iter().rev().find(|e| e.kind == "finished");
-            if let Some(event) = found {
-                let value: serde_json::Value =
-                    serde_json::from_str(&event.payload_json).unwrap_or_default();
-                return Ok(value
-                    .get("warnings")
-                    .and_then(|w| w.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str())
-                            .take(sanitize::MAX_WARNINGS)
-                            .map(sanitize::public_text)
-                            .collect()
-                    })
-                    .unwrap_or_default());
             }
         }
     }

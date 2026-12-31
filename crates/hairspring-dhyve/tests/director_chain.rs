@@ -97,6 +97,7 @@ impl Env {
             mode,
             run_log: self.log(),
             restore: Some(RestoreScanKeys {
+                kind: hairspring_dhyve::wire::Kind::Ready,
                 stop_seq: 3,
                 branch_count: 1000,
                 vtime_ns: 5,
