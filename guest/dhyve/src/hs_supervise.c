@@ -43,6 +43,7 @@
 #include "hs_ready_run.h"
 #include "hs_rng.h"
 #include "hs_root.h"
+#include "hs_seedfile.h"
 #include "hs_tree.h"
 #include "hsctl3_real.h"
 
@@ -119,6 +120,7 @@ static unsigned char g_volume_used[HS_PLAN_MOUNTS];
 static hs_share g_share;
 static hs_agenda g_agenda;
 static sigset_t g_mask;      /* the mask the supervisor was started with; the programs get it too */
+static int g_seed_dir = -1;  /* the folder of the file with the present seed, which every service sees */
 static int g_own_pids = -1;  /* the supervisor's own process namespace */
 static pid_t g_skip[HS_PLAN_SERVICES];
 static int g_trial;          /* after the restore */
@@ -1098,6 +1100,11 @@ static int set_up_guest(void)
 			return report_fail("network", errno);
 	if (mkdir(HS_RUN, 0755) != 0 || hs_box_shared() != 0)
 		return report_fail("run-folder", errno);
+	/* A file system of its own: a service can fill the one that its volumes are on. */
+	if (mkdir(HS_BOX_SEED, 0755) != 0 ||
+	    mount("tmpfs", HS_BOX_SEED, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=64k") != 0 || (g_seed_dir = open(HS_BOX_SEED, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0 ||
+	    hs_seedfile_put(g_seed_dir, HS_SEEDFILE_FIRST) != 0)
+		return report_fail("seed-file", errno);
 	return 0;
 }
 
@@ -1344,6 +1351,8 @@ static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
 		return stop_run("ports", errno);
 	if (fresh <= 0)
 		return fresh < 0 ? stop_run("branch", EIO) : 0;
+	if (hs_seedfile_put(g_seed_dir, seed) != 0)
+		return stop_run("seed-file", errno);
 	hs_rng_seed(rng, g_look.seed);
 	hs_plan_prelude(rng, &pre);
 	if (!(off & HS_OFF_RNG) && add_entropy(&pre) != 0)
@@ -1400,6 +1409,8 @@ static int trial(unsigned off)
 	/* The reads took the I/O ports. A health check or a service that is started from now on would have them too. */
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
+	if (hs_seedfile_put(g_seed_dir, seed) != 0)
+		return stop_run("seed-file", errno);
 	if (start_program(g_plan.test, seed, &w) != 0) {
 		(void)stop_run_for(g_plan.test, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
 		return RC_NOSTART;
