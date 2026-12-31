@@ -37,6 +37,9 @@ pub enum Command {
     Targets,
     /// Explore targets for property violations; exit 1 if any is found.
     Test(TestArgs),
+    /// Experimental: run other seeds from a chosen moment of a stored trial (targets of the dhyve backend with
+    /// `branch_points = true`).
+    Branch(BranchArgs),
     /// Visit every reachable state of a simulation target within stated limits; exit 1 if one violates.
     Check(CheckArgs),
     /// Replay a bundle (file, `-` for stdin, or stored hash); exit 1 if it still fails.
@@ -142,6 +145,42 @@ pub struct TestArgs {
     pub confirm: bool,
     #[arg(long, value_enum, default_value = "text")]
     pub format: Format,
+    /// Where to write bundle files for failures.
+    #[arg(long, default_value = ".hairspring/bundles")]
+    pub bundle_dir: PathBuf,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "The trial is run again up to the point, and to its end from the save made there. When it does not run the same way as before, nothing is run from it. The branch is a run of its own; the run it starts from does not change.\n\nExit codes are those of `hairspring test --sweep`: 0 no violation, 1 a violation, 2 error (including a trial that did not run the same way again), 3 inconclusive."
+)]
+pub struct BranchArgs {
+    /// The run that holds the trial (run_...). It must be finished.
+    pub run: String,
+    /// The trial, by its number in the run (the first is 0).
+    #[arg(long)]
+    pub trial: u64,
+    /// The point as a count of branches after the save the trial started from.
+    #[arg(long, value_name = "COUNT", conflicts_with = "after_line")]
+    pub at: Option<u64>,
+    /// The point as the moment right after an output line that holds TEXT.
+    #[arg(long, value_name = "TEXT")]
+    pub after_line: Option<String>,
+    /// Which of the lines that hold the text, counted from 1.
+    #[arg(long, default_value_t = 1, requires = "after_line")]
+    pub occurrence: u32,
+    /// How many seeds to run from the point.
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=hairspring_engine::branch::MAX_BRANCH_SEEDS))]
+    pub seeds: u64,
+    /// The first of them (default: random; always printed).
+    #[arg(long)]
+    pub first_seed: Option<u64>,
+    /// The wall-clock budget in seconds.
+    #[arg(long)]
+    pub budget_secs: Option<u64>,
+    /// Only repeat the trial and list its output lines, each with its count for --at. Nothing is saved, run or stored.
+    #[arg(long, conflicts_with_all = ["at", "after_line", "seeds", "first_seed"])]
+    pub list_lines: bool,
     /// Where to write bundle files for failures.
     #[arg(long, default_value = ".hairspring/bundles")]
     pub bundle_dir: PathBuf,

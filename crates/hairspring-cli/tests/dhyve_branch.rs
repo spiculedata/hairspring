@@ -1,0 +1,100 @@
+//! `hairspring branch` through the real command line against the stand-in VM programs, with the local store. Build the
+//! stand-ins first (see dhyve_ready.rs).
+#![cfg(all(unix, feature = "dhyve-fake"))]
+mod common;
+use common::dhyve::{text, Rig};
+
+const CONFIG: &str = "[target.t]\nkind = \"process\"\nbackend = \"dhyve\"\ncommand = [\"/bin/app\"]\nrootfs = \"rootfs\"\ntrial_timeout_secs = 3\ncheckpoint_at = \"ready\"\n";
+const PROGRAM: &str =
+    "200 O started {seed}\n4000 O half way {seed}\n9000 O late {seed}\n20000 exit\n";
+
+fn rig(name: &str, points: bool) -> Rig {
+    let rig = Rig::new(name, &["user timeline"]);
+    let on = if points { "branch_points = true\n" } else { "" };
+    std::fs::write(rig.root.join("hairspring.toml"), format!("{CONFIG}{on}")).unwrap();
+    std::fs::write(
+        rig.root.join("img/initrd"),
+        b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH end",
+    )
+    .unwrap();
+    std::fs::write(rig.root.join("fake/timeline"), PROGRAM).unwrap();
+    std::fs::write(rig.root.join("fake/ctl"), "cpu_entry=long\n").unwrap();
+    rig
+}
+
+/// Runs seeds 101 to 104 and gives the id of the run.
+fn parent(rig: &Rig) -> String {
+    let args = ["test", "t", "--sweep", "--seeds", "101..105"];
+    let o = rig.command(&args).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let o = rig.command(&["results"]).output().unwrap();
+    let said = text(&o);
+    let id = said.split_whitespace().find(|w| w.starts_with("run_"));
+    id.unwrap_or_else(|| panic!("{said}")).to_string()
+}
+
+fn branch(rig: &Rig, run: &str, more: &[&str]) -> (Option<i32>, String) {
+    let args = [&["branch", run, "--trial", "1"], more].concat();
+    let o = rig.command(&args).output().unwrap();
+    (o.status.code(), text(&o))
+}
+
+#[test]
+fn a_branch_is_run_stored_and_shown_and_leaves_no_save_behind() {
+    let rig = rig("branch", true);
+    let run = parent(&rig);
+    let (code, lines) = branch(&rig, &run, &["--list-lines"]);
+    assert_eq!(code, Some(0), "{lines}");
+    let half = lines.lines().find(|l| l.contains("half way 102")).unwrap();
+    let count = half.split_whitespace().next().unwrap();
+
+    let by_line = [
+        "--after-line",
+        "half way",
+        "--seeds",
+        "3",
+        "--first-seed",
+        "500",
+    ];
+    let (code, said) = branch(&rig, &run, &by_line);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("(seeds 500..503)"), "{said}");
+    let from = format!("branch of {run} trial 1 (seed 102), at {count} branches after the save, right after the output line `half way 102`");
+    assert!(said.contains(&from), "{from}\n{said}");
+    let child = said.split("as run_").nth(1).unwrap();
+    let child = format!("run_{}", child.split_whitespace().next().unwrap());
+    let shown = text(&rig.command(&["show", &child]).output().unwrap());
+    assert!(shown.contains(&from), "{shown}");
+
+    let (code, two) = branch(&rig, &child, &["--at", "3000", "--seeds", "2"]);
+    assert_eq!(code, Some(0), "{two}");
+    assert!(
+        two.contains(&format!("at {count} + 3000 branches")),
+        "{two}"
+    );
+
+    let left = std::fs::read_dir(rig.root.join("st")).unwrap();
+    for entry in left.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let inside = std::fs::read_dir(entry.path()).map_or(0, |d| d.count());
+        assert!(!name.starts_with("ckpt") || inside == 0, "{name} is left");
+    }
+}
+
+#[test]
+fn what_cannot_be_branched_is_refused_with_the_reason() {
+    let off = rig("branch-off", false);
+    let run = parent(&off);
+    let (code, said) = branch(&off, &run, &["--at", "100"]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("does not have `branch_points = true`"),
+        "{said}"
+    );
+    let (code, said) = branch(&off, &run, &[]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("--at") && said.contains("--after-line"),
+        "{said}"
+    );
+}
