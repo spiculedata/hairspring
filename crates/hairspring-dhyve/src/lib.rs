@@ -63,6 +63,7 @@ pub mod trial;
 pub mod user_judge;
 mod user_run;
 pub mod userdata;
+mod vm_end;
 pub mod vmargs;
 pub mod vmname;
 pub mod wire;

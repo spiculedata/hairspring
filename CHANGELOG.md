@@ -17,6 +17,9 @@
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.
+- dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
+  finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
+  more. See `docs/dhyve-internals.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with

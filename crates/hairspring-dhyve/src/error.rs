@@ -22,6 +22,8 @@ pub enum InfraKind {
     NoExitStatus,
     /// The console log holds an exit report, and the VM did not end as that report says.
     ExitReportMismatch,
+    /// The VM program ended because the guest was not stopped at the count it was told to stop at.
+    WrongStop,
     InputFiles,
     Checkpoint,
     ShutdownFailed,
@@ -63,6 +65,9 @@ impl InfraKind {
             InfraKind::NoExitStatus => "the VM ended without reporting an exit status",
             InfraKind::ExitReportMismatch => {
                 "the program's exit report does not match how the VM ended"
+            }
+            InfraKind::WrongStop => {
+                "the machine did not stop at the count it was told to; this trial gives no answer"
             }
             InfraKind::InputFiles => "the input files were not as written",
             InfraKind::Checkpoint => "the checkpoint could not be made or read",
@@ -129,7 +134,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 34] = [
+    const ALL: [InfraKind; 35] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -146,6 +151,7 @@ mod tests {
         InfraKind::SerialMissing,
         InfraKind::NoExitStatus,
         InfraKind::ExitReportMismatch,
+        InfraKind::WrongStop,
         InfraKind::InputFiles,
         InfraKind::Checkpoint,
         InfraKind::ShutdownFailed,

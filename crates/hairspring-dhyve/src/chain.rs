@@ -21,6 +21,7 @@ use crate::prepare::{wait_settled, Prepared};
 use crate::runlog::RestoreScanKeys;
 use crate::session::{Ended, Session, Watch};
 use crate::trial::inputs_error;
+use crate::vm_end::wrong_stop;
 use crate::vmargs::restore_args;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
@@ -68,10 +69,10 @@ impl ChainError {
     }
 
     fn infra(e: InfraError) -> ChainError {
-        let end = if e.kind == InfraKind::CheckpointChanged {
-            ChainEnd::C1ChangedInSlice
-        } else {
-            ChainEnd::OtherInfra
+        let end = match e.kind {
+            InfraKind::CheckpointChanged => ChainEnd::C1ChangedInSlice,
+            InfraKind::WrongStop => ChainEnd::WrongStop,
+            _ => ChainEnd::OtherInfra,
         };
         ChainError {
             end,
@@ -407,9 +408,13 @@ impl Session {
         // Read before the VM is ended: a kill that lands while the save runs is a different row.
         let saving = guard.saving();
         let (exit, report) = guard.finish().map_err(ChainError::infra)?;
+        let wrong_stop = wrong_stop(exit, &run.run_log);
         if !self.keep_all {
             keep_tail(&run.run_log);
             keep_tail(&run.uart_log);
+        }
+        if let Some(e) = wrong_stop {
+            return Err(ChainError::infra(e));
         }
         let refused = refused.load(Ordering::SeqCst);
         if let Some(end) = classify(ended, saving, refused, &report, exit) {

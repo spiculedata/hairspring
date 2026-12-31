@@ -13,6 +13,7 @@ use crate::logs::{keep_tail, len_now, Breach};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
 use crate::spawn::Spawner;
+use crate::vm_end::wrong_stop;
 use crate::vmargs::prepare_args;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
@@ -277,6 +278,9 @@ impl Session {
         // As it stood when the wait ended: ending the VM takes a moment, and a `ready` said meanwhile came too late.
         let ready_in_time = guard.ready_seen();
         let (exit, report) = guard.finish()?;
+        if let Some(e) = wrong_stop(exit, &run.run_log) {
+            return Err(e);
+        }
         let end = self.check_prepare_end(ended, &report, ready_in_time, exit);
         let logs = self.read_prepare_logs(run, end.is_ok())?;
         let end =
