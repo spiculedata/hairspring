@@ -51,8 +51,38 @@ fn row_of(
         judged: &judged,
         serial: Some(&serial),
         framed: true,
+        project: None,
     };
     records.row(seq, seed, verdict, "", 5, &evidence)
+}
+
+#[test]
+fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() {
+    let console = "HS_SVC 0 db\nO0 before the save\nHS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\n\
+        O0 a row\nE0+ a long\nE0  line\nO2 paid\nE2 slow\nO1 lost\nHS_CUT 1\nHS_SVC_END 0 1\nHS_EXIT 0 0\n";
+    let project = crate::compose_judge::tests::shop();
+    let serial = parse(console.as_bytes(), false);
+    let evidence = Evidence {
+        judged: &judged(0),
+        serial: Some(&serial),
+        framed: false,
+        project: Some(&project),
+    };
+    let row = Records::default().row(0, 7, ReportedVerdict::Violation, "", 5, &evidence);
+    let v = output(&row);
+    assert_eq!(
+        (&v["stdout"], &v["stderr"]),
+        (&"paid\n".into(), &"slow\n".into())
+    );
+    assert!(v.get(INCOMPLETE_KEY).is_none());
+    let services = v["services"].as_array().unwrap();
+    assert_eq!(services.len(), 2);
+    assert_eq!(
+        services[0],
+        serde_json::json!({"name": "db", "stdout": "a row\n", "stderr": "a long line\n"})
+    );
+    assert_eq!(services[1]["name"], "web");
+    assert_eq!(services[1][INCOMPLETE_KEY], true);
 }
 
 fn output(row: &TrialReport) -> Value {
@@ -230,6 +260,7 @@ fn a_console_without_frames_is_kept_as_it_is() {
         judged: &judged,
         serial: Some(&serial),
         framed: false,
+        project: None,
     };
     let row = Records::default().row(0, 7, PASS, "", 5, &evidence);
     let v = output(&row);
@@ -248,6 +279,7 @@ fn a_trial_with_no_console_has_its_verdict_only() {
         judged: &judged,
         serial: None,
         framed: true,
+        project: None,
     };
     let row = Records::default().row(0, 7, ReportedVerdict::Infra, "no", 5, &evidence);
     assert!(row.output.is_none() && row.detail.is_none());

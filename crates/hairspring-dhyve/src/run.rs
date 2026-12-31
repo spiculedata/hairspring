@@ -734,6 +734,7 @@ fn run_loop(
             judged: &judged,
             serial: trial.serial.as_ref(),
             framed: user.is_some(),
+            project: session.project.as_deref(),
         };
         tally.log.push(
             tally

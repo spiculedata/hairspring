@@ -156,7 +156,7 @@ fn a_failing_test_is_a_finding_with_every_service_in_its_bundle() {
 #[test]
 fn a_sweep_tells_findings_from_seeds_that_say_nothing() {
     let shop = shop("cb-sweep");
-    shop.rig.events(&["HS_SVC_END 0 1"]);
+    shop.rig.events(&["O0 the last row", "HS_SVC_END 0 1"]);
     let sweep = RunRequest::new("shop", 1).with_mode(RunMode::Sweep);
     let out = shop.run_as(&shop.backend(), sweep.clone(), 2);
     let verdicts: Vec<ReportedVerdict> = out.trial_log.iter().map(|t| t.verdict).collect();
@@ -166,6 +166,11 @@ fn a_sweep_tells_findings_from_seeds_that_say_nothing() {
         .unwrap()
         .message
         .starts_with("service db ended with code 1 while"));
+    let kept: serde_json::Value =
+        serde_json::from_str(out.trial_log[0].output.as_ref().unwrap()).unwrap();
+    assert_eq!(kept["services"][0]["name"], "db");
+    assert_eq!(kept["services"][0]["stdout"], "the last row\n");
+    assert_eq!(kept["services"].as_array().unwrap().len(), 2);
     shop.rig.reset();
     shop.rig
         .events(&["HS_SVC_OOM 0 guest", "HS_SVC_END 0 137", "HS_OOM"]);

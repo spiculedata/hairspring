@@ -240,6 +240,10 @@ the project.
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
 has its last lines (`service_output.NAME`). What packing left out or changed is repeated beside the finding, because it can be the reason for it.
 
+The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
+The test's output is the trial's own, and the other services are listed by name (`services`), each with a quarter of the test's room. Only what came
+after the save is in it. In the trial's record only the test's SDK properties are kept, though a failed one in any service is a finding.
+
 A seed repeats only with the same input: the file, the guest image, the memory and the versions. The start of a run prints a short id of all that.
 
 **When it doesn't get that far**

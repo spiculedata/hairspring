@@ -51,6 +51,8 @@ pub(crate) struct ServiceLog {
     pub started: bool,
     /// Every line of its two streams, in the order they were written.
     pub output: Vec<Vec<u8>>,
+    pub stdout: Vec<Vec<u8>>,
+    pub stderr: Vec<Vec<u8>>,
     pub check_output: Vec<Vec<u8>>,
     pub last_check: Option<i32>,
     pub end: Option<i32>,
@@ -191,10 +193,13 @@ impl ComposeLog {
 
     fn keep(&mut self, letter: u8, service: usize, line: Vec<u8>) {
         let service = &mut self.services[service];
-        match letter {
-            b'H' => service.check_output.push(line),
-            _ => service.output.push(line),
-        }
+        let stream = match letter {
+            b'H' => return service.check_output.push(line),
+            b'E' => &mut service.stderr,
+            _ => &mut service.stdout,
+        };
+        stream.push(line.clone());
+        service.output.push(line);
     }
 
     fn service(&mut self, n: &str) -> Option<&mut ServiceLog> {
