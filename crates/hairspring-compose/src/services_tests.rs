@@ -351,6 +351,15 @@ fn nothing_that_is_written_for_a_folder_in_memory_a_secret_or_a_name_is_dropped(
         assert!(text.lines().any(|l| l == line), "{line}: {text}");
     }
     assert!(!text.contains("gw"));
+    let of_limit = |n: &&String| n.contains("limit of its memory");
+    let said: Vec<&String> = built.notices.iter().filter(of_limit).collect();
+    assert_eq!(said.len(), 1, "{:?}", built.notices);
+    assert!(
+        said[0].starts_with("service check: ") && said[0].contains("the files it writes count"),
+        "{said:?}"
+    );
+    let without = built_with(json!({"check": {}}), json!({}), with_command()).unwrap();
+    assert!(!without.notices.iter().any(|n| of_limit(&n)));
 }
 
 #[test]

@@ -14,6 +14,7 @@ pub(crate) fn look(
 ) -> Result<(), String> {
     look_at_health(plan, notices)?;
     look_at_names(plan, notices);
+    look_at_memory(plan, notices);
     look_at_binds(plan, binds, project_dir, notices);
     Ok(())
 }
@@ -51,6 +52,16 @@ fn look_at_names(plan: &Plan, notices: &mut Vec<String>) {
         notices.push(format!(
             "several services are called {name} on the network {}: only one of them is found by that name",
             plan.networks[*network]
+        ));
+    }
+}
+
+/// There is no disk, so a limit that is enough with Docker may not be enough here.
+fn look_at_memory(plan: &Plan, notices: &mut Vec<String>) {
+    for service in plan.services.iter().filter(|s| s.memory.is_some()) {
+        notices.push(format!(
+            "service {}: has a limit of its memory, and the files it writes count towards it, because all files are in memory. It may need a higher limit than with Docker",
+            service.name
         ));
     }
 }
