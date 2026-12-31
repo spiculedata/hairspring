@@ -39,7 +39,7 @@ pub fn exec(
         time_ms: args.time_ms,
         limit: args.output_kib * KIB,
     };
-    let answer = answer(ctx, &args.point, ask, out, err)?;
+    let answer = answer(ctx, &args.point, ask, None, out, err)?;
     for line in &answer.lines {
         let stream = if line.stderr { "err" } else { "out" };
         writeln!(out, "{stream} | {}", printable(&line.text))?;
@@ -92,8 +92,8 @@ pub fn copy(
         time_ms: MAX_TIME_MS,
         limit: MAX_FILE_BYTES,
     };
-    let answer = answer(ctx, &args.point, ask, out, err)?;
-    write_target(&args.local_file, args.overwrite, &answer.file)?;
+    let save = |bytes: &[u8]| write_target(&args.local_file, args.overwrite, bytes);
+    let answer = answer(ctx, &args.point, ask, Some(&save), out, err)?;
     writeln!(
         out,
         "wrote {} ({} bytes, SHA-256 {})",
@@ -104,11 +104,15 @@ pub fn copy(
     Ok(crate::EXIT_OK)
 }
 
-/// Checks, logs, runs and logs again. The answer is one that has an end; what the guest could not do is an error.
+/// Writes the file that was read out.
+type Save<'a> = &'a dyn Fn(&[u8]) -> CmdResult<()>;
+
+/// Checks, logs, runs, saves a file and logs again. The answer is one that has an end; what the guest could not do is an error.
 fn answer(
     ctx: &Ctx,
     args: &PointArgs,
     ask: Ask,
+    save: Option<Save>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> CmdResult<Answer> {
@@ -147,7 +151,15 @@ fn answer(
         !interrupt::requested()
     });
     let answered = read_outcome(outcome);
-    if let Err(e) = entry.end(describe_end(&answered)) {
+    let mut end = describe_end(&answered);
+    let mut saved = Ok(());
+    if let (Some(save), Ok((_, answer))) = (save, &answered) {
+        if matches!(answer.end, End::Done { .. }) {
+            saved = save(&answer.file);
+            end["written"] = json!(saved.is_ok());
+        }
+    }
+    if let Err(e) = entry.end(end) {
         writeln!(
             err,
             "warning: how it ended could not be written to the log: {e}"
@@ -157,6 +169,7 @@ fn answer(
     if let End::NotDone { step, errno } = &answer.end {
         return Err(why_not(step, *errno).into());
     }
+    saved?;
     writeln!(
         out,
         "EXPERIMENT, not a test result: a copy of {} trial {} (seed {}), at {branches} branches after the save. It is no run and no finding, and counts in no rate.",

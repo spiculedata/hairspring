@@ -722,7 +722,7 @@ the program's file system. On this side only the file you name is written, with 
 **What to trust.** The program and the command are root in the guest and could forge the answer. Take it as what the guest said.
 
 **The log.** Each use is written to `exec.log` in the folder of the local results database (`.hairspring/` by default, also when the results are in PostgreSQL),
-mode 0600: a line before it starts, with the whole command, and a line when it has ended, without the output. When the first line cannot be written, nothing
+mode 0600: a line before it starts, with the whole command, and a line when it has ended, without the output (for a file, `written` says whether it was saved on this side). When the first line cannot be written, nothing
 is run. A command line can hold a password: it is in this file as you typed it. Nothing removes the file, `hairspring gc` neither.
 
 **On a server.** `hairspring serve --allow-exec` lets callers with the `admin` role do the same over HTTP; see [api.md](api.md#apirunsidexperiments).

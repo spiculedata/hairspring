@@ -164,6 +164,21 @@ fn a_file_is_written_whole_to_the_one_place_that_was_named() {
     assert_eq!(std::fs::read(&local).unwrap(), b"\x00\xff\xfef");
     let end = log(&rig).pop().unwrap();
     assert_eq!(end["file_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(end["written"], true);
+    let closed = rig.root.join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let (code, said) = use_it(&rig, good, &copy(&run, &["/a", "closed/local"]));
+    mode(0o755);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("cannot write closed/local"), "{said}");
+    assert!(!said.contains("EXPERIMENT"), "{said}");
+    let end = log(&rig).pop().unwrap();
+    assert_eq!(
+        (&end["event"], &end["written"]),
+        (&"end".into(), &false.into())
+    );
 
     let before = starts(&rig);
     let (code, said) = use_it(&rig, good, &args);

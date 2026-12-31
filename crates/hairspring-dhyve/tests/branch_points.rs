@@ -993,6 +993,53 @@ fn a_command_without_a_usable_answer_is_an_error() {
 }
 
 #[test]
+fn an_answer_is_not_used_when_the_save_changed_or_the_console_is_cut() {
+    let rig = rig("bp-ask-guards");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into()]));
+    let good = "A one\nHS_ASK_END 0 0 4 0 0\n";
+    let put = |says: &str| std::fs::write(rig.fake.join("ask_answer"), says).unwrap();
+    let ask = || RunRequest::new("demo", 0).with_branch(request.clone());
+
+    // The save the run started from, not the one at the point: the machine of the command starts, and its answer is good.
+    put(good);
+    let first = std::cell::RefCell::new(Vec::new());
+    let mut spoil = |p: Progress| {
+        if p.message.contains("repeating the trial") {
+            *first.borrow_mut() = rig.left("kern");
+        }
+        if p.message.contains("running the command") {
+            assert!(!first.borrow().is_empty());
+            for save in first.borrow().iter() {
+                let mut bytes = std::fs::read(save).unwrap();
+                bytes.push(0);
+                std::fs::write(save, bytes).unwrap();
+            }
+        }
+        true
+    };
+    let out = run_saying(&rig, &spec, ask(), 1, &mut spoil);
+    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("changed while the command ran"), "{text}");
+
+    // What is past the limit of the log could be a second end.
+    let more = "O more\n".repeat(tiny_bounds().uart_log_bytes as usize / 7 + 1);
+    put(&format!("{good}{more}"));
+    let out = run(&rig, &spec, ask(), 1);
+    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("before there was an answer"), "{text}");
+    let asks = std::fs::read_to_string(rig.fake.join("asks.log")).unwrap();
+    assert_eq!(asks.matches("hs-ask 1").count(), 2, "both machines ran");
+    nothing_left(&rig);
+}
+
+#[test]
 fn an_image_that_knows_no_commands_is_refused_before_any_vm_starts() {
     let rig = rig("bp-ask-old");
     let spec = spec(&rig);

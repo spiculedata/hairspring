@@ -64,12 +64,7 @@ impl Entry {
                 other => other?,
             };
             file.set_permissions(std::fs::Permissions::from_mode(PRIVATE))?;
-            let mut entry = Entry {
-                file,
-                id: new_id("exec"),
-            };
-            entry.line("start", what)?;
-            Ok(entry)
+            Entry::begin(file, what)
         };
         open().map_err(|e| {
             format!(
@@ -78,6 +73,13 @@ impl Entry {
             )
             .into()
         })
+    }
+
+    fn begin(file: File, what: Value) -> CmdResult<Entry> {
+        let id = new_id("exec");
+        let mut entry = Entry { file, id };
+        entry.line("start", what)?;
+        Ok(entry)
     }
 
     /// Writes how it ended. A start without an end is one that was stopped from outside.
@@ -196,6 +198,15 @@ mod tests {
             .unwrap();
         assert!(why.to_string().contains("nothing was run"), "{why}");
         assert_eq!(std::fs::read(dir.join("other")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_written_is_no_entry() {
+        let log = scratch("log-unwritable").join("exec.log");
+        std::fs::write(&log, "").unwrap();
+        // Open, as on a full disk, and yet nothing can be written.
+        let file = File::open(&log).unwrap();
+        assert!(Entry::begin(file, json!({})).is_err());
     }
 
     #[test]
