@@ -171,6 +171,9 @@ pub struct PropertySummary {
 pub struct IngestReceipt {
     pub inserted: u32,
     pub duplicates: u32,
+    /// How many of the batch's records were stored as a stand-in because they broke a rule ([`crate::ROW_REFUSED_REASON`]).
+    #[serde(default)]
+    pub refused: u32,
 }
 
 /// Who reported a run's trials.

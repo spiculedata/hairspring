@@ -1,4 +1,5 @@
-//! Hostile input: every case sends a batch a compromised worker might send and expects it refused, with nothing stored.
+//! Hostile input: every case sends a batch a compromised worker might send and expects it refused: a bad row is
+//! stored as a marked stand-in, a bad batch not at all.
 mod common;
 
 use common::*;
@@ -9,22 +10,38 @@ use hairspring_engine::kept_output::{
 };
 use hairspring_engine::trial_log::{counter, one_line, ReportedVerdict, TrialReport};
 use hairspring_props::{AssertKind, DigestEntry, TrialDigest, Witness};
-use hairspring_service::{LeasedJob, Service, ServiceError};
+use hairspring_service::{LeasedJob, Service, ServiceError, ROW_REFUSED_REASON};
 use hairspring_store::Store;
 use std::sync::Arc;
 
-fn refused(svc: &Service, store: &Arc<dyn Store>, job: &LeasedJob, batch: &[TrialReport]) {
+/// The whole batch is refused and nothing is stored.
+fn batch_refused(svc: &Service, store: &Arc<dyn Store>, job: &LeasedJob, batch: &[TrialReport]) {
     let err = svc.ingest_trials(&job.job_id, &local(), batch).unwrap_err();
     assert!(matches!(err, ServiceError::InvalidRequest(_)), "{err}");
-    assert_eq!(
-        store.count_trials(&job.run_id).unwrap(),
-        0,
-        "nothing stored"
-    );
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 0);
+    assert!(store.get_catalog(&job.run_id).unwrap().is_empty());
+}
+
+/// The row is refused: a marked stand-in that counts for nothing is stored, and nothing else of what it said
+/// but its new ids. Gives how many of these the server holds.
+fn refused(row: TrialReport) -> usize {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let (seq, updates) = (row.seq, row.catalog.len());
+    let receipt = svc.ingest_trials(&job.job_id, &local(), &[row]).unwrap();
+    assert_eq!((receipt.inserted, receipt.refused), (1, 1));
+    let stored = store.get_trial(&job.run_id, seq).unwrap().unwrap();
     assert!(
-        store.get_catalog(&job.run_id).unwrap().is_empty(),
-        "no catalog rows either"
+        stored.reason.starts_with(ROW_REFUSED_REASON),
+        "{}",
+        stored.reason
     );
+    assert!(!stored.rated && stored.detail_ref.is_none() && stored.output_ref.is_none());
+    assert_eq!((stored.behaviour_hash, stored.schedule_fp), (None, None));
+    // Its ids are kept only when they are good by themselves, all or none.
+    let held = store.get_catalog(&job.run_id).unwrap();
+    assert!(held.is_empty() || (held.len() == updates && held[0].prop_id == "a.id"));
+    held.len()
 }
 
 fn one(seed: u64) -> TrialReport {
@@ -33,30 +50,28 @@ fn one(seed: u64) -> TrialReport {
 
 #[test]
 fn hostile_digests_are_refused() {
-    let (svc, store, engine) = setup();
-    let job = lease(&svc, &engine, &local());
     let good = one(1);
     let mut garbage = good.clone();
     garbage.digest = vec![9, 9, 9];
-    refused(&svc, &store, &job, &[garbage]);
+    refused(garbage);
     let mut forged_version = good.clone();
     forged_version.digest[0] = 7;
-    refused(&svc, &store, &job, &[forged_version]);
+    refused(forged_version);
     let mut empty = good.clone();
     empty.digest = Vec::new();
-    refused(&svc, &store, &job, &[empty]);
+    refused(empty);
     // An index the catalog does not hold.
     let mut past = good.clone();
     let mut d = TrialDigest::decode(&past.digest).unwrap();
     d.entries[0].idx = 5;
     past.digest = d.encode();
-    refused(&svc, &store, &job, &[past]);
+    refused(past);
     // Counts that do not add up.
     let mut bad_counts = good.clone();
     let mut d = TrialDigest::decode(&bad_counts.digest).unwrap();
     d.entries[0].hits += 1;
     bad_counts.digest = d.encode();
-    refused(&svc, &store, &job, &[bad_counts]);
+    refused(bad_counts);
     // More witnesses than allowed.
     let mut many = good.clone();
     let entries: Vec<DigestEntry> = (0..65)
@@ -82,19 +97,17 @@ fn hostile_digests_are_refused() {
         ..TrialDigest::default()
     }
     .encode();
-    refused(&svc, &store, &job, &[many]);
+    refused(many);
     // An excluded trial carries no entries.
     let mut excluded = good.clone();
     let mut d = TrialDigest::decode(&excluded.digest).unwrap();
     d.flags.excluded = true;
     excluded.digest = d.encode();
-    refused(&svc, &store, &job, &[excluded]);
+    refused(excluded);
 }
 
 #[test]
 fn hostile_catalog_updates_are_refused() {
-    let (svc, store, engine) = setup();
-    let job = lease(&svc, &engine, &local());
     let good = one(1);
     let mutate = |f: &dyn Fn(&mut TrialReport)| {
         let mut r = good.clone();
@@ -108,13 +121,13 @@ fn hostile_catalog_updates_are_refused() {
     let gap = mutate(&|r| r.catalog[0].idx = 3);
     let nul = mutate(&|r| r.catalog[0].row.msg = "a\0b".to_string());
     for r in [oversize, control, bidi, long_msg, gap, nul] {
-        refused(&svc, &store, &job, &[r]);
+        assert_eq!(refused(r), 0);
     }
     let mut twice = good.clone();
     let mut again = twice.catalog[0].clone();
     again.idx = 1;
     twice.catalog.push(again);
-    refused(&svc, &store, &job, &[twice]);
+    assert_eq!(refused(twice), 0);
 }
 
 #[test]
@@ -124,11 +137,6 @@ fn hostile_row_fields_are_refused() {
     let good = one(1);
     type Mutation = Box<dyn Fn(&mut TrialReport)>;
     let cases: Vec<(&str, Mutation)> = vec![
-        (
-            "a sequence number past the budget",
-            Box::new(|r| r.seq = MAX_TRIALS_CAP),
-        ),
-        ("a huge sequence number", Box::new(|r| r.seq = u64::MAX)),
         ("a long reason", Box::new(|r| r.reason = "r".repeat(501))),
         (
             "a reason with a newline",
@@ -189,20 +197,21 @@ fn hostile_row_fields_are_refused() {
         ),
     ];
     for (what, f) in cases {
+        println!("{what}");
         let mut r = good.clone();
         f(&mut r);
-        let err = svc.ingest_trials(&job.job_id, &local(), &[r]).unwrap_err();
-        assert!(
-            matches!(err, ServiceError::InvalidRequest(_)),
-            "{what}: {err}"
-        );
-        assert_eq!(store.count_trials(&job.run_id).unwrap(), 0, "{what}");
+        refused(r);
+    }
+    for seq in [MAX_TRIALS_CAP, u64::MAX] {
+        let mut r = good.clone();
+        r.seq = seq;
+        batch_refused(&svc, &store, &job, &[r]);
     }
 }
 
 #[test]
 fn hostile_detail_and_output_are_refused() {
-    let (svc, store, engine) = setup();
+    let (svc, _store, engine) = setup();
     let job = lease(&svc, &engine, &local());
     let good = one(1);
     let detail = |s: String| {
@@ -229,7 +238,7 @@ fn hostile_detail_and_output_are_refused() {
         )),
     ];
     for r in cases {
-        refused(&svc, &store, &job, &[r]);
+        refused(r);
     }
     let mut ok = good.clone();
     ok.output = Some("{\"stdout\":\"fine\",\"stderr\":\"\"}".to_string());
@@ -318,8 +327,6 @@ fn an_end_that_is_not_a_name_and_one_number_is_refused() {
 
 #[test]
 fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed() {
-    let (svc, store, engine) = setup();
-    let job = lease(&svc, &engine, &local());
     let output = |extra: &str| {
         let mut r = one(1);
         r.output = Some(format!("{{\"stdout\":\"a\",\"stderr\":\"b\",{extra}}}"));
@@ -341,7 +348,7 @@ fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed
         "\"services\":[{\"name\":\"a\",\"stdout\":1}]",
         "\"incomplete\":\"yes\"",
     ] {
-        refused(&svc, &store, &job, &[output(extra)]);
+        refused(output(extra));
     }
 }
 
@@ -353,7 +360,7 @@ fn an_oversized_batch_is_refused() {
     let batch: Vec<_> = (0..257)
         .map(|i| rec.pass(i, &props("a.id", AssertKind::Always, 1, 0)))
         .collect();
-    refused(&svc, &store, &job, &batch);
+    batch_refused(&svc, &store, &job, &batch);
 }
 
 #[test]
@@ -434,8 +441,6 @@ fn the_local_prefix_cannot_be_claimed_by_a_remote_secret_holder() {
 #[test]
 fn failure_text_in_a_declaration_is_held_to_the_same_limits_as_event_text() {
     use hairspring_props::{Decl, Loc};
-    let (svc, store, engine) = setup();
-    let job = lease(&svc, &engine, &local());
     let good = one(1);
     for (msg, file) in [
         ("bidi \u{202e} text", "f.c"),
@@ -456,7 +461,7 @@ fn failure_text_in_a_declaration_is_held_to_the_same_limits_as_event_text() {
         // The codec refuses what it is asked to read; build the bytes by hand-encoding then corrupting nothing:
         // decoding must fail, so the service must too.
         r.digest = d.encode();
-        refused(&svc, &store, &job, &[r]);
+        refused(r);
     }
 }
 
@@ -471,8 +476,8 @@ fn the_other_services_of_an_output_and_their_names_are_limited() {
         r
     };
     let longest = "n".repeat(MAX_SERVICE_NAME_BYTES);
-    refused(&svc, &store, &job, &[with(MAX_SERVICES + 1, "db")]);
-    refused(&svc, &store, &job, &[with(1, &format!("{longest}n"))]);
+    refused(with(MAX_SERVICES + 1, "db"));
+    refused(with(1, &format!("{longest}n")));
     svc.ingest_trials(&job.job_id, &local(), &[with(MAX_SERVICES, &longest)])
         .unwrap();
     assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);

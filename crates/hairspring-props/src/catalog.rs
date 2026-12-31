@@ -66,6 +66,9 @@ impl CatalogRow {
             if !is_plain_text(&loc.file, MAX_LOC_FILE_BYTES) || !func_ok {
                 return refuse("a location is too long or has control or format characters");
             }
+            if loc.line > i64::MAX as u64 {
+                return refuse("a line number is above the largest a server can store");
+            }
         }
         Ok(())
     }

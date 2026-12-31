@@ -487,6 +487,19 @@ pub(crate) fn count_trials(c: &mut Client, run_id: &str) -> Result<u64> {
     )
 }
 
+/// Compared character by character, so nothing in `start` is a pattern.
+pub(crate) fn trials_with_reason_start(
+    c: &mut Client,
+    run_id: &str,
+    start: &str,
+) -> Result<Vec<u64>> {
+    let rows = c.query(
+        "SELECT seq FROM trials WHERE run_id=$1 AND left(reason, length($2::text))=$2::text ORDER BY seq",
+        &[&run_id, &start],
+    )?;
+    Ok(rows.iter().map(|r| r.get::<_, i64>(0) as u64).collect())
+}
+
 pub(crate) fn get_trial(c: &mut Client, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
     let seq = to_db(seq);
     Ok(c.query_opt(

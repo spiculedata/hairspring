@@ -502,8 +502,6 @@ fn rows_left_by_an_earlier_attempt_are_not_folded_into_a_later_attempts_result()
     let reports: Vec<_> = (0..3)
         .map(|i| rec.pass(i, &props("old.id", AssertKind::Always, 0, 1)))
         .collect();
-    svc.ingest_trials(&job.job_id, &local(), &reports)
-        .unwrap_err();
     let verdicts: Vec<_> = reports
         .into_iter()
         .map(|r| TrialReport {

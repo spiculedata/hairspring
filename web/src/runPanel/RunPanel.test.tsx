@@ -57,6 +57,7 @@ describe('RunPanel', () => {
     ['time_or_step_limited', { kind: 'time_or_step_limited', trials_run: 2, trials_budget: 30 }],
     ['ended_early', { kind: 'ended_early' }],
     ['digest_allowance_used_up', { kind: 'digest_allowance_used_up' }],
+    ['rows_refused', { kind: 'rows_refused' }],
     ['aborted', { kind: 'aborted' }],
   ])('renders a non-empty list on each side for completion %s', (_n, completion) => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion(completion)} />);
