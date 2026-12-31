@@ -718,6 +718,14 @@ impl Service {
         at: &PointAt,
         ask: Ask,
     ) -> Result<(RunRecord, TrialRecord, BranchRequest)> {
+        // A reason of its own, not that of a branch: whether such a run can be branched from says nothing of this. Its guest does not
+        // know such a request, so the trial would be repeated for nothing.
+        if let Some(run) = self.store.get_run(run_id)? {
+            let spec = engine.config().targets.get(&run.target);
+            if spec.is_some_and(|s| matches!(s.kind, TargetKind::Compose { .. })) {
+                return Err(ServiceError::InvalidRequest(NOT_IN_COMPOSE.into()));
+            }
+        }
         let (parent, trial, request) = self.request_at(engine, run_id, trial, at)?;
         let request = BranchRequest {
             ask: Some(ask),
@@ -754,6 +762,9 @@ impl Service {
 pub(crate) fn is_dhyve(kind: &TargetKind) -> bool {
     kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
 }
+
+const NOT_IN_COMPOSE: &str =
+    "running a command in a Compose project, or copying a file out of one, is not supported yet; nothing was started";
 
 /// Why a target without `branch_points` can't be branched from. Only one that takes the setting is told that it lacks it.
 fn no_branch_points_because(kind: Option<&TargetKind>) -> &'static str {

@@ -154,6 +154,13 @@ fn config(on: bool, workers: usize) -> ServerConfig {
 
 /// A server with one finished run, whose trial was run by a worker of this machine, or by a remote one.
 fn rig(cfg: ServerConfig, remote: bool) -> Rig {
+    rig_of(cfg, remote, false)
+}
+
+const COMPOSE: &str =
+    "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/shop.hspack\"\n";
+
+fn rig_of(cfg: ServerConfig, remote: bool, compose: bool) -> Rig {
     let (go, held) = channel();
     let ran = Arc::new(AtomicUsize::new(0));
     let runs = Arc::new(AtomicUsize::new(0));
@@ -186,6 +193,14 @@ fn rig(cfg: ServerConfig, remote: bool) -> Rig {
         ..RunOutcome::passed(0, 1, 5)
     };
     svc.complete(&job.job_id, &worker, &outcome).unwrap();
+    // What the target is now, in the configuration of the server that is asked.
+    let engine = match compose {
+        false => engine,
+        true => {
+            let registry = Arc::new(hairspring_engine::demos::default_registry());
+            Engine::new(registry, Config::parse(COMPOSE).unwrap())
+        }
+    };
     Rig {
         server: start(cfg, svc, engine).expect("server starts"),
         run: run.id,
@@ -526,6 +541,22 @@ fn what_is_too_large_too_long_or_unknown_is_refused_before_it_is_recorded() {
         "/api/runs/x/experiments",
     ] {
         assert_eq!(rig.call(Some(ADMIN), path, Some(&body)).status, 404);
+    }
+    assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
+}
+
+/// With a reason of its own, so that it stays refused when such a project can be branched from.
+#[test]
+fn a_compose_project_is_refused_before_anything_is_recorded_or_started() {
+    let rig = rig_of(config(true, 1), false, true);
+    for body in [run(&["ls"]), copy("/a")] {
+        let r = rig.post(body);
+        assert_eq!(r.status, 400, "{}", r.json());
+        let why = r.json()["error"].as_str().unwrap().to_string();
+        assert!(
+            why.contains("Compose project") && why.contains("not supported yet"),
+            "{why}"
+        );
     }
     assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
 }
