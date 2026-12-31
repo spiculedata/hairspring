@@ -165,6 +165,9 @@ jobs:
         run: make tsan-signals CC=${{ matrix.cc }}
       - name: Signal reports under AddressSanitizer and UBSan
         run: make asan-signals CC=${{ matrix.cc }}
+      - name: Programs that mix a user's test commands
+        working-directory: guest/commands
+        run: sh tests/run.sh ${{ matrix.cc }}
 
   rust-sdk:
     name: Rust SDK (release, fat LTO)

@@ -605,6 +605,9 @@ run executes, normally in one event of each attempt at the run: 1 to 64 ASCII le
 even within the half second; one of another form, or that is not text, is left out and the rest of the event kept. Only the experimental dhyve backend gives one today.
 Nothing in a `progress` event has a part in the run's result.
 
+A `failing_trial_dropped` event says that an attempt at the run did not finish, had a failing trial, and lost its rows to a later attempt. `seed`, `trial` and `reason`
+are those of the first such trial; `reason` is text from the program under test, so don't trust it or show it as markup. If the later attempt fails nothing, the run still ends `failed`.
+
 A stream ends when its run ends, when the server stops, or after 10 minutes (ask again with `after` to carry on), and the server holds at most 64 open
 streams (16 per caller). For a `read` caller the `worker` key is removed from event payloads, as worker ids are left
 out of `GET /api/workers`. A bad query string is a 400 (`{"error":"invalid query string"}`).

@@ -16,6 +16,8 @@ pub(crate) struct Evidence<'a> {
     pub claimed_inconclusive: u64,
     /// For a sweep whose caller named how many seeds to run; `None` for every other run.
     pub named: Option<NamedRange>,
+    /// The run holds a failure, stored while it went on. When the claim names none, an earlier attempt found it.
+    pub holds_failure: bool,
 }
 
 /// What tells whether a sweep ran every seed its caller named.
@@ -61,6 +63,8 @@ pub(crate) enum Decision {
     Claimed(RunState),
     /// The rows hold a violation the worker did not report as a failure.
     ViolationFromRows,
+    /// This attempt found nothing, but an earlier one had found a failure before it crashed.
+    FailedEarlier,
     /// The rows judged no trial a pass or a violation: nothing was tested.
     NothingRated,
     /// The rows (or the worker's own count) hold a trial that gave no answer.
@@ -75,7 +79,7 @@ impl Decision {
     pub(crate) fn state(self) -> RunState {
         match self {
             Decision::Claimed(s) => s,
-            Decision::ViolationFromRows => RunState::Failed,
+            Decision::ViolationFromRows | Decision::FailedEarlier => RunState::Failed,
             Decision::NothingRated => RunState::Error,
             Decision::NoAnswer | Decision::NamedRangeShort => RunState::Inconclusive,
             Decision::AllAnswered => RunState::Passed,
@@ -84,10 +88,14 @@ impl Decision {
 }
 
 pub(crate) fn decide(e: &Evidence<'_>) -> Decision {
-    let decision = by_verdicts(e);
-    match e.named {
-        Some(named) if named.overrules(decision, e) => Decision::NamedRangeShort,
-        _ => decision,
+    let decision = match (by_verdicts(e), e.named) {
+        (by, Some(named)) if named.overrules(by, e) => Decision::NamedRangeShort,
+        (by, _) => by,
+    };
+    let no_failure = matches!(decision.state(), RunState::Passed | RunState::Inconclusive);
+    match e.holds_failure && no_failure {
+        true => Decision::FailedEarlier,
+        false => decision,
     }
 }
 
@@ -147,6 +155,26 @@ mod tests {
             claimed_trials: trials,
             claimed_inconclusive: inc,
             named: None,
+            holds_failure: false,
+        }
+    }
+
+    #[test]
+    fn a_failure_that_the_run_holds_overrules_a_pass_and_no_answer_but_not_an_error() {
+        use RunStatus::{Error, Failed, Inconclusive as NoAnswer, Passed};
+        let ok = rows(&[Pass, Pass]);
+        let hung = rows(&[Pass, Inconclusive]);
+        for (claim, held, state) in [
+            (Passed, &ok, RunState::Failed),
+            (NoAnswer, &hung, RunState::Failed),
+            (Failed, &ok, RunState::Failed),
+            (Error, &ok, RunState::Error),
+        ] {
+            let e = Evidence {
+                holds_failure: true,
+                ..ev(claim, Some(held), 2, 0)
+            };
+            assert_eq!(decide(&e).state(), state, "{claim:?}");
         }
     }
 

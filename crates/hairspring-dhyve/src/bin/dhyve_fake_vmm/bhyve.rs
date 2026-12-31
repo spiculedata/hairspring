@@ -176,7 +176,7 @@ fn word_text<'a>(words: &'a [String], key: &str) -> Option<&'a str> {
         .find_map(|w| w.strip_prefix(&format!("{key}=")))
 }
 
-fn word_value(words: &[String], key: &str) -> Option<i32> {
+pub(super) fn word_value(words: &[String], key: &str) -> Option<i32> {
     words
         .iter()
         .find_map(|w| w.strip_prefix(&format!("{key}=")))

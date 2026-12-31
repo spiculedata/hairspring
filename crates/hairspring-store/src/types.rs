@@ -210,3 +210,23 @@ pub enum FinishOutcome {
     /// The lease was held but the run was already final (for example cancelled); the job is closed, nothing else changed.
     RunAlreadyFinal,
 }
+
+/// What became of a failure handed over while its run goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepOutcome {
+    Kept,
+    /// The run already holds a failure with this bundle and message, so nothing was written.
+    AlreadyKept,
+    /// The caller does not hold the job's lease.
+    NotLeased,
+    /// The run has ended.
+    RunNotOpen,
+}
+
+/// The kind of the event that says that a failing trial of an attempt which did not finish was removed with its row, because a
+/// later attempt of the run started its trials over. Its payload is `{"seed": ..., "trial": ..., "reason": ...}`, of the first one.
+pub const FAILING_TRIAL_DROPPED: &str = "failing_trial_dropped";
+
+pub(crate) fn dropped_payload(seed: i64, seq: i64, reason: &str) -> String {
+    serde_json::json!({"seed": seed as u64, "trial": seq as u64, "reason": reason}).to_string()
+}

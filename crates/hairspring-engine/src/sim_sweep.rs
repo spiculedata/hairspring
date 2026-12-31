@@ -57,13 +57,18 @@ pub(crate) fn run(
             None => (ReportedVerdict::Pass, String::new()),
         };
         steps_total += found.as_ref().map_or(max_steps, |f| f.steps_executed);
-        if let (Some(f), None) = (&found, &failure) {
-            failure = Some(failure_report(root, req, seed, f)?);
-        }
+        let first = match (&found, &failure) {
+            (Some(f), None) => Some(failure_report(root, req, seed, f)?),
+            _ => None,
+        };
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
-        rows.push(TrialReport::without_events(
-            round, seed, verdict, &reason, elapsed_ms,
-        ));
+        let row = TrialReport::without_events(round, seed, verdict, &reason, elapsed_ms);
+        req.judged_trial(&row);
+        rows.push(row);
+        if let Some(first) = first {
+            req.judged_finding(&first);
+            failure = Some(first);
+        }
         let keep_going = progress(Progress {
             steps: steps_total,
             trials: round + 1,

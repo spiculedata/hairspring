@@ -15,6 +15,7 @@ pub mod init;
 pub mod inspect;
 pub mod json_out;
 pub mod replay;
+mod run_on;
 pub mod search_output;
 mod search_output_text;
 pub mod serve;

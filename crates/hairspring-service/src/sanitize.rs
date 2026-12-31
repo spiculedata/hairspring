@@ -131,6 +131,11 @@ fn clean_step(step: &Step) -> Result<Step, ServiceError> {
     })
 }
 
+/// A failure handed over while its run goes on, cleaned as one in an outcome is.
+pub(crate) fn failure(f: &FailureReport, run_target: &str) -> Result<FailureReport, ServiceError> {
+    clean_failure(f, run_target)
+}
+
 fn clean_failure(f: &FailureReport, run_target: &str) -> Result<FailureReport, ServiceError> {
     if f.target != run_target {
         return Err(invalid("failure target does not match the run's target"));

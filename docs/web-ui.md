@@ -277,8 +277,8 @@ underline as well as by colour, and on a phone the tab row scrolls sideways inst
 result in words, by a mark and by colour. Each seed links to its trial. A run of more than 40 trials has one line for
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
-infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. Every seed of a run starts from the run's one saved
+infrastructure error may never have started. The results are stored as the trials are judged, so a run still going, and one
+that was cancelled or ended in an error, shows those it had judged by then. Every seed of a run starts from the run's one saved
 point. The section is shown only when the server says that the backend starts its seeds this way (`shared_start` in
 [api.md](api.md#get-apitargets)).
 

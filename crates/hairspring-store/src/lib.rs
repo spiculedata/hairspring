@@ -24,6 +24,8 @@ mod pg_experiments;
 #[cfg(feature = "postgres")]
 mod pg_explorer;
 #[cfg(feature = "postgres")]
+mod pg_failures;
+#[cfg(feature = "postgres")]
 mod pg_lineage;
 #[cfg(feature = "postgres")]
 mod pg_listing;
@@ -53,6 +55,7 @@ mod sqlite_checks;
 mod sqlite_downgrade;
 mod sqlite_experiments;
 mod sqlite_explorer;
+mod sqlite_failures;
 mod sqlite_index_check;
 mod sqlite_jobs;
 mod sqlite_lineage;
@@ -191,6 +194,16 @@ pub trait Store: Send + Sync {
 
     // failures and blobs
     fn add_failure(&self, new: &NewFailure, now: i64) -> Result<FailureRecord>;
+    /// Stores a failure of a run that is still going on, for the worker that holds its job. The run it is stored under is the
+    /// job's, whatever `new.run_id` says. Handing the same one over again changes nothing, and [`Store::finish_job`] does not
+    /// store it a second time.
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome>;
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>>;
     fn list_failures(&self, run_id: &str) -> Result<Vec<FailureRecord>>;
     fn list_recent_failures(&self, limit: u32) -> Result<Vec<FailureRecord>>;
