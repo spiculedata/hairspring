@@ -1206,7 +1206,10 @@ fn confirm_on_a_dhyve_sweep_is_refused_before_any_run_starts() {
         e.contains("--confirm is not available for target `t` on the dhyve backend"),
         "{e}"
     );
-    assert!(e.contains("--sweep --seeds"), "{e}");
+    assert!(
+        e.contains("takes minutes") && e.contains("`hairspring confirm"),
+        "{e}"
+    );
     // Nothing ran: no run is stored.
     assert!(!out(&o).contains("sweeping"), "{}", out(&o));
 }

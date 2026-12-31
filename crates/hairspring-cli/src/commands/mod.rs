@@ -58,7 +58,7 @@ pub fn dispatch(
         Command::Targets => inspect::targets(&ctx, out),
         Command::Check(a) => check::run(&ctx, &a, out, err),
         Command::Test(a) => test::run(&ctx, &a, out, err),
-        Command::Replay(a) => replay::run(&ctx, &a, out),
+        Command::Replay(a) => replay::run(&ctx, &a, out, err),
         Command::Confirm(a) => confirm::run(&ctx, &a, out, err),
         Command::Doctor(a) => doctor::run(&ctx, &a, out),
         Command::Gc(a) => gc::run(&ctx, &a, out, err),

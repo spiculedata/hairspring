@@ -165,7 +165,7 @@ fn a_skid_retry_is_given_only_what_is_left_of_the_wall_budget() {
     rig.set("sleep_from", "2");
     let req = ConfirmRequest {
         reruns: 1,
-        wall_secs: 2,
+        wall_secs: Some(2),
         ..ConfirmRequest::default()
     };
     let started = std::time::Instant::now();

@@ -36,6 +36,29 @@ describe('FailurePage replay that ran nothing', () => {
     expect(screen.getByText('the first step')).toBeTruthy();
   });
 
+  it('says that a replay that gave no answer shows nothing, and why', async () => {
+    vi.spyOn(api, 'failure').mockResolvedValue(failure);
+    vi.spyOn(api, 'replay').mockResolvedValue({ reproduced: false, steps: [], inconclusive: 'the seed gave no answer' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    render(<FailurePage id="f_abc" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    expect(await screen.findByText(/shows nothing either way: the seed gave no answer/)).toBeTruthy();
+    expect(screen.queryByText(/Did not fail on replay/)).toBeNull();
+  });
+
+  it('says that a replay that failed in another way is neither the finding nor a fix', async () => {
+    vi.spyOn(api, 'failure').mockResolvedValue(failure);
+    const how = 'the seed failed in another way: the exit status is not the recorded one';
+    vi.spyOn(api, 'replay').mockResolvedValue({ reproduced: false, steps: [], other_failure: how, inconclusive: how });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    render(<FailurePage id="f_abc" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    const line = await screen.findByText(/Failed on replay, but not as recorded: the seed failed in another way/);
+    expect(line.textContent).toContain('does not show the bug is fixed');
+    expect(screen.queryByText(/Did not fail on replay/)).toBeNull();
+    expect(screen.queryByText(/shows nothing either way/)).toBeNull();
+  });
+
   it('still shows the replayed steps when the replay ran', async () => {
     vi.spyOn(api, 'failure').mockResolvedValue(failure);
     vi.spyOn(api, 'replay').mockResolvedValue({

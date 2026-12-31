@@ -8,6 +8,12 @@
 
 ### Added
 
+- Experimental, off by default: a finding of the dhyve backend can be replayed (`hairspring replay`) and confirmed (`hairspring confirm`, with
+  `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
+  an earlier version can be replayed too. A seed that fails in another way than recorded is
+  neither: the command says so and exits with 3. An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
+  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
+  `docs/experimental-dhyve-backend.md`.
 - Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
   what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
   rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its

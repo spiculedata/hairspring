@@ -160,8 +160,7 @@ fn wait_for_bundles(rig: &Rig, count: usize) {
     }
 }
 
-/// What `show` and `replay` say about what a cut-short sweep left: the run is listed, and the bundle is refused with the
-/// backend's own words rather than read as a replay.
+/// What `show` and `replay` say about what a cut-short sweep left: the run is listed, and the bundle can be replayed.
 fn the_leftovers_are_handled(rig: &Rig, bundle: &Path) {
     let results = rig.command(&["results", "--limit", "1"]).output().unwrap();
     let listing = text(&results);
@@ -178,9 +177,9 @@ fn the_leftovers_are_handled(rig: &Rig, bundle: &Path) {
         .output()
         .unwrap();
     let said = text(&replayed);
-    assert_ne!(replayed.status.code(), Some(0), "{said}");
+    assert_eq!(replayed.status.code(), Some(1), "{said}");
     assert!(
-        said.contains("not available on the dhyve backend"),
+        said.contains("reproduced: the property is still violated"),
         "{said}"
     );
 }
@@ -299,7 +298,7 @@ fn three_host_errors_after_two_findings_say_why_in_text_and_json() {
     );
     // Both findings are still shown, each with its bundle.
     assert!(
-        said.contains("hairspring test t --sweep --seeds 1..2") && said.contains("--seeds 3..4"),
+        said.matches("replay with `hairspring replay ").count() == 2,
         "{said}"
     );
     let json_run = rig
@@ -471,6 +470,177 @@ fn a_long_violation_marker_is_still_a_finding_in_a_plain_test_and_a_sweep() {
             assert!(!said.contains("was refused"), "{name} {len}: {said}");
         }
     }
+}
+
+/// A sweep that found seed 1, and its bundle and run id.
+fn swept(rig: &Rig) -> (PathBuf, String) {
+    let o = rig
+        .command(&["test", "t", "--sweep", "--seeds", "1..3"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
+    let run_id = listing
+        .split_whitespace()
+        .find(|w| w.starts_with("run_"))
+        .unwrap_or_else(|| panic!("no run listed: {listing}"));
+    (rig.bundles().remove(0), run_id.to_string())
+}
+
+/// The next starts of the stand-in play `modes`, counted from the first.
+fn from_now(rig: &Rig, modes: &[&str]) {
+    let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
+    std::fs::write(rig.root.join("fake/modes"), modes.join("\n") + "\n").unwrap();
+}
+
+#[test]
+fn a_finding_is_confirmed_by_its_run_id_and_the_checks_are_stored() {
+    let rig = Rig::new("confirm", &["user exit_odd"], 20);
+    let (_, run_id) = swept(&rig);
+    let o = rig
+        .command(&["confirm", &run_id, "--strict-verify"])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
+    assert!(said.contains("3 passed, 0 failed"), "{said}");
+    let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
+    assert!(shown.contains("verified"), "{shown}");
+}
+
+#[test]
+fn a_replay_that_shows_nothing_exits_3_and_a_real_miss_exits_0() {
+    let rig = Rig::new("replay-exit", &["user exit_odd"], 1);
+    let (bundle, _) = swept(&rig);
+    let bundle = bundle.display().to_string();
+    from_now(&rig, &["user", "user hang"]);
+    let o = rig.command(&["replay", &bundle]).output().unwrap();
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    assert!(text(&o).contains("inconclusive: "), "{}", text(&o));
+    assert!(text(&o).contains("gave no answer"), "{}", text(&o));
+    // The module's file is known, so the host is wholly known, and a miss is a miss.
+    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
+    std::fs::write(
+        rig.root.join("fake/ctl"),
+        format!("kld_path={}\n", rig.root.join("vmm.ko").display()),
+    )
+    .unwrap();
+    for (name, value) in [("hw.model", "A CPU"), ("kern.osrelease", "15.2")] {
+        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
+    }
+    from_now(&rig, &["user exit_odd"]);
+    let _ = std::fs::remove_dir_all(rig.root.join(".hairspring"));
+    let (bundle, _) = swept(&rig);
+    from_now(&rig, &["user"]);
+    let o = rig
+        .command(&["replay", &bundle.display().to_string()])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
+#[test]
+fn a_changed_program_is_refused_by_replay_and_confirm() {
+    let rig = Rig::new("changed", &["user exit_odd"], 20);
+    let (bundle, run_id) = swept(&rig);
+    std::fs::write(rig.root.join("rootfs/bin/more"), b"new").unwrap();
+    for args in [
+        ["replay", &bundle.display().to_string()],
+        ["confirm", &run_id],
+    ] {
+        let o = rig.command(&args).output().unwrap();
+        assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+        assert!(text(&o).contains("the program's files"), "{}", text(&o));
+    }
+}
+
+#[test]
+fn ctrl_c_in_a_replay_ends_the_vm_first() {
+    let rig = Rig::new("replay-int", &["user exit_odd"], 6);
+    let (bundle, _) = swept(&rig);
+    from_now(&rig, &["user", "user hang"]);
+    let cli = rig.spawn(&["replay", &bundle.display().to_string()], &[]);
+    let until = Instant::now() + PATIENCE;
+    // The second start is the seed's.
+    while std::fs::read_to_string(rig.root.join("fake/bhyve.count"))
+        .map_or(true, |n| n.trim() != "2")
+    {
+        assert!(Instant::now() < until, "the replay never got to its seed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &cli.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let o = cli.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(EXIT_INTERRUPTED), "{}", text(&o));
+    let left = std::fs::read_dir(rig.root.join("vmm")).unwrap().count();
+    assert_eq!(left, 0, "no VM is left: {}", text(&o));
+}
+
+#[test]
+fn ctrl_c_in_the_prepare_of_a_confirmation_ends_it_and_its_vm() {
+    let rig = Rig::new("prepare-int", &["user exit_odd"], 6);
+    let (bundle, _) = swept(&rig);
+    from_now(&rig, &["user no_ready"]);
+    let cli = rig.spawn(&["confirm", &bundle.display().to_string()], &[]);
+    let until = Instant::now() + PATIENCE;
+    while std::fs::read_to_string(rig.root.join("fake/bhyve.count"))
+        .map_or(true, |n| n.trim() != "1")
+    {
+        assert!(Instant::now() < until, "the prepare never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &cli.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let (asked, o) = (Instant::now(), cli.wait_with_output().unwrap());
+    // It is listened for every 5 s; the prepare would go on for 20 s here, and for minutes with a real machine.
+    assert!(asked.elapsed() < Duration::from_secs(14), "{}", text(&o));
+    assert_eq!(o.status.code(), Some(EXIT_INTERRUPTED), "{}", text(&o));
+    let left = std::fs::read_dir(rig.root.join("vmm")).unwrap().count();
+    assert_eq!(left, 0, "no VM is left: {}", text(&o));
+}
+
+#[test]
+fn a_seed_that_fails_in_another_way_exits_3_and_is_not_said_to_be_fixed() {
+    let rig = Rig::new("other", &["user exit_odd"], 20);
+    let (bundle, _) = swept(&rig);
+    for command in ["replay", "confirm"] {
+        from_now(&rig, &["user", "user exit=4"]);
+        let o = rig
+            .command(&[command, &bundle.display().to_string()])
+            .output()
+            .unwrap();
+        let said = text(&o);
+        assert_eq!(o.status.code(), Some(3), "{said}");
+        assert!(said.contains("another failure: "), "{said}");
+        assert!(said.contains("in another way"), "{said}");
+        for wrong in ["NOT reproduced", "no longer fails", "not_reproducible"] {
+            assert!(!said.contains(wrong), "{said}");
+        }
+    }
+}
+
+/// The service refuses a failed check that counts no failure, and then nothing of the confirmation was stored.
+#[test]
+fn a_confirmation_whose_strict_verify_fails_is_stored() {
+    let rig = Rig::new("strict-fail", &["user exit_odd"], 20);
+    let (_, run_id) = swept(&rig);
+    std::fs::write(rig.root.join("fake/ctl"), "checkpoint=memory_differs\n").unwrap();
+    let o = rig
+        .command(&["confirm", &run_id, "--strict-verify"])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+    let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
+    assert!(shown.contains("confirmed"), "{shown}");
 }
 
 /// Nothing a guest prints may cost the run its rows, or a program could hide its own finding.
