@@ -226,7 +226,7 @@ async function capturePages(browser, theme, ids) {
   await go(page, `/runs/${ids.buggySweep}`, 'What this run shows');
   await shot(page, `run-properties-${t}`, {});
 
-  await go(page, `/failures/${ids.failure}`, 'Candidate');
+  await go(page, `/failures/${ids.failure}`, 'has no confirmation checks');
   await shot(page, `failure-confirmation-${t}`);
 
   if (t === 'dark') {
@@ -252,10 +252,10 @@ async function capturePages(browser, theme, ids) {
   await go(page, `/compare?a=${ids.buggySweep}`, 'Other runs of');
   await shot(page, 'compare-choose-light');
 
-  await go(page, `/failures/${ids.failure}`, 'Candidate');
+  await go(page, `/failures/${ids.failure}`, 'has no confirmation checks');
   await page.getByRole('button', { name: 'Confirmation', exact: true }).click();
   await shot(page, 'failure-term-popover-light', { keepFocus: true, screenshot: { fullPage: true, clip: await aroundConfirmation(page) } });
-  await go(page, `/failures/${ids.failure}`, 'Candidate');
+  await go(page, `/failures/${ids.failure}`, 'has no confirmation checks');
   await page.getByRole('button', { name: 'Replay', exact: true }).click();
   await page.getByText(/Failed again on replay|Did not fail on replay/).first().waitFor({ timeout: MAX_WAIT_MS });
   await shot(page, 'failure-replay-light');
