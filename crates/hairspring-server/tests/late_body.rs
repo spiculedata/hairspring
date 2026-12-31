@@ -1,6 +1,5 @@
 //! A client may send its request's body a moment after the head. The routes that need nothing from the body must still
-//! take it: a server that answers first and then drops the connection can cost the client the answer, and the next
-//! request on that connection fails.
+//! take it: a server that answers first and then drops the connection can cost the client the answer.
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;

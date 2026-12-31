@@ -54,8 +54,8 @@ struct BodyNotNeeded;
 
 /// `res`, given once the body the client still sends has been read and thrown away. For a route that takes a body but
 /// needs nothing from it, after its work is done: the HTTP library closes a connection whose request body was not
-/// read, without saying so, and the client may then lose the answer, or the next request it sends there. A body that is
-/// too large, or does not end in time, changes nothing about the answer but its `Connection: close`.
+/// read. What the client still sends then resets it, and the client may lose the answer. A body that is too large, or
+/// does not end in time, changes nothing about the answer but its `Connection: close`.
 pub(crate) async fn answer_after_body(body: Body, mut res: Response) -> Response {
     let ended = tokio::time::timeout(UNNEEDED_BODY_TIME, throw_away(body)).await;
     if ended != Ok(true) {

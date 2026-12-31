@@ -84,7 +84,7 @@
 ### Fixed
 
 - The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
-  request's body comes a moment after its head. The work was done, but the client could lose the answer or its next request. The
+  request's body comes a moment after its head. The work was done, but the client could lose the answer. The
   server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
   `docs/architecture.md`.
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
