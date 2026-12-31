@@ -377,3 +377,117 @@ mod tests {
         assert_eq!(shown, ["0s", "59s", "1m", "1h 2m", "8h", "1d 1h"]);
     }
 }
+
+#[cfg(test)]
+mod earlier_attempt {
+    use super::*;
+    use hairspring_core::bundle::Bundle;
+    use hairspring_engine::backend::{Backend, Progress, RunRequest};
+    use hairspring_engine::config::Config;
+    use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome};
+    use hairspring_engine::sweep::{assemble, SweepEnd};
+    use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+    use hairspring_engine::EngineError;
+    use std::sync::Arc;
+
+    /// Its first attempt finds a failure and crashes; every later one passes.
+    struct Once(AtomicBool);
+
+    impl Backend for Once {
+        fn id(&self) -> &'static str {
+            "wasm"
+        }
+        fn supports(&self, kind: &TargetKind) -> bool {
+            matches!(kind, TargetKind::Wasm { .. })
+        }
+        fn run(
+            &self,
+            _: &TargetSpec,
+            req: &RunRequest,
+            _: Budget,
+            _: &mut dyn FnMut(Progress) -> bool,
+        ) -> Result<RunOutcome, EngineError> {
+            if !self.0.swap(true, Ordering::SeqCst) {
+                req.judged_finding(&FailureReport {
+                    target: "t".into(),
+                    backend: "wasm".into(),
+                    message: "bad".into(),
+                    original_len: 0,
+                    shrunk_len: 0,
+                    steps: Vec::new(),
+                    bundle: Bundle::new(req.seed, "test", Vec::new())
+                        .with_target("t")
+                        .with_backend("wasm")
+                        .encode(),
+                });
+                panic!("a crash asked for by a test");
+            }
+            let rows = (0..3)
+                .map(|n| TrialReport::without_events(n, req.seed + n, ReportedVerdict::Pass, "", 1))
+                .collect();
+            std::thread::sleep(Duration::from_millis(1200));
+            Ok(assemble(SweepEnd {
+                steps_executed: 3,
+                rows,
+                failure: None,
+                elapsed_ms: 1,
+            }))
+        }
+        fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+            Err(EngineError::Replay("unsupported".into()))
+        }
+    }
+
+    #[derive(clap::Parser)]
+    struct Line {
+        #[command(flatten)]
+        test: TestArgs,
+    }
+
+    #[test]
+    fn a_run_that_failed_in_an_earlier_attempt_counts() {
+        let dir = std::env::temp_dir().join(format!("hs-for-earlier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Arc::new(hairspring_engine::demos::default_registry());
+        let config = Config::parse("[target.t]\nkind = \"wasm\"\nmodule = \"x.wasm\"\n")
+            .unwrap()
+            .with_registry_defaults(&registry);
+        let engine =
+            Engine::new(registry, config).with_backend(Arc::new(Once(AtomicBool::new(false))));
+        let ctx = Ctx {
+            engine: engine.clone(),
+            db: dir.join("db"),
+        };
+        let bundles = dir.join("bundles").display().to_string();
+        let line = <Line as clap::Parser>::parse_from([
+            "x",
+            "t",
+            "--sweep",
+            "--for",
+            "1s",
+            "--seed",
+            "5",
+            "--bundle-dir",
+            &bundles,
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(
+            &ctx,
+            &engine,
+            &line.test,
+            &["t".to_string()],
+            Duration::from_secs(1),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            code,
+            crate::EXIT_VIOLATION,
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+}

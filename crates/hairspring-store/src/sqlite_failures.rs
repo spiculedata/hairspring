@@ -1,6 +1,8 @@
 //! Storing the failures of a run, on SQLite: as they are found, and with the job's result.
 use crate::new_id;
-use crate::types::{KeepOutcome, NewFailure, Result, RunState};
+use crate::types::{
+    dropped_payload, KeepOutcome, NewFailure, Result, RunState, FAILING_TRIAL_DROPPED,
+};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 /// Inserts a failure unless the run already holds one with the same bundle and message. Says whether it did.
@@ -44,4 +46,28 @@ pub(crate) fn keep(
         true => KeepOutcome::Kept,
         false => KeepOutcome::AlreadyKept,
     })
+}
+
+/// Notes, as an event of the run, that rows about to be removed hold a violation: a failure that was seen is not forgotten
+/// with the row that shows it. Called before a later attempt's first rows replace an earlier attempt's.
+pub(crate) fn note_dropped(tx: &Transaction, run_id: &str, now: i64) -> Result<()> {
+    let lowest: Option<(i64, i64, String)> = tx
+        .query_row(
+            "SELECT seed, seq, reason FROM trials WHERE run_id=? AND verdict='violation' ORDER BY seq LIMIT 1",
+            [run_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    if let Some((seed, seq, reason)) = lowest {
+        tx.execute(
+            "INSERT INTO events(run_id,ts,kind,payload_json) VALUES (?,?,?,?)",
+            params![
+                run_id,
+                now,
+                FAILING_TRIAL_DROPPED,
+                dropped_payload(seed, seq, &reason)
+            ],
+        )?;
+    }
+    Ok(())
 }

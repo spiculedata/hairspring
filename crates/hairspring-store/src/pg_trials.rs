@@ -104,6 +104,7 @@ fn start_attempt(
     if let Some(why) = lineage::attempt_blocked(tx, run_id)? {
         return Ok(Err(why));
     }
+    crate::pg_failures::note_dropped(tx, run_id, crate::now_ms())?;
     let mut blobs: Vec<String> = tx
         .query(
             "SELECT detail_ref FROM trials WHERE run_id=$1 AND detail_ref IS NOT NULL UNION SELECT output_ref FROM trials WHERE run_id=$1 AND output_ref IS NOT NULL",

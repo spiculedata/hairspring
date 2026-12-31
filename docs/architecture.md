@@ -259,7 +259,9 @@ Stored run mode).
   so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
   refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
   later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
-  stored twice. If the last attempt fails nothing, the run is stored as failed all the same, and its error says that the failure is an earlier attempt's. What the
+  stored twice. If the last attempt fails nothing, the run is stored as failed all the same, and its error says that the failure is an earlier attempt's. The same holds
+  when only the failing trial's row was stored and not its failure: before that row is dropped, a `failing_trial_dropped` event of the run notes the
+  seed, the trial and its reason, and a passing retry does not make the run pass. What the
   store fails to take is handed to it again four times a second (by a remote worker once a second). A run that is killed loses at most what was judged in the last moment, and
   what the store had not taken by then; so does a cancelled one. A remote worker sends the bundle
   of a failure with the run's result, so for a remote run that is cancelled the failing trial is kept, with its seed and reason, and the bundle is not.
@@ -330,8 +332,8 @@ Stored run mode).
   dhyve search is `inconclusive` too, with `no_answer` in its outcome in place of the sweep summary. Simulation and
   WebAssembly searches have no such outcome: a wasm trial cut by the run's wall clock is the run's own limit, and fuel
   exhaustion is a violation.
-  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (rows
-  an earlier attempt left are not read). Any violation row makes the run `failed`, with no failure record, so its text
+  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (of the
+  rows an earlier attempt left it reads only whether one is a violation). Any violation row makes the run `failed`, with no failure record, so its text
   says "a trial was a violation, but the worker sent no failure record" and names the lowest violating seed and its
   trial (the row's reason is the guest's text, so it stays on the trial). A run in which every row it holds is
   unrated is an `error`, unless rows are missing (fewer held than the worker reported), when it is `inconclusive`; a

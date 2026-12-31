@@ -371,6 +371,69 @@ fn a_finding_of_a_crashed_attempt_is_not_hidden_by_a_later_attempt_that_passes()
     );
 }
 
+/// The first attempt stores its failing trials, dies before the store takes a finding, and is tried again. The
+/// later attempt passes. `first_fails` says whether the first one had failing trials at all.
+fn after_an_attempt_that_kept_only_its_rows(first_fails: bool) -> Rig {
+    let file = std::env::temp_dir().join(format!("{}.db", hairspring_store::new_id("rows")));
+    let once = AtomicBool::new(false);
+    let r = rig_on(
+        Arc::new(hairspring_store::SqliteStore::open(&file).unwrap()),
+        8,
+        true,
+        move |n| {
+            assert!(
+                n != 5 || once.swap(true, Ordering::SeqCst),
+                "a crash asked for by a test"
+            );
+        },
+    );
+    r.fails.store(first_fails, Ordering::SeqCst);
+    let by_hand = rusqlite::Connection::open(&file).unwrap();
+    by_hand.busy_timeout(Duration::from_secs(30)).unwrap();
+    by_hand
+        .execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON failures BEGIN SELECT RAISE(ABORT, 'refused by a test'); END")
+        .unwrap();
+    r.execute();
+    assert_eq!(r.rows().len(), 5, "the first attempt's rows are held");
+    assert!(r.findings().is_empty() && !r.state().is_terminal());
+    by_hand.execute_batch("DROP TRIGGER refuse").unwrap();
+    r.fails.store(false, Ordering::SeqCst);
+    wait_until("the retry", || {
+        r.execute();
+        r.state().is_terminal()
+    });
+    r
+}
+
+#[test]
+fn a_failing_trial_without_its_finding_is_not_forgotten_when_the_retry_passes() {
+    let r = after_an_attempt_that_kept_only_its_rows(true);
+    assert_eq!(r.state(), RunState::Failed);
+    assert_eq!(r.rows().len(), 8, "the rows are the last attempt's");
+    let outcome = r.svc.outcome(&r.run).unwrap().unwrap();
+    assert!(outcome
+        .error
+        .unwrap()
+        .contains("a trial of an earlier attempt of this run failed"));
+    let events = r.svc.events(&r.run, 0, 1000).unwrap();
+    let dropped: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == hairspring_store::FAILING_TRIAL_DROPPED)
+        .collect();
+    assert_eq!(dropped.len(), 1);
+    let payload: serde_json::Value = serde_json::from_str(&dropped[0].payload_json).unwrap();
+    assert_eq!(
+        (&payload["seed"], &payload["trial"]),
+        (&3.into(), &2.into())
+    );
+}
+
+#[test]
+fn a_crash_after_passing_trials_only_does_not_fail_the_run() {
+    let r = after_an_attempt_that_kept_only_its_rows(false);
+    assert_eq!(r.state(), RunState::Passed);
+}
+
 /// The store refuses findings for a while. They are handed to it again although no further trial comes, so a cancel later
 /// finds them stored.
 #[test]

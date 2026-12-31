@@ -144,6 +144,7 @@ fn start_attempt(
     if let Some(why) = lineage::attempt_blocked(tx, run_id)? {
         return Ok(Err(why));
     }
+    crate::sqlite_failures::note_dropped(tx, run_id, crate::now_ms())?;
     let mut blobs = kept_blobs(tx, run_id)?;
     blobs.extend(lineage::drop_run_lineage(tx, run_id)?);
     for table in [

@@ -63,6 +63,9 @@ const CRASH_NOT_RETRIED: &str = "the run crashed (a fault in Hairspring) and was
 /// Said when the last attempt of a run found nothing and the run holds a failure all the same.
 const FAILED_EARLIER: &str = "an earlier attempt of this run found a failure and did not finish; the failure is kept. The trials and counts are those of the last attempt, in which nothing failed";
 
+/// The same when that attempt ended after its failing trial was stored and before its failure was.
+const TRIAL_FAILED_EARLIER: &str = "a trial of an earlier attempt of this run failed, and the attempt did not finish, so there is no failure record; the run's `failing_trial_dropped` event names the seed. The trials and counts are those of the last attempt, in which nothing failed";
+
 fn finished_payload(state: RunState, outcome: Option<&RunOutcome>) -> String {
     serde_json::json!({
         "state": state.as_str(),
@@ -269,17 +272,20 @@ impl Service {
             .get_run(&job.run_id)?
             .ok_or_else(|| ServiceError::NotFound(format!("run {}", job.run_id)))?;
         let stale = run.ingest_attempt != 0 && run.ingest_attempt < u64::from(job.attempts);
-        let held = match stale {
-            true => None,
-            false => self.counts_from_rows(&run)?,
-        };
+        let counts = self.counts_from_rows(&run)?;
+        let left = counts.as_ref().filter(|_| stale);
+        // A failing trial of an attempt that did not finish counts, whether its row is still held or was replaced already.
+        let failed_unrecorded =
+            left.is_some_and(|s| s.violations > 0) || self.dropped_a_failing_trial(&run.id)?;
+        let held = counts.filter(|_| !stale);
+        let holds_failure = !self.store.list_failures(&job.run_id)?.is_empty();
         let decision = decide(&Evidence {
             claim: clean.status,
             rows: held.as_ref(),
             claimed_trials: clean.trials,
             claimed_inconclusive: clean.inconclusive,
             named: named_range(payload.as_ref(), &clean, reported),
-            holds_failure: !self.store.list_failures(&job.run_id)?.is_empty(),
+            holds_failure: holds_failure || failed_unrecorded,
         });
         let state = decision.state();
         let clean = match (decision, clean.error.is_none()) {
@@ -290,7 +296,13 @@ impl Service {
                 ..clean
             },
             (Decision::FailedEarlier, _) => RunOutcome {
-                error: Some(FAILED_EARLIER.to_string()),
+                error: Some(
+                    match holds_failure {
+                        true => FAILED_EARLIER,
+                        false => TRIAL_FAILED_EARLIER,
+                    }
+                    .to_string(),
+                ),
                 ..clean
             },
             (Decision::ViolationFromRows, _) => RunOutcome {

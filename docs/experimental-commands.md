@@ -40,6 +40,8 @@ Each command is a line for `/bin/sh`. Without any, `hs-run` takes the executable
 - **Only an `eventually` check has a time limit of its own**, `--wait`. A `first` command or a `finally` check that never ends is not stopped, and neither is a
   command of the middle part before a `finally` check: the trial then ends at its own time limit, without an answer. Give such a command a limit yourself, such as
   `timeout 10 ./shop check`. Choose `--wait` longer than one `eventually` check can take.
+- **A process that a command leaves in the background is not watched.** If it crashes after its command has ended, the test doesn't see it. Wait for it in the
+  command, or have a check at the end find out whether it did its work.
 - At most 64 commands. A mistake in the call exits 2.
 
 - If the machine has the file `/dev/hs/faults`, faults may be active in the middle part. A `parallel` or `serial` command that fails then is printed as `hint, faults are on` and
@@ -49,7 +51,8 @@ Each command is a line for `/bin/sh`. Without any, `hs-run` takes the executable
 Two settings are for suites that exist already, so that their files need no change:
 
 - `--no-answer 3`: a command that ends with this code could not do its work, for example because the server was away. That doesn't end the test; the last
-  line says how many there were. A check at the end has to answer, so there the code counts as a failure.
+  line says how many there were. A check at the end has to answer, so there the code counts as a failure. Don't choose a code above 128: a shell reports a command
+  that a signal ended as 128 plus the signal, so with `--no-answer 139` a crash inside a shell script would count as "no answer".
 - `--number-in STEP`: each start's number is also put into this variable. Without it the number is in `HAIRSPRING_START`. Use it for names that must differ
   from one start to the next.
 
