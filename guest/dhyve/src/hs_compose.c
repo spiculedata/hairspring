@@ -1,0 +1,211 @@
+#include "hs_compose.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static const hs_attach *attached(const hs_service *s, int network)
+{
+	int i;
+
+	for (i = 0; i < s->nnets; i++)
+		if (s->nets[i].network == network)
+			return &s->nets[i];
+	return NULL;
+}
+
+void hs_hosts_write(FILE *out, const hs_plan *p, int n)
+{
+	const hs_service *me = &p->services[n];
+	int i;
+	int m;
+
+	fputs("127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n", out);
+	for (i = 0; i < me->nnets; i++) {
+		int net = me->nets[i].network;
+
+		for (m = 0; m < p->nservices; m++) {
+			const hs_service *s = &p->services[m];
+			const hs_attach *at = attached(s, net);
+			const char *c;
+
+			if (at == NULL)
+				continue;
+			fprintf(out, "10.77.%d.%d\t%s", net, HS_HOST_OF(m), s->name);
+			if (m == n && i == 0 && strcmp(s->hostname, s->name) != 0)
+				fprintf(out, " %s", s->hostname);
+			if (at->aliases != NULL) {
+				fputc(' ', out);
+				for (c = at->aliases; *c != '\0'; c++)
+					fputc(*c == ',' ? ' ' : *c, out);
+			}
+			fputc('\n', out);
+		}
+	}
+}
+
+int hs_is_job(const hs_plan *p, int n)
+{
+	int i;
+
+	for (i = 0; i < p->nservices; i++)
+		if (p->services[i].after[n] == HS_AFTER_COMPLETED)
+			return 1;
+	return 0;
+}
+
+int hs_may_start(const hs_plan *p, const hs_state *st, int n)
+{
+	int i;
+
+	for (i = 0; i < p->nservices; i++) {
+		int how = p->services[n].after[i];
+
+		if ((how == HS_AFTER_STARTED && st[i] == HS_WAITING) || (how == HS_AFTER_HEALTHY && st[i] != HS_HEALTHY && st[i] != HS_DONE) ||
+		    (how == HS_AFTER_COMPLETED && st[i] != HS_DONE))
+			return 0;
+	}
+	return 1;
+}
+
+int hs_all_up(const hs_plan *p, const hs_state *st)
+{
+	int i;
+
+	for (i = 0; i < p->nservices; i++) {
+		if (i == p->test)
+			continue;
+		if (hs_is_job(p, i) ? st[i] != HS_DONE : p->services[i].has_health ? st[i] != HS_HEALTHY : st[i] != HS_RUNNING)
+			return 0;
+	}
+	return 1;
+}
+
+int hs_health_result(const hs_service *s, unsigned *failures, long long since_start_ms, int code)
+{
+	if (code == 0) {
+		*failures = 0;
+		return 1;
+	}
+	if (since_start_ms < (long long)s->health_start_ms)
+		return 0;
+	(*failures)++;
+	return *failures >= s->health_retries ? -1 : 0;
+}
+
+void hs_share_init(hs_share *sh, int nservices, int test)
+{
+	int i;
+
+	memset(sh, 0, sizeof(*sh));
+	if (nservices < 2) {
+		sh->own[test] = HS_SHARE_TOTAL;
+		return;
+	}
+	for (i = 0; i < nservices; i++)
+		sh->own[i] = i == test ? HS_SHARE_TOTAL / 2 : HS_SHARE_TOTAL / 4 / (unsigned)(nservices - 1);
+	sh->pool = HS_SHARE_TOTAL / 4;
+}
+
+int hs_share_take(hs_share *sh, int service, size_t len)
+{
+	size_t *own = &sh->own[service];
+
+	if (sh->cut[service])
+		return 0;
+	if (len > *own + sh->pool) {
+		sh->cut[service] = 1;
+		return 0;
+	}
+	if (len <= *own) {
+		*own -= len;
+	} else {
+		sh->pool -= len - *own;
+		*own = 0;
+	}
+	return 1;
+}
+
+static int count_after(const char *text, const char *name, long long *out)
+{
+	size_t n = strlen(name);
+	const char *c = text;
+
+	while (c != NULL && *c != '\0') {
+		if (strncmp(c, name, n) == 0 && c[n] == ' ') {
+			*out = strtoll(c + n + 1, NULL, 10);
+			return 0;
+		}
+		c = strchr(c, '\n');
+		if (c != NULL)
+			c++;
+	}
+	return -1;
+}
+
+int hs_memory_parse(const char *text, hs_memory *m)
+{
+	return count_after(text, "oom", &m->limit) != 0 || count_after(text, "oom_kill", &m->kills) != 0 ? -1 : 0;
+}
+
+int hs_memory_verdict(const hs_memory *before, const hs_memory *now)
+{
+	if (now->kills <= before->kills)
+		return 0;
+	return now->limit > before->limit ? 'l' : 'g';
+}
+
+int hs_agenda_add(hs_agenda *a, long long when_ns, int kind, int arg)
+{
+	hs_item *it;
+
+	if (a->n >= HS_AGENDA_MAX)
+		return -1;
+	it = &a->items[a->n++];
+	it->when_ns = when_ns;
+	it->order = a->next_order++;
+	it->kind = kind;
+	it->arg = arg;
+	return 0;
+}
+
+void hs_agenda_drop(hs_agenda *a, int kind, int arg)
+{
+	int i = 0;
+
+	while (i < a->n) {
+		if (a->items[i].kind == kind && (arg < 0 || a->items[i].arg == arg))
+			a->items[i] = a->items[--a->n];
+		else
+			i++;
+	}
+}
+
+static int first_of(const hs_agenda *a)
+{
+	int best = -1;
+	int i;
+
+	for (i = 0; i < a->n; i++)
+		if (best < 0 || a->items[i].when_ns < a->items[best].when_ns ||
+		    (a->items[i].when_ns == a->items[best].when_ns && a->items[i].order < a->items[best].order))
+			best = i;
+	return best;
+}
+
+long long hs_agenda_next(const hs_agenda *a)
+{
+	int i = first_of(a);
+
+	return i < 0 ? -1 : a->items[i].when_ns;
+}
+
+int hs_agenda_take(hs_agenda *a, long long now_ns, hs_item *out)
+{
+	int i = first_of(a);
+
+	if (i < 0 || a->items[i].when_ns > now_ns)
+		return 0;
+	*out = a->items[i];
+	a->items[i] = a->items[--a->n];
+	return 1;
+}
