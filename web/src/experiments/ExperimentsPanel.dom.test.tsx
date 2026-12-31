@@ -84,7 +84,8 @@ describe('who sees the experiments of a trial', () => {
     expect(section.textContent).toContain('hairspring serve --allow-exec');
     expect(section.querySelector('form, details, input')).toBeNull();
     expect(within(section).queryByRole('button', { name: 'Start the experiment' })).toBeNull();
-    expect(screen.getAllByText('Experiments')).toHaveLength(2);
+    // The heading, and the item in the navigation's list and in its picker for phones.
+    expect(screen.getAllByText('Experiments')).toHaveLength(3);
     expect(points).not.toHaveBeenCalled();
   });
 
@@ -101,12 +102,12 @@ describe('who sees the experiments of a trial', () => {
   it('says nothing where they are off and the list cannot be had, as from an older server', async () => {
     const list = await open(off);
     cleanup();
-    list.mockRejectedValue(new ApiError(404, 'not found'));
+    list.mockRejectedValue(new ApiError(404, 'no such list here'));
     render(<TrialPage runId="run_0123" seq={16} />);
     await screen.findByRole('heading', { name: 'Output' });
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByText('Experiments')).toBeNull();
-    expect(screen.queryByText(/not found/)).toBeNull();
+    expect(screen.queryByText(/no such list here/)).toBeNull();
   });
 });
 
