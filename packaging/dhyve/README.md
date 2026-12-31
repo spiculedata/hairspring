@@ -59,8 +59,8 @@ The cost is that **`NAME` can use the kernel `vmm` interface directly**, and so 
 kernel attack surface, and the dhyve module is a modified one that has had no security review. Use a dedicated account on a
 machine that nobody else uses or logs in to. This isn't a setup for a shared machine.
 
-`NAME` also owns the state directory, so a bug in the backend can damage only what `NAME` can already damage. Our aim is that
-nothing runs as root after the load.
+`NAME` also owns the state directory. Treat `NAME` as able to affect the whole machine, because it can use the kernel interface
+directly. Our aim is that nothing runs as root after the load.
 
 The set-up also changes the interrupt controller mode of the whole machine at every boot (x2APIC, step 8), with or without our
 module. It installs a kernel module that you load by hand and that is never loaded at boot.
