@@ -73,6 +73,22 @@ impl Bounds {
         memory_bytes.saturating_mul(2).saturating_add(image_bytes)
     }
 
+    /// The free space `vms` trials at once need: for each, both logs at their bound and the copy of its memory that it writes at
+    /// its end; once, the checkpoint; and the floor, which is left to the host.
+    pub fn required_free_kib_at_once(
+        &self,
+        vms: u64,
+        memory_bytes: u64,
+        checkpoint_bytes: u64,
+    ) -> u64 {
+        let each = self
+            .run_log_bytes
+            .saturating_add(self.uart_log_bytes)
+            .saturating_add(memory_bytes);
+        let want = each.saturating_mul(vms).saturating_add(checkpoint_bytes);
+        (want / 1024).saturating_add(self.min_free_kib)
+    }
+
     /// The free space a trial needs: both bounds plus the checkpoint it restores, but never under the floor.
     pub fn required_free_kib(&self, checkpoint_bytes: u64) -> u64 {
         let want = self
@@ -140,6 +156,16 @@ mod tests {
         assert_eq!(b.run_log_bytes, 268_435_456);
         assert_eq!(b.uart_log_bytes, 16 * 1024 * 1024);
         assert_eq!(b.min_free_kib, 2_097_152);
+    }
+
+    #[test]
+    fn three_at_once_need_three_logs_and_three_memories_one_checkpoint_and_the_floor() {
+        let b = Bounds::interim();
+        let gib = 1024 * MIB;
+        assert_eq!(
+            b.required_free_kib_at_once(3, 3 * gib, 3 * gib),
+            (3 * (256 + 16 + 3072) + 3072 + 2048) * 1024
+        );
     }
 
     #[test]

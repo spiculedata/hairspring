@@ -120,7 +120,8 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **A fault of the host or the tooling is never a finding.** A trial that meets one (another run holds the host, a program or
   library does not match its pin, the VM did not start or did not report how its program ended, not enough free space, and
   so on) ends the run with an error. It is never counted as a finding.
-- **One VM at a time on a host.** A second run waits for the first, and is then told that another run holds the host.
+- **One VM at a time on a host,** unless you ask for several seeds at once (see that section). A second run waits for the first, and
+  is then told that another run holds the host.
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
   prepare.
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
@@ -835,7 +836,8 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
 | `HAIRSPRING_DHYVE_KERNEL`, `HAIRSPRING_DHYVE_INITRD` | The guest's kernel and initial RAM disk. |
-| `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See the next section. |
+| `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See "Keeping the save for the next command" below. |
+| `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` | Experimental. How many seeds run at once: 1, 2 or 3. Defaults to 1. See "Several seeds at once" below. |
 
 `HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
 (`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
@@ -866,7 +868,8 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
 - **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
   host's release, the host core and the time the host was started must be known, and be those the save was made with: a restart
   of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
-  prepares again, and the new save takes the place of the old one. All three files are read and checked first, and again before every seed,
+  prepares again, and the new save takes the place of the old one. The core that is compared is the one of the prepare, also when
+  several seeds run at once and the others run on other cores. All three files are read and checked first, and again before every seed,
   as always. If any of this fails, the backend says why and prepares again.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
@@ -887,6 +890,43 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
 
 `hairspring_build` does not mark uncommitted changes, so delete the kept
 saves when you work on Hairspring itself.
+
+## Several seeds at once
+
+**Experimental, not covered by the support matrix, no results published.** Off by default. This setting has been tested only against
+stand-ins for the VM programs, not on a real machine.
+
+Set `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` to 2 or 3 and a command runs its seeds in groups of that size. Each seed has a VM of its own, and
+the next group starts when the last VM of a group has ended. The prepare still runs alone. `parallelism` in the target file stays 1.
+
+- **The results are meant to be those of one seed at a time.** The seeds are judged and reported in their order, with the same rows
+  and the same bundles; a bundle does not say how many seeds ran at once. `hairspring test` without `--sweep` still reports the lowest
+  failing seed, and drops what later seeds of the same group gave.
+- **Cores.** Two VMs never share a host core, and core 0 is left to the host, so three is the most. The first seed of a group runs on
+  the core of `HAIRSPRING_DHYVE_CORE` (1 by default), which is also the core of the prepare; the others take the remaining ones of 1,
+  2 and 3. `host_core` in a bundle is the core of the prepare.
+- **The save is checked before every group, and once more after it.** No result of a group counts before the second check. If the save
+  has changed, every seed of the group is an error of the host, and the run ends.
+- **A seed that runs out of time beside others is run again alone,** and only that counts. The run says so on standard error. When
+  the run ends before that, because of an error or because you stopped it, the seed is not counted, and the run names it.
+- **An error of the host in one VM is that seed's.** The other seeds of the group run to their end and count. When a VM cannot be
+  started, no later seed of the group is started. A sweep that ends because of an error counts the group it had started first, so it
+  can hold up to two seeds more than one at a time would.
+- **Memory and disk.** Before each group the host must have free, for each VM, the guest's memory and 128 MiB, and 4 GiB more: 13,696 MiB
+  for three guests of 3072 MiB. Under the state directory it must have, for each VM, its logs at their bounds and a copy of the guest's memory,
+  and once the size of the save and 2 GiB. If there is too little, the run ends with an error that names both figures, and no VM of
+  the group is started. It never runs fewer at once by itself.
+- **The host lock** is taken once for a group and held until its last VM has gone and the save has been checked again. Another
+  command that uses the same state directory waits, as it does for one seed. Never run two commands with different state directories at the same time:
+  their VMs could be on the same cores.
+- **Ctrl-C and cancel** take effect when the group has ended, which can take as long as one trial may. What it gave is kept, and no
+  new group starts.
+- **If Hairspring is killed** (SIGKILL, or a second Ctrl-C), up to three VMs are left. The next command with this setting
+  names each on standard error, with the command that destroys it, and starts nothing while one is there. It also
+  names copies of guest memory (`state_mem.bin`) that such a run left under the state directory; delete them when no command is running.
+- **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp runs one seed at a time, and says so.
+
+To check a finding, unset the variable and run its seed alone.
 
 ## Running without root
 

@@ -29,13 +29,21 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
   command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
   serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the VM program did not exit; the input
-  files were not as written; the checkpoint could not be made or read, or was not made by the expected module; and a
-  second prepare was refused. A line the VM logged is never put in an error text.
-- **One VM at a time on a host.** A lock on a file in the state directory is held for the whole of a prepare and of each
+  files were not as written; the checkpoint could not be made or read, or was not made by the expected module; a
+  second prepare was refused; and, for several seeds at once, not enough free memory and another VM already on the host. A line the VM logged is never put in an error text.
+- **One VM at a time on a host,** unless several seeds at once are asked for (next point). A lock on a file in the state directory is held for the whole of a prepare and of each
   trial. A second run waits, and is then told that another run holds the host. Every VM name has the fixed form
   `vmvx_<stamp>_XB_rNN`. The stamp is the one in the settings, or else one taken from a counter file under the lock, so
   that no name is used twice. The prepare is `r01`, and the restores are `r02` and on.
-- **The checkpoint is checked before every restore.** Its three files are read whole each time and compared with what they
+- **Up to three VMs at once, only when asked for** (`HAIRSPRING_DHYVE_SEEDS_AT_ONCE`, experimental; `group.rs`). The lock is then
+  held for a whole group: it is taken before the save is checked, and let go after every VM has gone and the save has been checked a second
+  time. Under it, a VM of this backend that is already in `/dev/vmm` is an error. The VMs start one after another, each as a trial
+  alone does, with a session of its own that differs only in its core, so the start check allows exactly that core. Results leave
+  `restore_group` after the second check, and `run.rs` counts them in the order of their seeds with the code that counts one trial
+  (`Count::one`). A trial cut off by its time limit in a group is run again alone, under a stamp of its own. The first reason
+  that ends a sweep is the one it reports. `resume_limit` and `connect_wait` are clock times too: a VM that passes one is an
+  error of the host, in a group as alone, and is not run again.
+- **The checkpoint is checked before every restore,** or before and after a group of them. Its three files are read whole each time and compared with what they
   were after the prepare; a trial whose checkpoint changed is an error of the host, never a pass. The two small files are
   compared by SHA-256. The memory file is compared by a *seal*: SHA-256 over every page that is not all zeros, with its place
   and the file's length, taken on up to four threads. Any change to the content or the length changes the seal. It is used only

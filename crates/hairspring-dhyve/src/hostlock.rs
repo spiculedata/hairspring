@@ -1,6 +1,6 @@
 //! The host-wide lock. A VM name is one stamp and two run digits, so two processes that picked the same stamp would
-//! destroy or attach to each other's VM. At most one VM started by this backend exists on a host: an exclusive lock on one
-//! file in the state directory is held for the whole of a prepare or a trial, and stamps are allocated under it from a
+//! destroy or attach to each other's VM. At most one prepare, one trial or one group of trials (see `group`) runs on a host: an
+//! exclusive lock on one file in the state directory is held for the whole of it, and stamps are allocated under it from a
 //! counter file, so no stamp is used twice.
 use crate::vmname::Stamp;
 use std::fs::{File, OpenOptions, TryLockError};
