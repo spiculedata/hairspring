@@ -63,9 +63,10 @@ export function drawStrip(canvas: HTMLCanvasElement, bins: readonly StripBin[], 
     ctx.globalAlpha = 1;
     ctx.fillRect(x, height - HERE_FOOT_PX, w, HERE_FOOT_PX);
   }
-  for (const bar of bars) {
-    // A pixel is left between marks as soon as there is one to spare.
-    const w = Math.min(Math.max(1, bar.w - 1), TICK_PX);
+  // Failures are drawn last and never thinner than a tick, so one in thousands still stands out of the line.
+  for (const bar of [...bars.filter((b) => b.code !== 'v'), ...bars.filter((b) => b.code === 'v')]) {
+    // A pixel is left between other marks as soon as there is one to spare.
+    const w = bar.code === 'v' ? TICK_PX : Math.min(Math.max(1, bar.w - 1), TICK_PX);
     ctx.fillStyle = colour(style, COLOUR_VARS[bar.code]);
     ctx.fillRect(bar.x + (bar.w - w) / 2, height - bar.h, w, bar.h);
     if (bar.code === 'v' && bar.w >= HEAD_MIN_PX) {
