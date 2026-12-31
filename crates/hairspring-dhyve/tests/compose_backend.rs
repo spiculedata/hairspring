@@ -8,7 +8,7 @@ use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
-use hairspring_engine::confirm::{CheckStatus, ConfirmRequest};
+use hairspring_engine::confirm::{CheckKind, CheckStatus, ConfirmRequest};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
@@ -301,6 +301,18 @@ fn known_host(rig: &Rig) {
     }
 }
 
+/// A target like the shop's, named `fixed`, with a pack of its own.
+fn control_with(shop: &Shop, its_pack: &TestPack) -> TargetSpec {
+    let file = shop.rig.root.join("fixed.hspack");
+    std::fs::write(&file, its_pack.bytes()).unwrap();
+    let mut fixed = shop.spec.clone();
+    fixed.name = "fixed".into();
+    if let TargetKind::Compose { pack, .. } = &mut fixed.kind {
+        *pack = file.display().to_string();
+    }
+    fixed
+}
+
 #[test]
 fn a_finding_of_a_project_is_replayed_and_confirmed_with_a_fixed_project_as_control() {
     let shop = shop("cb-confirm");
@@ -321,14 +333,8 @@ fn a_finding_of_a_project_is_replayed_and_confirmed_with_a_fixed_project_as_cont
     shop.rig.forget_calls();
     shop.rig
         .modes(&[starts, fails, fails, fails, fails, starts]);
-    let fixed_file = shop.rig.root.join("fixed.hspack");
     let fixed_pack = TestPack::shop().change_service(1, |web| web.env.push("FIXED=1".into()));
-    std::fs::write(&fixed_file, fixed_pack.bytes()).unwrap();
-    let mut fixed = shop.spec.clone();
-    fixed.name = "fixed".into();
-    if let TargetKind::Compose { pack, .. } = &mut fixed.kind {
-        *pack = fixed_file.display().to_string();
-    }
+    let fixed = control_with(&shop, &fixed_pack);
     let req = ConfirmRequest {
         control: Some("fixed".into()),
         strict_verify: true,
@@ -349,6 +355,82 @@ fn a_finding_of_a_project_is_replayed_and_confirmed_with_a_fixed_project_as_cont
         refused.contains("the Compose project's pack changed"),
         "{refused}"
     );
+}
+
+#[test]
+fn the_same_project_with_another_value_of_branch_points_is_not_run_as_the_control() {
+    let shop = shop("cb-control-points");
+    known_host(&shop.rig);
+    let base = shop.rig.host.compose_initrd.clone().unwrap();
+    std::fs::write(base, [BASE, b" HS_BRANCH ".as_slice()].concat()).unwrap();
+    shop.rig.modes(&["user", "user exit=1"]);
+    shop.rig.events(&["HS_SVC 2 check", "O2 paid twice"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+
+    shop.rig.forget_calls();
+    let fails = "user exit=1";
+    // Were it run as the control, it would pass.
+    shop.rig
+        .modes(&["user", fails, fails, fails, fails, "user"]);
+    let mut other = control_with(&shop, &TestPack::shop());
+    if let TargetKind::Compose { branch_points, .. } = &mut other.kind {
+        *branch_points = true;
+    }
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        ..ConfirmRequest::default()
+    };
+    let checks = backend
+        .confirm(&shop.spec, Some(&other), &bundle, &req, &mut |_| true)
+        .unwrap();
+    let control = checks
+        .iter()
+        .find(|c| c.kind == CheckKind::FixedControl)
+        .unwrap();
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    let why = &control.detail["inconclusive"];
+    assert!(
+        why.contains("`branch_points`") && why.contains("not a control"),
+        "{why}"
+    );
+    assert_eq!(shop.rig.start_words().len(), 5, "nothing for the control");
+}
+
+#[test]
+fn a_control_whose_pack_differs_only_in_its_notices_is_the_same_program() {
+    let shop = shop("cb-same-control");
+    known_host(&shop.rig);
+    shop.rig.modes(&["user", "user exit=1"]);
+    shop.rig.events(&["HS_SVC 2 check", "O2 paid twice"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+
+    shop.rig.forget_calls();
+    let fails = "user exit=1";
+    // Were the control run, it would pass.
+    shop.rig
+        .modes(&["user", fails, fails, fails, fails, "user"]);
+    let same = control_with(&shop, &TestPack::shop().with_notices(&["another"]));
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        ..ConfirmRequest::default()
+    };
+    let checks = backend
+        .confirm(&shop.spec, Some(&same), &bundle, &req, &mut |_| true)
+        .unwrap();
+    let control = checks
+        .iter()
+        .find(|c| c.kind == CheckKind::FixedControl)
+        .unwrap();
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    assert!(
+        format!("{control:?}").contains("the same program"),
+        "{control:?}"
+    );
+    assert_eq!(shop.rig.start_words().len(), 5, "nothing for the control");
 }
 
 #[test]
