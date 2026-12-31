@@ -2,6 +2,7 @@
 //! same table to users; change both together.
 use crate::mounts;
 use crate::services::id;
+use crate::settings::memory;
 use crate::tmpfs::short;
 use crate::walk::Answer::{self, Look, Notice, OtherTool, Refused, Taken};
 use crate::walk::{At, Table, Walk, UNKNOWN_FORM};
@@ -12,8 +13,6 @@ const NO_OUTSIDE: &str =
     "has no effect: nothing outside can connect. Services reach each other without it";
 const ONE_CORE: &str = "has no effect: all services share one processor core";
 const NO_LIMIT: &str = "has no effect yet: the service is not held to it";
-const NO_MEMORY_LIMIT: &str =
-    "has no effect yet. Java chooses its heap size from this limit, so give a Java service -Xmx";
 const NO_STOP: &str = "has no effect: services are not stopped one by one";
 const MORE_RIGHTS: &str = "has no effect: the service has more rights than it has in production";
 const NO_RIGHTS: &str = "a service cannot get rights over the machine it runs in";
@@ -66,7 +65,7 @@ pub(crate) const SERVICE: &Table = &[
         "restart",
         Notice("has no effect: a service that stops is reported, not started again"),
     ),
-    ("mem_limit", Notice(NO_MEMORY_LIMIT)),
+    ("mem_limit", Look(bytes)),
     ("pids_limit", Notice(NO_LIMIT)),
     ("ulimits", Notice(NO_LIMIT)),
     ("cpus", Notice(ONE_CORE)),
@@ -162,7 +161,7 @@ const HEALTHCHECK: &Table = &[
     ("timeout", Taken),
     ("retries", Taken),
     ("start_period", Taken),
-    ("interval", Notice(OWN_INTERVAL)),
+    ("interval", Taken), // it adds to the time a service gets, with `retries`
     ("start_interval", Notice(OWN_INTERVAL)),
 ];
 const OWN_INTERVAL: &str =
@@ -176,7 +175,7 @@ const DEPLOY: &Table = &[
 const RESOURCES: &Table = &[("limits", Look(|w, at, v| w.object(at, v, LIMITS)))];
 
 const LIMITS: &Table = &[
-    ("memory", Notice(NO_MEMORY_LIMIT)),
+    ("memory", Look(bytes)),
     ("cpus", Notice(ONE_CORE)),
     ("pids", Notice(NO_LIMIT)),
 ];
@@ -303,7 +302,13 @@ fn tmpfs(walk: &mut Walk, at: &At, value: &Value) {
     };
     let has_more = |v: &Value| v.as_str().is_some_and(|entry| short(entry).has_more);
     if items.iter().any(has_more) {
-        walk.notice(at, "has options that have no effect: only `mode`, and `size` in bytes or with k, m, g or t, are kept");
+        walk.notice(at, "has options that have no effect: only `ro`, `mode`, and `size` in bytes or with k, m, g or t, are kept");
+    }
+}
+
+fn bytes(walk: &mut Walk, at: &At, value: &Value) {
+    if memory(value).is_none() {
+        walk.refuse(at, "only a number of bytes can be taken here");
     }
 }
 

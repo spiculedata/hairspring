@@ -3,8 +3,9 @@
 use crate::report::clean;
 use crate::room::Room;
 use hairspring_dhyve::safe_open::open_regular;
-use hairspring_pack::cpio::{self, Meta, MODE_BITS, S_IFDIR, S_IFLNK, S_IFREG};
+use hairspring_pack::cpio::{self, Meta, Placed, MODE_BITS, S_IFDIR, S_IFLNK, S_IFREG};
 use hairspring_pack::{BIND_ENTRY, MAX_NAME_BYTES};
+use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
 use std::io::BufWriter;
 use std::os::unix::ffi::OsStrExt;
@@ -15,8 +16,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Debug)]
 enum Kind {
     Folder,
-    File { size: u64 },
-    Link { target: Vec<u8> },
+    File {
+        size: u64,
+    },
+    /// Another name of the file that is `first` in the list.
+    Name {
+        first: usize,
+    },
+    Link {
+        target: Vec<u8>,
+    },
 }
 
 #[derive(Debug)]
@@ -32,7 +41,9 @@ struct Node {
 pub(crate) struct Listing {
     nodes: Vec<Node>,
     /// Sockets, devices and FIFOs, which are not in the archive.
-    pub(crate) left_out: Vec<String>,
+    pub(crate) left_out: Vec<PathBuf>,
+    /// Where the files that have several names are in `nodes`, by device and inode.
+    names: BTreeMap<(u64, u64), usize>,
 }
 
 fn unreadable(path: &Path, e: &std::io::Error) -> String {
@@ -49,6 +60,18 @@ fn meta(kind: u32, found: &Metadata) -> Meta {
 }
 
 impl Listing {
+    /// A file, or another name of one that is in the list already.
+    fn file(&mut self, found: &Metadata) -> Kind {
+        if found.nlink() > 1 {
+            let first = self.names.entry((found.dev(), found.ino()));
+            let first = *first.or_insert(self.nodes.len());
+            if first != self.nodes.len() {
+                return Kind::Name { first };
+            }
+        }
+        Kind::File { size: found.len() }
+    }
+
     fn add(&mut self, path: PathBuf, name: Vec<u8>, room: &mut Room) -> Result<bool, String> {
         let failed = |e| unreadable(&path, &e);
         if name.len() > MAX_NAME_BYTES {
@@ -59,19 +82,18 @@ impl Listing {
         let (meta, kind) = if found.is_dir() {
             (meta(S_IFDIR, &found), Kind::Folder)
         } else if found.is_file() {
-            let size = found.len();
-            (meta(S_IFREG, &found), Kind::File { size })
+            (meta(S_IFREG, &found), self.file(&found))
         } else if found.is_symlink() {
             let target = path.read_link().map_err(failed)?;
             let target = target.as_os_str().as_bytes().to_vec();
             (meta(S_IFLNK, &found), Kind::Link { target })
         } else {
             room.take(&name, 0)?;
-            self.left_out.push(clean(&path.display().to_string()));
+            self.left_out.push(path);
             return Ok(false);
         };
         let bytes = match &kind {
-            Kind::Folder => 0,
+            Kind::Folder | Kind::Name { .. } => 0,
             Kind::File { size } => *size,
             Kind::Link { target } => target.len() as u64,
         };
@@ -122,30 +144,48 @@ pub(crate) fn empty(room: &mut Room) -> Result<Listing, String> {
     };
     Ok(Listing {
         nodes: vec![node],
-        left_out: Vec::new(),
+        ..Listing::default()
     })
 }
 
 /// Writes the archive to `out`. A file that has changed since it was listed is an error.
 pub(crate) fn write(listing: &Listing, out: &File, stop: &AtomicBool) -> Result<(), String> {
     let mut writer = cpio::Writer::new(BufWriter::new(out));
-    for node in &listing.nodes {
+    // The files written so far, and where the headers of all names of each are.
+    let mut files: BTreeMap<usize, (Placed, Vec<u64>)> = BTreeMap::new();
+    for (place, node) in listing.nodes.iter().enumerate() {
         if stop.load(Ordering::SeqCst) {
             return Err("interrupted".into());
         }
         let (name, meta) = (&node.name, &node.meta);
         match &node.kind {
-            Kind::Folder => writer.entry_as(name, meta, &[]),
-            Kind::Link { target } => writer.entry_as(name, meta, target),
+            Kind::Folder => writer.entry_as(name, meta, &[]).map(|_| ()),
+            Kind::Link { target } => writer.entry_as(name, meta, target).map(|_| ()),
             Kind::File { size } => open_regular(&node.path)
-                .and_then(|mut file| writer.entry_from_as(name, meta, *size, &mut file)),
+                .and_then(|mut file| writer.entry_from_as(name, meta, *size, &mut file))
+                .map(|placed| {
+                    files.insert(place, (placed, vec![placed.header_at]));
+                }),
+            Kind::Name { first } => match files.get_mut(first) {
+                Some((placed, headers)) => writer
+                    .another_name(name, meta, placed)
+                    .map(|own| headers.push(own.header_at)),
+                None => Err(std::io::Error::other("its first name is not there")),
+            },
         }
         .map_err(|e| {
             let path = clean(&node.path.display().to_string());
             format!("{path} could not be copied: {e}")
         })?;
     }
-    writer.finish().map(|_| ()).map_err(|e| e.to_string())
+    writer.finish().map_err(|e| e.to_string())?;
+    let mut out = out;
+    for (_, headers) in files.values().filter(|(_, headers)| headers.len() > 1) {
+        for header in headers {
+            cpio::set_links(&mut out, *header, headers.len() as u32).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -184,7 +224,7 @@ mod tests {
         std::fs::set_permissions(dir.join("b/c/f"), mode).unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap();
         let listing = list(&dir, &mut Room::default(), &go()).unwrap();
-        assert_eq!(listing.left_out, [dir.join("s").display().to_string()]);
+        assert_eq!(listing.left_out, [dir.join("s")]);
         let entries = archived(&work, &listing).unwrap();
         assert_eq!(
             names(&entries),
@@ -225,6 +265,27 @@ mod tests {
             (names(&entries), entries[0].mode),
             (vec!["data".into()], S_IFDIR | 0o755)
         );
+    }
+
+    #[test]
+    fn a_file_with_several_names_is_one_file_and_takes_room_once() {
+        let work = Work::new(&std::env::temp_dir()).unwrap();
+        let dir = work.path("in");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("a"), "x").unwrap();
+        std::fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
+        // A name that is not in the folder does not count.
+        std::fs::write(work.path("c"), "y").unwrap();
+        std::fs::hard_link(work.path("c"), dir.join("c")).unwrap();
+        let mut room = Room::default();
+        let listing = list(&dir, &mut room, &go()).unwrap();
+        let entries = archived(&work, &listing).unwrap();
+        let seen: Vec<_> = entries[1..]
+            .iter()
+            .map(|e| (e.inode, e.links, e.data.as_slice()))
+            .collect();
+        assert_eq!(seen, [(2, 2, &b"x"[..]), (2, 2, b""), (3, 1, b"y")]);
+        assert_eq!((room.count().bytes, room.count().entries), (8192, 4));
     }
 
     #[test]

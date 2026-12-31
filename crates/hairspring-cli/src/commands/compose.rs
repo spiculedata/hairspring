@@ -6,6 +6,10 @@ use hairspring_compose::{Limits, Report};
 use hairspring_hermit::interrupt;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -46,10 +50,59 @@ pub struct ComposePackArgs {
 
 pub fn run(command: &ComposeCommand, out: &mut dyn Write, err: &mut dyn Write) -> CmdResult<i32> {
     // `docker` runs in a process group of its own, so Ctrl-C does not reach it. It is stopped when this flag is set.
-    interrupt::install_sigint_handler().map_err(|e| format!("cannot catch Ctrl-C: {e}"))?;
+    let cannot_catch = |e| format!("cannot catch Ctrl-C: {e}");
     match command {
-        ComposeCommand::Check(args) => check(args, out, err),
-        ComposeCommand::Pack(args) => pack(args, out, err),
+        ComposeCommand::Check(args) => {
+            interrupt::install_sigint_handler().map_err(cannot_catch)?;
+            check(args, out, err)
+        }
+        // A second Ctrl-C must not end it either: it would leave a container, and a folder with the project's secrets.
+        ComposeCommand::Pack(args) => {
+            interrupt::install_lasting_sigint_handler().map_err(cannot_catch)?;
+            let _said = SaysWhenStopped::new();
+            pack(args, out, err)
+        }
+    }
+}
+
+const LOOK_EVERY: Duration = Duration::from_millis(50);
+
+/// Says at the first Ctrl-C that the command is ending, which can take a while when Docker is slow.
+struct SaysWhenStopped {
+    done: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SaysWhenStopped {
+    fn new() -> SaysWhenStopped {
+        let done = Arc::new(AtomicBool::new(false));
+        let is_done = Arc::clone(&done);
+        let thread = std::thread::spawn(move || loop {
+            // Read before the flag of Ctrl-C, so that one that came at the very end is said too.
+            let is_last = is_done.load(Ordering::SeqCst);
+            if interrupt::requested() {
+                eprintln!("stopping, removing the container");
+                return;
+            }
+            if is_last {
+                return;
+            }
+            std::thread::park_timeout(LOOK_EVERY);
+        });
+        SaysWhenStopped {
+            done,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for SaysWhenStopped {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
     }
 }
 

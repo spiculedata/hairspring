@@ -20,14 +20,19 @@ fn service(name: &str) -> Service {
         tmpfs: vec![],
         read_only: false,
         init: false,
+        memory: None,
         health: None,
         after: vec![],
     }
 }
 
 fn tmpfs(path: &str, bytes: Option<u64>, mode: Option<u32>) -> Tmpfs {
-    let path = path.into();
-    Tmpfs { path, bytes, mode }
+    Tmpfs {
+        path: path.into(),
+        bytes,
+        mode,
+        read_only: false,
+    }
 }
 
 fn host(name: &str, address: &str) -> Host {
@@ -45,7 +50,7 @@ fn plan(services: Vec<Service>) -> Plan {
 }
 
 #[test]
-fn a_plan_with_every_line_is_written_in_the_order_of_the_contract() {
+fn a_plan_has_every_line_in_the_order_that_the_guest_reads() {
     let mount = |index, path: &str, read_only| Mount {
         index,
         path: path.into(),
@@ -81,10 +86,14 @@ fn a_plan_with_every_line_is_written_in_the_order_of_the_contract() {
         hosts: vec![host("old.example", "10.0.0.1"), host("six", "fe80::2")],
         tmpfs: vec![
             tmpfs("/a", None, None),
-            tmpfs("/run", Some(1024), Some(0o770)),
+            Tmpfs {
+                read_only: true,
+                ..tmpfs("/run", Some(1024), Some(0o770))
+            },
         ],
         read_only: true,
         init: true,
+        memory: Some(1 << 30),
         health: Some(Health {
             timeout_ms: 30000,
             retries: 3,
@@ -100,7 +109,7 @@ fn a_plan_with_every_line_is_written_in_the_order_of_the_contract() {
         service 1 check test\nimage 1\narg /bin/sh\narg -c\narg a%20%20%22b%22%0A%25%C3%A9\narg \n\
         env A=1\nenv EMPTY=\ncwd /my%20app\nuser 999 70\ngroups 70,5\nhostname check\nnet 0 check,shop\n\
         host old.example 10.0.0.1\nhost six fe80::2\n\
-        volume 0 /data rw\nbind 0 /etc/x ro\nfile 0 /run/secrets/pw 0444 5 6\ntmpfs /a - -\ntmpfs /run 1024 0770\nreadonly\ninit\n\
+        volume 0 /data rw\nbind 0 /etc/x ro\nfile 0 /run/secrets/pw 0444 5 6\ntmpfs /a - - rw\ntmpfs /run 1024 0770 ro\nreadonly\ninit\nmemory 1073741824\n\
         health 30000 3 0\nharg ok\nafter 0 healthy\nend\n";
     assert_eq!(text, wanted);
 }
@@ -165,7 +174,7 @@ fn what_the_guest_could_not_use_is_refused_without_showing_it() {
 #[test]
 fn what_the_guest_would_refuse_is_refused_here() {
     type Change = fn(&mut Service, bool);
-    let cases: [(&str, Change); 12] = [
+    let cases: [(&str, Change); 13] = [
         ("4095 bytes", |s, over| {
             s.cwd = format!("/{}", "a".repeat(4094 + usize::from(over)))
         }),
@@ -190,8 +199,11 @@ fn what_the_guest_would_refuse_is_refused_here() {
         ("512 is the most", |s, over| {
             s.tmpfs = vec![tmpfs("/a", None, None); 512 + usize::from(over)]
         }),
-        ("64 `extra_hosts`", |s, over| {
-            s.hosts = vec![host("a", "::1"); 64 + usize::from(over)]
+        ("256 is the most", |s, over| {
+            s.hosts = vec![host("a", "::1"); 256 + usize::from(over)]
+        }),
+        ("memory limit of 0", |s, over| {
+            s.memory = Some(u64::from(!over))
         }),
         ("1 to 128", |s, over| {
             s.hosts = vec![host(if over { "a b" } else { "a" }, "::1")]

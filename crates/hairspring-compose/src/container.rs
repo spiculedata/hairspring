@@ -115,6 +115,8 @@ pub(crate) fn with<T>(
         "--pull=never",
         "--platform=linux/amd64",
         "--network=none",
+        // Else Docker makes the folder that the image starts in, with the time of now.
+        "--workdir=/",
         &name,
         &label,
         "--",

@@ -9,6 +9,8 @@ const BLOCK: usize = 512;
 const MAX_EXTRA_BYTES: u64 = 1024 * 1024;
 /// The size of the largest file the reader takes: a `newc` archive cannot hold a larger one.
 const MAX_FILE_BYTES: u64 = u32::MAX as u64;
+/// The most headers in a row that are not a file: descriptions of the next one, notes for all, and the root folder.
+const MAX_HEADERS_BETWEEN: usize = 64;
 const CAPABILITY: &[u8] = b"SCHILY.xattr.security.capability";
 const COPY_BUFFER: usize = 64 * 1024;
 
@@ -236,7 +238,7 @@ impl<R: Read> Reader<R> {
         self.skip(self.left + self.padding)?;
         (self.left, self.padding) = (0, 0);
         let mut extra = Extra::default();
-        loop {
+        for _ in 0..=MAX_HEADERS_BETWEEN {
             let header = self.block()?;
             if header == [0u8; BLOCK] {
                 return Ok(None);
@@ -263,6 +265,7 @@ impl<R: Read> Reader<R> {
                 }
             }
         }
+        Err("it has too many headers in a row that are not a file".into())
     }
 
     /// The entry a header is for. None for the root folder itself.

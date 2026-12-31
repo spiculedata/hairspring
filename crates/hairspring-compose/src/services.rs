@@ -1,14 +1,18 @@
 //! Makes the plan of the guest from a project whose keys were all answered, and lists what has to be copied for it. Every
 //! service is checked before an image is exported. Users are looked up later, because that needs the files of the images.
+use crate::across;
 use crate::image::{Config, Image};
 use crate::mounts;
+use crate::near::near;
 use crate::order;
 use crate::places::{self, Places};
 use crate::settings;
 use crate::tmpfs;
+use hairspring_pack::cpio::MODE_BITS;
 use hairspring_pack::plan::{File, Host, Mount, Net, Plan, Role, Service, Tmpfs, Until};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const FORM: &str = "is not written in a form this command knows";
@@ -23,6 +27,13 @@ pub(crate) enum Bind {
     Path(PathBuf),
     /// It does not exist, and Docker would make an empty folder.
     Missing(PathBuf),
+}
+
+impl Bind {
+    pub(crate) fn path(&self) -> &Path {
+        let (Bind::Path(path) | Bind::Missing(path)) = self;
+        path
+    }
 }
 
 /// Where the bytes of a secret or config come from.
@@ -56,6 +67,8 @@ struct Builder<'a> {
     project: &'a Value,
     project_dir: &'a Path,
     test: &'a str,
+    /// The service that is being looked at.
+    name: String,
     /// The names of the services by their number in the plan.
     order: Vec<&'a str>,
     networks: Vec<String>,
@@ -89,11 +102,18 @@ impl<'a> Builder<'a> {
         }
         let usual = Map::from_iter([(DEFAULT_NETWORK.to_string(), Value::Null)]);
         let networks = service["networks"].as_object().unwrap_or(&usual);
+        let project = self.project["name"].as_str().unwrap_or_default();
+        // Docker finds a container by its own name too, and Compose gives it this one.
+        let container = match text(service, "container_name")? {
+            Some(own) => own.to_string(),
+            None => format!("{project}-{name}-1"),
+        };
+        let hostname = text(service, "hostname")?.map(str::to_string);
         let mut nets = Vec::new();
         for (network, use_) in networks {
-            let mut names = vec![name.to_string()];
-            names.extend(text(service, "container_name")?.map(str::to_string));
+            let mut names = vec![name.to_string(), container.clone()];
             names.extend(settings::texts(use_, "aliases")?.unwrap_or_default());
+            names.extend(hostname.clone());
             let mut seen = BTreeSet::new();
             names.retain(|name| seen.insert(name.clone()));
             nets.push(Net {
@@ -129,7 +149,10 @@ impl<'a> Builder<'a> {
             };
             match (mount["type"].as_str(), mount["source"].as_str()) {
                 (Some("volume"), Some(name)) => {
-                    let index = place(&mut self.volumes, Some(name.to_string()));
+                    // Two keys with one name are one volume for Docker.
+                    let real = self.project["volumes"][name]["name"].as_str();
+                    let real = real.unwrap_or(name).to_string();
+                    let index = place(&mut self.volumes, Some(real));
                     mounted.volumes.push(at(index));
                 }
                 (Some("volume"), None) => {
@@ -144,6 +167,7 @@ impl<'a> Builder<'a> {
                         path: path.clone(),
                         bytes,
                         mode,
+                        read_only,
                     });
                 }
                 _ => return Err(format!("`volumes` {FORM}")),
@@ -155,14 +179,30 @@ impl<'a> Builder<'a> {
                 path: places.take(written.path)?,
                 bytes: written.bytes,
                 mode: written.mode,
+                read_only: written.read_only,
             });
         }
         Ok(mounted)
     }
 
-    /// A folder that the image declares as a volume can be written to also when the rest cannot. Otherwise it needs nothing.
-    fn image_volumes(&mut self, image: &Image, places: &mut Places, mounted: &mut Mounted) {
-        for path in &image.config.volumes {
+    /// A folder that the image declares as a volume can be written to also when the rest cannot, and has the image's files also when
+    /// something is mounted above it. Otherwise it needs nothing.
+    fn image_volumes(
+        &mut self,
+        image: &Image,
+        read_only: bool,
+        places: &mut Places,
+        mounted: &mut Mounted,
+    ) {
+        let above = mounted.paths();
+        let is_covered = |path: &str| above.iter().any(|a| path.starts_with(&format!("{a}/")));
+        let declared = image
+            .config
+            .volumes
+            .iter()
+            .filter_map(|p| places::clean_path(p));
+        for path in declared.filter(|path| read_only || is_covered(path)) {
+            let path = path.as_str();
             if let Ok(path) = places.take(path) {
                 self.volumes.push(None);
                 mounted.volumes.push(Mount {
@@ -172,6 +212,32 @@ impl<'a> Builder<'a> {
                 });
             }
         }
+    }
+
+    /// The mode of a secret or config. Compose mounts a file as it is, and takes a `mode` only for what comes from a variable.
+    fn mode(&mut self, what: &str, used: &Value, source: &Source) -> Result<u32, String> {
+        let written = match &used["mode"] {
+            Value::Null => None,
+            // `"0440"`, which is how Docker prints it.
+            mode => Some(octal(mode).ok_or_else(|| format!("`{what}.mode` {FORM}"))?),
+        };
+        let Source::File(path) = source else {
+            return Ok(written.unwrap_or(SECRET_MODE));
+        };
+        let found = std::fs::metadata(path);
+        let found = found.map_err(|e| {
+            let shown = near(self.project_dir, path);
+            format!("the file {shown} of `{what}` cannot be read: {e}")
+        })?;
+        let own = found.mode() & MODE_BITS;
+        if written.is_some_and(|mode| mode != own) {
+            self.notices.push(format!(
+                "service {}: the `mode` in `{what}` has no effect: {} keeps the mode it has here ({own:04o}), as with Docker Compose",
+                self.name,
+                near(self.project_dir, path)
+            ));
+        }
+        Ok(own)
     }
 
     fn files(&mut self, service: &Value, places: &mut Places) -> Result<Vec<File>, String> {
@@ -198,10 +264,9 @@ impl<'a> Builder<'a> {
                 files.push(File {
                     uid: owner("uid")?,
                     gid: owner("gid")?,
+                    mode: self.mode(kind, used, &source)?,
                     index: place(&mut self.files, source),
                     path,
-                    mode: file_mode(&used["mode"])
-                        .ok_or_else(|| format!("`{kind}.mode` {FORM}"))?,
                 });
             }
         }
@@ -252,6 +317,7 @@ impl<'a> Builder<'a> {
     }
 
     fn build(&mut self, name: &str, image: &Image, number: usize) -> Result<Service, String> {
+        self.name = name.to_string();
         let service = self.service(name);
         let config = &image.config;
         let hostname = text(service, "hostname")?.unwrap_or(name).to_string();
@@ -260,9 +326,7 @@ impl<'a> Builder<'a> {
         let mut places = Places::default();
         let mut mounted = self.mounts(service, &mut places)?;
         let files = self.files(service, &mut places)?;
-        if read_only {
-            self.image_volumes(image, &mut places, &mut mounted);
-        }
+        self.image_volumes(image, read_only, &mut places, &mut mounted);
         let Mounted {
             mut volumes,
             mut binds,
@@ -296,6 +360,7 @@ impl<'a> Builder<'a> {
             tmpfs,
             read_only,
             init: service["init"] == true,
+            memory: settings::memory_limit(service),
             // Health is looked at only until the save, and the test starts after it.
             health: if is_test {
                 None
@@ -312,6 +377,16 @@ struct Mounted {
     volumes: Vec<Mount>,
     binds: Vec<Mount>,
     tmpfs: Vec<Tmpfs>,
+}
+
+impl Mounted {
+    fn paths(&self) -> Vec<String> {
+        let mounts = self.volumes.iter().chain(&self.binds).map(|m| &m.path);
+        mounts
+            .chain(self.tmpfs.iter().map(|t| &t.path))
+            .cloned()
+            .collect()
+    }
 }
 
 /// The number of a user or group.
@@ -340,48 +415,9 @@ fn hosts(service: &Value) -> Result<Vec<Host>, String> {
     Ok(hosts)
 }
 
-/// `"0440"`, which is how Docker prints it. No mode is the usual one.
-fn file_mode(value: &Value) -> Option<u32> {
-    match value {
-        Value::Null => Some(SECRET_MODE),
-        Value::String(digits) => u32::from_str_radix(digits, 8).ok().filter(|m| *m <= 0o7777),
-        _ => None,
-    }
-}
-
-/// What can only be said once all services are known.
-fn look_across(plan: &Plan, notices: &mut Vec<String>) -> Result<(), String> {
-    let waited: Vec<(usize, Until)> = plan.services.iter().flat_map(|s| s.after.clone()).collect();
-    for (place, service) in plan.services.iter().enumerate() {
-        if service.role == Role::Test || service.health.is_some() {
-            continue;
-        }
-        if waited.contains(&(place, Until::Healthy)) {
-            return Err(format!(
-                "service {}: another service waits until it is healthy, and it has no health check",
-                service.name
-            ));
-        }
-        if !waited.contains(&(place, Until::Completed)) {
-            notices.push(format!(
-                "service {}: has no health check, so it counts as ready as soon as it has started. The machine may then be saved too early",
-                service.name
-            ));
-        }
-    }
-    let mut names: BTreeMap<(usize, &str), usize> = BTreeMap::new();
-    for net in plan.services.iter().flat_map(|s| &s.nets) {
-        for name in &net.names {
-            *names.entry((net.network, name)).or_default() += 1;
-        }
-    }
-    for ((network, name), _) in names.iter().filter(|(_, count)| **count > 1) {
-        notices.push(format!(
-            "several services are called {name} on the network {}: only one of them is found by that name",
-            plan.networks[*network]
-        ));
-    }
-    Ok(())
+fn octal(value: &Value) -> Option<u32> {
+    let mode = u32::from_str_radix(value.as_str()?, 8).ok()?;
+    (mode <= MODE_BITS).then_some(mode)
 }
 
 /// Makes the plan. `images` has the image of each service and its number in the pack.
@@ -395,6 +431,7 @@ pub(crate) fn build(
         project,
         project_dir,
         test,
+        name: String::new(),
         order: order::of(project, test)?,
         networks: Vec::new(),
         volumes: Vec::new(),
@@ -416,7 +453,7 @@ pub(crate) fn build(
         networks: builder.networks,
         services,
     };
-    look_across(&plan, &mut builder.notices)?;
+    across::look(&plan, &builder.binds, project_dir, &mut builder.notices)?;
     plan.to_text()?;
     Ok(Built {
         plan,

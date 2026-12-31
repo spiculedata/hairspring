@@ -6,6 +6,7 @@
 //! `docker compose config` reads the file ([`docker`]), so this crate has no YAML reader and Compose's own rules for
 //! variables, `extends`, `env_file` and several files apply. The table of answers is in [`keys`]. The format of the file that
 //! [`pack`] writes is in the crate `hairspring-pack`.
+mod across;
 mod container;
 pub mod docker;
 mod engine;
@@ -14,8 +15,10 @@ mod folder;
 mod image;
 pub mod keys;
 mod mounts;
+mod near;
 mod order;
 pub mod pack;
+mod parts;
 mod places;
 mod report;
 mod room;

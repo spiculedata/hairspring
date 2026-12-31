@@ -65,7 +65,7 @@ fn a_service_on_two_networks_has_its_names_on_both() {
         })
         .collect();
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-    assert_eq!(nets[0], [(0, names(&["db"]))]);
+    assert_eq!(nets[0], [(0, names(&["db", "p-db-1"]))]);
     assert_eq!(
         nets[1],
         [
@@ -73,7 +73,7 @@ fn a_service_on_two_networks_has_its_names_on_both() {
             (1, names(&["web", "w1", "shop"]))
         ]
     );
-    assert_eq!(nets[2], [(1, names(&["check"]))]);
+    assert_eq!(nets[2], [(1, names(&["check", "p-check-1"]))]);
     assert_eq!(built.notices, [""; 0]);
 }
 
@@ -173,6 +173,20 @@ fn a_volume_of_the_image_matters_only_when_the_rest_cannot_be_written() {
         volumes(json!({"read_only": true, "volumes": own})),
         ["/data"]
     );
+    assert_eq!(volumes(json!({"tmpfs": ["/ow"]})), [""; 0]);
+    // As with Docker, it is not hidden by what is mounted above it.
+    let deep = Config {
+        volumes: vec!["/app/data/".into(), "/apple".into()],
+        ..with_command()
+    };
+    let mount = json!([{"type": "volume", "source": "v", "target": "/app"}]);
+    let built = built_with(json!({"check": {"volumes": mount}}), json!({}), deep).unwrap();
+    let seen: Vec<_> = built.plan.services[0]
+        .volumes
+        .iter()
+        .map(|v| (v.index, v.path.as_str()))
+        .collect();
+    assert_eq!(seen, [(0, "/app"), (1, "/app/data")]);
 }
 
 #[test]
@@ -209,12 +223,19 @@ fn a_folder_that_two_services_mount_is_copied_once() {
 #[test]
 fn secrets_and_configs_have_the_usual_places_and_modes() {
     let service = json!({
-        "secrets": [{"source": "a"}, {"source": "b", "target": "pw", "mode": "0400"}, {"source": "a", "target": "/x"}],
+        "secrets": [{"source": "a"}, {"source": "b", "target": "pw", "mode": "0400"}, {"source": "a", "target": "/x", "mode": "0400"}, {"source": "v"}],
         "configs": [{"source": "c"}]
     });
+    let work = Work::new(&std::env::temp_dir()).unwrap();
+    let file = |name: &str, mode| {
+        std::fs::write(work.path(name), "x").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(work.path(name), mode).unwrap();
+        work.path(name)
+    };
     let more = json!({
-        "secrets": {"a": {"file": "/s/a"}, "b": {"environment": "B"}},
-        "configs": {"c": {"file": "/s/c"}}
+        "secrets": {"a": {"file": file("a", 0o640)}, "b": {"environment": "B"}, "v": {"environment": "V"}},
+        "configs": {"c": {"file": file("c", 0o600)}}
     });
     let built = built_with(json!({"check": service}), more.clone(), with_command()).unwrap();
     let files = &built.plan.services[0].files;
@@ -225,13 +246,20 @@ fn secrets_and_configs_have_the_usual_places_and_modes() {
     assert_eq!(
         seen,
         [
-            ("/c", 2, 0o444),
-            ("/run/secrets/a", 0, 0o444),
+            ("/c", 3, 0o600),
+            ("/run/secrets/a", 0, 0o640),
             ("/run/secrets/pw", 1, 0o400),
-            ("/x", 0, 0o444)
+            ("/run/secrets/v", 2, 0o444),
+            ("/x", 0, 0o640)
         ]
     );
     assert_eq!(built.files[1], Source::Variable("B".into()));
+    let said = &built.notices[0];
+    assert!(
+        said.starts_with("service check: the `mode` in `secrets` has no effect"),
+        "{said}"
+    );
+    assert!(said.contains("(0640)"), "{said}");
     let odd = json!({"check": {"secrets": [{"source": "a", "mode": 256}]}});
     assert!(built_with(odd, more, with_command()).is_err());
     assert!(test_with("secrets", json!([{"source": "gone"}])).is_err());
@@ -302,18 +330,22 @@ fn a_project_over_the_limits_of_the_guest_is_refused_before_anything_is_exported
 #[test]
 fn nothing_that_is_written_for_a_folder_in_memory_a_secret_or_a_name_is_dropped() {
     let service = json!({
-        "tmpfs": ["/run:size=1k,mode=700"],
-        "volumes": [{"type": "tmpfs", "target": "/a", "tmpfs": {"size": "5"}}],
+        "tmpfs": ["/run:size=1k,mode=700,ro"],
+        "volumes": [{"type": "tmpfs", "target": "/a", "tmpfs": {"size": "5"}},
+            {"type": "tmpfs", "target": "/b", "read_only": true}],
         "secrets": [{"source": "s", "uid": "103", "gid": "5"}],
-        "extra_hosts": ["old=10.0.0.1", "gw=host-gateway"]
+        "extra_hosts": ["old=10.0.0.1", "gw=host-gateway"],
+        "mem_limit": "67108864"
     });
-    let more = json!({"secrets": {"s": {"file": "/s"}}});
+    let more = json!({"secrets": {"s": {"environment": "S"}}});
     let built = built_with(json!({"check": service}), more, with_command()).unwrap();
     let text = built.plan.to_text().unwrap();
     for line in [
         "host old 10.0.0.1",
-        "tmpfs /a 5 -",
-        "tmpfs /run 1024 0700",
+        "tmpfs /a 5 - rw",
+        "tmpfs /b - - ro",
+        "tmpfs /run 1024 0700 ro",
+        "memory 67108864",
         "file 0 /run/secrets/s 0444 103 5",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}: {text}");
@@ -330,4 +362,79 @@ fn the_seed_that_the_test_has_for_docker_is_replaced_and_no_other_service_may_ha
     assert!(env.contains(&"A=b".to_string()));
     assert!(!env.iter().any(|v| v.contains("SEED")), "{env:?}");
     assert!(built(json!({"check": {}, "web": seeded})).is_err());
+}
+
+fn healthy(mut service: Value) -> Value {
+    service["healthcheck"] = json!({"test": ["CMD", "ok"]});
+    service
+}
+
+#[test]
+fn two_keys_with_one_volume_name_are_one_volume() {
+    let on =
+        |source: &str| json!({"volumes": [{"type": "volume", "source": source, "target": "/v"}]});
+    let built = built_with(
+        json!({"a": healthy(on("v1")), "b": healthy(on("v3")), "check": on("v2")}),
+        json!({"volumes": {"v1": {"name": "shared"}, "v2": {"name": "shared"}, "v3": {"name": "p_v3"}}}),
+        with_command(),
+    );
+    let services = built.unwrap().plan.services;
+    let numbers: Vec<usize> = services.iter().map(|s| s.volumes[0].index).collect();
+    assert_eq!(numbers, [0, 1, 0]);
+}
+
+#[test]
+fn a_service_is_found_by_every_name_that_docker_knows() {
+    let names = |service: Value| {
+        let built = built(json!({"db": healthy(service), "check": {}})).unwrap();
+        built.plan.services[0].nets[0].names.join(" ")
+    };
+    assert_eq!(names(json!({"hostname": "dbhost"})), "db p-db-1 dbhost");
+    assert_eq!(names(json!({"container_name": "own"})), "db own");
+}
+
+#[test]
+fn mounts_and_networks_are_in_one_order_whatever_the_file_says() {
+    let work = Work::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let dir = work.path("").canonicalize().unwrap();
+    let bind = |name: &str| json!({"type": "bind", "source": dir.join(name), "target": format!("/{name}")});
+    let project = json!({"name": "p", "services": {
+        "a": healthy(json!({"networks": {"z": null}})),
+        "check": {"volumes": [bind("b"), bind("a")], "networks": {"b": null, "z": null}}
+    }});
+    let images: BTreeMap<_, _> = ["a", "check"]
+        .map(|n| (n.to_string(), (0, image(with_command()))))
+        .into();
+    let built = build(&project, &dir, "check", &images).unwrap();
+    let check = &built.plan.services[1];
+    let binds: Vec<_> = check
+        .binds
+        .iter()
+        .map(|b| (b.path.as_str(), b.index))
+        .collect();
+    assert_eq!(binds, [("/a", 1), ("/b", 0)]);
+    let nets: Vec<usize> = check.nets.iter().map(|n| n.network).collect();
+    assert_eq!(nets, [0, 1]);
+}
+
+#[test]
+fn folders_in_one_another_are_said_to_be_copies_when_one_can_be_written() {
+    let work = Work::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let dir = work.path("").canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("data/in")).unwrap();
+    std::fs::create_dir(dir.join("database")).unwrap();
+    let notices = |read_only: bool| {
+        let bind = |name: &str| json!({"type": "bind", "source": dir.join(name), "target": format!("/{name}"), "read_only": read_only});
+        let mounts = json!([bind("data"), bind("data/in"), bind("database")]);
+        let project = json!({"name": "p", "services": {"check": {"volumes": mounts}}});
+        let images = [("check".to_string(), (0, image(with_command())))].into();
+        build(&project, &dir, "check", &images).unwrap().notices
+    };
+    let said = notices(false);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("./data/in is mounted by itself and as a part of ./data."),
+        "{said:?}"
+    );
+    assert_eq!(notices(true), [""; 0]);
 }

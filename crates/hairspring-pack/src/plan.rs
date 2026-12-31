@@ -17,8 +17,8 @@ pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
 pub const MAX_MOUNTS: usize = 512;
 /// Groups of one service.
 pub const MAX_GROUPS: usize = 64;
-/// Names for addresses of one service (`extra_hosts`).
-pub const MAX_HOSTS: usize = 64;
+/// Names for addresses of all services together (`extra_hosts`).
+pub const MAX_HOSTS: usize = 256;
 /// The longest name of a service, or name that it has on a network.
 pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_PATH_BYTES: usize = 4095;
@@ -74,6 +74,7 @@ pub struct Tmpfs {
     pub path: String,
     pub bytes: Option<u64>,
     pub mode: Option<u32>,
+    pub read_only: bool,
 }
 
 /// A name of a service's own for an address (`extra_hosts`).
@@ -111,6 +112,8 @@ pub struct Service {
     pub tmpfs: Vec<Tmpfs>,
     pub read_only: bool,
     pub init: bool,
+    /// The most memory that its processes may use together, in bytes.
+    pub memory: Option<u64>,
     pub health: Option<Health>,
     /// Numbers of services in the plan, and what is waited for.
     pub after: Vec<(usize, Until)>,
@@ -200,13 +203,17 @@ impl Service {
             let path = encode(&tmpfs.path);
             let bytes = tmpfs.bytes.map_or("-".into(), |b| b.to_string());
             let mode = tmpfs.mode.map_or("-".into(), |m| format!("{m:04o}"));
-            out.push(format!("tmpfs {path} {bytes} {mode}"));
+            let access = access(tmpfs.read_only);
+            out.push(format!("tmpfs {path} {bytes} {mode} {access}"));
         }
         if self.read_only {
             out.push("readonly".into());
         }
         if self.init {
             out.push("init".into());
+        }
+        if let Some(bytes) = self.memory {
+            out.push(format!("memory {bytes}"));
         }
         if let Some(health) = &self.health {
             out.push(format!(
@@ -296,10 +303,8 @@ impl Service {
     }
 
     fn check_numbers(&self) -> Result<(), String> {
-        if self.hosts.len() > MAX_HOSTS {
-            return Err(format!(
-                "it has over {MAX_HOSTS} `extra_hosts`, the most there can be"
-            ));
+        if self.memory == Some(0) {
+            return Err("it has a memory limit of 0".into());
         }
         if self.groups.len() > MAX_GROUPS {
             return Err(format!(
@@ -346,6 +351,8 @@ impl Plan {
         count("arguments and variables in all", words, MAX_WORDS)?;
         let mounts = self.services.iter().flat_map(Service::paths).count();
         count("mounts, secrets and configs in all", mounts, MAX_MOUNTS)?;
+        let hosts = self.services.iter().map(|s| s.hosts.len()).sum();
+        count("`extra_hosts` in all", hosts, MAX_HOSTS)?;
         for service in &self.services {
             let named = |why| format!("service {}: {why}", service.name);
             service.check().map_err(named)?;

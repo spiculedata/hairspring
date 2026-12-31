@@ -101,23 +101,36 @@ fn a_health_check_takes_each_value_from_the_file_then_the_image_then_docker() {
     let from_image = of(Value::Null, &with_check).unwrap().unwrap();
     assert_eq!(from_image.args, shell("image ok"));
     assert_eq!((from_image.timeout_ms, from_image.retries), (5000, 7));
-    let own =
-        json!({"test": ["CMD", "own"], "timeout": "1m30s", "start_period": "2s", "retries": 0});
+    let own = json!({"test": ["CMD", "own"], "timeout": "1m30s", "start_period": "2s", "interval": "5s", "retries": 0});
     let mixed = of(own, &with_check).unwrap().unwrap();
     assert_eq!(mixed.args, ["own"]);
     assert_eq!(
         (mixed.timeout_ms, mixed.retries, mixed.start_period_ms),
-        (90_000, 7, 2000)
+        (90_000, 7, 37_000)
     );
     let plain = of(json!({"test": ["CMD-SHELL", "ok"]}), &Config::default());
     let plain = plain.unwrap().unwrap();
     assert_eq!((plain.timeout_ms, plain.retries), (30_000, 3));
+    assert_eq!(plain.start_period_ms, 90_000, "3 times Docker's 30 s");
     let other_shell = Config {
         shell: list(&["/bin/bash", "-o", "pipefail", "-c"]),
         ..Config::default()
     };
     let bash = of(json!({"test": ["CMD-SHELL", "ok"]}), &other_shell);
     assert_eq!(bash.unwrap().unwrap().args[0], "/bin/bash");
+}
+
+#[test]
+fn a_memory_limit_is_read_from_both_places_and_0_is_none() {
+    let limits = |bytes: Value| json!({"deploy": {"resources": {"limits": {"memory": bytes}}}});
+    assert_eq!(
+        memory_limit(&json!({"mem_limit": "1073741824"})),
+        Some(1 << 30)
+    );
+    assert_eq!(memory_limit(&limits(json!("5"))), Some(5));
+    assert_eq!(memory_limit(&limits(json!(5))), Some(5));
+    assert_eq!(memory_limit(&json!({"mem_limit": "0"})), None);
+    assert_eq!(memory_limit(&json!({})), None);
 }
 
 #[test]

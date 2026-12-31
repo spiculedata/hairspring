@@ -9,6 +9,7 @@ const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 /// Set in the guest by Hairspring itself.
 pub(crate) const SEED: &str = "HAIRSPRING_SEED";
 const OURS: [&str; 2] = [SEED, "HAIRSPRING_PROC"];
+const INTERVAL_NS: u64 = 30_000_000_000;
 const TIMEOUT_NS: u64 = 30_000_000_000;
 const RETRIES: u64 = 3;
 const NS_IN_MS: u64 = 1_000_000;
@@ -166,7 +167,24 @@ fn test(own: &Value, image: &Config) -> Result<Option<Vec<String>>, String> {
     }
 }
 
+/// A number of bytes, as `docker compose config` prints a limit.
+pub(crate) fn memory(value: &Value) -> Option<u64> {
+    match value {
+        Value::String(digits) => digits.parse().ok(),
+        number => number.as_u64(),
+    }
+}
+
+/// The most memory that the service may use. Docker refuses two limits that differ, and 0 is none.
+pub(crate) fn memory_limit(service: &Value) -> Option<u64> {
+    let of_deploy = &service["deploy"]["resources"]["limits"]["memory"];
+    let limit = memory(of_deploy).or_else(|| memory(&service["mem_limit"]));
+    limit.filter(|bytes| *bytes > 0)
+}
+
 /// The health check. What the file does not set comes from the image, each value by itself, and then from Docker's defaults.
+///
+/// The guest checks once a second. So that a service gets as long as with Docker, `interval` x `retries` is added to its start period.
 pub(crate) fn health(service: &Value, image: &Config) -> Result<Option<Health>, String> {
     let own = &service["healthcheck"];
     if own["disable"] == true {
@@ -180,10 +198,13 @@ pub(crate) fn health(service: &Value, image: &Config) -> Result<Option<Health>, 
         Ok(time(own, key)?.or(of_image).unwrap_or(usual))
     };
     let retries = either("retries", "Retries", RETRIES)?;
+    let interval = either("interval", "Interval", INTERVAL_NS)?;
+    let start_period = either("start_period", "StartPeriod", 0)?;
+    let allowed = start_period.saturating_add(interval.saturating_mul(retries));
     Ok(Some(Health {
         timeout_ms: milliseconds(either("timeout", "Timeout", TIMEOUT_NS)?),
         retries: u32::try_from(retries).unwrap_or(u32::MAX),
-        start_period_ms: milliseconds(either("start_period", "StartPeriod", 0)?),
+        start_period_ms: milliseconds(allowed),
         args,
     }))
 }

@@ -8,7 +8,8 @@ pub(crate) struct Written<'a> {
     /// None when it is not limited.
     pub(crate) bytes: Option<u64>,
     pub(crate) mode: Option<u32>,
-    /// It has an option other than a size in bytes and a mode.
+    pub(crate) read_only: bool,
+    /// It has an option other than `ro`, a size in bytes and a mode.
     pub(crate) has_more: bool,
 }
 
@@ -47,6 +48,7 @@ pub(crate) fn short(entry: &str) -> Written<'_> {
     for option in options.split(',').filter(|o| !o.is_empty() && *o != "rw") {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         match (name, size_of(value), mode_of(value)) {
+            ("ro", ..) => written.read_only = true,
             ("size", Some(bytes), _) => written.bytes = limit(bytes),
             ("mode", _, Some(mode)) => written.mode = Some(mode),
             _ => written.has_more = true,

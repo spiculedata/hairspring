@@ -38,6 +38,25 @@ impl Work {
     }
 }
 
+/// Gives the finished file `made` the name `output`, on the same disk, unless something has that name. There is never a part of a
+/// file with that name.
+pub(crate) fn publish(made: &Path, output: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(made, output) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists && !exists(output) => {
+            // A disk without hard links. The name is taken by an empty file of ours first, and that is what is replaced.
+            new_file(output)?;
+            std::fs::rename(made, output).inspect_err(|_| {
+                let _ = std::fs::remove_file(output);
+            })
+        }
+        done => done,
+    }
+}
+
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
 impl Drop for Work {
     fn drop(&mut self) {
         // Made by `new` under a random name, so all that is in it is ours. There is nobody left to tell when it fails.
@@ -59,6 +78,19 @@ pub(crate) fn new_file(path: &Path) -> std::io::Result<File> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_file_is_published_whole_and_never_over_another() {
+        let work = Work::new(&std::env::temp_dir()).unwrap();
+        std::fs::write(work.path("made"), "pack").unwrap();
+        publish(&work.path("made"), &work.path("out")).unwrap();
+        assert_eq!(std::fs::read(work.path("out")).unwrap(), b"pack");
+        std::fs::write(work.path("mine"), "mine").unwrap();
+        assert!(publish(&work.path("made"), &work.path("mine")).is_err());
+        assert_eq!(std::fs::read(work.path("mine")).unwrap(), b"mine");
+        assert!(publish(&work.path("gone"), &work.path("new")).is_err());
+        assert!(!work.path("new").exists());
+    }
 
     #[test]
     fn the_folder_is_private_and_goes_with_what_is_in_it() {

@@ -319,3 +319,52 @@ fn no_change_to_an_archive_makes_the_reader_panic_or_run_on() {
         }
     }
 }
+
+#[test]
+fn a_size_in_an_extended_header_goes_before_the_one_in_the_header() {
+    let records = record("size", b"5");
+    let mut file = raw(b'0', b"big", b"", b"hello");
+    // As for a file too large for the field: the header says 0.
+    let mut header: [u8; BLOCK] = file[..BLOCK].try_into().unwrap();
+    put(&mut header, SIZE, b"00000000000");
+    seal(&mut header);
+    file[..BLOCK].copy_from_slice(&header);
+    let entries = read_all(&[
+        raw(b'x', b"p", b"", &records),
+        file,
+        raw(b'0', b"next", b"", b""),
+    ]);
+    let entries = entries.unwrap();
+    assert_eq!(entries[0].kind, Kind::File { size: 5 });
+    assert_eq!(entries[1].name, b"next");
+}
+
+#[test]
+fn a_long_name_can_be_in_two_fields() {
+    let mut entry = raw(b'0', b"file", b"", b"");
+    let mut header: [u8; BLOCK] = entry[..BLOCK].try_into().unwrap();
+    put(&mut header, PREFIX, b"usr/share");
+    seal(&mut header);
+    entry[..BLOCK].copy_from_slice(&header);
+    let read = |entry: &[u8]| read_all(&[entry.to_vec()]).unwrap()[0].name.clone();
+    assert_eq!(read(&entry), b"usr/share/file");
+    // The older format has other things there.
+    put(&mut header, MAGIC, b"ustar  \0");
+    seal(&mut header);
+    entry[..BLOCK].copy_from_slice(&header);
+    assert_eq!(read(&entry), b"file");
+}
+
+#[test]
+fn headers_that_never_come_to_a_file_have_an_end() {
+    for header in [
+        raw(b'g', b"g", b"", &record("comment", b"x")),
+        raw(b'x', b"p", b"", &record("comment", b"x")),
+        raw(b'5', b"./", b"", b""),
+    ] {
+        let mut some = vec![header.clone(); 60];
+        some.push(raw(b'0', b"f", b"", b""));
+        assert_eq!(read_all(&some).unwrap().len(), 1);
+        assert!(refused(&vec![header; 100]).contains("too many headers"));
+    }
+}

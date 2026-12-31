@@ -104,10 +104,11 @@ fn ordinary_keys_are_taken_without_a_word() {
     assert_taken("network_mode", json!("none"));
     assert_taken("networks", json!({"default": {"aliases": ["shop"]}}));
     assert_taken("scale", json!(1));
+    assert_taken("mem_limit", json!("1073741824"));
     assert_taken("healthcheck", json!({"disable": true}));
     assert_taken(
         "healthcheck",
-        json!({"test": ["CMD", "ok"], "timeout": "5s", "retries": 3, "start_period": "1s"}),
+        json!({"test": ["CMD", "ok"], "timeout": "5s", "retries": 3, "start_period": "1s", "interval": "9s"}),
     );
     assert_taken(
         "secrets",
@@ -121,7 +122,6 @@ fn keys_without_an_effect_get_one_notice_each() {
         ("ports", json!([{"target": 80}])),
         ("expose", json!(["80"])),
         ("restart", json!("always")),
-        ("mem_limit", json!("1073741824")),
         ("pids_limit", json!(5)),
         ("ulimits", json!({"nofile": 5})),
         ("cpus", json!(0.5)),
@@ -170,16 +170,17 @@ fn keys_that_cannot_be_kept_are_refused() {
 fn keys_inside_a_key_are_answered_too() {
     assert_notice(
         "healthcheck",
-        json!({"test": ["CMD", "ok"], "interval": "1m0s"}),
-        "healthcheck.interval",
+        json!({"test": ["CMD", "ok"], "start_interval": "1s"}),
+        "healthcheck.start_interval",
     );
     assert_refused("healthcheck", json!({"new": 1}), "healthcheck.new");
     assert_notice(
         "deploy",
-        json!({"replicas": 1, "resources": {"limits": {"memory": "5"}}, "placement": {}}),
-        "deploy.resources.limits.memory",
+        json!({"replicas": 1, "resources": {"limits": {"memory": "5", "pids": 5}}, "placement": {}}),
+        "deploy.resources.limits.pids",
     );
     assert_refused("deploy", json!({"replicas": 2}), "deploy.replicas");
+    assert_refused("mem_limit", json!("half"), "mem_limit");
     assert_refused(
         "deploy",
         json!({"resources": {"reservations": {"memory": "5"}}}),
@@ -246,7 +247,7 @@ fn extra_names_are_taken_and_one_for_the_docker_host_leads_nowhere() {
 
 #[test]
 fn the_size_and_mode_of_a_folder_in_memory_are_taken() {
-    assert_taken("tmpfs", json!(["/run:size=64m,mode=1777", "/a"]));
+    assert_taken("tmpfs", json!(["/run:size=64m,mode=1777", "/a", "/b:ro"]));
     assert_notice("tmpfs", json!(["/run:uid=5"]), "tmpfs");
     assert_refused("tmpfs", json!("/run"), "tmpfs");
 }
@@ -385,7 +386,11 @@ fn a_folder_of_the_project_is_copied_with_a_notice() {
         assert!(report.refusals.is_empty(), "{report:?}");
         let lines = notices(&report);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("copied"), "{lines:?}");
+        assert!(
+            lines[0].contains("uses .") && lines[0].contains("copied"),
+            "{lines:?}"
+        );
+        assert!(!lines[0].contains(dir.to_str().unwrap()), "{lines:?}");
     }
 }
 
@@ -537,7 +542,11 @@ fn a_secret_file_outside_the_project_is_taken_with_a_notice_that_names_it() {
     assert!(report.refusals.is_empty(), "{report:?}");
     let lines = notices(&report);
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains(file.to_str().unwrap()) && lines[0].contains("outside"));
+    let from_project = format!(
+        "uses ../{}/pw, which is outside",
+        other.file_name().unwrap().to_str().unwrap()
+    );
+    assert!(lines[0].contains(&from_project), "{lines:?}");
 }
 
 #[test]

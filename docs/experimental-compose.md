@@ -102,10 +102,14 @@ how well the files compress, a second, higher figure is given for files that don
 | 130 | You pressed Ctrl-C. There is no file |
 
 **What it does with Docker.** To read an image's files, the command creates a container from it, exports it and removes it. The
-container is never started. It removes only containers that carry its own mark, also after an error or Ctrl-C. If the command is killed
-(SIGTERM, SIGKILL) or Docker stops answering, a container can stay behind. Find it with
+container is never started. It removes only containers that carry its own mark, also after an error.
+
+After Ctrl-C the command says `stopping, removing the container`, and ends when that is done. Pressing it again changes nothing. When Docker is busy
+making the container, this can take a while, at most about 10 minutes. If the command is killed (SIGTERM, SIGKILL) or
+Docker stops answering, a container can stay behind. Find it with
 `docker ps -a --filter label=hairspring.compose.pack` and remove it with `docker rm --volumes`. A folder called
-`.hairspring-pack-` and a number can stay behind beside the output file too; it is safe to delete.
+`.hairspring-pack-` and a number can stay behind beside the output file too. **It can hold the values of variables and secrets**, so delete it. The output
+file gets its name only once it is whole.
 
 **What is kept of the files**
 
@@ -116,23 +120,28 @@ container is never started. It removes only containers that carry its own mark, 
   on a port below 1024.
 - A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
   be able to write to them.
-- Secrets and configs belong to root with mode 0444, unless `uid`, `gid` or `mode` say otherwise. (Docker Compose itself ignores these
-  three for a secret that comes from a file.) One can be up to 1 MiB.
+- A secret or config from a file keeps the mode of that file, as with Docker Compose; a `mode` in the Compose file has no effect on it, with a notice.
+  One from a variable has the mode 0444, or its `mode`. Both belong to root unless `uid` or `gid` say otherwise. You get a notice when that
+  means that the service may not read it. One can be up to 1 MiB.
+- When a service mounts a folder and also something inside it, these are separate copies. With Docker, what is written to one is seen in the
+  other. You get a notice when a service can write to one of them.
 
 **How the settings become one**
 
 - Command, entrypoint, variables, folder, user and health check of the image are used where your file sets none, by Docker's rules. A
-  user's name is looked up in the image. Without values of their own, `PATH`, `HOME` and `HOSTNAME` get the ones Docker gives.
+  user's name is looked up in the image. Without values of their own, `PATH` and `HOME` get the ones Docker gives. `HOSTNAME` is the
+  service's `hostname`, or else the service's name (with Docker it is a part of the container's id).
 - Services start in the order of `depends_on`. One that is waited for with `service_healthy` needs a health check. Nothing may wait
   for the test.
 - A service without a health check counts as ready as soon as it has started, with a notice.
-- A volume starts with what the image has at that place, as with Docker.
+- A volume starts with what the image has at that place, as with Docker. Two volumes with the same `name` are one.
+- Services find each other by service name, `container_name`, aliases, `hostname`, and the name that Compose gives a container, such as `shop-web-1`.
 - `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
   `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
 - Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`.
 
 **The most there can be:** 32 services, 16 networks, 4096 arguments and variables in all, 512 mounts, secrets and configs in all,
-64 groups for a user, 64 `extra_hosts` for a service, and files that fit in 3072 MiB of memory.
+64 groups for a user, 256 `extra_hosts` in all, and files that fit in 3072 MiB of memory.
 
 ## The keys
 
@@ -142,11 +151,11 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | Key of a service | Answer | More |
 |---|---|---|
 | `image`, `command`, `entrypoint`, `working_dir`, `user`, `hostname`, `init`, `read_only` | taken | |
-| `tmpfs` | taken | with `size` (in bytes, or with k, m, g or t) and `mode`. Any other option has no effect, with a notice |
+| `tmpfs` | taken | with `ro`, `size` (in bytes, or with k, m, g or t) and `mode`. Any other option has no effect, with a notice |
 | `build` | no effect | run `docker compose build` first; its result will be used |
 | `environment`, `env_file` | taken | A variable used in the file that has no value is an error. Names passed on without a value (`- TOKEN`) are left out, with a notice that counts them. So is an `env_file` with `required: false` that doesn't exist. An `env_file` outside the project folder is read, with a notice that names it |
 | `depends_on` | taken | with `service_started`, `service_healthy` or `service_completed_successfully`. `restart: true` has no effect. `required: false` is refused |
-| `healthcheck` | taken | `interval` and `start_interval` have no effect |
+| `healthcheck` | taken | Health is checked about once a second. `interval` times `retries` is added to `start_period`, so that a service gets as long to become healthy as with Docker. `start_interval` has no effect |
 | `volumes` | taken: named and unnamed volumes, tmpfs, and files or folders of the project | A path outside the project folder is refused, and so are a link that leads out of it, a full path with `..` in it, a path that can't be read, and anything that is neither a file nor a folder, such as the Docker socket. A missing folder that Docker would create starts empty, with a notice |
 | `volumes_from` | refused | |
 | `networks` | taken: one or several, with `aliases` | Chosen addresses are refused |
@@ -154,11 +163,12 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `container_name`, `profiles` | taken | |
 | `extra_hosts` | taken | with a plain address. The name `host-gateway` leads nowhere, with a notice |
 | `secrets`, `configs` | taken | from an ordinary file or a variable with a value. **The file may be outside the project folder**, unlike a mount: you get a notice with its path. A missing file, a socket or a variable without a value is refused. `uid` and `gid` must be numbers |
-| `scale`, `deploy` | 1 copy is taken, more are refused | limits under `deploy.resources.limits` have no effect; anything else in `deploy` is refused |
+| `scale`, `deploy` | 1 copy is taken, more are refused | `deploy.resources.limits.memory` is taken as `mem_limit` is, and the other limits have no effect; anything else in `deploy` is refused |
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |
 | `tty`, `stdin_open` | no effect | services run without a terminal, and nothing can be typed to them |
-| `mem_limit`, `pids_limit`, `ulimits` | no effect | Java chooses its heap size from the memory limit, so give a Java service `-Xmx` |
+| `mem_limit` | taken | A program may not see the limit from inside, so give a Java service `-Xmx` too |
+| `pids_limit`, `ulimits` | no effect | |
 | `cpus`, `cpu_shares`, `cpuset` | no effect | |
 | `stop_signal`, `stop_grace_period`, `logging`, `labels`, `pull_policy`, `dns` | no effect | |
 | `platform` | `linux/amd64` has no effect | anything else is refused |

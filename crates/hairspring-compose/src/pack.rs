@@ -6,21 +6,19 @@ use crate::engine;
 use crate::export::{self, Contents};
 use crate::folder::{self, Listing};
 use crate::image::{self, Image, Wanted};
+use crate::near::near;
+use crate::parts::Packer;
 use crate::report::clean;
 use crate::room::{self, Count, Room};
-use crate::runner::Limits;
 use crate::services::{self, Bind, Built, Source};
 use crate::user;
 use crate::work::{new_file, Work};
 use hairspring_core::environment::sha256_file;
-use hairspring_dhyve::safe_open::open_regular;
-use hairspring_pack::manifest::{self, Manifest, Member, ServiceImage};
+use hairspring_pack::image_member;
+use hairspring_pack::manifest::{Manifest, ServiceImage};
 use hairspring_pack::plan::{self, Plan};
-use hairspring_pack::{bind_member, file_member, image_member, tar};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
-use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -59,31 +57,15 @@ struct Exported {
     contents: Contents,
 }
 
-/// A member of the pack and the file it is copied from.
-struct Part {
-    member: Member,
-    path: PathBuf,
-}
-
-fn io(what: &str) -> impl Fn(std::io::Error) -> String + '_ {
+pub(crate) fn io(what: &str) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{what}: {e}")
 }
 
-fn go_on(stop: &AtomicBool) -> Result<(), String> {
+pub(crate) fn go_on(stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::SeqCst) {
         return Err("interrupted".into());
     }
     Ok(())
-}
-
-/// Reads until the user stops the command.
-struct Stoppable<'a, R>(R, &'a AtomicBool);
-
-impl<R: Read> Read for Stoppable<'_, R> {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        go_on(self.1).map_err(std::io::Error::other)?;
-        self.0.read(buffer)
-    }
 }
 
 /// The folder to work in, which is that of the pack. An error when the pack is there already.
@@ -159,7 +141,7 @@ fn export_image(
     let out = new_file(&path).map_err(io("cannot write"))?;
     let contents = container::with(image, &work.mark, number, |id| {
         engine::stream("export", &["export", "--", id], stop, |pipe| {
-            export::convert(pipe, &out, image.created, room)
+            export::convert(pipe, &out, image.created, &image.config.working_dir, room)
         })
     })
     .map_err(named)?;
@@ -207,11 +189,44 @@ fn find_users(built: &mut Built, exported: &[Exported]) -> Result<(), String> {
         let read = |name| image.contents.text(&image.path, name).map_err(named);
         let who = user::who(user, &read("etc/passwd")?, &read("etc/group")?).map_err(named)?;
         (service.uid, service.gid, service.groups) = (who.uid, who.gid, who.groups);
+        // An empty one counts as none.
+        service.env.retain(|v| v != "HOME=");
         if !service.env.iter().any(|v| v.starts_with("HOME=")) {
             service.env.push(format!("HOME={}", who.home));
         }
     }
     Ok(())
+}
+
+/// The secrets and configs that their service cannot read. With Docker a file has the owner that it has on this computer.
+fn unreadable_files(plan: &Plan, sources: &[Source]) -> Vec<String> {
+    let mut notices = Vec::new();
+    for service in plan.services.iter().filter(|s| s.uid != 0) {
+        for file in &service.files {
+            let is_group = service.gid == file.gid || service.groups.contains(&file.gid);
+            let bit = match (service.uid == file.uid, is_group) {
+                (true, _) => 0o400,
+                (_, true) => 0o040,
+                _ => 0o004,
+            };
+            if file.mode & bit == 0 && matches!(sources[file.index], Source::File(_)) {
+                notices.push(format!(
+                    "service {}: runs as user {}, which may not read {}: its file has the mode {:04o}, and in the service it belongs to user {}. Make the file readable for all, or set `uid`",
+                    service.name, service.uid, file.path, file.mode, file.uid
+                ));
+            }
+        }
+    }
+    notices
+}
+
+/// A pack that is written into a folder that a service mounts is in the next pack.
+fn output_inside(folder: &Path, project_dir: &Path, binds: &[Bind]) -> Option<String> {
+    let bind = binds.iter().find(|b| folder.starts_with(b.path()))?;
+    Some(format!(
+        "the pack is written into {}, which a service mounts, so the next pack will hold this one. Write it to a folder that no service mounts",
+        near(project_dir, bind.path())
+    ))
 }
 
 /// What the volumes hold at the start: a copy of what their image has at that place. It takes room of its own in the guest.
@@ -234,113 +249,6 @@ fn list_binds(binds: &[Bind], room: &mut Room, stop: &AtomicBool) -> Result<Vec<
         Bind::Missing(_) => folder::empty(room),
     };
     binds.iter().map(list).collect()
-}
-
-struct Packer<'a> {
-    order: &'a Order<'a>,
-    work: &'a Work,
-    stop: &'a AtomicBool,
-    parts: Vec<Part>,
-}
-
-impl Packer<'_> {
-    fn add(&mut self, name: String, path: PathBuf) -> Result<(), String> {
-        let read_back = io("cannot read back a part of the pack");
-        let size = path.metadata().map_err(&read_back)?.len();
-        let sha256 = sha256_file(&path).map_err(&read_back)?;
-        self.parts.push(Part {
-            member: Member { name, size, sha256 },
-            path,
-        });
-        Ok(())
-    }
-
-    fn add_bytes(&mut self, name: String, file: &str, bytes: &[u8]) -> Result<(), String> {
-        let written = self.work.file(file).and_then(|mut f| f.write_all(bytes));
-        written.map_err(io("cannot write"))?;
-        self.add(name, self.work.path(file))
-    }
-
-    fn add_binds(&mut self, listings: &[Listing]) -> Result<(), String> {
-        for (index, listing) in listings.iter().enumerate() {
-            let name = format!("bind-{index}");
-            let out = self.work.file(&name).map_err(io("cannot write"))?;
-            folder::write(listing, &out, self.stop)?;
-            self.add(bind_member(index), self.work.path(&name))?;
-        }
-        Ok(())
-    }
-
-    fn add_files(&mut self, files: &[Source], room: &mut Room) -> Result<(), String> {
-        let variables = files.iter().filter_map(|source| match source {
-            Source::Variable(name) => Some(name.clone()),
-            Source::File(_) => None,
-        });
-        let request = self.order.request;
-        let values = docker::values(request, variables.collect(), &Limits::default(), self.stop)?;
-        for (index, source) in files.iter().enumerate() {
-            let bytes = match source {
-                Source::Variable(name) => values
-                    .get(name)
-                    .ok_or("a variable that a secret or config comes from has no value any more")?
-                    .clone()
-                    .into_bytes(),
-                Source::File(path) => read_secret(path)?,
-            };
-            room.take(b"file", bytes.len() as u64)?;
-            self.add_bytes(file_member(index), &format!("file-{index}"), &bytes)?;
-        }
-        Ok(())
-    }
-
-    /// Writes the pack: the manifest first, then every part.
-    fn write(&self, manifest: &str) -> Result<(), String> {
-        let output = self.order.output;
-        let shown = clean(&output.display().to_string());
-        let out = new_file(output).map_err(|e| format!("cannot write {shown}: {e}"))?;
-        let written = self.write_to(&out, manifest);
-        if written.is_err() {
-            // `new_file` made it, so it is ours. The reason it could not be written is what the user has to know.
-            let _ = std::fs::remove_file(output);
-        }
-        written.map_err(|e| format!("cannot write {shown}: {e}"))
-    }
-
-    fn write_to(&self, out: &File, manifest: &str) -> std::io::Result<()> {
-        let mut writer = tar::Writer::new(BufWriter::new(out));
-        writer.file(
-            manifest::NAME,
-            manifest.len() as u64,
-            &mut manifest.as_bytes(),
-        )?;
-        for part in &self.parts {
-            let mut source = Stoppable(File::open(&part.path)?, self.stop);
-            writer.file(&part.member.name, part.member.size, &mut source)?;
-        }
-        writer.finish()?;
-        out.sync_all()
-    }
-}
-
-/// The largest secret or config. Docker's own limit for one is half of it.
-const MAX_SECRET_BYTES: u64 = 1024 * 1024;
-
-fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
-    let shown = clean(&path.display().to_string());
-    // A link is followed here, as `compose check` did: the file is named one by one.
-    let read = || {
-        let mut bytes = Vec::new();
-        let file = open_regular(&path.canonicalize()?)?;
-        file.take(MAX_SECRET_BYTES + 1).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = read().map_err(|e: std::io::Error| format!("{shown} cannot be read: {e}"))?;
-    if bytes.len() as u64 > MAX_SECRET_BYTES {
-        return Err(format!(
-            "{shown} is over 1 MiB, too large for a secret or config"
-        ));
-    }
-    Ok(bytes)
 }
 
 fn check_test(order: &Order) -> Result<(), String> {
@@ -390,7 +298,13 @@ pub fn pack(
         exported.push(export_image(image, number, &work, &mut room, stop)?);
     }
     find_users(&mut built, &exported)?;
+    let unreadable = unreadable_files(&built.plan, &built.files);
+    built.notices.extend(unreadable);
+    built
+        .notices
+        .extend(output_inside(&folder, &project_dir, &built.binds));
     let read = WasRead {
+        project_dir,
         built,
         images,
         exported,
@@ -402,6 +316,7 @@ pub fn pack(
 
 /// All that was read from the images and folders.
 struct WasRead<'a> {
+    project_dir: PathBuf,
     built: Built,
     images: Vec<&'a Image>,
     exported: Vec<Exported>,
@@ -415,8 +330,8 @@ impl WasRead<'_> {
         for (image, exported) in self.images.iter().zip(&self.exported) {
             notices.extend(image_notices(image, &exported.contents));
         }
-        let left_out = self.listings.iter().flat_map(|l| l.left_out.clone());
-        let left_out: Vec<String> = left_out.collect();
+        let left_out = self.listings.iter().flat_map(|l| &l.left_out);
+        let left_out: Vec<String> = left_out.map(|p| near(&self.project_dir, p)).collect();
         if !left_out.is_empty() {
             notices.push(format!(
                 "left out of a mounted folder, because a socket, device or FIFO cannot be packed: {}",

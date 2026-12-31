@@ -26,21 +26,26 @@ case "$1 $2" in
 "image inspect")
     [ -f no-engine ] && fail 'Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?'
     [ -f old-docker ] && case "$*" in *--platform*) fail 'unknown flag: --platform';; esac
+    for a in "$@"; do last="$a"; done
+    [ -f "image-$last" ] && { /bin/cat "image-$last"; exit 0; }
     [ -f image ] || fail 'Error response from daemon: No such image: hunter2'
     /bin/cat image;;
 "container inspect")
     [ -f state ] || fail 'Error response from daemon: No such container: x'
     /bin/cat state;;
 "create "*)
-    for a in "$@"; do case "$a" in --label=*) mark="${a##*=}";; esac; done
+    for a in "$@"; do case "$a" in --label=*) mark="${a##*=}";; esac; ref="$last"; last="$a"; done
+    echo "$ref" > ref
     [ -f other-mark ] && mark=somebody-else
-    from=sha256:image; [ -f changed ] && from=sha256:other
+    from=sha256:image; [ -f "image-$ref" ] && from="sha256:$ref"
+    [ -f changed ] && from=sha256:other
     [ -f slow-create ] && { echo > creating; /bin/sleep 1; }
     printf '[{"Id": "c0ntainer", "Image": "%s", "Config": {"Labels": {"hairspring.compose.pack": "%s"}}}]' "$from" "$mark" > state
     [ -f bad-create ] && fail hunter2
     echo c0ntainer;;
 "export "*)
-    /bin/cat tar
+    read -r ref < ref
+    if [ -f "tar-$ref" ]; then /bin/cat "tar-$ref"; else /bin/cat tar; fi
     [ -f slow-export ] && { echo > exporting; /bin/sleep 60; }
     [ -f bad-export ] && fail hunter2
     exit 0;;
@@ -88,6 +93,30 @@ impl Project {
 
     fn write(&self, name: &str, bytes: &[u8]) {
         std::fs::write(self.0.join(name), bytes).unwrap();
+    }
+
+    /// An image of its own for one name, which starts in `/srv`.
+    fn image_called(&self, name: &str, tar: Option<TestTar>) {
+        let image = json!([{"Id": format!("sha256:{name}"), "Os": "linux", "Architecture": "amd64",
+            "Created": "2024-01-01T00:00:00Z", "Config": {"Cmd": [format!("/{name}")], "WorkingDir": "/srv"}}]);
+        self.write(&format!("image-{name}"), image.to_string().as_bytes());
+        if let Some(tar) = tar {
+            self.write(&format!("tar-{name}"), &tar.end());
+        }
+    }
+
+    /// Packs, which must work, and gives what was printed.
+    fn packs(&self) -> String {
+        let output = self.command().output().unwrap();
+        let all = text(&output);
+        assert_eq!(output.status.code(), Some(0), "{all}");
+        all
+    }
+
+    fn plan(&self) -> Vec<String> {
+        let plan = self.members().swap_remove(1).1;
+        let plan = String::from_utf8(plan).unwrap();
+        plan.lines().map(str::to_string).collect()
     }
 
     fn image(&self, processor: &str) {
@@ -221,7 +250,7 @@ fn a_project_is_packed_and_its_container_is_removed() {
     assert!(!made.has("state"), "the container was removed");
     let asked = made.asked();
     assert!(asked.contains("rm --volumes -- c0ntainer"), "{asked}");
-    assert!(asked.contains("create --pull=never --platform=linux/amd64 --network=none"));
+    assert!(asked.contains("create --pull=never --platform=linux/amd64 --network=none --workdir=/"));
     let first_words = asked.lines().filter_map(|l| l.split(' ').next());
     let known = ["compose", "image", "create", "container", "export", "rm"];
     assert!(
@@ -325,19 +354,26 @@ fn a_container_that_cannot_be_removed_is_named() {
     );
 }
 
-/// Sends Ctrl-C once the file `when` is there.
+/// Sends Ctrl-C once the file `when` is there, and then again and again.
 fn interrupt(made: &Project, when: &str) {
-    let mut child = made.command().spawn().unwrap();
+    let child = made.command().stderr(std::process::Stdio::piped()).spawn();
+    let mut child = child.unwrap();
     let end = Instant::now() + Duration::from_secs(20);
     while !made.has(when) {
         assert!(Instant::now() < end, "{when} did not come");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let kill = Command::new("/bin/kill")
-        .args(["-INT", &child.id().to_string()])
-        .status();
-    assert!(kill.unwrap().success());
+    for _ in 0..3 {
+        let kill = Command::new("/bin/kill")
+            .args(["-INT", &child.id().to_string()])
+            .output();
+        drop(kill.unwrap()); // it may have ended already
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert_eq!(child.wait().unwrap().code(), Some(130));
+    let mut said = String::new();
+    child.stderr.unwrap().read_to_string(&mut said).unwrap();
+    assert!(said.contains("stopping, removing the container"), "{said}");
     assert!(Instant::now() < end, "it waited for the export");
     made.assert_nothing_is_left();
 }
@@ -367,7 +403,12 @@ fn a_mounted_project_folder_does_not_get_the_pack_that_is_being_made() {
     let script = script.replace(">> asked", &format!(">> '{}'", asked.display()));
     made.write("bin/docker", script.as_bytes());
     let output = made.command().output().unwrap();
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("written into ., which a service mounts"),
+        "{said}"
+    );
     let members = made.members();
     let bind = members
         .iter()
@@ -396,6 +437,123 @@ fn a_test_that_is_not_a_service_is_named_with_those_there_are() {
         said.contains("no service check for --test. The services are: web."),
         "{said}"
     );
+}
+
+#[test]
+fn images_with_the_same_files_are_packed_once_and_each_service_keeps_its_own() {
+    let services = json!({
+        "a": {"image": "app:1"}, "b": {"image": "app:2"}, "c": {"image": "app:3"}, "check": {"image": "app:4"}
+    });
+    let made = Project::new("numbers", &json!({"name": "p", "services": services}));
+    let files = |name: &str| TestTar::new().file(name, b"x");
+    made.image_called("app:1", Some(files("one")));
+    made.image_called("app:2", Some(files("one")));
+    made.image_called("app:3", Some(files("three")));
+    made.image_called("app:4", Some(files("four")));
+    let said = made.packs();
+    assert!(said.contains("packed 4 services, 3 images"), "{said}");
+    let plan = made.plan();
+    let of = |start: &str| -> Vec<String> {
+        let lines = plan.iter().filter_map(|l| l.strip_prefix(start));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(of("image "), ["0", "0", "1", "2"]);
+    assert_eq!(of("arg "), ["/app:1", "/app:2", "/app:3", "/app:4"]);
+    let members = made.members();
+    for (member, first) in members[2..].iter().zip(["one", "three", "four"]) {
+        let files = cpio::read_entries(&member.1).unwrap();
+        assert_eq!(files[0].name, first.as_bytes());
+        // The folder that the image starts in was not in its files.
+        assert_eq!(
+            (files[1].name.as_slice(), files[1].mtime),
+            (&b"srv"[..], 1_704_067_200)
+        );
+    }
+    let manifest: Value = serde_json::from_slice(&members[0].1).unwrap();
+    let of_b = &manifest["services"][1];
+    assert_eq!(
+        (&of_b["name"], &of_b["image"]),
+        (&json!("b"), &json!("app:2"))
+    );
+    assert_eq!(of_b["member"], members[2].0.as_str());
+}
+
+#[test]
+fn an_empty_home_is_none_and_one_that_is_set_stays() {
+    for (own, wanted) in [("", "env HOME=/home/app"), ("/own", "env HOME=/own")] {
+        let mut project = one_service();
+        project["services"]["check"]["environment"] = json!({"HOME": own});
+        let made = Project::new(&format!("home{}", own.len()), &project);
+        made.packs();
+        let plan = made.plan();
+        let homes: Vec<&String> = plan.iter().filter(|l| l.starts_with("env HOME")).collect();
+        assert_eq!(homes, [wanted]);
+    }
+}
+
+#[test]
+fn what_a_volume_starts_with_is_in_the_figure_for_the_memory() {
+    let with = |name: &str, target: &str| {
+        let mut project = one_service();
+        let volume = json!([{"type": "volume", "source": "v", "target": target}]);
+        project["services"]["check"]["volumes"] = volume;
+        let made = Project::new(name, &project);
+        let tar = TestTar::new()
+            .dir("data")
+            .file("data/big", &vec![7; 2 << 20])
+            .file("small", b"x")
+            .dir("etc")
+            .file("etc/passwd", b"app:x:7:8::/home/app:/bin/sh\n");
+        made.write("tar", &tar.end());
+        made.packs()
+    };
+    let said = with("volume-files", "/data");
+    assert!(said.contains(" 5 MiB of files"), "{said}");
+    let said = with("volume-empty", "/other");
+    assert!(said.contains(" 3 MiB of files"), "{said}");
+}
+
+#[test]
+fn what_is_lost_is_said_on_the_screen_and_in_the_pack_without_a_path_of_this_computer() {
+    let mut project = one_service();
+    let made = Project::new("lost", &project);
+    let mount = json!({"type": "bind", "source": made.0.join("conf"), "target": "/conf"});
+    project["services"]["check"]["volumes"] = json!([mount]);
+    project["services"]["check"]["secrets"] = json!([{"source": "s"}]);
+    project["secrets"] = json!({"s": {"file": made.0.join("pw")}});
+    made.write("project", project.to_string().as_bytes());
+    std::fs::create_dir(made.0.join("conf")).unwrap();
+    let fifo = made.0.join("conf/s");
+    let status = Command::new("/usr/bin/mkfifo").arg(&fifo).status();
+    assert!(status.unwrap().success());
+    made.write("pw", b"x");
+    let mode = std::fs::Permissions::from_mode(0o600);
+    std::fs::set_permissions(made.0.join("pw"), mode).unwrap();
+    let tar = TestTar::new()
+        .capability()
+        .file("ping", b"x")
+        .raw(b'3', "tty", "", 0o600, (0, 0), 0, b"")
+        .dir("etc")
+        .file(
+            "etc/passwd",
+            b"app:x:7:8::/home/app:/bin/sh
+",
+        );
+    made.write("tar", &tar.end());
+    let said = made.packs();
+    let manifest: Value = serde_json::from_slice(&made.members()[0].1).unwrap();
+    let kept = manifest["notices"].to_string();
+    for text in [
+        "lose their file capabilities, so",
+        "listen on a port below 1024: ping",
+        "(the guest makes its own /dev): tty",
+        "cannot be packed: ./conf/s",
+        "uses ./conf, which is copied",
+        "runs as user 7, which may not read /run/secrets/s: its file has the mode 0600",
+    ] {
+        assert!(said.contains(text) && kept.contains(text), "{text}: {said}");
+    }
+    assert!(!kept.contains(made.0.to_str().unwrap()), "{kept}");
 }
 
 /// Set to the name of an image for linux/amd64 that is on this computer, to use the real Docker.

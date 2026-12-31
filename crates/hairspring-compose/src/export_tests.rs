@@ -13,9 +13,23 @@ impl Drop for Scratch {
 }
 
 fn converted(name: &str, tar: TestTar) -> (Scratch, Result<Contents, String>) {
+    converted_from(name, tar, "")
+}
+
+fn converted_from(
+    name: &str,
+    tar: TestTar,
+    start_folder: &str,
+) -> (Scratch, Result<Contents, String>) {
     let path = std::env::temp_dir().join(format!("hs-export-{name}-{}", std::process::id()));
     let file = File::create_new(&path).unwrap(); // fails if somebody else has made it
-    let contents = convert(&tar.end()[..], &file, 77, &mut Room::default());
+    let contents = convert(
+        &tar.end()[..],
+        &file,
+        77,
+        start_folder,
+        &mut Room::default(),
+    );
     (Scratch(path), contents)
 }
 
@@ -70,7 +84,7 @@ fn a_file_with_several_names_is_there_once_and_counted_once() {
     let file = Scratch(path);
     let mut room = Room::default();
     let out = File::create_new(&file.0).unwrap();
-    let contents = convert(&tar.end()[..], &out, 0, &mut room).unwrap();
+    let contents = convert(&tar.end()[..], &out, 0, "", &mut room).unwrap();
     let read = entries(&file);
     let seen: Vec<_> = read[1..]
         .iter()
@@ -191,5 +205,22 @@ fn a_tar_that_is_cut_short_is_an_error() {
     let path = std::env::temp_dir().join(format!("hs-export-cut-{}", std::process::id()));
     let file = Scratch(path);
     let out = File::create_new(&file.0).unwrap();
-    assert!(convert(&tar[..], &out, 0, &mut Room::default()).is_err());
+    assert!(convert(&tar[..], &out, 0, "", &mut Room::default()).is_err());
+}
+
+#[test]
+fn the_folder_an_image_starts_in_is_made_with_the_time_of_the_image() {
+    let (file, contents) = converted_from("start", TestTar::new().dir("srv"), "/srv/app");
+    contents.unwrap();
+    let read = entries(&file);
+    let seen: Vec<_> = read.iter().map(|e| (e.name.as_slice(), e.mtime)).collect();
+    assert_eq!(seen, [(&b"srv"[..], 1000), (b"srv/app", 77)]);
+    assert_eq!(read[1].mode, S_IFDIR | 0o755);
+    let (file, contents) = converted_from(
+        "start-link",
+        TestTar::new().symlink("srv", "opt"),
+        "/srv/app",
+    );
+    contents.unwrap();
+    assert_eq!(entries(&file).len(), 1);
 }

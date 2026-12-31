@@ -1,5 +1,6 @@
 //! Turns what `docker export` prints into the archive of an image. Nothing is unpacked on this computer: a name or a link in an
 //! image is only ever text here.
+use crate::places::clean_path;
 use crate::report::clean;
 use crate::room::{pages, Room};
 use hairspring_pack::cpio::{self, Meta, Placed, S_IFDIR, S_IFLNK, S_IFREG};
@@ -130,6 +131,31 @@ impl Conversion<'_> {
         Ok(())
     }
 
+    /// Makes the folder that the image starts its program in, and those above it, where the image does not have them.
+    fn start_folder(&mut self, path: &str) -> Result<(), String> {
+        let Some(path) = clean_path(path) else {
+            return Ok(()); // it is refused where it is used
+        };
+        let name = path.trim_start_matches('/').as_bytes();
+        let slashes = name.iter().enumerate().filter(|(_, b)| **b == b'/');
+        let ends = slashes.map(|(at, _)| at).chain([name.len()]);
+        for folder in ends.map(|end| &name[..end]).filter(|n| !n.is_empty()) {
+            match self.contents.items.get(folder) {
+                Some(Item::Dir) => {}
+                // A link may lead to it: the guest follows it.
+                Some(_) => return Ok(()),
+                None => {
+                    let meta = Meta {
+                        mtime: self.created,
+                        ..Meta::of_root(S_IFDIR | FOLDER_MODE)
+                    };
+                    self.folder(folder, &meta)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn folder(&mut self, name: &[u8], meta: &Meta) -> Result<(), String> {
         self.room.take(name, 0)?;
         self.out.entry_as(name, meta, &[]).map_err(unwritten)?;
@@ -219,11 +245,13 @@ impl Conversion<'_> {
     }
 }
 
-/// Reads an exported image from `source` and writes its archive to `out`, a new file. `created` is the image's time.
+/// Reads an exported image from `source` and writes its archive to `out`, a new file. `created` is the image's time, and
+/// `start_folder` the folder that it starts its program in.
 pub(crate) fn convert(
     source: impl Read,
     mut out: &File,
     created: u32,
+    start_folder: &str,
     room: &mut Room,
 ) -> Result<Contents, String> {
     let mut tar = Reader::new(BufReader::new(source));
@@ -236,6 +264,7 @@ pub(crate) fn convert(
     while let Some(entry) = tar.next_entry()? {
         conversion.entry(&entry, &mut tar)?;
     }
+    conversion.start_folder(start_folder)?;
     let Conversion {
         out: done,
         contents,
