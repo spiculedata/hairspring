@@ -179,7 +179,11 @@ fn a_finding_of_a_run_with_branch_points_is_checked_again_and_one_of_a_branch_is
     for how in ["replay", "confirm"] {
         let (code, said) = run(&[how, &of_branch]);
         assert_eq!(code, Some(2), "{said}");
-        assert!(said.contains("the finding is from a branch"), "{said}");
+        assert!(
+            said.contains("ran from a chosen moment of an earlier trial")
+                && said.contains("nothing was run"),
+            "{said}"
+        );
     }
 }
 
