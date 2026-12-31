@@ -1406,7 +1406,7 @@ static int trial(unsigned off)
 	if (g_look_on && hs_branch_start(&g_look, &hs_real_ops, seed) != 0)
 		return stop_run("branch", EPERM);
 #endif
-	/* The reads took the I/O ports. A health check or a service that is started from now on would have them too. */
+	/* These reads took the I/O ports. A health check or a service that is started from now on would have them too. */
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
 	if (hs_seedfile_put(g_seed_dir, seed) != 0)
