@@ -105,11 +105,21 @@ pub struct Session {
     pub(crate) saves: Option<Arc<SaveBudget>>,
     /// The budget is a crash-point session's: four saves, ten starts, one point directory for each slice.
     pub(crate) crash: bool,
+    /// The budget is the one for stops at chosen branch counts (see `middle_stop`). Off unless asked for.
+    pub(crate) stops: bool,
+    /// The save at a branch count that this session's trials start from.
+    pub(crate) point_dir: Option<PathBuf>,
+    /// The kept save that this session's stops may start from.
+    pub(crate) stop_base: Option<PathBuf>,
+    /// What the console already held when the save that is restored was made (see `branch`).
+    pub(crate) console_before: Option<Arc<Vec<u8>>>,
     /// The guest image is a user-program one: a prepare is refused unless its serial log says so, and says what the
     /// launcher found wrong when it does.
     pub(crate) user_guest: bool,
     /// Set for a program that is saved once it says `ready`: the seconds it has to say so.
     pub(crate) ready_timeout_secs: Option<u64>,
+    /// Set for a Compose project: what its console lines are judged and explained by.
+    pub(crate) project: Option<Arc<crate::compose_judge::Project>>,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
     /// What was said to the user about a VM that may be left, so a test can read it. It is also written to standard error.
@@ -135,8 +145,13 @@ impl Session {
             spawn_log: None,
             saves: None,
             crash: false,
+            stops: false,
+            point_dir: None,
+            stop_base: None,
+            console_before: None,
             user_guest: false,
             ready_timeout_secs: None,
+            project: None,
             chain: crate::chain::ChainTimings::default(),
             warnings: Arc::new(Mutex::new(Vec::new())),
             notices: Arc::new(Mutex::new(Vec::new())),
@@ -277,6 +292,16 @@ impl Session {
         }
     }
 
+    /// The same session, which may stop a restored VM at a chosen branch count and save it there (see `middle_stop`).
+    /// Experimental; only a branch uses it.
+    pub fn with_stop_saves(&self) -> Session {
+        Session {
+            saves: Some(Arc::new(SaveBudget::new())),
+            stops: true,
+            ..self.clone()
+        }
+    }
+
     /// The same session telling `log` of each VM command it runs.
     pub fn with_spawn_log(&self, log: Arc<dyn SpawnLog>) -> Session {
         Session {
@@ -304,9 +329,12 @@ impl Session {
     }
 
     pub(crate) fn spawner(&self, stamp: &Stamp) -> Spawner {
-        let spawner =
-            Spawner::new(&self.host, self.timings, stamp).with_log(self.spawn_log.clone());
-        if self.crash {
+        let spawner = Spawner::new(&self.host, self.timings, stamp)
+            .with_log(self.spawn_log.clone())
+            .with_point_dirs(self.point_dir.as_deref(), self.stop_base.as_deref());
+        if self.stops {
+            spawner.with_stop_saves(self.saves.clone())
+        } else if self.crash {
             spawner.with_crash_saves(self.saves.clone())
         } else {
             spawner.with_chain_saves(self.saves.clone())

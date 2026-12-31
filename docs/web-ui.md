@@ -136,7 +136,8 @@ ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixe
 "Not reproducible" (a rerun or the replay did not repeat it on the environment it was recorded in). By default the page cannot start a confirmation: run `hairspring confirm <failure id>` for that. (A server started with
 `--max-confirmations N` adds a Run confirmation control for callers with the `run` role; it runs on the server, for up to
 120 seconds, and its checks are trusted; when checks of the latest confirmation were inconclusive and the others show nothing new, the state stays as it was and a line under the ladder says so. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
-A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, so a simulation failure
+A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, or the experimental
+[dhyve backend](experimental-dhyve-backend.md), which is off by default and not covered by the support matrix. A simulation failure
 cannot be confirmed and its page says so. The checks table, which lists each recorded check, appears once a failure has checks. It was
 not captured here because that needs Hermit.
 
@@ -277,8 +278,13 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. The section is shown only
-when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
+that was cancelled or ended in an error, may have nothing to draw. Every seed of a run starts from the run's one saved
+point. The section is shown only when the server says that the backend starts its seeds this way (`shared_start` in
+[api.md](api.md#get-apitargets)).
+
+For a target with `branch_points = true` the section goes on with **Points inside a trial**: the branches that were started from the run's trials,
+each with its moment, its trial and its result, and a form to start one, which needs the `run` role. The page of a branch says which run and trial it comes from, and says that its seeds
+start from the chosen moment only when the worker repeated that trial and checked it.
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
 is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run

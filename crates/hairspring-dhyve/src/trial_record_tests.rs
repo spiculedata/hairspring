@@ -53,8 +53,159 @@ fn row_of(
         judged: &judged,
         serial: Some(&serial),
         framed: true,
+        project: None,
     };
     records.row(seq, seed, verdict, "", 5, &evidence)
+}
+
+#[test]
+fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() {
+    let console = "HS_SVC 0 db\nO0 before the save\nHS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\n\
+        O0 a row\nE0+ a long\nE0  line\nO2 paid\nE2 slow\nO1 lost\nHS_CUT 1\nHS_SVC_END 0 1\nHS_EXIT 0 0\n";
+    let mut project = crate::compose_judge::tests::shop();
+    let serial = parse(console.as_bytes(), false);
+    let evidence = Evidence {
+        judged: &judged(0),
+        serial: Some(&serial),
+        framed: false,
+        project: Some(&project),
+    };
+    let row = Records::default().row(0, 7, ReportedVerdict::Violation, "", 5, &evidence);
+    let v = output(&row);
+    assert_eq!(
+        (&v["stdout"], &v["stderr"]),
+        (&"paid\n".into(), &"slow\n".into())
+    );
+    assert!(v.get(INCOMPLETE_KEY).is_none());
+    let services = v["services"].as_array().unwrap();
+    assert_eq!(services.len(), 2);
+    assert_eq!(
+        services[0],
+        serde_json::json!({"name": "db", "stdout": "a row\n", "stderr": "a long line\n"})
+    );
+    assert_eq!(services[1]["name"], "web");
+    assert_eq!(
+        v["ends"],
+        serde_json::json!([{"name": "db", "code": 1}, {"name": "check", "code": 0}])
+    );
+    assert_eq!(services[1][INCOMPLETE_KEY], true);
+
+    project.is_job[1] = true;
+    let ends = |console: &str| {
+        let serial = parse(console.as_bytes(), false);
+        let exit = serial.exit.unwrap();
+        let judged = Judged {
+            exit_code: exit.code,
+            signal: exit.signal,
+            ..judged(0)
+        };
+        let evidence = Evidence {
+            judged: &judged,
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        output(&Records::default().row(0, 7, PASS, "", 5, &evidence))["ends"].clone()
+    };
+    assert_eq!(
+        ends("HS_JOB 1 rc=0\nHS_EXIT 0 9\n"),
+        serde_json::json!([{"name": "web", "code": 0}, {"name": "check", "signal": 9}])
+    );
+    let broken = ends("HS_JOB 1 rc=0\nO0 half \\q\nHS_EXIT 0 0\n");
+    assert!(broken.is_null(), "an end may be missing: {broken}");
+    let absurd = ends("HS_JOB 1 rc=0\nHS_SVC_END 0 256\nHS_EXIT 0 0\n");
+    assert!(absurd.is_null(), "no program ends with that: {absurd}");
+}
+
+#[test]
+fn the_ends_never_say_more_than_the_judge_believed() {
+    let project = crate::compose_judge::tests::shop();
+    let test_ended = serde_json::json!([{"name": "check", "code": 3}]);
+    let web_ended = serde_json::json!([{"name": "web", "code": 1}]);
+    const START: &str = "HS_JOB 1 rc=0\nHS_SVC 2 check\n";
+    for (what, trial, is_over_time, end, says) in [
+        (
+            "an exit that is believed",
+            "HS_EXIT 3 0\n",
+            false,
+            LogEnd::Exit(3),
+            test_ended,
+        ),
+        (
+            "no time left and no exit",
+            "HS_SVC_END 1 1\n",
+            true,
+            LogEnd::Unchecked,
+            web_ended,
+        ),
+        (
+            "no time left",
+            "HS_EXIT 0 0\n",
+            true,
+            LogEnd::Unchecked,
+            Value::Null,
+        ),
+        (
+            "the VM ended in another way",
+            "HS_SVC_END 0 1\nHS_EXIT 0 0\n",
+            false,
+            LogEnd::Exit(1),
+            Value::Null,
+        ),
+        (
+            "two exits",
+            "HS_EXIT 0 0\nHS_EXIT 0 0\n",
+            false,
+            LogEnd::Exit(0),
+            Value::Null,
+        ),
+        (
+            "no branches left",
+            "HS_EXIT 0 0\n",
+            false,
+            LogEnd::BranchLimit,
+            Value::Null,
+        ),
+    ] {
+        let serial = parse(format!("{START}{trial}").as_bytes(), false);
+        let judged = project.judge_log(&serial, is_over_time, end, 30).unwrap();
+        let evidence = Evidence {
+            judged: &judged,
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        let row = Records::default().row(0, 7, ReportedVerdict::Violation, "", 5, &evidence);
+        assert_eq!(output(&row)["ends"], says, "{what}: {judged:?}");
+    }
+    for (what, console, is_cut) in [
+        (
+            "no job line",
+            "HS_SVC 2 check\nHS_EXIT 0 0\n".to_string(),
+            false,
+        ),
+        ("cut", format!("{START}HS_EXIT 0 0\n"), true),
+        (
+            "a gap in the events",
+            format!("{START}HS_EVENT 2 5 healthy 0 -\nHS_EXIT 0 0\n"),
+            false,
+        ),
+        (
+            "two codes for one end",
+            format!("{START}HS_SVC_END 0 1\nHS_EVENT 1 5 end 0 2\nHS_EXIT 0 0\n"),
+            false,
+        ),
+    ] {
+        let serial = parse(console.as_bytes(), is_cut);
+        let evidence = Evidence {
+            judged: &judged(0),
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        let row = Records::default().row(0, 7, PASS, "", 5, &evidence);
+        assert!(output(&row)["ends"].is_null(), "{what}");
+    }
 }
 
 fn output(row: &TrialReport) -> Value {
@@ -235,6 +386,7 @@ fn a_console_without_frames_is_kept_as_it_is() {
         judged: &judged,
         serial: Some(&serial),
         framed: false,
+        project: None,
     };
     let row = Records::default().row(0, 7, PASS, "", 5, &evidence);
     let v = output(&row);
@@ -253,6 +405,7 @@ fn a_trial_with_no_console_has_its_verdict_only() {
         judged: &judged,
         serial: None,
         framed: true,
+        project: None,
     };
     let row = Records::default().row(0, 7, ReportedVerdict::Infra, "no", 5, &evidence);
     assert!(row.output.is_none() && row.detail.is_none());
@@ -284,6 +437,7 @@ fn judged_row(console: &str, truncated: bool, at_cap: bool, end: LogEnd) -> Tria
         judged: &judged,
         serial: Some(&serial),
         framed: true,
+        project: None,
     };
     Records::default().row(0, 7, ReportedVerdict::Inconclusive, "", 1, &evidence)
 }

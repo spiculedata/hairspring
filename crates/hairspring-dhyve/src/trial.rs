@@ -15,7 +15,7 @@ use crate::serial::{self, Serial};
 use crate::session::{Ended, Session, VmGuard, Watch};
 use crate::spawn::Spawner;
 use crate::vm_end::wrong_stop;
-use crate::vmargs::restore_args;
+use crate::vmargs::restore_args_at;
 use crate::vmname::{Stamp, VmName, NAMES_PER_STAMP};
 use hairspring_core::point::encoding::sha256_hex;
 use std::io::BufReader;
@@ -38,6 +38,12 @@ pub struct TrialRun {
     pub wrong_stop: Option<InfraError>,
     /// The serial log; `None` when the file was never there or was refused.
     pub serial: Option<Serial>,
+    /// The seeds this VM's guest said it took anew, one for each `HS_BRANCH` line it wrote (see `branch`). Those lines are not
+    /// in `serial`. Always empty for a run that does not start from a chosen moment.
+    pub(crate) new_seeds: Vec<String>,
+    /// For a target with branch points, what the run is held against when it is repeated (see [`crate::behaviour`]). Read from
+    /// the whole logs, before they are cut. `None` when they do not tell it.
+    pub(crate) behaviour: Option<String>,
     /// A control stop was logged after the connect line: the VM stopped again after it was resumed. The kind says which
     /// stop it was.
     pub stop_after_resume: Option<StopLine>,
@@ -116,7 +122,26 @@ impl Session {
                 "that run number is not one a restore may take",
             ));
         }
-        self.restore_numbered(prepared, ordinal.saturating_add(first_run), inputs, false)
+        self.restore_numbered(
+            prepared,
+            ordinal.saturating_add(first_run),
+            inputs,
+            false,
+            None,
+        )
+    }
+
+    /// A restore as run `ordinal + first_run` whose branch limit is `limit`, an absolute count.
+    pub(crate) fn restore_at(
+        &self,
+        prepared: &Prepared,
+        first_run: u32,
+        ordinal: u32,
+        inputs: Inputs,
+        limit: u64,
+    ) -> Result<TrialRun, InfraError> {
+        let number = ordinal.saturating_add(first_run);
+        self.restore_numbered(prepared, number, inputs, false, Some(limit))
     }
 
     /// [`restore_trial`](Session::restore_trial) for the last seed of a run of several at once, when it is the only one of its group:
@@ -132,29 +157,45 @@ impl Session {
             ordinal.saturating_add(FIRST_RESTORE_RUN),
             inputs,
             true,
+            None,
         )
     }
 
     /// [`restore_trial`](Session::restore_trial) once more for a seed whose first trial does not count: under a stamp of its own,
     /// because its first VM had a name already. A seed that ran beside others is started only when no other VM is there, because it
-    /// has to be alone.
+    /// has to be alone. `limit` is the absolute branch limit when it is not the target's own.
     pub(crate) fn restore_again(
         &self,
         prepared: &Prepared,
         inputs: Inputs,
+        limit: Option<u64>,
     ) -> Result<TrialRun, InfraError> {
-        self.restore_numbered(prepared, NAMES_PER_STAMP, inputs, self.seeds_at_once() > 1)
+        self.restore_numbered(
+            prepared,
+            NAMES_PER_STAMP,
+            inputs,
+            self.seeds_at_once() > 1,
+            limit,
+        )
     }
 
+    /// `limit` is the absolute branch limit when it is not the target's own.
     fn restore_numbered(
         &self,
         prepared: &Prepared,
         number: u32,
         inputs: Inputs,
         alone: bool,
+        limit: Option<u64>,
     ) -> Result<TrialRun, InfraError> {
         let started = Instant::now();
-        let limit = self.before_restore(prepared)?;
+        let limit = match limit {
+            Some(limit) => {
+                self.check_host()?;
+                limit
+            }
+            None => self.before_restore(prepared)?,
+        };
         let lock = self.lock()?;
         if alone {
             self.no_vm_is_there()?;
@@ -181,11 +222,16 @@ impl Session {
         Ok(self.collect(ended))
     }
 
+    fn check_host(&self) -> Result<(), InfraError> {
+        self.check_access()?;
+        verify(&self.host)?;
+        Ok(())
+    }
+
     /// What is checked before the host lock is taken for a restore. The answer is the one value of the trial's limit: the VM is
     /// given it, the director answers the resume with it, and the end of the log is read against it.
     pub(crate) fn before_restore(&self, prepared: &Prepared) -> Result<u64, InfraError> {
-        self.check_access()?;
-        verify(&self.host)?;
+        self.check_host()?;
         self.host
             .shape
             .trial_limit(prepared.record.keys.branch_count)
@@ -255,6 +301,7 @@ impl Session {
                 mode: Mode::Restore,
                 run_log: run.run_log.clone(),
                 restore: Some(RestoreScanKeys {
+                    kind: record.keys.kind,
                     stop_seq: record.keys.stop_seq,
                     branch_count: record.keys.branch_count,
                     vtime_ns: record.keys.vtime_ns,
@@ -272,8 +319,7 @@ impl Session {
             Box::new(|_| Ok(())),
         )
         .map_err(|e| InfraError::io("listen on the control socket", &e))?;
-        let args = restore_args(&self.host, &run, &fwcfg, record, &name)
-            .map_err(|e| InfraError::new(InfraKind::Settings, e))?;
+        let args = restore_args_at(&self.host, &run, &fwcfg, record, &name, limit);
         let argv_masked_sha256 = masked_hash(&args, &name, &run);
         let guard = self.start_guarded(spawner, name.clone(), &args, &run, director)?;
         Ok(Running {
@@ -321,9 +367,26 @@ impl Session {
     }
 
     pub(crate) fn collect(&self, c: Collected) -> TrialRun {
-        let serial = serial::read(&c.run.uart_log, self.bounds.uart_log_bytes)
+        let read = serial::read_bytes(&c.run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten();
+        let behaviour = match &read {
+            Some((own, false)) if c.inputs.look.is_some() => {
+                let before = self.console_before.as_ref().map_or(&[][..], |b| b);
+                let console = [before, own.as_slice()].concat();
+                crate::branch::timeline_of(&c.run)
+                    .ok()
+                    .and_then(|t| crate::behaviour::record(&console, &t))
+            }
+            _ => None,
+        };
+        let (serial, new_seeds) = match (read, &self.console_before) {
+            (Some((own, cut)), Some(before)) => {
+                let (serial, seeds) = crate::branch::joined(before, &own, cut);
+                (Some(serial), seeds)
+            }
+            (read, _) => (read.map(|(own, cut)| serial::parse(&own, cut)), Vec::new()),
+        };
         let reported_exit = serial.as_ref().is_some_and(|s| s.exit.is_some());
         let sock = c.run.control_sock.display().to_string();
         let stop_after_resume = if reported_exit {
@@ -362,6 +425,8 @@ impl Session {
             vm_exit: c.vm_exit,
             wrong_stop,
             serial,
+            new_seeds,
+            behaviour,
             stop_after_resume,
             log_end,
             final_state,

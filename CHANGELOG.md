@@ -28,6 +28,12 @@
   rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its
   allowance of 64 MiB is now marked as dropped, for the Hermit backend too. **Upgrade the server before its workers:** a server
   older than this refuses the output record of such a worker when it has the new key `incomplete`, and all trials of that batch with it.
+- Experimental, off by default: other seeds can be run from a chosen moment of a finished trial of a dhyve target with
+  `branch_points = true`. `hairspring branch RUN --trial N --at COUNT` (or `--after-line TEXT`) repeats the trial, checks that it is the same run, saves
+  the machine at that point and runs `--seeds` others from there, as a run of its own; `GET` and `POST /api/runs/{id}/points`
+  do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points` and a VM module that this version can use to save
+  at a chosen moment; none is released yet, and without one the command is refused with an error that says so. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
+  setting nothing changes: images, input ids and results stay as they are.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
   See `docs/web-ui.md`.
@@ -61,7 +67,14 @@
   `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password.
   `hairspring compose pack` copies a project's images, files and settings into one file. It builds, pulls and starts nothing, and
   removes the containers it creates to read the images. That file holds the values of variables and secrets, so use test passwords
-  only. Nothing can run it yet. Not covered by the support matrix; see `docs/experimental-compose.md`.
+  only. Not covered by the support matrix; see `docs/experimental-compose.md`.
+- Experimental: a target of `kind = "compose"` runs such a file on the dhyve backend, with all services in one machine. It is saved
+  once they are ready, and each seed starts the test service from there. A test that fails and a service that ends are findings,
+  with the end and the last output of each service in the bundle. It needs a guest image of its own, named by
+  `HAIRSPRING_DHYVE_COMPOSE_INITRD`. This version has not been tested on a real machine. Other targets, their input
+  ids and their results are unchanged. The files go into the machine's image without compression; when
+  `memory_mib` is too small for them, the error names one that would do. A finding can be
+  replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -83,6 +96,10 @@
 
 ### Fixed
 
+- The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
+  request's body comes a moment after its head. The work was done, but the client could lose the answer. The
+  server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
+  `docs/architecture.md`.
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.

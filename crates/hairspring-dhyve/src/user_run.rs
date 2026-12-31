@@ -1,5 +1,6 @@
 //! Setting a run of a user's program up: the files that say what to run, the tree, the image they make with the base, and
 //! a session whose guest image is that image. Nothing here starts a VM.
+use crate::compose_judge::Project;
 use crate::error::{InfraError, InfraKind};
 use crate::host::HostConfig;
 use crate::image::build_image;
@@ -8,9 +9,11 @@ use crate::session::Session;
 use crate::shape::Load;
 use crate::userdata::user_files;
 use crate::vmname::Stamp;
+use crate::{compose_errors, compose_image, ready_errors};
 use hairspring_core::environment::sha256_file;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What a target gives a run of a user's program.
 pub(crate) struct Program<'a> {
@@ -20,6 +23,8 @@ pub(crate) struct Program<'a> {
     pub rootfs: &'a str,
     /// Save the program once it says `ready` (experimental).
     pub ready: bool,
+    /// Let the program's launcher take a new seed at a chosen moment (experimental).
+    pub branch_points: bool,
 }
 
 /// Removes the image when the run ends, on every path.
@@ -38,6 +43,8 @@ pub(crate) struct UserRun {
     pub params: Vec<(&'static str, String)>,
     /// What the run says at its start about its files (see `VmShape::start_notes`).
     pub start_notes: Vec<String>,
+    /// What packing the project left out or changed, to be repeated beside a finding.
+    pub notices: Vec<String>,
     _image: ImageFile,
 }
 
@@ -72,6 +79,12 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
     let files = if program.ready {
         crate::ready_errors::check_image(&session.host.initrd)?;
         files.with_ready_mode()
+    } else {
+        files
+    };
+    let files = if program.branch_points {
+        crate::branch::check_image(&session.host.initrd)?;
+        files.with_branch_points()
     } else {
         files
     };
@@ -119,6 +132,51 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
         session,
         params,
         start_notes,
+        notices: Vec::new(),
+        _image: image,
+    })
+}
+
+/// Builds the image for the Compose project in the file `pack` and returns the session to run it with.
+pub(crate) fn set_up_compose(session: &Session, pack: &str) -> Result<UserRun, InfraError> {
+    session.check_access()?;
+    let base = session.host.compose_initrd.clone();
+    let base = base.ok_or_else(compose_errors::no_base_image)?;
+    let marks = [compose_errors::SUPERVISOR_MARK, ready_errors::INIT_MARK];
+    if !ready_errors::image_has(&base, &marks)? {
+        return Err(compose_errors::wrong_base_image());
+    }
+    let mut pack = compose_image::check(Path::new(pack))?;
+    let memory_mib = session.host.shape.memory_mib();
+    let target = session.layout.image_path(&image_stamp(session)?);
+    let archive_bytes = pack.build_image(&base, &target, memory_mib)?;
+    let image = ImageFile(target.clone());
+    let project = Project::new(&pack, hashed("read the guest image", &base)?);
+    let kernel = hashed("read the kernel", &session.host.kernel)?;
+    let params = vec![
+        ("base_initrd_sha256", project.base_sha256.clone()),
+        ("pack_sha256", project.pack_sha256.clone()),
+        ("kernel_sha256", kernel),
+        ("image_sha256", hashed("read the built image", &target)?),
+        ("archive_encoding", crate::image::PLAIN_ENCODING.to_string()),
+        ("services", project.names.join(",")),
+        ("test_service", project.names[project.test].clone()),
+    ];
+    let session = Session {
+        host: HostConfig {
+            initrd: target,
+            ..session.host.clone()
+        },
+        user_guest: true,
+        project: Some(Arc::new(project)),
+        ..session.clone()
+    };
+    let start_notes = session.host.shape.start_notes(pack.load(archive_bytes));
+    Ok(UserRun {
+        session,
+        params,
+        start_notes,
+        notices: pack.notices,
         _image: image,
     })
 }

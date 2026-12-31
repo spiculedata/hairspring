@@ -166,6 +166,7 @@ fn args_text(host: &HostConfig) -> String {
         hashes: [String::new(), String::new(), String::new()],
         memory_seal: String::new(),
         keys: RestoreKeys {
+            kind: crate::wire::Kind::Ready,
             stop_seq: 0,
             branch_count: 0,
             vtime_ns: 0,
@@ -196,6 +197,17 @@ pub fn compute(host: &HostConfig, context: &Context) -> InputId {
 /// As [`compute`], for a program that is saved once it says `ready` when `ready` is set: the id then has a part for it. Without
 /// it the parts and the id are those of every earlier build.
 pub fn compute_with(host: &HostConfig, context: &Context, ready: bool) -> InputId {
+    compute_all(host, context, ready, Vec::new())
+}
+
+/// As [`compute_with`], with `more` parts after the others: for a Compose project the pack and the guest image that its files
+/// were added to.
+pub(crate) fn compute_all(
+    host: &HostConfig,
+    context: &Context,
+    ready: bool,
+    more: Vec<(&'static str, String)>,
+) -> InputId {
     let mut parts: Vec<(&'static str, String)> = vec![
         (
             "image_sha256",
@@ -238,6 +250,8 @@ pub fn compute_with(host: &HostConfig, context: &Context, ready: bool) -> InputI
             });
         parts.insert(at, ("checkpoint_at", "ready".to_string()));
     }
+    // Last, and only for a target that has them, so that no other id changes.
+    parts.extend(more);
     let info = [
         ("cpu_model", context.cpu_model.clone()),
         ("os_release", context.os_release.clone()),
@@ -349,6 +363,11 @@ pub(crate) fn changed_parts(
         (
             "image_sha256",
             "the program's files or their permissions, its command or environment, or the guest image changed",
+        ),
+        ("pack_sha256", "the Compose project's pack changed"),
+        (
+            "compose_image_sha256",
+            "the guest image for Compose projects changed",
         ),
         ("kernel_sha256", "the guest kernel changed"),
         ("bhyve_sha256", "bhyve changed"),

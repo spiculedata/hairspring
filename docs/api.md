@@ -61,6 +61,8 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `POST /api/runs` | `run` | start a search or a sweep |
 | `GET /api/runs/{id}` | `read` | one run, with its failures |
 | `POST /api/runs/{id}/cancel` | `run` | cancel a queued or running run |
+| `GET /api/runs/{id}/points` | `read` | experimental: whether other seeds can be run from a moment of the run's trials, and the branches there are |
+| `POST /api/runs/{id}/points` | `run` | experimental: run other seeds from a moment of a trial |
 | `GET /api/runs/{id}/events` | `read` | the run's events as a server-sent event stream |
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
@@ -182,7 +184,7 @@ it.
   one. So a confirmation cannot record checks against a target they did not run, even for data stored by an older
   version.
 - **It runs on the server's own engine, never on a remote worker.** The server needs the failure's target in its own
-  `hairspring.toml`, and only `process` targets can be confirmed, so on a server that cannot run them (no Hermit, a
+  `hairspring.toml`, and only `process` and `compose` targets can be confirmed, so on a server that cannot run them (no Hermit, a
   host that is not Linux on x86-64) a confirmation is stored with every check `inconclusive` and says Hermit could not
   be started, exactly as `hairspring confirm` does there; it does not hang. A failure's finding is read from the newest finished confirmation. One in which a check is `inconclusive` is passed over when its other checks show nothing against the finding so far and nothing beyond it: it is stored and listed, and the finding stays as it was. See [determinism.md](determinism.md) for each state.
 - **Its checks are trusted.** The server is the runner, as for its own workers, so what a confirmation stores can
@@ -219,7 +221,7 @@ changed nothing because checks of it were inconclusive, else `null`. When it is 
 | Status | When | Message or note |
 |---|---|---|
 | 202 | accepted | `{"accepted":true}` |
-| 400 | the failure's target is not configured on this server, or is not a `process` target, or its stored bundle is for another target or cannot be read | `this server has no configuration for the failure's target, so it cannot confirm it`; `only a failure of a process target can be confirmed, and this one is not`; `the failure's bundle is for a different target, so it cannot be confirmed`; `the failure's bundle cannot be read, so it cannot be confirmed` (no target name is repeated) |
+| 400 | the failure's target is not configured on this server, or is neither a `process` nor a `compose` target, or its stored bundle is for another target or cannot be read | `this server has no configuration for the failure's target, so it cannot confirm it`; `only a failure of a process or compose target can be confirmed, and this one is neither`; `the failure's bundle is for a different target, so it cannot be confirmed`; `the failure's bundle cannot be read, so it cannot be confirmed` (no target name is repeated) |
 | 401 | no token, or a wrong one | `a valid bearer token is required` |
 | 403 | role too low; or the setting is off | `this endpoint requires the run role`; `confirmation from the browser is not enabled on this server` with `"code":"confirm_disabled"` |
 | 404 | an id that is not a failure id, or a failure the server does not know | `not found` |
@@ -419,7 +421,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 **Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
-only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+only program. Only a Compose project on the `dhyve` backend (experimental) stores such records. `GET /api/runs/{id}/trials/{seq}` lists the other services in
 `output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. Both are left out when they do not apply.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
@@ -505,6 +507,30 @@ Poll `GET /api/runs/{id}` (or follow the events) until `state` is `passed`, `inc
 is not valid is a 400, for example `{"error":"invalid request body: ... missing field `target` ..."}` or
 `{"error":"unknown target `nope`"}`. `POST /api/runs/{id}/cancel` (also `run`) answers `{"cancelled":true}` when it
 stopped a queued or running run and `{"cancelled":false}` when the run had already ended.
+
+## `/api/runs/{id}/points`
+
+**Experimental, not covered by the support matrix, no results published.** Only for targets of the dhyve backend with
+`branch_points = true`; see [experimental-dhyve-backend.md](experimental-dhyve-backend.md#running-other-seeds-from-a-chosen-moment-of-a-trial).
+
+`GET` (role `read`) answers with `available` (and `why_not`, a sentence, when it is false), `input_id`, `save_count`, `branch_of` (set when
+the run is a branch itself), `branches` (newest first; `limit` 1 to 200, default 100) and `branch_count`, how many there are in all. A branch has `run_id`,
+`state`, `from_run`, `trial`, `trial_seed`, `level`, `at` (the point as it was asked for), `branches` (the point's count), `line` (the output line
+right before it; text of the program under test), `point` (a hash that is equal for the same point in any run), `checked` (whether the worker repeated the trial and
+found the stored result, output, branch count, registers and memory again; `null` until the run ends, and for a cancelled one), `first_seed`, `seeds`, `trials`, `violations` (`null` unless `checked` is true), `error` and `created_at`. Seeds are strings.
+
+`POST` (role `run`) starts a branch and answers `201 Created` with the new run, queued:
+
+| Field | Meaning |
+|---|---|
+| `trial` | required: the trial's number in the run |
+| `at` | required: `{"branches": 2500000000}`, or `{"after_line": {"text": "job 40 done", "occurrence": 1}}` |
+| `seeds` | required: how many seeds to run, 1 to 1000 |
+| `first_seed` | optional: the first of them, as a string; without it the server picks one |
+| `wall_secs` | optional: the time limit, held to the server's maximum |
+
+A branch whose worker does not say that it repeated and checked the trial (one of an older version, say) ends as an error, and its seeds are
+not used as a result.
 
 ## `GET /api/runs/{id}/events`
 

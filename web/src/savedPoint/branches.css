@@ -1,0 +1,12 @@
+/* Points inside a trial. Colour tokens only; a result is always in words too. */
+.branches { margin: 1.5rem 0; }
+.branch-of { overflow-wrap: anywhere; }
+.branch-list { list-style: none; margin: .5rem 0; padding: 0; }
+.branch { --point-dot: .9rem; display: flex; gap: .6rem; padding: .5rem 0; border-top: 1px solid var(--border); }
+.branch .point-dot { align-self: flex-start; margin-top: .3rem; }
+.branch-text { min-width: 0; overflow-wrap: anywhere; }
+.branch-text p { margin: 0 0 .15rem; }
+.branch-run { --branch-colour: var(--neutral); }
+.branch-result { color: var(--branch-colour); }
+.branch-run.branch-fail { --branch-colour: var(--fail); }
+.branch-run.branch-gap { --branch-colour: var(--gap); }

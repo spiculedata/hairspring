@@ -269,6 +269,8 @@ pub trait Store: Send + Sync {
     // events
     fn add_event(&self, run_id: &str, kind: &str, payload_json: &str, now: i64) -> Result<i64>;
     fn list_events(&self, run_id: &str, after_id: i64, limit: u32) -> Result<Vec<EventRecord>>;
+    /// The payload of the run's last event of `kind`.
+    fn last_event_payload(&self, run_id: &str, kind: &str) -> Result<Option<String>>;
 
     // trials, the run catalog and per-property statistics (schema version 2)
     /// Stores one batch of catalog changes and trial rows for the job's run, all or nothing. Idempotent on `seq`: a
@@ -289,6 +291,8 @@ pub trait Store: Send + Sync {
         now: i64,
     ) -> Result<IngestOutcome>;
     fn count_trials(&self, run_id: &str) -> Result<u64>;
+    /// How many of the run's trials have this verdict.
+    fn count_trials_with(&self, run_id: &str, verdict: TrialVerdict) -> Result<u64>;
     /// The numbers of the run's trials whose reason starts with exactly `start`, lowest first.
     fn trials_with_reason_start(&self, run_id: &str, start: &str) -> Result<Vec<u64>>;
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>>;
@@ -402,6 +406,8 @@ pub trait Store: Send + Sync {
     fn add_tree_branch(&self, new: &NewBranch, now: i64) -> Result<BranchOutcome>;
     fn get_tree_branch(&self, run_id: &str) -> Result<Option<BranchRecord>>;
     fn find_tree_branch(&self, tree_id: &str, command_hash: &str) -> Result<Option<BranchRecord>>;
+    /// The branch runs of a tree, oldest first, at most `limit` of them.
+    fn tree_branches(&self, tree_id: &str, limit: u32) -> Result<Vec<BranchRecord>>;
     /// Counts one verification re-run of a branch, and whether it matched.
     fn record_branch_verify(&self, run_id: &str, matched: bool) -> Result<()>;
 

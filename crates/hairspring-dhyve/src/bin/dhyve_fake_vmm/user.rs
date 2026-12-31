@@ -13,10 +13,29 @@
 //! launcher's failure line for that stage instead, and `never_ready` ends it with neither: the program never says it. After the
 //! restore, the stand-in ends the trial with `HS_SEED_READ 1` before the exit report, or `0` for `seed_read=0`, or no line for
 //! `no_seed_read_line`.
+//!
+//! A Compose project (the archive holds `hs/plan.txt`) is a start in ready mode whose `pre_ready_events` and `events` are the lines of the
+//! guest's supervisor (`HS_SVC 0 db`, `O0 text`, `HS_SVC_END 0 1`); `ready_fail=STAGE` gives its failure line, and no `HS_SEED_READ`
+//! line is printed.
 use super::scenario::Fake;
-use hairspring_dhyve::image::archive_entries;
+use hairspring_dhyve::image::{archive_entries, plain_archive_entries};
 
-const DATA_FILES: [&[u8]; 4] = [b"hs/argv", b"hs/env", b"hs/cwd", b"hs/ready"];
+const DATA_FILES: [&[u8]; 6] = [
+    b"hs/argv",
+    b"hs/env",
+    b"hs/cwd",
+    b"hs/ready",
+    b"hs/branch",
+    b"hs/plan.txt",
+];
+
+/// Whether the image is one of a Compose project: its archive holds a plan of services. Such a guest hands its test the seed
+/// itself, and so has no line that says whether a program took it.
+pub fn is_compose_image(fake: &Fake) -> bool {
+    fake.read("user_image.log")
+        .lines()
+        .any(|l| l.starts_with("hs/plan.txt mode="))
+}
 
 /// Whether the image the stand-in was given asks for ready mode: its archive holds `hs/ready`, as the real guest's `init` looks
 /// for. `user_image.log` is what [`log_image`] wrote.
@@ -42,8 +61,8 @@ pub fn log_image(fake: &Fake, initrd: &str) {
         fake.append("user_image.log", "unreadable");
         return;
     };
-    let entries = archive_entries(&bytes).ok();
-    let Some(entries) = entries else {
+    let entries = archive_entries(&bytes).or_else(|_| plain_archive_entries(&bytes));
+    let Ok(entries) = entries else {
         fake.append("user_image.log", "no archive");
         return;
     };

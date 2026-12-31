@@ -62,6 +62,7 @@ fn engine(dir: &Path, script: &str, trials: u64, parallelism: u32, timeout: Opti
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {

@@ -4,7 +4,10 @@ mod common;
 
 use common::*;
 use hairspring_engine::config::MAX_TRIALS_CAP;
-use hairspring_engine::kept_output::{output_json, Printed, MAX_SERVICES, MAX_SERVICE_NAME_BYTES};
+use hairspring_engine::kept_output::{
+    output_json, output_json_with_ends, End, Printed, MAX_ENDS, MAX_SERVICES,
+    MAX_SERVICE_NAME_BYTES,
+};
 use hairspring_engine::trial_log::{counter, one_line, ReportedVerdict, TrialReport};
 use hairspring_props::{AssertKind, DigestEntry, TrialDigest, Witness};
 use hairspring_service::{LeasedJob, Service, ServiceError, ROW_REFUSED_REASON};
@@ -273,6 +276,51 @@ fn a_kept_output_may_hold_other_services_and_say_that_more_was_lost() {
     report.output = Some(output_json(half, &[("db", half)]));
     svc.ingest_trials(&job.job_id, &local(), &[report]).unwrap();
     assert_eq!(store.count_trials(&job.run_id).unwrap(), 1);
+}
+
+#[test]
+fn a_kept_output_may_say_how_services_ended() {
+    let (svc, store, engine) = setup();
+    let job = lease(&svc, &engine, &local());
+    let ends = [("db", End::Code(255)), ("check", End::Signal(9))];
+    let most = [("db", End::Code(0)); MAX_ENDS];
+    let mut rec = Recorder::new();
+    let reports: Vec<_> = [&ends[..], &most[..], &[]]
+        .iter()
+        .zip(1..)
+        .map(|(ends, seq)| {
+            let mut report = rec.pass(seq, &props("a.id", AssertKind::Always, 3, 0));
+            report.output = Some(output_json_with_ends(Printed::default(), &[], Some(ends)));
+            report
+        })
+        .collect();
+    svc.ingest_trials(&job.job_id, &local(), &reports).unwrap();
+    assert_eq!(store.count_trials(&job.run_id).unwrap(), 3);
+}
+
+#[test]
+fn an_end_that_is_not_a_name_and_one_number_is_refused() {
+    let good = r#"{"name":"a","code":0}"#;
+    let too_many = vec![good; MAX_ENDS + 1].join(",");
+    for ends in [
+        "{}",
+        "null",
+        "[1]",
+        r#"[{"name":"a"}]"#,
+        r#"[{"code":0}]"#,
+        r#"[{"name":"","code":0}]"#,
+        r#"[{"name":"a\nb","code":0}]"#,
+        r#"[{"name":"a","code":-1}]"#,
+        r#"[{"name":"a","code":256}]"#,
+        r#"[{"name":"a","code":"0"}]"#,
+        r#"[{"name":"a","code":0,"signal":9}]"#,
+        r#"[{"name":"a","code":0,"why":"x"}]"#,
+        &format!("[{too_many}]"),
+    ] {
+        let mut report = one(1);
+        report.output = Some(format!(r#"{{"stdout":"","stderr":"","ends":{ends}}}"#));
+        refused(report);
+    }
 }
 
 #[test]

@@ -503,6 +503,6 @@ From `hairspring serve --help` on a build of `main`:
 | `--tokens-file FILE` | `token:role` or `token:role label` lines, an alternative to `HAIRSPRING_TOKENS` |
 | `--max-connections N` | Open connections at once, 1 to 1000000 (default 512). Not in v0.1-RC1 |
 | `--max-replays N` | Replays at once, 1 to 64 (default 2). Not in v0.1-RC1 |
-| `--max-confirmations N` | Confirmations a `run` token may start from the web UI or `POST /api/failures/{id}/confirm`, at once, 0 to 4 (default 0, which turns it off). Each runs a failure's `process` target on this server for up to two minutes, and its checks are trusted like the server's own workers'; see [SECURITY.md](../SECURITY.md#known-limitations-read-these). Not in v0.1-RC1 |
+| `--max-confirmations N` | Confirmations a `run` token may start from the web UI or `POST /api/failures/{id}/confirm`, at once, 0 to 4 (default 0, which turns it off). Each runs a failure's `process` target, or its `compose` target on the experimental [dhyve backend](experimental-dhyve-backend.md) (off by default, not covered by the support matrix), on this server for up to two minutes, and its checks are trusted like the server's own workers'; see [SECURITY.md](../SECURITY.md#known-limitations-read-these). Not in v0.1-RC1 |
 | `--organisation NAME` | Name shown in the web UI's top bar (also `HAIRSPRING_ORGANISATION`). Not in v0.1-RC1 |
 | `--trusted-proxy ADDR[,ADDR...]` | Proxies whose `X-Forwarded-For` is read (also `HAIRSPRING_TRUSTED_PROXY`). Not in v0.1-RC1 |

@@ -10,7 +10,7 @@ use crate::work::{publish, Work};
 use hairspring_core::environment::sha256_file;
 use hairspring_dhyve::safe_open::open_regular;
 use hairspring_pack::manifest::{self, Member};
-use hairspring_pack::{bind_member, file_member, tar};
+use hairspring_pack::{bind_member, file_member, tar, MAX_SECRET_BYTES};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -126,9 +126,6 @@ impl Packer<'_> {
         out.sync_all()
     }
 }
-
-/// The largest secret or config. Docker's own limit for one is half of it.
-const MAX_SECRET_BYTES: u64 = 1024 * 1024;
 
 fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
     let shown = clean(&path.display().to_string());

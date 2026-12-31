@@ -13,6 +13,8 @@ pub const FIELDS: [(&str, usize); 6] = [
     ("trigger", 20),
     ("runner", 20),
 ];
+/// A seventh field, which only a target with branch points is given (experimental). See [`Inputs::look`].
+pub const LOOK: (&str, usize) = ("look", 20);
 /// The value of the `job` input every session gives: the guest image's fixture needs it to run.
 pub const GUEST_JOB: u64 = 1;
 /// The value of `runner` that says the guest runs under this kind of VM.
@@ -48,6 +50,9 @@ pub struct Inputs {
     pub job: u64,
     /// The crash point a run of a crash-point session is given (0 for the prepare and for every other kind of session).
     pub trigger: u64,
+    /// For a target with branch points: 0 for a machine that goes on as it was saved, and another number than the save's own for
+    /// one that is to go another way from there. The guest compares this and not the seed. `None`: there is no such file.
+    pub look: Option<u64>,
 }
 
 /// The files of one run, with the SHA-256 of each as written.
@@ -64,6 +69,7 @@ impl Inputs {
             "plan" => "0".repeat(64),
             "override" => NO_OVERRIDE.to_string(),
             "trigger" => format!("{:020}", self.trigger),
+            "look" => format!("{:020}", self.look.unwrap_or(0)),
             _ => format!("{RUNNER:020}"),
         }
     }
@@ -74,6 +80,7 @@ impl Inputs {
             seed,
             job,
             trigger: 0,
+            look: None,
         }
     }
 
@@ -87,12 +94,20 @@ impl Inputs {
         Inputs { seed, ..self }
     }
 
-    /// Writes the six files under `dir` and reads them back.
+    /// The same inputs for a target with branch points, with this number to look at.
+    pub fn with_look(self, look: u64) -> Inputs {
+        Inputs {
+            look: Some(look),
+            ..self
+        }
+    }
+
+    /// Writes the files under `dir` and reads them back.
     pub fn write(&self, dir: &Path) -> Result<Files, FwcfgError> {
         let io = |e: std::io::Error| FwcfgError::Io(e.kind().to_string());
         std::fs::create_dir_all(dir).map_err(io)?;
         let mut entries = Vec::new();
-        for (field, width) in FIELDS {
+        for (field, width) in FIELDS.into_iter().chain(self.look.map(|_| LOOK)) {
             let value = self.value(field);
             debug_assert_eq!(value.len(), width);
             let path = dir.join(field);
@@ -176,6 +191,23 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("runner")).unwrap(),
+            "00000000000000000002"
+        );
+    }
+
+    #[test]
+    fn only_inputs_with_a_look_have_its_file() {
+        let plain = Inputs::new(1, 0).write(&scratch("look-none")).unwrap();
+        assert_eq!(plain.entries.len(), FIELDS.len());
+        let looks = Inputs::new(1, 0)
+            .with_look(2)
+            .write(&scratch("look"))
+            .unwrap();
+        assert_eq!(looks.hashes()[..FIELDS.len()], plain.hashes()[..]);
+        let (field, path, _) = looks.entries.last().unwrap();
+        assert_eq!(*field, "look");
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
             "00000000000000000002"
         );
     }

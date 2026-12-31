@@ -33,15 +33,20 @@
 //! stop line) and `chain_stopped` (a STOPPED event in place of the READY). `second_exit4` and `second_sigpipe` make a
 //! VM whose Director has closed the socket write its second READY into it and end by status 4 or by SIGPIPE.
 //!
+//! `fence_stop` is a VM that reaches the branch count it was given: the fence exit, the state files and their hashes, then a
+//! STOPPED at that count (kind 2) in place of the second READY; the other chain words shape it too. `rip=N`, `rcx=N`, `r14=N` and `cs=N`
+//! (decimal) are what its register file says; `events=NAME` takes the guest's lines from another file.
+//!
 //! These encode a reading of source nobody has run, not a measurement: that the second READY carries `stop_seq + 1`
 //! (`next_stop_seq = stop_seq + 1` on a restore), that a write into a closed socket ends by status 4 or by SIGPIPE
 //! (there is no SIGPIPE guard in the source read, so the process may die by the signal), that a second READY can come
 //! before the connect line is logged (`chain_early`; not checked against dhyve), and, in `ctl`, that the save of a
 //! restored VM completes and writes a second-generation checkpoint.
 use super::scenario::{environment_ok, Fake};
-use super::user;
+use super::{timeline, user};
 use hairspring_dhyve::ckptmeta::restored_rip;
-use hairspring_dhyve::runlog::{connect_text, stop_text};
+use hairspring_dhyve::middle_stop::StopRegs;
+use hairspring_dhyve::runlog::{connect_text, stop_text, stop_text_of};
 use hairspring_dhyve::vmname::VmName;
 use hairspring_dhyve::wire::{Kind, Message, RESUME_BRANCH_TARGET, SIZE};
 use std::collections::BTreeMap;
@@ -68,7 +73,8 @@ const CHAIN_VTIME_NS: u64 = 888;
 const CHAIN_LATE_FOR: Duration = Duration::from_millis(300);
 const CHAIN_EARLY_GAP: Duration = Duration::from_millis(200);
 /// The chain words that make a restored VM stop a second time.
-const CHAIN_WORDS: [&str; 9] = [
+const CHAIN_WORDS: [&str; 10] = [
+    "fence_stop",
     "chain_stuck",
     "chain_drop",
     "chain_stop",
@@ -101,12 +107,12 @@ extern "C" {
     fn raise(sig: i32) -> i32;
 }
 
-struct Parsed {
+pub(super) struct Parsed {
     options: BTreeMap<String, String>,
-    fwcfg: BTreeMap<String, String>,
-    restore: Option<String>,
+    pub(super) fwcfg: BTreeMap<String, String>,
+    pub(super) restore: Option<String>,
     core: String,
-    name: String,
+    pub(super) name: String,
 }
 
 fn parse(args: &[String]) -> Option<Parsed> {
@@ -141,22 +147,22 @@ fn parse(args: &[String]) -> Option<Parsed> {
 }
 
 /// The branch count the restore's `deterministic.max_branches` arms the fence at; the default when it is not given.
-fn fence_target(p: &Parsed) -> u64 {
+pub(super) fn fence_target(p: &Parsed) -> u64 {
     p.options
         .get("deterministic.max_branches")
         .and_then(|v| v.parse().ok())
         .unwrap_or(RESUME_BRANCH_TARGET)
 }
 
-struct Vm<'a> {
-    fake: &'a Fake,
-    words: Vec<String>,
-    p: Parsed,
+pub(super) struct Vm<'a> {
+    pub(super) fake: &'a Fake,
+    pub(super) words: Vec<String>,
+    pub(super) p: Parsed,
     counter: u32,
 }
 
 /// `key=N` as a 64-bit number, for the words whose value is a branch count.
-fn big_word_value(words: &[String], key: &str) -> Option<u64> {
+pub(super) fn big_word_value(words: &[String], key: &str) -> Option<u64> {
     words
         .iter()
         .find_map(|w| w.strip_prefix(&format!("{key}=")))
@@ -178,11 +184,11 @@ fn word_value(words: &[String], key: &str) -> Option<i32> {
 }
 
 impl Vm<'_> {
-    fn has(&self, word: &str) -> bool {
+    pub(super) fn has(&self, word: &str) -> bool {
         self.words.iter().any(|w| w == word)
     }
 
-    fn det(&mut self, text: &str) {
+    pub(super) fn det(&mut self, text: &str) {
         self.counter += 1;
         eprintln!("[det_counter={}] {text}", self.counter);
     }
@@ -197,7 +203,7 @@ impl Vm<'_> {
         self.p.options.get(key).map_or("", String::as_str)
     }
 
-    fn uart(&self) -> PathBuf {
+    pub(super) fn uart(&self) -> PathBuf {
         PathBuf::from(self.option("dhyve.director.uart_log"))
     }
 
@@ -285,13 +291,13 @@ fn connect(path: &str) -> Option<UnixStream> {
     None
 }
 
-fn recv(conn: &mut UnixStream) -> Option<Message> {
+pub(super) fn recv(conn: &mut UnixStream) -> Option<Message> {
     let mut buf = [0u8; SIZE];
     conn.read_exact(&mut buf).ok()?;
     Message::decode(&buf).ok()
 }
 
-fn send(conn: &mut UnixStream, m: &Message) {
+pub(super) fn send(conn: &mut UnixStream, m: &Message) {
     let _ = conn.write_all(&m.encode());
 }
 
@@ -336,7 +342,9 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         eprintln!("bad arguments");
         return 64;
     };
-    if VmName::parse(&p.name).is_none() || p.fwcfg.len() != 6 {
+    if VmName::parse(&p.name).is_none()
+        || p.fwcfg.len() != 6 + usize::from(p.fwcfg.contains_key("look"))
+    {
         eprintln!("bad name or input files");
         return 64;
     }
@@ -505,6 +513,9 @@ fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         ..MAKE_STOP
     };
     vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+    if vm.has("timeline") {
+        timeline::made(vm, stop.branch_count);
+    }
     if vm.has("not_held") {
         vm.det("VMEXIT reason=HLT");
     }
@@ -531,8 +542,14 @@ fn keys_of(vm: &Vm) -> Option<Message> {
             .parse::<u64>()
             .ok()
     };
+    // As `director_runtime_restore_stop` reads it: a save at a branch count is replayed as a STOPPED.
+    let kind = if vm.option("dhyve.director.restore.kind") == "fence" {
+        Kind::Stopped
+    } else {
+        Kind::Ready
+    };
     Some(Message {
-        kind: Kind::Ready.code(),
+        kind: kind.code(),
         stop_seq: get("stop_seq")?,
         branch_count: get("branch_count")?,
         vtime_ns: get("vtime_ns")?,
@@ -586,11 +603,11 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     let armed = format!("fence armed at target={logged}");
     // `late_fence`: the stop line first, as a real log has shown now and then.
     if vm.has("late_fence") {
-        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+        vm.det(&stop_line(&stop));
         vm.det(&armed);
     } else {
         vm.det(&armed);
-        vm.det(&stop_text(stop.stop_seq, stop.branch_count));
+        vm.det(&stop_line(&stop));
     }
     if !vm.has("no_skipped_lines") {
         let shown = if vm.has("rip_mismatch") {
@@ -661,6 +678,9 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         );
         return recv(conn).map_or(4, |_| 0);
     }
+    if vm.has("timeline") {
+        return timeline::run(vm, conn, &stop);
+    }
     if vm.has("chain_early") {
         send(conn, &second_stop(&stop, vm));
         sleep(CHAIN_EARLY_GAP);
@@ -670,8 +690,7 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     } else if vm.has("other_line") {
         vm.det("VMEXIT reason=HLT");
     } else {
-        let sock = vm.option("dhyve.director.control").to_string();
-        vm.det(&connect_text(&sock));
+        connect_line(vm);
     }
     if vm.has("second_exit4") || vm.has("second_sigpipe") {
         return second_into_a_closed_socket(vm, conn, &stop);
@@ -682,10 +701,36 @@ fn restore(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     guest(vm, conn)
 }
 
+pub(super) fn connect_line(vm: &mut Vm) {
+    let sock = vm.option("dhyve.director.control").to_string();
+    vm.det(&connect_text(&sock));
+}
+
+/// The stop line of an event of either kind.
+fn stop_line(event: &Message) -> String {
+    let kind = event.kind().unwrap_or(Kind::Ready);
+    stop_text_of(kind, event.stop_seq, event.branch_count)
+}
+
+/// The register file of a stop, in bhyve's layout (see `hairspring_dhyve::middle_stop::StopRegs`).
+pub(super) fn write_regs(vm: &Vm) {
+    let get = |k: &str, d: u64| big_word_value(&vm.words, k).unwrap_or(d);
+    let regs = StopRegs {
+        rip: get("rip", 0x40_1000),
+        rcx: get("rcx", 5),
+        r14: get("r14", 0),
+        cs: get("cs", 0x33),
+    };
+    let _ = std::fs::write(vm.option("deterministic.state_regs"), regs.synthetic());
+    // The save made next holds the same address.
+    vm.fake.append("stop_rip", &regs.rip.to_string());
+}
+
 /// The VM's second event, as `chain_wrong_seq` and `chain_stopped` shape it.
 fn second_stop(first: &Message, vm: &Vm) -> Message {
     let ahead = if vm.has("chain_wrong_seq") { 5 } else { 1 };
-    let kind = if vm.has("chain_stopped") {
+    let fence = vm.has("fence_stop");
+    let kind = if vm.has("chain_stopped") || fence {
         Kind::Stopped
     } else {
         Kind::Ready
@@ -693,7 +738,11 @@ fn second_stop(first: &Message, vm: &Vm) -> Message {
     Message {
         kind: kind.code(),
         stop_seq: first.stop_seq + ahead,
-        branch_count: CHAIN_BRANCH,
+        branch_count: if fence {
+            fence_target(&vm.p)
+        } else {
+            CHAIN_BRANCH
+        },
         vtime_ns: CHAIN_VTIME_NS,
         ..*first
     }
@@ -714,8 +763,24 @@ fn chain(vm: &mut Vm, conn: &mut UnixStream, first: &Message) -> i32 {
     if vm.has("chain_late") {
         sleep(CHAIN_LATE_FOR);
     }
-    vm.uart_line("HS_READY");
-    vm.det(&stop_text(second.stop_seq, second.branch_count));
+    if vm.has("fence_stop") {
+        // As bhyve does when the fence fires with the state files asked for: the exit, the state (once), then the stop.
+        // With `events=NAME`, the program printed those lines on its way to the stop.
+        if let Some(name) = word_text(&vm.words, "events").map(str::to_string) {
+            vm.uart_line("HS_JOB 00000000000000000001 rc=0");
+            for line in vm.fake.events_of(&name, seed_read(vm)) {
+                vm.uart_line(&line);
+            }
+        }
+        vm.det("VMEXIT reason=DET_FENCE(29) rip=0x401000");
+        write_regs(vm);
+        for name in ["final_regs", "final_mem", "final_devices"] {
+            vm.det(&format!("STATE_HASH {name}=0xd9bde4cf51dc27f2"));
+        }
+    } else {
+        vm.uart_line("HS_READY");
+    }
+    vm.det(&stop_line(&second));
     if vm.has("chain_not_held") {
         vm.det("VMEXIT reason=HLT");
     }
@@ -819,7 +884,7 @@ fn lineage_of(checkpoint: Option<&str>) -> Option<u64> {
         .as_u64()
 }
 
-fn seed_read(vm: &Vm) -> u64 {
+pub(super) fn seed_read(vm: &Vm) -> u64 {
     vm.p.fwcfg
         .get("seed")
         .and_then(|f| std::fs::read_to_string(f).ok())
@@ -892,7 +957,10 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         vm.det("director stop kind=1 stop_seq=5 branch_count=7 probe_id=0");
         return 0;
     }
-    for line in vm.fake.events(seed) {
+    let events = word_text(&vm.words, "events")
+        .unwrap_or("events")
+        .to_string();
+    for line in vm.fake.events_of(&events, seed) {
         vm.uart_line(&line);
     }
     if vm.has("wrong_stop") {
@@ -933,7 +1001,11 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         let code = word_value(&vm.words, "exit").unwrap_or(by_seed);
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
         // Ready mode: the launcher says, just before the exit report, whether it handed the seed to a process that had the pipe open.
-        if user_guest && user::is_ready_image(vm.fake) && !vm.has("no_seed_read_line") {
+        if user_guest
+            && user::is_ready_image(vm.fake)
+            && !user::is_compose_image(vm.fake)
+            && !vm.has("no_seed_read_line")
+        {
             let read = word_value(&vm.words, "seed_read").unwrap_or(1);
             vm.uart_line(&format!("HS_SEED_READ {read}"));
         }

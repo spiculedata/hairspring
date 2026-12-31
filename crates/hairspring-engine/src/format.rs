@@ -11,6 +11,20 @@ fn failed_without_record(outcome: &RunOutcome) -> String {
     })
 }
 
+fn branch_line(b: &crate::branch::BranchReceipt) -> String {
+    let counts: Vec<String> = b.steps.iter().map(|s| s.branches.to_string()).collect();
+    let line = b.line.as_ref().map_or_else(String::new, |l| {
+        format!(", right after the output line `{l}`")
+    });
+    format!(
+        "  branch of {} trial {} (seed {}), at {} branches after the save{line}\n",
+        b.run_id,
+        b.trial,
+        b.steps.last().map_or(0, |s| s.seed),
+        counts.join(" + ")
+    )
+}
+
 pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
     let mut out = String::new();
     match (&outcome.status, &outcome.failure) {
@@ -48,6 +62,9 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
             "PASSED  {target}  ({} steps, {} trials, {} ms)\n",
             outcome.steps_executed, outcome.trials, outcome.elapsed_ms
         )),
+    }
+    if let Some(b) = outcome.saved_point.as_ref().and_then(|p| p.branch.as_ref()) {
+        out.push_str(&branch_line(b));
     }
     out.push_str(&crate::format_sweep::section(outcome));
     if let Some(r) = &outcome.rows_held {

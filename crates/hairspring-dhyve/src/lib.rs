@@ -12,12 +12,20 @@ mod assess;
 #[cfg(test)]
 mod assess_tests;
 mod backend;
+mod behaviour;
 mod bounded;
+mod branch;
 pub mod chain;
 pub mod chain_end;
 pub mod checkpoint;
 pub mod ckptmeta;
 pub mod commands;
+mod compose_errors;
+mod compose_image;
+mod compose_judge;
+mod compose_log;
+#[cfg(feature = "driver")]
+pub mod compose_tool;
 mod confirm;
 pub mod director;
 pub mod driver;
@@ -42,6 +50,7 @@ mod kept;
 pub mod layout;
 mod leftover;
 pub mod logs;
+pub mod middle_stop;
 pub mod pins;
 pub mod prepare;
 mod prepare_logs;
@@ -63,6 +72,9 @@ mod spawn;
 mod start_order;
 mod startcheck;
 pub mod steps;
+#[cfg(any(test, feature = "fake-vmm"))]
+pub mod test_pack;
+mod timeline;
 pub mod trial;
 mod trial_record;
 pub mod user_judge;

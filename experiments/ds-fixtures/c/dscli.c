@@ -7,7 +7,8 @@
  * Normal mode (loopback experiment): 40 operations, PUT or GET, spread over the servers. --per-op-conn opens one connection per
  * operation (for the blocking-socket topology).
  * --reconnect (crash experiment): 60 PUT operations against one node; on end-of-file or reset the client reconnects (retrying
- * ECONNREFUSED after a short sleep) and re-sends the unacknowledged operation (at-least-once).
+ * ECONNREFUSED, or a reset, after a short sleep) and re-sends the unacknowledged operation (at-least-once).
+ * An operation that fails for good says why on stderr.
  * --pace-ms sleeps that long after each operation (so that a kill can land mid-workload; see the README). The operation list is a pure
  * function of the client id: never of time or randomness.
  *
@@ -72,6 +73,15 @@ static xres_t exchange(int fd, const char *req, char *reply, size_t cap) {
         }
         if (len >= cap - 1) return XR_BAD;
     }
+}
+
+/* Why an operation failed, on stderr: the result line only counts failures. */
+static void say_failed(int index, const char *what, const char *detail) {
+    char line[256];
+    int n = snprintf(line, sizeof line, "dscli: operation %d failed: %s%s%s\n", index, what, detail[0] != '\0' ? ": " : "", detail);
+    if (n <= 0) return;
+    ssize_t w = write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    (void)w;
 }
 
 static int reply_is_valid(const op_t *op, const char *reply) {
@@ -168,27 +178,43 @@ int main(int argc, char **argv) {
         else snprintf(req, sizeof req, "GET k%d\n", op.key);
 
         int valid = 0;
+        const char *what = "the server ended the connection too often", *detail = "";
         reply[0] = '\0';
         for (int attempt = 0; attempt <= MAX_RESENDS; attempt++) {
             if (per_op_conn) fds[op.server] = ds_connect_retry(ports[op.server], DS_CONNECT_TRIES, &refused);
-            else if (fds[op.server] < 0 && reconnect) fds[op.server] = ds_connect_retry(ports[op.server], RECONNECT_TRIES, &refused);
-            if (fds[op.server] < 0) break;
+            else if (fds[op.server] < 0 && reconnect) fds[op.server] = ds_connect_retry_reset(ports[op.server], RECONNECT_TRIES, &refused, &reset);
+            if (fds[op.server] < 0) {
+                what = "cannot connect";
+                detail = strerror(errno);
+                break;
+            }
+            errno = 0;
             xres_t x = exchange(fds[op.server], req, reply, sizeof reply);
+            int err = errno;
             if (per_op_conn || x != XR_OK) {
                 close(fds[op.server]);
                 fds[op.server] = -1;
             }
             if (x == XR_OK) {
                 valid = reply_is_valid(&op, reply);
+                what = "unexpected reply";
+                detail = reply;
                 break;
             }
             if (x == XR_EOF) eof++;
             if (x == XR_RESET) reset++;
-            if (!reconnect || (x != XR_EOF && x != XR_RESET)) break;
+            if (!reconnect || (x != XR_EOF && x != XR_RESET)) {
+                what = x == XR_EOF ? "end of file" : x == XR_RESET ? "connection reset" : x == XR_TIMEOUT ? "no reply in time" : "broken exchange";
+                detail = x == XR_BAD && err != 0 ? strerror(err) : "";
+                break;
+            }
             resent++;
         }
         if (valid) ok++;
-        else fail++;
+        else {
+            fail++;
+            say_failed(i, what, detail);
+        }
 
         event_t ret = inv;
         ret.seq = __atomic_add_fetch(seq, 1, __ATOMIC_SEQ_CST);

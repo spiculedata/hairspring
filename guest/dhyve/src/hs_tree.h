@@ -18,6 +18,9 @@ typedef struct {
 	unsigned long long bytes;
 } hs_tree_totals;
 
+/* Built with HS_TREE_SHARED (the Compose supervisor), the names of a hard link are an entry each and its bytes count once: the
+ * archives of a pack keep such files shared. The ordinary launcher is built without it and its host counts every name in full. */
+
 /* Count the tree at root without following links. Returns 0, or -1 with errno set. */
 int hs_tree_count(const char *root, hs_tree_totals *out);
 

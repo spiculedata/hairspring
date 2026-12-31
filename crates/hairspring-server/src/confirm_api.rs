@@ -9,7 +9,9 @@
 use crate::api::blocking;
 use crate::auth::Caller;
 use crate::error::ApiError;
+use crate::limits::answer_after_body;
 use crate::AppState;
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -159,11 +161,19 @@ fn disabled() -> ApiError {
 /// its slot, and its checks are stored as they would be by the CLI. The order of the refusals is the order of what a
 /// caller may learn: the role, then whether the server does this at all, then the id, the failure, its target, this
 /// failure's own confirmation and last the server's slots.
+///
+/// The body is not used, but it is read: see [`answer_after_body`].
 pub async fn confirm(
     State(s): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
-) -> Result<Response, ApiError> {
+    body: Body,
+) -> Response {
+    let res = begin_confirm(s, caller, id).await.into_response();
+    answer_after_body(body, res).await
+}
+
+async fn begin_confirm(s: AppState, caller: Caller, id: String) -> Result<Response, ApiError> {
     caller.need(Role::Run)?;
     if !s.confirms.enabled() {
         return Err(disabled());

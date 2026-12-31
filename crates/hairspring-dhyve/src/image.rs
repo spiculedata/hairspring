@@ -13,7 +13,7 @@ use crate::gzip::{find_stream, gunzip, GzipWriter};
 use crate::rootwalk::{escape, Node, NodeKind, Tree};
 use crate::safe_open::open_regular;
 use crate::shape::{Load, TreeLimits};
-use crate::userdata::{UserFiles, READY_FILE_TEXT};
+use crate::userdata::{UserFiles, BRANCH_FILE_TEXT, READY_FILE_TEXT};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,6 +27,7 @@ const ARGV: &[u8] = b"hs/argv";
 const ENV: &[u8] = b"hs/env";
 const CWD: &[u8] = b"hs/cwd";
 const READY: &[u8] = b"hs/ready";
+const BRANCH: &[u8] = b"hs/branch";
 const TREE_TOTALS: &[u8] = b"hs/tree";
 const DIR_MODE: u32 = 0o755;
 const DATA_FILE_MODE: u32 = 0o644;
@@ -72,6 +73,10 @@ fn write_all<W: Write>(
         w.entry(READY, S_IFREG | DATA_FILE_MODE, READY_FILE_TEXT)
             .map_err(io)?;
     }
+    if files.branch {
+        w.entry(BRANCH, S_IFREG | DATA_FILE_MODE, BRANCH_FILE_TEXT)
+            .map_err(io)?;
+    }
     // Before the tree, so an archive the kernel stops unpacking part way has no totals to match.
     let totals = tree.totals();
     let text = format!("entries={} bytes={}\n", totals.entries, totals.bytes);
@@ -108,6 +113,65 @@ pub fn build_image(
     tree: &Tree,
     memory_mib: u32,
 ) -> Result<u64, InfraError> {
+    write_after_base(
+        base,
+        target,
+        |writer: &mut ArchiveWriter| write_all(writer, files, tree),
+        |archive_bytes| {
+            let load = Load {
+                tree_bytes: tree.totals().bytes,
+                entries: tree.totals().entries,
+                archive_bytes,
+            };
+            match TreeLimits::refusal(memory_mib, load) {
+                Some(words) => Err(InfraError::new(InfraKind::RootFs, words)),
+                None => Ok(()),
+            }
+        },
+    )
+}
+
+/// How the archive of a Compose project is in the image, for its bundles.
+pub(crate) const PLAIN_ENCODING: &str = "none";
+
+/// What the bytes of an archive go through on their way into the image.
+pub(crate) trait Packing: Write + Sized {
+    fn begin(image: BufWriter<File>) -> Self;
+    fn end(self) -> std::io::Result<BufWriter<File>>;
+}
+
+impl Packing for GzipWriter<BufWriter<File>> {
+    fn begin(image: BufWriter<File>) -> Self {
+        GzipWriter::new(image)
+    }
+
+    fn end(self) -> std::io::Result<BufWriter<File>> {
+        self.finish()
+    }
+}
+
+/// Not compressed.
+impl Packing for BufWriter<File> {
+    fn begin(image: BufWriter<File>) -> Self {
+        image
+    }
+
+    fn end(self) -> std::io::Result<BufWriter<File>> {
+        Ok(self)
+    }
+}
+
+/// The archive of a user's program, compressed as it is written.
+type ArchiveWriter = Writer<GzipWriter<BufWriter<File>>>;
+
+/// Writes `base`, padding and the archive that `write` fills to the new file `target`. Returns the size of the archive, once
+/// `check` has agreed to it. The image is removed again when anything goes wrong.
+pub(crate) fn write_after_base<P: Packing>(
+    base: &Path,
+    target: &Path,
+    write: impl FnOnce(&mut Writer<P>) -> Result<(), InfraError>,
+    check: impl FnOnce(u64) -> Result<(), InfraError>,
+) -> Result<u64, InfraError> {
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed("create the image directory", &e))?;
     }
@@ -123,17 +187,8 @@ pub fn build_image(
             ),
             _ => failed("create the image", &e),
         })?;
-    let built = write_image(base, file, files, tree).and_then(|archive_bytes| {
-        let load = Load {
-            tree_bytes: tree.totals().bytes,
-            entries: tree.totals().entries,
-            archive_bytes,
-        };
-        match TreeLimits::refusal(memory_mib, load) {
-            Some(words) => Err(InfraError::new(InfraKind::RootFs, words)),
-            None => Ok(archive_bytes),
-        }
-    });
+    let built = write_image(base, file, write)
+        .and_then(|archive_bytes| check(archive_bytes).map(|()| archive_bytes));
     if built.is_err() {
         let _ = std::fs::remove_file(target);
     }
@@ -141,13 +196,17 @@ pub fn build_image(
 }
 
 /// Writes the base and the archive to `file`; the size of the archive.
-fn write_image(base: &Path, file: File, files: &UserFiles, tree: &Tree) -> Result<u64, InfraError> {
+fn write_image<P: Packing>(
+    base: &Path,
+    file: File,
+    write: impl FnOnce(&mut Writer<P>) -> Result<(), InfraError>,
+) -> Result<u64, InfraError> {
     let io = |e: std::io::Error| failed("write the image", &e);
     let mut out = BufWriter::new(file);
     let before = copy_base(base, &mut out)?;
-    let mut writer = Writer::new(GzipWriter::new(out));
-    write_all(&mut writer, files, tree)?;
-    let mut out = writer.finish().and_then(GzipWriter::finish).map_err(io)?;
+    let mut writer = Writer::new(P::begin(out));
+    write(&mut writer)?;
+    let mut out = writer.finish().and_then(P::end).map_err(io)?;
     out.flush().map_err(io)?;
     let total = out.get_ref().metadata().map_err(io)?.len();
     Ok(total - before)
@@ -158,6 +217,19 @@ pub fn archive_entries(image: &[u8]) -> Result<Vec<Entry>, String> {
     let at = find_stream(image).ok_or("no archive")?;
     let raw = gunzip(&image[at..]).map_err(|e| e.to_string())?;
     read_entries(&raw)
+}
+
+/// The same for the image of a Compose project, whose archive is not compressed. Its first entry is the folder `hs`.
+pub fn plain_archive_entries(image: &[u8]) -> Result<Vec<Entry>, String> {
+    const MAGIC: &[u8] = b"070701";
+    const HEADER_BYTES: usize = 110;
+    let is_first = |at: &usize| {
+        let header = &image[*at..];
+        header.starts_with(MAGIC) && header[HEADER_BYTES..].starts_with(b"hs\0")
+    };
+    let mut places = (0..image.len().saturating_sub(HEADER_BYTES)).step_by(4);
+    let at = places.find(is_first).ok_or("no archive")?;
+    read_entries(&image[at..])
 }
 
 #[cfg(test)]
