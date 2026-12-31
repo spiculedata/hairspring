@@ -2,7 +2,7 @@
 import axe from 'axe-core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError } from '../api';
+import { api, ApiError, unreadableAnswer } from '../api';
 import { CH } from '../guest/chars';
 import type { Me } from '../me';
 import { resetMeForTests } from '../meStore';
@@ -86,6 +86,7 @@ describe('ExperimentsPanel', () => {
     expect(text).toContain('Do not type a password or a key');
     expect(text).toContain('never stored. The server keeps the last few for about 10 minutes, and every admin can read them.');
     expect(text).toContain('It cannot be cancelled.');
+    expect(text).toContain('about as long as three trials, and first the set-up of the machine, often some minutes, when the server keeps no save');
   });
 
   it('starts one, follows it and shows its output', async () => {
@@ -187,7 +188,8 @@ describe('ExperimentsPanel', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(bytes, 'experiment-exp_1.bin'));
     expect(file).toHaveBeenCalledWith('exp_1');
     fireEvent.click(button('Save the file'));
-    expect((await screen.findByRole('alert')).textContent).toContain('not found');
+    expect(await screen.findByText(/no longer keeps the answer/)).toBeTruthy();
+    expect(screen.queryByText(/not found/)).toBeNull();
   });
 
   it('says that an interrupted one has no known end', async () => {
@@ -201,7 +203,6 @@ describe('ExperimentsPanel', () => {
     [new ApiError(429, 'another experiment is running; try again shortly', 9500), 'Not started, and not queued: another experiment is running. Try again in about 10 seconds.'],
     [new ApiError(409, 'a run is going on this machine; try again when it has finished'), 'Not started: a run is going on this machine; try again when it has finished'],
     [new ApiError(400, 'the trial was run by a remote worker'), 'Not started: the trial was run by a remote worker'],
-    [new TypeError('Failed to fetch'), 'Could not reach the server: Failed to fetch'],
   ])('gives the reason of a refusal: %s', async (error, text) => {
     listed([]);
     vi.spyOn(experimentsApi, 'start').mockRejectedValue(error);
@@ -210,6 +211,51 @@ describe('ExperimentsPanel', () => {
     fireEvent.click(button('Start the experiment'));
     expect((await screen.findByRole('alert')).textContent).toBe(text);
     expect((screen.getByLabelText(/^Program/) as HTMLInputElement).value).toBe('/bin/ls');
+  });
+
+  it.each([
+    [new TypeError('Failed to fetch'), 'The server could not be reached: Failed to fetch'],
+    [new ApiError(502, 'bad gateway'), 'The answer was: bad gateway'],
+    [unreadableAnswer('the experiment'), 'The answer was: this page cannot read the server'],
+  ])('does not say that nothing was started when the answer was lost, and asks for the list: %s', async (error, reason) => {
+    const list = listed([]);
+    vi.spyOn(experimentsApi, 'start').mockRejectedValue(error);
+    answers({ experiment: running });
+    mount();
+    await fill();
+    expect(screen.getByText('No experiment has been made with this trial.')).toBeTruthy();
+    list.mockResolvedValue({ enabled: true, experiments: [running] });
+    fireEvent.click(button('Start the experiment'));
+    const said = (await screen.findByRole('alert')).textContent;
+    expect(said).toContain('It is not known whether the experiment was started. Look at the list below before you start it again.');
+    expect(said).toContain(reason);
+    expect(said).not.toContain('Not started');
+    expect(await screen.findByText(/^Running\. The trial is run again/)).toBeTruthy();
+    expect(screen.queryByText('No experiment has been made with this trial.')).toBeNull();
+  });
+
+  it('does not say that there is none when the list cannot be read', async () => {
+    const list = listed([]);
+    vi.spyOn(experimentsApi, 'start').mockRejectedValue(new TypeError('Failed to fetch'));
+    mount();
+    await fill();
+    list.mockRejectedValue(new TypeError('Failed to fetch'));
+    fireEvent.click(button('Start the experiment'));
+    await waitFor(() => expect(screen.getAllByRole('alert').length).toBeGreaterThan(1));
+    expect(screen.queryByText('No experiment has been made with this trial.')).toBeNull();
+  });
+
+  it('shows the records it can read beside one that it cannot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ enabled: true, experiments: [record(), { ...record({ id: 'exp_2' }), request: null }] }))));
+    mount();
+    expect(await screen.findByText(/Exit code 7/)).toBeTruthy();
+    expect(screen.getByText(/^1 record of this run cannot be read by this page/)).toBeTruthy();
+  });
+
+  it('does not say that a file was read whole when it was not', async () => {
+    listed([record({ request: { at: { branches: 5000 }, copy: '/a' }, end: { ...DONE, bytes: 26, cut: true } })]);
+    mount();
+    expect(await screen.findByText(/Not read whole: 26 bytes came\./)).toBeTruthy();
   });
 
   it('sends nothing that is wrong, and goes to the first wrong field', async () => {

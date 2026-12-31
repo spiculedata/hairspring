@@ -37,11 +37,11 @@ describe('experimentsApi', () => {
     ['a command that is not text', { ...record(), request: { at: { branches: 1 }, command: [1] } }],
     ['a time that is not a number', { ...record(), started_at: 'now' }],
   ])('does not take a record with %s', async (_what, bad) => {
-    serve({ enabled: true, experiments: [bad] });
-    await expect(experimentsApi.list('r')).rejects.toThrow(/cannot read the server's answer/);
+    serve({ enabled: true, experiments: [bad, record()] });
+    expect(await experimentsApi.list('r')).toEqual({ enabled: true, experiments: [record()], unreadable: 1 });
     serve({ experiment: bad });
     await expect(experimentsApi.get('e')).rejects.toBeInstanceOf(ApiError);
-    await expect(experimentsApi.start('r', { trial: 0, at: { branches: 1 }, copy: '/a' })).rejects.toThrow(/may have been started all the same/);
+    await expect(experimentsApi.start('r', { trial: 0, at: { branches: 1 }, copy: '/a' })).rejects.toThrow(/cannot read the server's answer/);
   });
 
   it('does not take an answer with lines of another shape', async () => {
@@ -51,9 +51,12 @@ describe('experimentsApi', () => {
 
   it('asks for a file with the token, and gives its bytes', async () => {
     setToken('secret-token');
-    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Uint8Array([0, 255])));
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Uint8Array([0, 255]), { headers: { 'Content-Type': 'text/html' } }));
     vi.stubGlobal('fetch', fetched);
-    expect(new Uint8Array(await (await experimentsApi.file('exp_1')).arrayBuffer())).toEqual(new Uint8Array([0, 255]));
+    const file = await experimentsApi.file('exp_1');
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([0, 255]));
+    // Whatever the header says, a browser has no reason to open it.
+    expect(file.type).toBe('application/octet-stream');
     expect(fetched.mock.calls[0][0]).toBe('/api/experiments/exp_1/file');
     expect(fetched.mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer secret-token' });
   });

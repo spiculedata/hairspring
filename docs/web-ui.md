@@ -324,7 +324,8 @@ is a record of its own: who asked, when, for what and how it ended. It is not a 
 and an exit code is told without a judgement.
 
 - Give the program and its arguments, one on each line; no shell reads them. The command runs as root in the copy. Do not type a password: what you type is stored as it is, every admin can read it, and it stays when the run is removed.
-- The trial is run again up to the moment and checked first, so it takes about as long as three trials. It cannot be cancelled. One runs at a time, and none while the server's own machine has
+- The trial is run again up to the moment and checked first, so it takes about as long as three trials, and first the set-up of the machine, often some minutes, when the server
+  keeps no save. It cannot be cancelled. When the answer to the start is lost, the page says that it is not known whether it was started, and asks for the list again. One runs at a time, and none while the server's own machine has
   a run of this backend to do. Another is refused, not queued.
 - What a command prints and what a file holds are never stored. The server keeps the last few for some minutes, and every admin can read them; after that the page says that only the record is left.
 - A file can be saved. The page does not open it.

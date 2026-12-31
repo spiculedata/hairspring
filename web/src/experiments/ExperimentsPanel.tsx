@@ -25,10 +25,14 @@ export function ExperimentsPanel({ runId, trial, limits }: Props) {
   const list = usePolling(() => experimentsApi.list(runId), LONG_MS, () => true);
   const [started, setStarted] = useState<string>();
   const here = list.data?.experiments.filter((e) => e.trial === trial) ?? [];
+  const unreadable = list.data?.unreadable ?? 0;
   const start = async (body: StartExperiment) => {
-    const begun = await experimentsApi.start(runId, body);
-    setStarted(begun.id);
-    list.reload();
+    try {
+      setStarted((await experimentsApi.start(runId, body)).id);
+    } finally {
+      // After a failure too: the answer can be lost when the server has started it.
+      list.reload();
+    }
   };
   // When the question about the trial cannot be answered the form is offered, and the server decides.
   const isAsked = points.data !== undefined || points.error !== undefined;
@@ -53,7 +57,8 @@ export function ExperimentsPanel({ runId, trial, limits }: Props) {
         <p className="muted">{w.CHECKING}</p>
       )}
       {list.error !== undefined && <ErrorLine message={list.error} />}
-      {list.data !== undefined && here.length === 0 && <p className="muted">{w.NONE}</p>}
+      {unreadable > 0 && <p className="note">{w.notRead(unreadable)}</p>}
+      {list.data !== undefined && list.error === undefined && unreadable === 0 && here.length === 0 && <p className="muted">{w.NONE}</p>}
       {here.length > 0 && (
         <ul className="experiment-list" aria-label={w.LIST_LABEL}>
           {here.map((e) => (
@@ -61,7 +66,7 @@ export function ExperimentsPanel({ runId, trial, limits }: Props) {
           ))}
         </ul>
       )}
-      {(list.data?.experiments.length ?? 0) >= MAX_LISTED && <p className="muted">{w.LIST_CUT}</p>}
+      {(list.data?.experiments.length ?? 0) + unreadable >= MAX_LISTED && <p className="muted">{w.LIST_CUT}</p>}
       <p className="muted">{w.keptFor(limits.answer_kept_secs)}</p>
     </section>
   );

@@ -46,7 +46,7 @@ export function ExperimentForm({ trial, limits, start }: Props) {
       await start(built.body);
       setHasStarted(true);
     } catch (err) {
-      setRefusal(w.refusalText(err));
+      setRefusal(w.startFailedText(err));
     } finally {
       inFlight.current = false;
       setPending(false);

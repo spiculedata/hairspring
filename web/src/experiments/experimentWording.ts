@@ -21,7 +21,7 @@ export const pathHint = (maxBytes: number): string => `One regular file of at mo
 export const TIME_LABEL = 'Time limit in milliseconds of guest time';
 export const OUTPUT_LABEL = 'Output limit in KiB';
 export const NO_SECRETS = 'Do not type a password or a key: what you type is stored as it is, every admin can read it, and it stays when the run is removed.';
-export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials. It cannot be cancelled.';
+export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials, and first the set-up of the machine, often some minutes, when the server keeps no save. It cannot be cancelled.';
 export const START = 'Start the experiment';
 export const STARTING = 'Starting…';
 export const STARTED = 'Started. Its record is the first one below.';
@@ -74,12 +74,23 @@ export function commandEnd(end: Done): string {
   ].join('; ');
 }
 
-export const fileEnd = (end: Done): string => (end.bytes === 0 ? 'The file is empty.' : `Read whole: ${plural(end.bytes, 'byte', 'bytes')}.`);
+export function fileEnd(end: Done): string {
+  const size = plural(end.bytes, 'byte', 'bytes');
+  if (end.cut || end.late) return `Not read whole: ${size} came.`;
+  return end.bytes === 0 ? 'The file is empty.' : `Read whole: ${size}.`;
+}
 
 export const linesShown = (shown: number, all: number): string => `The first ${formatCount(shown)} of ${plural(all, 'line', 'lines')} are shown.`;
 
-export function refusalText(e: unknown): string {
-  if (!(e instanceof ApiError)) return `Could not reach the server: ${e instanceof Error ? e.message : String(e)}`;
+export const notRead = (n: number): string =>
+  `${plural(n, 'record', 'records')} of this run cannot be read by this page, so ${n === 1 ? 'it is' : 'they are'} not listed. Reload the page: the server may have been updated.`;
+
+const NOT_KNOWN = 'It is not known whether the experiment was started. Look at the list below before you start it again.';
+
+/** Why a start failed. Only a refusal (4xx) says that nothing was started: after any other failure the server may have started it. */
+export function startFailedText(e: unknown): string {
+  if (!(e instanceof ApiError)) return `${NOT_KNOWN} The server could not be reached: ${e instanceof Error ? e.message : String(e)}`;
+  if (e.status < 400 || e.status > 499) return `${NOT_KNOWN} The answer was: ${e.message}`;
   if (e.status === 429) {
     const wait = e.retryAfterMs === undefined ? 'Try again shortly' : `Try again in about ${plural(Math.max(1, Math.ceil(e.retryAfterMs / 1000)), 'second', 'seconds')}`;
     return `Not started, and not queued: ${e.message.replace(/; try again shortly$/, '')}. ${wait}.`;

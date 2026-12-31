@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ApiError } from '../api';
 import { ErrorLine } from '../components/ErrorLine';
 import { GuestText } from '../components/GuestText';
 import { StatusBadge } from '../components/StatusBadge';
@@ -80,13 +81,15 @@ function Lines({ lines }: { lines: NonNullable<ExperimentAnswer['answer']>['line
 
 function SaveFile({ id }: { id: string }) {
   const [error, setError] = useState<string>();
+  const [isGone, setGone] = useState(false);
   const save = () => {
     setError(undefined);
     experimentsApi
       .file(id)
       .then((bytes) => saveBlob(bytes, `experiment-${id}.bin`))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => (e instanceof ApiError && e.status === 404 ? setGone(true) : setError(e instanceof Error ? e.message : String(e))));
   };
+  if (isGone) return <p className="note" role="status">{w.GONE}</p>;
   return (
     <>
       <button type="button" className="secondary" onClick={save}>{w.SAVE_FILE}</button>

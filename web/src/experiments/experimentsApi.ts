@@ -41,6 +41,8 @@ export interface ExperimentList {
   /** Whether one can be started on this server now. */
   readonly enabled: boolean;
   readonly experiments: readonly Experiment[];
+  /** How many records this page could not read. They are left out of `experiments`. */
+  readonly unreadable?: number;
 }
 
 export type StartExperiment = { readonly trial: number; readonly at: PointAt } & (
@@ -75,8 +77,11 @@ function isAnswer(v: unknown): v is ExperimentAnswer {
   return isObject(v.answer) && isNumber(v.answer.file_bytes) && Array.isArray(v.answer.lines) && v.answer.lines.every(isLine);
 }
 
-function isList(v: unknown): v is ExperimentList {
-  return isObject(v) && typeof v.enabled === 'boolean' && Array.isArray(v.experiments) && v.experiments.every(isExperiment);
+/** One record that cannot be read does not hide the others: it is counted. */
+function listOf(v: unknown): ExperimentList | undefined {
+  if (!isObject(v) || typeof v.enabled !== 'boolean' || !Array.isArray(v.experiments)) return undefined;
+  const experiments = v.experiments.filter(isExperiment);
+  return { enabled: v.enabled, experiments, unreadable: v.experiments.length - experiments.length };
 }
 
 const ofRun = (runId: string): string => `/api/runs/${encodeURIComponent(runId)}/experiments`;
@@ -84,14 +89,14 @@ const one = (id: string): string => `/api/experiments/${encodeURIComponent(id)}`
 
 export const experimentsApi = {
   list: async (runId: string): Promise<ExperimentList> => {
-    const body = await request<unknown>(ofRun(runId));
-    if (!isList(body)) throw unreadableAnswer('the experiments');
-    return body;
+    const list = listOf(await request<unknown>(ofRun(runId)));
+    if (list === undefined) throw unreadableAnswer('the experiments');
+    return list;
   },
   /** Answers once it is recorded and started; the work goes on. */
   start: async (runId: string, body: StartExperiment): Promise<Experiment> => {
     const answer = await request<unknown>(ofRun(runId), { method: 'POST', body: JSON.stringify(body) });
-    if (!isObject(answer) || !isExperiment(answer.experiment)) throw unreadableAnswer('the experiment. It may have been started all the same');
+    if (!isObject(answer) || !isExperiment(answer.experiment)) throw unreadableAnswer('the experiment');
     return answer.experiment;
   },
   get: async (id: string): Promise<ExperimentAnswer> => {
@@ -99,8 +104,8 @@ export const experimentsApi = {
     if (!isAnswer(body)) throw unreadableAnswer('the experiment');
     return body;
   },
-  /** The bytes of a file that was read out. They are only ever saved, never opened in the page. */
-  file: (id: string): Promise<Blob> => requestBlob(`${one(id)}/file`),
+  /** The bytes of a file that was read out. They are only ever saved, never opened in the page, so no type is taken from the answer. */
+  file: async (id: string): Promise<Blob> => new Blob([await requestBlob(`${one(id)}/file`)], { type: 'application/octet-stream' }),
 };
 
 /** How an experiment ended. `unknown` is an end this page cannot read. */
