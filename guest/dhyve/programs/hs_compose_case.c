@@ -1,6 +1,7 @@
 /* Test program for the Compose supervisor (experimental), run by tests/qemu_compose.py inside a service.
  *   watch <n> <ms>    starts n busy processes, each in a session of its own, looks every 2 ms which of them is held back, and
- *                     prints `held <how many were held at some time> of <n> first <policy ever seen on process 1>`
+ *                     prints `held <how many were held at some time> of <n> first <policy ever seen on process 1> looks <times it
+ *                     looked>`
  *   spin <ms> [idle]  counts for that long, held back by itself with `idle`, and prints `spun <count>`
  *   crash             touches address 0: killed by signal 11, first process or not
  *   eat <MiB>         takes and touches that much memory, then sleeps for ever */
@@ -40,6 +41,7 @@ static int watch(int n, int ms)
 	long long end;
 	int first = 0;
 	int count = 0;
+	int looks = 0;
 	int i;
 
 	for (i = 0; i < n; i++) {
@@ -55,6 +57,7 @@ static int watch(int n, int ms)
 	end = now_ms() + ms;
 	while (now_ms() < end) {
 		(void)nanosleep(&nap, NULL);
+		looks++;
 		for (i = 0; i < n; i++)
 			held[i] |= policy_of(pid[i]) == SCHED_IDLE;
 		if (policy_of(1) != SCHED_OTHER)
@@ -64,7 +67,7 @@ static int watch(int n, int ms)
 		count += held[i];
 		(void)kill(pid[i], SIGKILL);
 	}
-	printf("held %d of %d first %d\n", count, n, first);
+	printf("held %d of %d first %d looks %d\n", count, n, first, looks);
 	return 0;
 }
 
