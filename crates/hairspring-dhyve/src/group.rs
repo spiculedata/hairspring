@@ -48,8 +48,8 @@ fn memory_available_mib(read: impl Fn(&str) -> Option<String>) -> Option<u64> {
     )
 }
 
-/// The copies of a guest's memory under the state directory. A run removes its own, so one that is there under the host lock
-/// was left by a run that was killed.
+/// The copies of a guest's memory under the state directory. A run removes its own, so one that is there under the host lock was left
+/// by an earlier run: one that was killed, or one that was told to keep all its files.
 fn memory_copies(state_dir: &Path) -> Vec<PathBuf> {
     let list = |dir: &Path| {
         std::fs::read_dir(dir)
@@ -67,6 +67,23 @@ fn memory_copies(state_dir: &Path) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
+}
+
+/// The folders of a group, removed when a panic ends it: nobody gets its results, so nobody else would remove the copies of guest
+/// memory in them. Dropped after the threads have been joined, when no VM writes there any more.
+struct RemoveOnPanic<'a> {
+    session: &'a Session,
+    runs: Vec<RunPaths>,
+}
+
+impl Drop for RemoveOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            for run in &self.runs {
+                self.session.clean_run(run, false);
+            }
+        }
+    }
 }
 
 impl Session {
@@ -99,7 +116,7 @@ impl Session {
             let bytes: u64 = copies.iter().map(|f| len_now(f)).sum();
             let names: Vec<String> = copies.iter().map(|f| f.display().to_string()).collect();
             self.say(format!(
-                "{} MiB of copies of guest memory were left by a run that was killed; they can be deleted: {}",
+                "{} MiB of copies of guest memory from an earlier run are in the state directory; when no command is running they can be deleted: {}",
                 bytes.div_ceil(MIB),
                 names.join(", ")
             ));
@@ -237,6 +254,13 @@ impl Session {
             &self.restore_spawner(prepared, &prepared.stamp, limit),
             &prepared.record.dir,
         )?;
+        let _folders = RemoveOnPanic {
+            session: self,
+            runs: names
+                .iter()
+                .map(|(stamp, name)| self.layout.run_paths(stamp, name))
+                .collect(),
+        };
         let mut runs: Vec<Outcome> = std::thread::scope(|scope| {
             let mut started = Vec::new();
             for ((own, (stamp, name)), inputs) in sessions.iter().zip(names).zip(inputs) {

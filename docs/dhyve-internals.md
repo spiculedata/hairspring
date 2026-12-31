@@ -40,7 +40,9 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   time. Under it, a VM of this backend that is already in `/dev/vmm` is an error. The VMs start one after another, each as a trial
   alone does, with a session of its own that differs only in its core, so the start check allows exactly that core. Results leave
   `restore_group` after the second check, and `run.rs` counts them in the order of their seeds with the code that counts one trial
-  (`Count::one`). A trial cut off by its time limit in a group is run again alone, under a stamp of its own. The first reason
+  (`Count::one`). A trial cut off by its time limit in a group is run again alone, under a stamp of its own, unless the run is ending
+  or its time budget is used; then its seed is not counted, and gets a `cut` row where the rows would otherwise skip it. A panic in one
+  member removes the folders of the whole group once every VM has gone. The first reason
   that ends a sweep is the one it reports. `resume_limit` and `connect_wait` are clock times too: a VM that passes one is an
   error of the host, in a group as alone, and is not run again.
 - **The checkpoint is checked before every restore,** or before and after a group of them. Its three files are read whole each time and compared with what they

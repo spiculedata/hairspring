@@ -908,7 +908,11 @@ the next group starts when the last VM of a group has ended. The prepare still r
 - **The save is checked before every group, and once more after it.** No result of a group counts before the second check. If the save
   has changed, every seed of the group is an error of the host, and the run ends.
 - **A seed that runs out of time beside others is run again alone,** and only that counts. The run says so on standard error. When
-  the run ends before that, because of an error or because you stopped it, the seed is not counted, and the run names it.
+  the run ends before that, because of an error, because you stopped it or because its time budget is used, the seed is not counted, and the
+  run names it. Its row then says `cut`, if it has one: the seed did not run.
+- **The time budget (`--budget-secs`) is looked at between groups,** and before a seed is run again alone. It counts from the first group, not from the
+  prepare. What has started runs to its end, so a run can pass its budget by the length of one group or of one second run: at most the
+  time limit of a trial, and the time to check the save, load the VMs and end them. With one seed at a time it can pass it by one trial.
 - **An error of the host in one VM is that seed's.** The other seeds of the group run to their end and count. When a VM cannot be
   started, no later seed of the group is started. A sweep that ends because of an error counts the group it had started first, so it
   can hold up to two seeds more than one at a time would.
@@ -916,6 +920,7 @@ the next group starts when the last VM of a group has ended. The prepare still r
   for three guests of 3072 MiB. Under the state directory it must have, for each VM, its logs at their bounds and a copy of the guest's memory,
   and once the size of the save and 2 GiB. If there is too little, the run ends with an error that names both figures, and no VM of
   the group is started. It never runs fewer at once by itself.
+- **A last group of one seed** also starts only when no other VM is there.
 - **The host lock** is taken once for a group and held until its last VM has gone and the save has been checked again. Another
   command that uses the same state directory waits, as it does for one seed. Never run two commands with different state directories at the same time:
   their VMs could be on the same cores.
@@ -923,7 +928,7 @@ the next group starts when the last VM of a group has ended. The prepare still r
   new group starts.
 - **If Hairspring is killed** (SIGKILL, or a second Ctrl-C), up to three VMs are left. The next command with this setting
   names each on standard error, with the command that destroys it, and starts nothing while one is there. It also
-  names copies of guest memory (`state_mem.bin`) that such a run left under the state directory; delete them when no command is running.
+  names copies of guest memory (`state_mem.bin`) that an earlier run left under the state directory; delete them when no command is running.
 - **It has no effect with `HAIRSPRING_DHYVE_STAMP`:** a session with its own stamp runs one seed at a time, and says so.
 
 To check a finding, unset the variable and run its seed alone.

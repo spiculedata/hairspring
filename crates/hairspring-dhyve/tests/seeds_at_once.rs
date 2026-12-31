@@ -15,7 +15,11 @@ use hairspring_engine::backend::{Backend, FindingSink, RunRequest};
 use hairspring_engine::config::Budget;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
-use hairspring_engine::trial_log::ReportedVerdict::{self, Inconclusive, Infra, Pass, Violation};
+use hairspring_engine::trial_log::ReportedVerdict::{
+    self, Cut, Inconclusive, Infra, Pass, Violation,
+};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -24,6 +28,8 @@ use std::time::{Duration, Instant};
 const SEED: u64 = 100;
 /// Long enough for the three VMs of a group to be there together on a loaded machine.
 const WORK: &str = "user guest_ms=700";
+/// How the event of a second run ends.
+const AGAIN: &str = ", again alone";
 
 fn rig(name: &str, at_once: u32) -> Rig {
     let mut rig = Rig::new(name);
@@ -73,11 +79,21 @@ struct Seen {
 struct Run {
     seen: Seen,
     notices: Vec<String>,
+    /// The milliseconds of each row.
+    times: Vec<u64>,
 }
 
 impl Run {
     fn says(&self, text: &str) -> bool {
         self.notices.iter().any(|l| l.contains(text))
+    }
+
+    /// What is seen, without the events that say that a seed is run again alone: one at a time has none.
+    fn but_for_second_runs(mut self) -> Seen {
+        self.seen
+            .events
+            .retain(|(_, _, message)| !message.ends_with(AGAIN));
+        self.seen
     }
 
     fn verdicts(&self) -> Vec<(u64, ReportedVerdict)> {
@@ -93,6 +109,7 @@ struct Ask<'a> {
     timings: Timings,
     /// The run is told to stop at this progress event, counted from 1.
     stop_at: Option<usize>,
+    wall_secs: u64,
 }
 
 impl Ask<'_> {
@@ -112,7 +129,7 @@ impl Ask<'_> {
             .with_finding_sink(sink);
         let budget = Budget {
             max_trials: self.trials,
-            wall_secs: 600,
+            wall_secs: self.wall_secs,
             ..Budget::default()
         };
         let out: RunOutcome = backend
@@ -126,6 +143,7 @@ impl Ask<'_> {
             .map(|f| (f.message.clone(), f.bundle.clone()))
             .collect();
         let handed_over = handed.lock().unwrap().clone();
+        let mut times = Vec::new();
         Run {
             seen: Seen {
                 status: out.status,
@@ -135,13 +153,17 @@ impl Ask<'_> {
                 rows: out
                     .trial_log
                     .into_iter()
-                    .map(|r| (r.seq, r.seed, r.verdict, r.reason))
+                    .map(|r| {
+                        times.push(r.elapsed_ms);
+                        (r.seq, r.seed, r.verdict, r.reason)
+                    })
                     .collect(),
                 failures,
                 handed_over,
                 events,
             },
             notices: backend.notices(),
+            times,
         }
     }
 }
@@ -154,6 +176,7 @@ fn ask(rig: &Rig, trials: u64) -> Ask<'_> {
         bounds: tiny_bounds(),
         timings: quick(),
         stop_at: None,
+        wall_secs: 600,
     }
 }
 
@@ -276,7 +299,6 @@ fn a_sweep_gives_the_same_rows_bundles_and_events_as_one_at_a_time() {
         words(&rig, "105", "hang");
         words(&rig, "106", "exit=1");
         let (alone, together) = both(&mut rig, at_once, |r| sweep(r, 8));
-        assert_eq!(alone.seen, together.seen);
         assert_eq!(most_at_once(&rig), at_once as usize);
         assert_eq!(
             alone.verdicts(),
@@ -293,6 +315,7 @@ fn a_sweep_gives_the_same_rows_bundles_and_events_as_one_at_a_time() {
         );
         assert_eq!(together.seen.failures.len(), 3);
         assert_eq!(together.seen.handed_over.len(), 3);
+        assert_eq!(alone.seen, together.but_for_second_runs());
         nothing_left(&rig);
     }
 }
@@ -375,12 +398,81 @@ fn a_seed_that_runs_out_of_time_beside_others_is_run_again_alone_and_only_that_c
 
 #[test]
 fn a_seed_that_runs_out_of_time_alone_as_well_is_inconclusive_once() {
-    let mut rig = rig("so-hang", 1);
-    words(&rig, "101", "hang");
-    let (alone, together) = both(&mut rig, 3, |r| sweep(r, 3));
-    assert_eq!(alone.seen, together.seen);
-    assert_eq!(together.seen.inconclusive, 1);
+    // The first seed of a group and a later one.
+    for seed in ["100", "101"] {
+        let mut rig = rig("so-hang", 1);
+        words(&rig, seed, "hang");
+        let (alone, together) = both(&mut rig, 3, |r| sweep(r, 3));
+        assert_eq!(together.seen.inconclusive, 1);
+        let mut events = together.seen.events.clone();
+        events.dedup();
+        assert_eq!(events, together.seen.events, "no event is said twice");
+        assert_eq!(alone.seen, together.but_for_second_runs());
+        nothing_left(&rig);
+    }
+}
+
+#[test]
+fn no_seed_is_run_again_alone_once_the_time_budget_is_used() {
+    let rig = rig("so-budget", 3);
+    words(&rig, "100", "hang");
+    words(&rig, "102", "hang");
+    words(&rig, "101", "exit=1");
+    let run = Ask {
+        wall_secs: 1,
+        ..ask(&rig, 9)
+    }
+    .go();
+    assert_eq!(rig.starts().len(), 4, "the prepare and one group");
+    // The rows are read by their place in the sweep, so a seed that is not counted has one, and says that it did not run.
+    assert_eq!(run.verdicts(), [(100, Cut), (101, Violation), (102, Cut)]);
+    for seed in [100, 102] {
+        assert!(
+            run.says(&format!("seed {seed} is not counted")),
+            "{:?}",
+            run.notices
+        );
+    }
+    assert_eq!(run.seen.failures.len(), 1);
+    let said: Vec<&str> = run.seen.events[2..].iter().map(|e| &*e.2).collect();
+    assert_eq!(said, ["trial 1", "trial 2", "trial 3"]);
     nothing_left(&rig);
+}
+
+#[test]
+fn a_search_whose_seeds_all_ran_out_of_time_beside_others_is_no_pass() {
+    let rig = rig("so-budget2", 3);
+    for seed in ["100", "101", "102"] {
+        words(&rig, seed, "hang");
+    }
+    let run = Ask {
+        wall_secs: 1,
+        mode: RunMode::Search,
+        ..ask(&rig, 9)
+    }
+    .go();
+    assert_eq!(rig.starts().len(), 4);
+    assert_eq!(run.seen.status, RunStatus::Error);
+}
+
+#[test]
+fn a_lone_last_seed_is_not_started_beside_a_vm_that_would_not_go() {
+    let rig = rig("so-lone", 3);
+    std::fs::write(rig.fake.join("destroy-fails"), "r03").unwrap();
+    let run = sweep(&rig, 4);
+    assert_eq!(rig.starts().len(), 4, "the prepare and one group");
+    assert_eq!(run.verdicts()[3], (103, Infra));
+    let error = run.seen.error.unwrap();
+    assert!(error.contains(InfraKind::OtherVms.text()), "{error}");
+}
+
+#[test]
+fn the_row_of_a_host_error_has_the_time_the_seed_took() {
+    let rig = rig("so-time", 3);
+    words(&rig, "101", "tamper_ckpt");
+    let run = sweep(&rig, 3);
+    assert_eq!(run.verdicts(), [(100, Infra), (101, Infra), (102, Infra)]);
+    assert!(run.times.iter().all(|ms| *ms >= 700), "{:?}", run.times);
 }
 
 #[test]
@@ -421,6 +513,49 @@ fn a_save_that_changed_while_a_group_ran_voids_every_result_of_the_group() {
         }
         nothing_left(&rig);
     }
+}
+
+#[test]
+fn a_save_that_changed_voids_the_others_also_when_one_seed_gave_no_result() {
+    let rig = rig("so-any", 3);
+    let timings = Timings {
+        trial_cap: Duration::from_secs(2),
+        ..quick()
+    };
+    let session = rig
+        .session_with(timings)
+        .with_terminator(Terminator::AlwaysRefused);
+    let prepared = session.prepare(Inputs::new(1, 0)).unwrap();
+    rig.modes(&["user"]);
+    words(&rig, "1", "tamper_ckpt");
+    words(&rig, "2", "hang ignore_destroy");
+    rig.ctl(&["destroy=fail"]);
+    let three = [1, 2, 3].map(|s| Inputs::new(s, 0));
+    let kinds: Vec<InfraKind> = session
+        .restore_group(&prepared, 0, &three)
+        .into_iter()
+        .map(|r| r.unwrap_err().kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            InfraKind::CheckpointChanged,
+            InfraKind::VmDidNotExit,
+            InfraKind::CheckpointChanged
+        ]
+    );
+}
+
+#[test]
+fn a_program_that_was_replaced_after_the_prepare_starts_no_group() {
+    let mut rig = rig("so-pin", 3);
+    let prepared = rig.session().prepare(Inputs::new(1, 0)).unwrap();
+    rig.host.pins.bhyve = Some("0".repeat(64));
+    let two = [1, 2].map(|s| Inputs::new(s, 0));
+    let runs = rig.session().restore_group(&prepared, 0, &two);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].as_ref().unwrap_err().kind, InfraKind::PinMismatch);
+    assert_eq!(rig.starts().len(), 1, "the prepare's");
 }
 
 #[test]
@@ -527,7 +662,10 @@ fn a_seed_is_not_run_again_once_the_sweep_has_a_reason_to_end() {
     words(&rig, "104", "hang");
     let run = sweep(&rig, 9);
     let seeds: Vec<u64> = run.seen.rows.iter().map(|r| r.1).collect();
-    assert_eq!(seeds, [100, 101, 102, 103, 105]);
+    assert_eq!(seeds, [100, 101, 102, 103, 104, 105]);
+    assert_eq!(run.verdicts()[4], (104, Cut), "a finding may follow it");
+    let last = &run.seen.events.last().unwrap().2;
+    assert_eq!(last, "trial 6", "each seed has its own number");
     assert!(run.says("seed 104 is not counted"), "{:?}", run.notices);
     assert_eq!(rig.starts().len(), 7);
     nothing_left(&rig);
@@ -573,7 +711,7 @@ fn a_stop_asked_for_is_not_kept_waiting_by_a_second_go_alone() {
         ..ask(&rig, 3)
     }
     .go();
-    assert_eq!(run.verdicts(), [(100, Pass), (102, Pass)]);
+    assert_eq!(run.verdicts(), [(100, Pass), (101, Cut), (102, Pass)]);
     assert!(run.says("seed 101 is not counted"), "{:?}", run.notices);
     assert_eq!(rig.starts().len(), 4);
     nothing_left(&rig);
@@ -667,6 +805,60 @@ fn the_host_lock_is_held_until_the_last_vm_of_a_group_has_gone() {
 }
 
 #[test]
+fn the_host_lock_is_held_while_the_save_is_checked_after_a_group() {
+    let rig = rig("so-lock2", 2);
+    let session = rig.session();
+    let prepared = session.prepare(Inputs::new(1, 0)).unwrap();
+    let kern = prepared.record.dir.join("boot.kern");
+    let content = std::fs::read(&kern).unwrap();
+    let two = [1, 2].map(|s| Inputs::new(s, 0));
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| session.restore_group(&prepared, 0, &two));
+        let until = Instant::now() + Duration::from_secs(30);
+        let wait = || {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        while rig.vm_nodes().len() < 2 {
+            wait();
+        }
+        // The first check is over. The second one now waits for this test, because a file of the save is a pipe with no writer.
+        std::fs::remove_file(&kern).unwrap();
+        assert!(Command::new("mkfifo")
+            .arg(&kern)
+            .status()
+            .unwrap()
+            .success());
+        let nonblock = if cfg!(target_os = "linux") { 0x800 } else { 4 };
+        let mut pipe = loop {
+            assert!(!running.is_finished(), "there was no second check");
+            // It opens only when somebody reads.
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(nonblock)
+                .open(&kern)
+            {
+                Ok(pipe) => break pipe,
+                Err(_) => wait(),
+            }
+        };
+        assert!(rig.vm_nodes().is_empty(), "the check is after the last VM");
+        let got = HostLock::acquire(
+            &rig.host.state_dir,
+            Duration::ZERO,
+            Duration::from_millis(1),
+        );
+        // Written before anything is asserted, so that the check goes on.
+        pipe.write_all(&content).unwrap();
+        drop(pipe);
+        assert!(matches!(got, Err(LockError::Busy)), "{got:?}");
+        drop(got);
+        let runs = running.join().unwrap();
+        assert!(runs.iter().all(Result::is_ok), "{runs:?}");
+    });
+}
+
+#[test]
 fn a_vm_that_is_already_there_is_named_before_anything_starts() {
     let rig = rig("so-left", 3);
     let name = "vmvx_00000000T0777Z_XB_r05";
@@ -705,6 +897,7 @@ fn a_panic_while_a_group_runs_leaves_no_vm_and_frees_the_lock() {
         session.restore_group(&prepared, 0, &three).len()
     }));
     assert!(result.is_err());
+    assert_eq!(run_folders(&rig), 0, "no copy of a guest's memory");
     assert!(rig.vm_nodes().is_empty(), "{:?}", rig.vm_nodes());
     assert_eq!(processes_mentioning(&rig.root.display().to_string()), 0);
     assert_eq!(rig.session().restore_group(&prepared, 3, &three).len(), 3);

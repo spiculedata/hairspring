@@ -113,6 +113,22 @@ impl Session {
         self.restore_numbered(prepared, ordinal.saturating_add(first_run), inputs, false)
     }
 
+    /// [`restore_trial`](Session::restore_trial) for the last seed of a run of several at once, when it is the only one of its group:
+    /// no other VM may be there, as for any group.
+    pub(crate) fn restore_alone(
+        &self,
+        prepared: &Prepared,
+        ordinal: u32,
+        inputs: Inputs,
+    ) -> Result<TrialRun, InfraError> {
+        self.restore_numbered(
+            prepared,
+            ordinal.saturating_add(FIRST_RESTORE_RUN),
+            inputs,
+            true,
+        )
+    }
+
     /// [`restore_trial`](Session::restore_trial) once more for a seed that ran beside others: under a stamp of its own, because its
     /// first VM had a name already, and only when no other VM is there, because it has to be alone.
     pub(crate) fn restore_again(
