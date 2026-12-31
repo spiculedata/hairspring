@@ -1,6 +1,6 @@
 use super::*;
 use crate::cpio::{Entry, S_IFLNK, S_IFMT};
-use crate::image::archive_entries;
+use crate::image::plain_archive_entries;
 use crate::test_pack::{TestFile, TestPack};
 use std::path::PathBuf;
 
@@ -65,7 +65,7 @@ fn build(name: &str, pack: &TestPack) -> (PathBuf, Vec<Entry>) {
     let mut checked = check(&dir.join("p.hspack")).unwrap();
     let image = dir.join("img/image");
     checked.build_image(&dir.join("base"), &image, 256).unwrap();
-    let entries = archive_entries(&std::fs::read(&image).unwrap()).unwrap();
+    let entries = plain_archive_entries(&std::fs::read(&image).unwrap()).unwrap();
     (dir, entries)
 }
 
@@ -180,10 +180,13 @@ fn a_memory_that_is_too_small_is_refused_with_one_that_would_do() {
         said.contains("`memory_mib` = 320 may hold them, and leave about"),
         "{said}"
     );
-    assert!(!image.exists());
-    let worst = pack.check_memory(256, 100 << 20).unwrap_err().to_string();
     assert!(
-        worst.contains("100 MiB packed") && worst.contains("would hold them"),
+        !image.exists() && said.contains("takes 100 MiB more"),
+        "{said}"
+    );
+    let worst = pack.check_memory(256, 101 << 20).unwrap_err().to_string();
+    assert!(
+        worst.contains("takes 101 MiB more") && worst.contains("would hold them"),
         "{worst}"
     );
 }

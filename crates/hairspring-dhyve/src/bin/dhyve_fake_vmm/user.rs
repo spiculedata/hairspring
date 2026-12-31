@@ -18,7 +18,7 @@
 //! guest's supervisor (`HS_SVC 0 db`, `O0 text`, `HS_SVC_END 0 1`); `ready_fail=STAGE` gives its failure line, and no `HS_SEED_READ`
 //! line is printed.
 use super::scenario::Fake;
-use hairspring_dhyve::image::archive_entries;
+use hairspring_dhyve::image::{archive_entries, plain_archive_entries};
 
 const DATA_FILES: [&[u8]; 5] = [
     b"hs/argv",
@@ -60,8 +60,8 @@ pub fn log_image(fake: &Fake, initrd: &str) {
         fake.append("user_image.log", "unreadable");
         return;
     };
-    let entries = archive_entries(&bytes).ok();
-    let Some(entries) = entries else {
+    let entries = archive_entries(&bytes).or_else(|_| plain_archive_entries(&bytes));
+    let Ok(entries) = entries else {
         fake.append("user_image.log", "no archive");
         return;
     };

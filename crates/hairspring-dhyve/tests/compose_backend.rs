@@ -138,6 +138,7 @@ fn a_failing_test_is_a_finding_with_every_service_in_its_bundle() {
     );
     let params = params(&out);
     let of = |name: &str| params.get(name).map(String::as_str);
+    assert_eq!(of("archive_encoding"), Some("none"));
     assert_eq!(of("service_end.check"), Some("code 1"));
     assert_eq!(of("service_end.db"), Some("still running"));
     assert_eq!(of("service_output.db"), Some("busy"));

@@ -219,18 +219,13 @@ fn write_packed(packed: &Packed, out: &mut dyn Write) -> CmdResult<i32> {
     for notice in &packed.notices {
         writeln!(out, "notice: {notice}")?;
     }
-    let (least, most) = packed.memory;
-    let at_worst = match most {
-        Some(most) if most == least => String::new(),
-        Some(most) => format!(", or up to {most} if they do not compress"),
-        None => ", and may not fit any if they do not compress".into(),
-    };
     writeln!(
         out,
-        "packed {}, {}, {} MiB of files. The files need a `memory_mib` of at least {least}{at_worst}; what the services use comes on top.",
+        "packed {}, {}, {} MiB of files. The files need a `memory_mib` of at least {}; what the services use comes on top.",
         counted(packed.services, "service"),
         counted(packed.images, "image"),
         packed.bytes.div_ceil(MIB),
+        packed.memory,
     )?;
     writeln!(
         out,

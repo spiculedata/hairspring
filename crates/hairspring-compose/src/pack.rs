@@ -46,8 +46,8 @@ pub struct Packed {
     pub images: usize,
     /// The files as the guest holds them, in whole pages.
     pub bytes: u64,
-    /// The least `memory_mib` when the files compress very well, and when they do not compress; None when no memory would do.
-    pub memory: (u32, Option<u32>),
+    /// The least `memory_mib` that holds the files.
+    pub memory: u32,
     /// What was found while packing.
     pub notices: Vec<String>,
 }
@@ -376,13 +376,8 @@ fn finish(
     }
     packer.add_binds(&read.listings)?;
     packer.add_files(&read.built.files, &mut read.room)?;
-    let files = read.room.count();
-    let count = Count {
-        bytes: files.bytes + of_volumes.bytes,
-        entries: files.entries + of_volumes.entries,
-    };
-    let (least, most) = room::memory(count);
-    let least = least.ok_or("the services' files, with the copies that their volumes start with, do not fit the largest `memory_mib`")?;
+    let memory = room::memory(&read.room, of_volumes);
+    let memory = memory.ok_or("the services' files, with the copies that their volumes start with, do not fit the largest `memory_mib`")?;
     let manifest = Manifest {
         members: packer.parts.iter().map(|p| p.member.clone()).collect(),
         notices: [order.notices.clone(), notices.clone()].concat(),
@@ -393,8 +388,8 @@ fn finish(
     Ok(Packed {
         services: read.built.plan.services.len(),
         images: members.len(),
-        bytes: count.bytes,
-        memory: (least, most),
+        bytes: read.room.count().bytes + of_volumes.bytes,
+        memory,
         notices,
     })
 }

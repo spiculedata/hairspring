@@ -142,7 +142,7 @@ pub(crate) fn set_up_compose(session: &Session, pack: &str) -> Result<UserRun, I
         ("pack_sha256", project.pack_sha256.clone()),
         ("kernel_sha256", kernel),
         ("image_sha256", hashed("read the built image", &target)?),
-        ("archive_encoding", crate::gzip::ENCODING.to_string()),
+        ("archive_encoding", crate::image::PLAIN_ENCODING.to_string()),
         ("services", project.names.join(",")),
         ("test_service", project.names[project.test].clone()),
     ];

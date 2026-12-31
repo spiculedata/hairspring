@@ -1,4 +1,4 @@
-//! The guest's initial RAM disk for a Compose project: the base image for such projects, then one compressed archive made from
+//! The guest's initial RAM disk for a Compose project: the base image for such projects, then one archive made from
 //! the project's pack (see `hairspring-pack`), as for a single program (see `crate::image`).
 //!
 //! ```text
@@ -9,6 +9,9 @@
 //! hs/root/binds/<k>[/...]     a mounted file or folder
 //! hs/root/files/<k>           a secret or config
 //! ```
+//!
+//! The archive is not compressed: that is the quickest to write, the least work for the guest, and the same bytes on every host.
+//! It costs memory while the guest unpacks it.
 //!
 //! The pack is read twice from one open file. The first reading checks all of it and counts what it takes; only then is an
 //! image written, from the second reading, which checks it all again and must find the same file. An image that was begun is
@@ -26,7 +29,7 @@ use hairspring_pack::read::{read, Tree, Visit};
 use hairspring_pack::{BIND_ENTRY, MAX_ALL_NAMES_BYTES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const PAGE: u64 = 4096;
@@ -83,6 +86,8 @@ pub(crate) struct Pack {
     tree: Totals,
     /// What the volumes start with: a copy of what the image has at that place. The guest makes it before the save.
     volumes: Totals,
+    /// The bytes of all files. The archive is a little larger.
+    content: u64,
 }
 
 fn unusable(why: impl std::fmt::Display) -> InfraError {
@@ -102,6 +107,7 @@ struct Count {
     /// The image and the folder in it of each volume, by the first service that has the volume.
     volume_folders: BTreeSet<(usize, usize, Vec<u8>)>,
     kinds: [bool; 2],
+    content: u64,
     /// Bytes of all names.
     names: u64,
 }
@@ -129,6 +135,9 @@ impl Visit for Count {
         let bytes = bytes_of(&head.what);
         self.tree.add(bytes);
         self.names += head.name.len() as u64;
+        if let What::File { size, .. } = head.what {
+            self.content = self.content.saturating_add(size);
+        }
         // The packer has the same limits. They are here so that no pack keeps a host busy for long.
         let most = TreeLimits::for_memory(DHYVE_MAX_MEMORY_MIB).entries as u64;
         if self.tree.entries > most || self.names > MAX_ALL_NAMES_BYTES {
@@ -179,6 +188,7 @@ pub(crate) fn check(path: &Path) -> Result<Pack, InfraError> {
         notices: count.notices,
         tree: count.tree,
         volumes: count.volumes,
+        content: count.content,
     })
 }
 
@@ -287,7 +297,7 @@ impl Pack {
         }
     }
 
-    /// Refuses a memory that is too small, and names one that would do. `archive_bytes` is 0 before the archive is made.
+    /// Refuses a memory that is too small, and names one that would do.
     pub(crate) fn check_memory(
         &self,
         memory_mib: u32,
@@ -300,22 +310,20 @@ impl Pack {
         let advice = match TreeLimits::memory_that_fits(load) {
             Some(mib) => format!(
                 "`memory_mib` = {mib} {} hold them, and leave about {} MiB to write.",
-                if archive_bytes == 0 { "may" } else { "would" },
+                if archive_bytes == self.content {
+                    "may"
+                } else {
+                    "would"
+                },
                 write_room_bytes(mib, load.tree_bytes) / MIB
             ),
             None => format!("No `memory_mib` up to {DHYVE_MAX_MEMORY_MIB} would hold them."),
         };
-        let packed = match archive_bytes {
-            0 => String::new(),
-            bytes => format!(
-                ", and {} MiB packed while they are unpacked",
-                bytes.div_ceil(MIB)
-            ),
-        };
+        let archive = archive_bytes.div_ceil(MIB);
         Err(InfraError::new(
             InfraKind::Compose,
             format!(
-                "`memory_mib` = {memory_mib} is too small: the services' files take {} MiB in {} entries{packed}. {advice}",
+                "`memory_mib` = {memory_mib} is too small: the services' files take {} MiB in {} entries, and the archive that the guest unpacks them from takes {archive} MiB more until that is done. {advice}",
                 load.tree_bytes.div_ceil(MIB),
                 load.entries
             ),
@@ -329,7 +337,8 @@ impl Pack {
         target: &Path,
         memory_mib: u32,
     ) -> Result<u64, InfraError> {
-        self.check_memory(memory_mib, 0)?;
+        // So that an image of a gigabyte is not written in vain; its true size is looked at once it is there.
+        self.check_memory(memory_mib, self.content)?;
         self.file
             .seek(SeekFrom::Start(0))
             .map_err(|e| InfraError::io("read the pack", &e))?;
@@ -337,7 +346,7 @@ impl Pack {
         write_after_base(
             base,
             target,
-            |out| {
+            |out: &mut Writer<BufWriter<File>>| {
                 let mut build = Build {
                     out,
                     tree: pack.tree,

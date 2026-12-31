@@ -187,6 +187,9 @@ in the same build could change it; `gzip.rs` pins the output of a fixed input by
 that changed the bytes would fail there and have to be said in the change log. The kernel unpacks the base, then finds the gzip
 stream after it (both need to start at a four-byte aligned place, which `image.rs` pads for).
 
+The archive of a Compose project (`compose_image.rs`) is not compressed (`archive_encoding` is `none`): it is written faster, the guest
+has less work, and no compressor can change its bytes. The guest needs more memory while it unpacks it.
+
 The kernel command line has `initramfs_options=size=100%` (`vmargs.rs`): without it the RAM disk that the archive is unpacked
 into is half of the memory that the archive does not hold, and a large tree fails with "Initramfs unpacking failed: write error"
 before the memory is full. The guest's own `size=60%` remount (`hs_root.c`) comes after the unpack and is unchanged. The option
@@ -196,7 +199,7 @@ The rule for what fits is in one place, `crates/hairspring-dhyve/src/shape.rs` (
 
 - the tree (bytes in whole pages, as the guest recounts) at most `(memory_mib - 64) / 2` MiB;
 - entries at most 15,000 for every 256 MiB;
-- tree + compressed archive + `unpack_reserve_bytes(memory_mib, entries)` at most the memory, where the reserve is
+- tree + archive (compressed for a program, not for a Compose project) + `unpack_reserve_bytes(memory_mib, entries)` at most the memory, where the reserve is
   `88 MiB + ceil(memory_mib / 20) MiB + 3 KiB for each entry`. The doc comment on `unpack_reserve_bytes` has the four single-file
   measurements it was fitted to (a tree of random bytes, which does not compress, under QEMU with the real guest kernel) and what
   the per-entry term was fitted to: a folder of the most entries with 255-character names and random bytes. `qemu_e2e.py` has

@@ -111,7 +111,7 @@ pub fn build_image(
     write_after_base(
         base,
         target,
-        |writer| write_all(writer, files, tree),
+        |writer: &mut ArchiveWriter| write_all(writer, files, tree),
         |archive_bytes| {
             let load = Load {
                 tree_bytes: tree.totals().bytes,
@@ -126,15 +126,45 @@ pub fn build_image(
     )
 }
 
-/// The archive in an image, compressed as it is written.
-pub(crate) type ArchiveWriter = Writer<GzipWriter<BufWriter<File>>>;
+/// How the archive of a Compose project is in the image, for its bundles.
+pub(crate) const PLAIN_ENCODING: &str = "none";
+
+/// What the bytes of an archive go through on their way into the image.
+pub(crate) trait Packing: Write + Sized {
+    fn begin(image: BufWriter<File>) -> Self;
+    fn end(self) -> std::io::Result<BufWriter<File>>;
+}
+
+impl Packing for GzipWriter<BufWriter<File>> {
+    fn begin(image: BufWriter<File>) -> Self {
+        GzipWriter::new(image)
+    }
+
+    fn end(self) -> std::io::Result<BufWriter<File>> {
+        self.finish()
+    }
+}
+
+/// Not compressed.
+impl Packing for BufWriter<File> {
+    fn begin(image: BufWriter<File>) -> Self {
+        image
+    }
+
+    fn end(self) -> std::io::Result<BufWriter<File>> {
+        Ok(self)
+    }
+}
+
+/// The archive of a user's program, compressed as it is written.
+type ArchiveWriter = Writer<GzipWriter<BufWriter<File>>>;
 
 /// Writes `base`, padding and the archive that `write` fills to the new file `target`. Returns the size of the archive, once
 /// `check` has agreed to it. The image is removed again when anything goes wrong.
-pub(crate) fn write_after_base(
+pub(crate) fn write_after_base<P: Packing>(
     base: &Path,
     target: &Path,
-    write: impl FnOnce(&mut ArchiveWriter) -> Result<(), InfraError>,
+    write: impl FnOnce(&mut Writer<P>) -> Result<(), InfraError>,
     check: impl FnOnce(u64) -> Result<(), InfraError>,
 ) -> Result<u64, InfraError> {
     if let Some(dir) = target.parent() {
@@ -161,17 +191,17 @@ pub(crate) fn write_after_base(
 }
 
 /// Writes the base and the archive to `file`; the size of the archive.
-fn write_image(
+fn write_image<P: Packing>(
     base: &Path,
     file: File,
-    write: impl FnOnce(&mut ArchiveWriter) -> Result<(), InfraError>,
+    write: impl FnOnce(&mut Writer<P>) -> Result<(), InfraError>,
 ) -> Result<u64, InfraError> {
     let io = |e: std::io::Error| failed("write the image", &e);
     let mut out = BufWriter::new(file);
     let before = copy_base(base, &mut out)?;
-    let mut writer = Writer::new(GzipWriter::new(out));
+    let mut writer = Writer::new(P::begin(out));
     write(&mut writer)?;
-    let mut out = writer.finish().and_then(GzipWriter::finish).map_err(io)?;
+    let mut out = writer.finish().and_then(P::end).map_err(io)?;
     out.flush().map_err(io)?;
     let total = out.get_ref().metadata().map_err(io)?.len();
     Ok(total - before)
@@ -182,6 +212,19 @@ pub fn archive_entries(image: &[u8]) -> Result<Vec<Entry>, String> {
     let at = find_stream(image).ok_or("no archive")?;
     let raw = gunzip(&image[at..]).map_err(|e| e.to_string())?;
     read_entries(&raw)
+}
+
+/// The same for the image of a Compose project, whose archive is not compressed. Its first entry is the folder `hs`.
+pub fn plain_archive_entries(image: &[u8]) -> Result<Vec<Entry>, String> {
+    const MAGIC: &[u8] = b"070701";
+    const HEADER_BYTES: usize = 110;
+    let is_first = |at: &usize| {
+        let header = &image[*at..];
+        header.starts_with(MAGIC) && header[HEADER_BYTES..].starts_with(b"hs\0")
+    };
+    let mut places = (0..image.len().saturating_sub(HEADER_BYTES)).step_by(4);
+    let at = places.find(is_first).ok_or("no archive")?;
+    read_entries(&image[at..])
 }
 
 #[cfg(test)]
