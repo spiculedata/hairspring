@@ -52,6 +52,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/io.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -1341,6 +1342,9 @@ static int trial(unsigned off)
 		(void)kill(-1, SIGKILL);
 		return rc;
 	}
+	/* These reads took the I/O ports. A health check or a service that is started from now on would have them too. */
+	if (iopl(0) != 0)
+		return stop_run("ports", errno);
 	if (start_program(g_plan.test, seed, &w) != 0) {
 		(void)stop_run_for(g_plan.test, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
 		return RC_NOSTART;

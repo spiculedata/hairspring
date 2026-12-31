@@ -460,6 +460,19 @@ def calls_that_reach_out_are_refused(a):
 
 
 @case
+def no_io_ports_for_what_starts_after_the_save(a):
+    # the supervisor reads the seed through the I/O ports after the save; a check and a service that it starts then must not have them
+    health = (5000, 1, 0, ["/hs-compose-case", "ports"])
+    r = boot(a, "ports", plan([], [
+        service("web", sh("/hs-compose-case ports; echo ports $?; " + FOREVER), health=health),
+        service("check", sh("sleep 12"), test=True, after=[(0, "healthy")]),
+    ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:1000:2000", off="preempt")
+    c = r["console"]
+    codes = c.our("HS_SVC_CHECK 0")
+    return ended(c, 0) and c.of(0) == ["ports 0", "ports 0"] and codes and set(codes) == {"HS_SVC_CHECK 0 0"} and ("healthy", 0) in [e[2:4] for e in c.events()], dict(r, out=[c.of(0), codes])
+
+
+@case
 def a_mount_on_etc_hides_no_names(a):
     # both services have the same volume on /etc, and each still has its own names; a file that the plan puts on /etc/hosts itself stays
     look = "cat /etc/hostname; tail -n 1 /etc/hosts; ping -c1 -W3 svc >/dev/null && echo found"

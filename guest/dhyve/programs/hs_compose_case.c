@@ -8,6 +8,7 @@
  *   line <path> <text> [<major> <minor>]    makes the device at path (when numbers are given), writes text to it and stops its output;
  *                     prints `<what> <errno>` for the first step that is refused, or `wrote`
  *   refused           tries calls that reach out of a box and prints the errno of each
+ *   ports             reads an I/O port: 0 when that is refused, 9 when it is not
  *   fill              starts processes until there is no room for another, prints `full` and stays
  *   crash             touches address 0: killed by signal 11, first process or not
  *   eat <MiB>         takes and touches that much memory, then sleeps for ever */
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/io.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -174,6 +176,21 @@ static int refused(void)
 	return 0;
 }
 
+static void no_port(int sig)
+{
+	(void)sig;
+	_exit(0);
+}
+
+/* 0 when a read of an I/O port is refused, 9 when it is not. The port is one that nothing listens on. */
+static int ports(void)
+{
+	if (signal(SIGSEGV, no_port) == SIG_ERR)
+		return 3;
+	(void)inb(0x80);
+	return 9;
+}
+
 static void __attribute__((noreturn)) fill(void)
 {
 	for (;;) {
@@ -319,6 +336,8 @@ int main(int argc, char **argv)
 		return line(argc, argv);
 	if (argc == 2 && strcmp(argv[1], "refused") == 0)
 		return refused();
+	if (argc == 2 && strcmp(argv[1], "ports") == 0)
+		return ports();
 	if (argc == 2 && strcmp(argv[1], "fill") == 0)
 		fill();
 	if (argc == 2 && strcmp(argv[1], "nothing") == 0)
