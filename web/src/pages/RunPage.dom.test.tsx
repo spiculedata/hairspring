@@ -180,7 +180,7 @@ describe('RunPage tabs', () => {
     expect(screen.getByRole('heading', { level: 1, name: /lock-lease/ })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Judged trials' })).toBeTruthy();
     expect(screen.getAllByRole('slider')).toHaveLength(1);
-    expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds');
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds'));
   });
 
   it('goes to the address of the seeds, and back to the run, from the tab list', async () => {
