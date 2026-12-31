@@ -6,8 +6,7 @@ use common::*;
 use hairspring_engine::trial_log::TrialReport;
 use hairspring_props::AssertKind;
 use hairspring_service::{
-    completion_of, RunCompletion, Service, ServiceConfig, ServiceError, TrialQuery,
-    DIGEST_CAPPED_REASON,
+    completion_of, RunCompletion, Service, ServiceConfig, TrialQuery, DIGEST_CAPPED_REASON,
 };
 use hairspring_store::{MAX_DIGEST_BLOB_BYTES, MAX_DIGEST_BYTES_PER_RUN};
 
@@ -163,13 +162,13 @@ fn sending_a_batch_again_after_a_digest_was_replaced_is_a_duplicate() {
 #[test]
 fn a_worker_cannot_claim_a_trial_was_capped_by_sending_the_reserved_text() {
     let mut reports = three_trials();
-    reports[0].reason = format!("{DIGEST_CAPPED_REASON}forged");
+    reports[1].reason = format!("{DIGEST_CAPPED_REASON}forged");
     let (svc, _store, engine) = setup();
     let job = lease_with_budget(&svc, &engine, &local(), 3);
-    let err = svc
-        .ingest_trials(&job.job_id, &local(), &reports)
-        .expect_err("the reserved text is refused");
-    assert!(matches!(err, ServiceError::InvalidRequest(_)), "{err}");
+    let receipt = svc.ingest_trials(&job.job_id, &local(), &reports).unwrap();
+    assert_eq!(receipt.refused, 1, "the reserved text is refused");
+    let row = svc.trial_detail(&job.run_id, 1).unwrap().unwrap().trial;
+    assert!(row.refused && !row.digest_capped);
 }
 
 #[test]
