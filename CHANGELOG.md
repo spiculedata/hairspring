@@ -15,6 +15,8 @@
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
   one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
+- Experimental, off by default: `HAIRSPRING_DHYVE_SEEDS_AT_ONCE=N` (2 or 3) makes the dhyve backend run N seeds at once, each on a host
+  core of its own. No results are published. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
@@ -67,6 +69,8 @@
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
   and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
   `branch_limit`.
+- dhyve backend: a trial whose VM would not end left a copy of the guest's memory (`state_mem.bin`) under the state directory. It is now
+  removed; the logs are still kept.
 
 ### Changed
 
