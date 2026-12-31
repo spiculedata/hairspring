@@ -1,5 +1,5 @@
-//! The `dhyve` backend as the engine sees it: an identity, an empty capability row and a machine check. It runs
-//! nothing yet; `run` and `replay` say so.
+//! The `dhyve` backend as the engine sees it: its identity, what it can do, its settings and a machine check. A run is in
+//! `run`; replay and confirmation are refused.
 use crate::host::{HostConfig, SettingError, Timings};
 use crate::logs::Bounds;
 use crate::session::Session;
@@ -102,7 +102,7 @@ fn settings_error(e: SettingError) -> EngineError {
 
 fn not_built_yet(what: &str) -> EngineError {
     EngineError::BackendUnavailable(format!(
-        "`{what}` is not available on the {BACKEND_ID} backend yet: it can check this machine and nothing more"
+        "`{what}` is not available on the {BACKEND_ID} backend yet"
     ))
 }
 
@@ -124,9 +124,13 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// Every flag is `false`: none is set before a stage of its own and its tests.
+    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false` until the feature is
+    /// there: seeds start from one saved state, but no caller can ask for a branch.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            multi_process: true,
+            ..Capabilities::default()
+        }
     }
 
     fn limits(&self) -> BackendLimits {
@@ -203,12 +207,16 @@ mod tests {
     }
 
     #[test]
-    fn it_names_itself_and_claims_no_capability() {
+    fn it_names_itself_and_says_what_it_can_do() {
         let b = DhyveBackend::new();
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        assert_eq!(info.capabilities, Capabilities::default());
+        let several_processes = Capabilities {
+            multi_process: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(info.capabilities, several_processes);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
         assert_eq!(info.version.binary_sha256, None);
@@ -255,11 +263,10 @@ mod tests {
     }
 
     #[test]
-    fn every_capability_flag_is_false_including_replay() {
+    fn what_it_cannot_do_yet_is_false() {
         let c = DhyveBackend::new().capabilities();
-        assert_eq!(c, Capabilities::default());
         assert!(!c.replay && !c.confirm && !c.shrink && !c.strict_verify);
-        assert!(!c.snapshot_branch && !c.fault_injection && !c.multi_process);
+        assert!(!c.snapshot_branch && !c.fault_injection);
     }
 
     #[test]

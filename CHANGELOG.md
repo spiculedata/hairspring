@@ -8,6 +8,9 @@
 
 ### Added
 
+- Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
+  what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
+  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.
@@ -76,6 +79,9 @@
 
 ### Changed
 
+- A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
+  nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
+  (experimental) now says that a target may have several processes.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the

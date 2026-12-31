@@ -9,6 +9,9 @@ use crate::sweep::RowRules;
 use crate::types::IngestReceipt;
 use crate::{Result, Service, ServiceError};
 use hairspring_engine::config::MAX_TRIALS_CAP;
+use hairspring_engine::kept_output::{
+    INCOMPLETE_KEY, MAX_SERVICES, MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
+};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_props::limits::MAX_IDS_PER_RUN;
 use hairspring_props::record::{TrialRecord, MAX_DETAIL_BYTES};
@@ -75,8 +78,9 @@ fn fingerprint_field(value: &Option<String>) -> Result<()> {
 }
 
 /// The kept output must be `{"stdout": text, "stderr": text}`, plus, for a stream the worker had to cut, the number of
-/// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), and an optional
-/// `schedule` object. Nothing else.
+/// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), `incomplete` (only ever
+/// `true`) when more was lost than those say, `services` (the same fields and a `name` for each other service), and an
+/// optional `schedule` object. Nothing else.
 fn check_output(text: &str) -> Result<()> {
     if text.len() > MAX_KEPT_OUTPUT_BYTES {
         return Err(invalid("kept output is too large"));
@@ -87,20 +91,46 @@ fn check_output(text: &str) -> Result<()> {
         return Err(invalid("kept output must be a JSON object"));
     };
     let shaped = object.iter().all(|(k, v)| match k.as_str() {
-        "stdout" | "stderr" => v.is_string(),
-        "stdout_omitted_bytes" | "stderr_omitted_bytes" => v.is_u64(),
         // The scheduler summary. Its fields are checked when it is served, so a bad one costs the summary and not
         // the trial.
         "schedule" => v.is_object(),
-        _ => false,
+        SERVICES_KEY => are_services(v),
+        _ => is_stream_field(k, v),
     });
     if shaped {
         Ok(())
     } else {
         Err(invalid(
-            "kept output may hold only stdout and stderr text and their omitted byte counts",
+            "kept output may hold only stdout and stderr text, their omitted byte counts, and the same for other services",
         ))
     }
+}
+
+fn is_stream_field(key: &str, v: &serde_json::Value) -> bool {
+    match key {
+        "stdout" | "stderr" => v.is_string(),
+        "stdout_omitted_bytes" | "stderr_omitted_bytes" => v.is_u64(),
+        INCOMPLETE_KEY => v.as_bool() == Some(true),
+        _ => false,
+    }
+}
+
+/// The other services of a guest that runs several: each has a name and the fields of its two streams.
+fn are_services(v: &serde_json::Value) -> bool {
+    let named = |v: &serde_json::Value| {
+        v.as_str()
+            .is_some_and(|n| !n.is_empty() && is_plain_text(n, MAX_SERVICE_NAME_BYTES))
+    };
+    v.as_array().is_some_and(|list| {
+        list.len() <= MAX_SERVICES
+            && list.iter().all(|one| {
+                one.as_object().is_some_and(|o| {
+                    o.get(SERVICE_NAME_KEY).is_some_and(named)
+                        && o.iter()
+                            .all(|(k, v)| k == SERVICE_NAME_KEY || is_stream_field(k, v))
+                })
+            })
+    })
 }
 
 fn check_detail(text: &str) -> Result<()> {

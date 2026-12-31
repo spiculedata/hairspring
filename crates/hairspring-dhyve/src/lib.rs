@@ -67,6 +67,7 @@ pub mod steps;
 #[cfg(any(test, feature = "fake-vmm"))]
 pub mod test_pack;
 pub mod trial;
+mod trial_record;
 pub mod user_judge;
 mod user_run;
 pub mod userdata;

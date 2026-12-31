@@ -13,6 +13,7 @@ use crate::ready_seed::SeedTally;
 use crate::session::Session;
 use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
+use crate::trial_record::{with_properties, Evidence, Records};
 use crate::user_judge::{judge_user_trial, judge_user_trial_as};
 use crate::user_run::{set_up, set_up_compose, Program, UserRun};
 use crate::BACKEND_ID;
@@ -83,6 +84,7 @@ struct Tally {
     trials: u64,
     inconclusive: u64,
     log: Vec<TrialReport>,
+    records: Records,
 }
 
 impl Tally {
@@ -432,6 +434,7 @@ fn run_prepared(
         progress,
         &mut seeds,
     );
+    let outcome = with_properties(outcome);
     // Beside the result, whatever it is: a finding stays a finding, and the warning says what a pass would not have shown.
     let notices = user.map_or(&[][..], |u| &u.notices);
     match seeds.warning() {
@@ -727,13 +730,16 @@ fn run_loop(
         }
         let (kind, reason) = reported(&judged.verdict);
         let elapsed_ms = trial_started.elapsed().as_millis() as u64;
-        tally.log.push(TrialReport::without_events(
-            tally.trials,
-            seed,
-            kind,
-            &reason,
-            elapsed_ms,
-        ));
+        let evidence = Evidence {
+            judged: &judged,
+            serial: trial.serial.as_ref(),
+            framed: user.is_some(),
+        };
+        tally.log.push(
+            tally
+                .records
+                .row(tally.trials, seed, kind, &reason, elapsed_ms, &evidence),
+        );
         tally.trials += 1;
         let streak_ends = streak.ends_sweep(kind);
         match &judged.verdict {

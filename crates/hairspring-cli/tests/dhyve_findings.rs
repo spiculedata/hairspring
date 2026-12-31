@@ -219,6 +219,31 @@ fn ctrl_c_after_two_findings_leaves_both_bundles() {
 }
 
 #[test]
+fn what_each_seed_printed_is_stored_with_the_run() {
+    use hairspring_store::{SqliteStore, Store};
+    let rig = Rig::new("stored-output", &["user exit_odd"], 20);
+    std::fs::write(rig.root.join("fake/events"), "O seed {seed}\nE HS\n").unwrap();
+    let o = rig
+        .command(&[
+            "test", "t", "--sweep", "--seeds", "1..4", "--format", "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+    let run = store.list_runs(1).unwrap().remove(0);
+    for (seq, seed) in (1..4).enumerate() {
+        let row = store.get_trial(&run.id, seq as u64).unwrap().unwrap();
+        assert_eq!((row.seed, row.exit_code), (seed, Some(seed as i32 % 2)));
+        assert!(!row.rated, "a dhyve trial is in no rate");
+        let output = store.get_blob(&row.output_ref.unwrap()).unwrap().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(v["stdout"], format!("seed {seed}\n"));
+        assert_eq!(v["stderr"], "HS\n");
+    }
+}
+
+#[test]
 fn a_panic_in_a_later_trial_leaves_both_bundles() {
     let rig = Rig::new("panic", &["user exit_odd"], 3);
     // The panic comes before the fifth trial (seed 5): seeds 1 and 3 have been judged findings by then.
