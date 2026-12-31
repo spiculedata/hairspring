@@ -150,6 +150,7 @@ fn memory_mib_and_branch_limit_are_read_and_default_to_nothing() {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             ..
         }
     ));
@@ -224,6 +225,7 @@ fn checkpoint_at_defaults_to_the_start_and_leaves_no_trace_in_the_target() {
         TargetKind::Process {
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             ..
         }
     ));
@@ -312,5 +314,34 @@ fn the_ready_keys_are_refused_without_the_dhyve_backend_and_on_other_kinds() {
         assert!(named.contains("only valid with backend"), "{key}: {named}");
         let sim = refused(&format!("[target.p]\nkind = \"sim\"\nsim = \"x\"\n{key}\n"));
         assert!(sim.contains("only valid for kind"), "{key}: {sim}");
+    }
+}
+
+#[test]
+fn branch_points_is_off_unless_asked_for_and_then_leaves_no_trace_in_the_target() {
+    let off = parse(DHYVE).unwrap();
+    let said = parse(&format!("{DHYVE}branch_points = false\n")).unwrap();
+    assert_eq!(off, said);
+    let spec = off.targets.values().next().unwrap();
+    assert!(!spec.kind.branch_points());
+    assert!(!serde_json::to_string(spec)
+        .unwrap()
+        .contains("branch_points"));
+    let on = parse(&format!("{DHYVE}branch_points = true\n")).unwrap();
+    let spec = on.targets.values().next().unwrap();
+    assert!(spec.kind.branch_points());
+    assert!(serde_json::to_string(spec)
+        .unwrap()
+        .contains("\"branch_points\":true"));
+}
+
+#[test]
+fn branch_points_is_refused_without_the_dhyve_backend_and_on_other_kinds() {
+    for text in [
+        "[target.p]\nkind = \"process\"\ncommand = [\"/bin/true\"]\nbranch_points = true\n",
+        "[target.p]\nkind = \"process\"\ncommand = [\"/bin/true\"]\nbranch_points = false\n",
+        "[target.p]\nkind = \"sim\"\nsim = \"x\"\nbranch_points = true\n",
+    ] {
+        assert!(refused(text).contains("`branch_points` is only valid"));
     }
 }

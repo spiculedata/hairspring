@@ -2,6 +2,7 @@
 //! next READY is the second stop: it must carry `stop_seq` exactly one past the restore's (fail closed; a restore sets
 //! `next_stop_seq = stop_seq + 1`, a reading of source nobody has run). The callback (the save) runs once, the log must
 //! still show the stop held, and only then is SHUTDOWN sent. Any other READY gets no callback and no SHUTDOWN.
+use super::Mode;
 use super::{
     close, poll_event, shutdown_and_close, ChainOutcome, CloseWhy, Context, ControlError, OnReady,
     Report,
@@ -61,16 +62,22 @@ fn answer(
     on_ready: &mut OnReady,
     report: &mut Report,
 ) -> Option<Result<(), ControlError>> {
+    let wanted = if ctx.spec.mode == Mode::StopAt {
+        Kind::Stopped
+    } else {
+        Kind::Ready
+    };
     match event.kind() {
-        Some(Kind::Stopped) => {
+        Some(kind) if kind == wanted => {
+            report.ready += u32::from(kind == Kind::Ready);
+            report.second_event = Some(*event);
+            Some(second_ready(ctx, conn, keys, event, on_ready, report))
+        }
+        // A stop of the other kind than the one waited for.
+        Some(Kind::Stopped | Kind::Ready) => {
             report.stopped += 1;
             report.chain = Some(ChainOutcome::Stopped);
             Some(shutdown_and_close(ctx, conn, event, report, false))
-        }
-        Some(Kind::Ready) => {
-            report.ready += 1;
-            report.second_event = Some(*event);
-            Some(second_ready(ctx, conn, keys, event, on_ready, report))
         }
         _ => None,
     }

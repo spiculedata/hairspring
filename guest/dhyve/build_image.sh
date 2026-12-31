@@ -5,7 +5,7 @@
 #
 #   build_image.sh --base BASE.cpio --cc x86_64-linux-musl-gcc --out DIR
 #                  [--cpio-tool cpio_newc.py] [--base-sha SHA256] [--tool-sha SHA256] [--features 1a|1b|both]
-#                  [--launch-off LIST] [--test-programs] [--compose MODULES]
+#                  [--launch-off LIST] [--branch-points] [--test-programs] [--compose MODULES]
 #
 # --base       the base initrd (busybox, hsctl3, an old init). Read only.
 # --cpio-tool  the deterministic newc writer (python3), used as: cpio_newc.py write ROOT OUT --policy canonical.
@@ -19,6 +19,8 @@
 #              comma separated), for a control run. The kernel command line is fixed on the target machine, so a
 #              control image has to carry this itself. It is written in MANIFEST.txt as `launch-off:`, and the image says
 #              so on the console (HS_IMAGE ... off=LIST), so a run prints a TEST IMAGE line and records it in its bundle.
+# --branch-points   EXPERIMENTAL: the launcher looks at its seed again while the program runs and takes a new one, which targets
+#              with `branch_points = true` need. Without it the launcher is byte for byte the one of the guest kit.
 # --test-programs   also build hs-case, lost-update and hs-ready-case into DIR/bin/test (for test targets; never in the image).
 # --compose MODULES   also build the image for Compose targets (experimental): DIR/initrd-compose.cpio, which is DIR/initrd.cpio
 #              followed by DIR/compose.cpio. That archive holds the supervisor, hs-supervise, a link that puts it in the place of
@@ -29,7 +31,7 @@
 # output). Two builds with the same inputs, compiler and options give byte-equal files, whatever the output path.
 set -euo pipefail
 
-BASE="" TOOL="" CC="" OUT="" BASE_SHA="" TOOL_SHA="" FEATURES=both TESTPROGS=0 LAUNCH_OFF="" MODULES=""
+BASE="" TOOL="" CC="" OUT="" BASE_SHA="" TOOL_SHA="" FEATURES=both TESTPROGS=0 LAUNCH_OFF="" BRANCH=0 MODULES=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--base) BASE=$2; shift 2 ;;
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
 	--tool-sha) TOOL_SHA=$2; shift 2 ;;
 	--features) FEATURES=$2; shift 2 ;;
 	--launch-off) LAUNCH_OFF=$2; shift 2 ;;
+	--branch-points) BRANCH=1; shift ;;
 	--test-programs) TESTPROGS=1; shift ;;
 	--compose) MODULES=$2; shift 2 ;;
 	*) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -81,6 +84,7 @@ esac
 if [ -n "$LAUNCH_OFF" ]; then DEFS+=("-DHS_BUILD_OFF=\"$LAUNCH_OFF\""); fi
 SRC=(hs_launch.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hsctl3_core.c hsctl3_real.c)
 [ "$FEATURES" = 1a ] || SRC+=(hs_preempt.c)
+if [ "$BRANCH" = 1 ]; then DEFS+=(-DHS_BRANCH_POINTS=1); SRC+=(hs_branch.c); fi
 SRCPATHS=(); for s in "${SRC[@]}"; do SRCPATHS+=("$HERE/src/$s"); done
 "$CC" "${CFLAGS[@]}" "${DEFS[@]}" -o "$OUT/bin/hs-launch" "${SRCPATHS[@]}" "${LDFLAGS[@]}"
 if [ "$TESTPROGS" = 1 ]; then
@@ -125,6 +129,7 @@ fi
 	echo "compiler: $("$CC" --version | head -1)"
 	echo "features: $FEATURES"
 	echo "launch-off: ${LAUNCH_OFF:--}"
+	if [ "$BRANCH" = 1 ]; then echo "branch-points: yes"; fi
 	echo "cflags: ${CFLAGS[*]} ${DEFS[*]} ${LDFLAGS[*]}"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 	for f in "$BASE" "$TOOL" "$HERE/init/init.sh" "${SRCPATHS[@]}" "$HERE"/src/*.h; do

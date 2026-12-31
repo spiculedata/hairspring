@@ -107,6 +107,10 @@ pub enum TargetKind {
         /// only. `None` means [`DHYVE_DEFAULT_READY_TIMEOUT_SECS`].
         #[serde(skip_serializing_if = "Option::is_none")]
         ready_timeout_secs: Option<std::num::NonZeroU16>,
+        /// Whether trials can be stopped at a chosen moment and other seeds run from there, for the `dhyve` backend only
+        /// (experimental). Off by default: the program's guest is then the same, byte for byte, as before the key existed.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        branch_points: bool,
     },
     Wasm {
         module: String,
@@ -177,6 +181,17 @@ impl TargetKind {
             TargetKind::Compose { .. } => CheckpointAt::Ready,
             _ => CheckpointAt::Start,
         }
+    }
+
+    /// Whether a trial of this target can be branched from.
+    pub fn branch_points(&self) -> bool {
+        matches!(
+            self,
+            TargetKind::Process {
+                branch_points: true,
+                ..
+            }
+        )
     }
 
     /// The seconds a program (or the services of a compose target) saved once it is ready has to say so.
@@ -284,6 +299,7 @@ struct RawTarget {
     branch_limit: Option<u64>,
     checkpoint_at: Option<String>,
     ready_timeout_secs: Option<u64>,
+    branch_points: Option<bool>,
     module: Option<String>,
     pack: Option<String>,
     #[serde(default)]
@@ -452,6 +468,23 @@ fn check_ready_timeout_bounds(target: &str, secs: Option<u64>) -> Result<(), Con
     )))
 }
 
+/// `branch_points` needs the launcher that runs a program from its own root filesystem inside the virtual machine.
+fn check_branch_points(target: &str, raw: &RawTarget) -> Result<(), ConfigError> {
+    let refuse = |what: &str| {
+        Err(ConfigError::Invalid(format!(
+            "target `{target}`: `branch_points` {what}"
+        )))
+    };
+    match raw.branch_points {
+        None => Ok(()),
+        Some(_) if raw.backend.as_deref() != Some(DHYVE_BACKEND_ID) => refuse(&format!(
+            "is only valid with kind = \"process\" and backend = \"{DHYVE_BACKEND_ID}\""
+        )),
+        Some(true) if raw.rootfs.is_none() => refuse("needs `rootfs`"),
+        Some(_) => Ok(()),
+    }
+}
+
 fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
     if !valid_name(&name) {
         return Err(ConfigError::Invalid(format!(
@@ -507,6 +540,7 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             "target `{name}`: `checkpoint_at` and `ready_timeout_secs` are only valid for kind = \"process\""
         )));
     }
+    check_branch_points(&name, &raw)?;
     let kind = match raw.kind {
         RawKind::Sim => TargetKind::Sim {
             sim: raw
@@ -569,6 +603,7 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                     .ready_timeout_secs
                     .and_then(|s| u16::try_from(s).ok())
                     .and_then(std::num::NonZeroU16::new),
+                branch_points: raw.branch_points.unwrap_or(false),
             }
         }
         RawKind::Wasm => TargetKind::Wasm {

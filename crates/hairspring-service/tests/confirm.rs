@@ -66,6 +66,7 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {
@@ -101,6 +102,7 @@ fn engine_with_bin(host: &Path, guest: &str, bin: PathBuf) -> Engine {
                 branch_limit: None,
                 checkpoint_at: None,
                 ready_timeout_secs: None,
+                branch_points: false,
                 backend: None,
                 parallelism: 1,
             },

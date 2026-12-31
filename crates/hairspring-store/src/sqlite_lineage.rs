@@ -421,6 +421,18 @@ pub(crate) fn find_branch(
         .optional()?)
 }
 
+pub(crate) fn list_branches(
+    conn: &Connection,
+    tree_id: &str,
+    limit: u32,
+) -> Result<Vec<BranchRecord>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {BRANCH_COLUMNS} FROM tree_branches WHERE tree_id=? ORDER BY created_at, run_id LIMIT ?"
+    ))?;
+    let rows = stmt.query_map(params![tree_id, limit], branch_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn add_branch(
     conn: &mut Connection,
     new: &NewBranch,

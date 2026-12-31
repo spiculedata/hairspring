@@ -16,13 +16,14 @@ use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::Inputs;
 use crate::layout::StateLayout;
 use crate::logs::{dir_bytes, keep_tail};
+use crate::middle_stop::StopAt;
 use crate::pins::verify;
 use crate::prepare::{wait_settled, Prepared};
 use crate::runlog::RestoreScanKeys;
 use crate::session::{Ended, Session, Watch};
 use crate::trial::inputs_error;
 use crate::vm_end::wrong_stop;
-use crate::vmargs::restore_args;
+use crate::vmargs::restore_args_at;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -199,6 +200,8 @@ fn record_of(
 enum SliceKind {
     Chain,
     Point(u8),
+    /// Stopped at a branch count, not at the guest's own stop.
+    Stop(StopAt),
 }
 
 impl SliceKind {
@@ -207,6 +210,16 @@ impl SliceKind {
         match self {
             SliceKind::Chain => SLICE_RUN,
             SliceKind::Point(k) => u32::from(k) + 1,
+            SliceKind::Stop(at) => at.run,
+        }
+    }
+
+    /// The numbered checkpoint directory of a slice that has one.
+    fn point(self) -> Option<u8> {
+        match self {
+            SliceKind::Chain => None,
+            SliceKind::Point(k) => Some(k),
+            SliceKind::Stop(at) => Some(at.slot),
         }
     }
 }
@@ -256,6 +269,15 @@ impl Session {
         self.slice_of(prepared, inputs, SliceKind::Point(point))
     }
 
+    pub(crate) fn stop_slice_of(
+        &self,
+        prepared: &Prepared,
+        inputs: Inputs,
+        at: StopAt,
+    ) -> Result<Chained, ChainError> {
+        self.slice_of(prepared, inputs, SliceKind::Stop(at))
+    }
+
     fn slice_of(
         &self,
         prepared: &Prepared,
@@ -280,23 +302,29 @@ impl Session {
         let c2_dir = match kind {
             SliceKind::Chain => Some(self.layout.chain_checkpoint_dir(&stamp)),
             SliceKind::Point(k) => self.layout.point_checkpoint_dir(&stamp, k),
+            SliceKind::Stop(at) => self.layout.stop_checkpoint_dir(&stamp, at.slot),
         }
         .ok_or_else(|| {
             ChainError::infra(InfraError::new(InfraKind::Settings, "no such crash point"))
         })?;
-        let limit = self
-            .host
-            .shape
-            .trial_limit(prepared.record.keys.branch_count)
-            .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e)))?;
+        let limit = match kind {
+            // The VM arms its fence from its own option and again from the resume, and logs have shown the two in either
+            // order: both are given the count that is asked for.
+            SliceKind::Stop(at) => at.target,
+            _ => self
+                .host
+                .shape
+                .trial_limit(prepared.record.keys.branch_count)
+                .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e)))?,
+        };
         let restoring = self
             .spawner(&stamp)
             .with_checkpoint_dir(&prepared.record.dir)
             .with_start_limit(Some(limit));
         // The slice's point is given after its checkpoint directory, which takes any point away.
-        let spawner = match kind {
-            SliceKind::Chain => restoring,
-            SliceKind::Point(k) => restoring.with_slice(k),
+        let spawner = match kind.point() {
+            None => restoring,
+            Some(k) => restoring.with_slice(k),
         };
         let slice = Slice {
             kind,
@@ -353,9 +381,13 @@ impl Session {
         let director = Director::start(
             DirectorSpec {
                 sock_path: run.control_sock.clone(),
-                mode: Mode::Chain,
+                mode: match kind {
+                    SliceKind::Stop(_) => Mode::StopAt,
+                    _ => Mode::Chain,
+                },
                 run_log: run.run_log.clone(),
                 restore: Some(RestoreScanKeys {
+                    kind: c1.keys.kind,
                     stop_seq: c1.keys.stop_seq,
                     branch_count: c1.keys.branch_count,
                     vtime_ns: c1.keys.vtime_ns,
@@ -381,15 +413,11 @@ impl Session {
                 self.timings,
                 self.chain.save_wait,
                 Arc::clone(&refused),
-                match kind {
-                    SliceKind::Chain => None,
-                    SliceKind::Point(k) => Some(*k),
-                },
+                kind.point(),
             ),
         )
         .map_err(|e| ChainError::infra(InfraError::io("listen on the control socket", &e)))?;
-        let args = restore_args(&self.host, &run, &fwcfg, c1, name)
-            .map_err(|e| ChainError::infra(InfraError::new(InfraKind::Settings, e)))?;
+        let args = restore_args_at(&self.host, &run, &fwcfg, c1, name, *limit);
         let mut guard = self
             .start_guarded(spawner.clone(), name.clone(), &args, &run, director)
             .map_err(ChainError::infra)?;

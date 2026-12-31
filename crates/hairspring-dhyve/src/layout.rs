@@ -17,6 +17,10 @@ pub const MAX_SOCKET_PATH_BYTES: usize = 100;
 pub const CHECKPOINT_FILES: [&str; 3] = ["boot", "boot.kern", "boot.meta"];
 const CHAIN_DIR: &str = "ckpt-c2";
 const IMAGE_DIR: &str = "images";
+const STOP_DIR_PREFIX: &str = "ckpt-s";
+/// The saves at a chosen branch count a session may take (see `middle_stop`), and so its checkpoint directories.
+pub const STOPS: u8 = 6;
+const _: () = assert!(STOPS < 8);
 const POINT_DIR_PREFIX: &str = "ckpt-p";
 /// The crash points of a crash-point session, and so the slices and the checkpoint directories.
 pub const POINTS: u8 = 3;
@@ -78,10 +82,19 @@ impl StateLayout {
     /// Where the checkpoint of crash-point slice `point` (1 to `POINTS`) is kept: a sibling of `ckpt`, one directory for each
     /// point, laid out by stamp as `checkpoint_dir` is. `None` for any other point, so no other directory is ever a target.
     pub fn point_checkpoint_dir(&self, stamp: &Stamp, point: u8) -> Option<PathBuf> {
-        if point == 0 || point > POINTS {
+        self.numbered_dir(stamp, POINT_DIR_PREFIX, point, POINTS)
+    }
+
+    /// Where a session keeps the save it took at a chosen branch count, number `slot` (1 to `STOPS`): as `point_checkpoint_dir`.
+    pub fn stop_checkpoint_dir(&self, stamp: &Stamp, slot: u8) -> Option<PathBuf> {
+        self.numbered_dir(stamp, STOP_DIR_PREFIX, slot, STOPS)
+    }
+
+    fn numbered_dir(&self, stamp: &Stamp, prefix: &str, number: u8, most: u8) -> Option<PathBuf> {
+        if number == 0 || number > most {
             return None;
         }
-        let dir = self.root.join(format!("{POINT_DIR_PREFIX}{point}"));
+        let dir = self.root.join(format!("{prefix}{number}"));
         Some(if self.one_checkpoint {
             dir
         } else {

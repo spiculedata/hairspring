@@ -12,7 +12,7 @@
 //! A crash-point session (`with_crash_saves`) has four saves instead: the prepare's, into the checkpoint directory, and one
 //! for each of three slices, each into the slice's own point directory and nowhere else; its recoveries never save.
 use crate::host::{HostConfig, ALLOWED_CORES};
-use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS};
+use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS, STOPS};
 use crate::shape::LimitFrom;
 use crate::startcheck::{start_args_ok, LimitRule};
 use crate::vmname::{Stamp, VmName};
@@ -125,6 +125,9 @@ pub const MAX_CRASH_RUN: u32 = 10;
 /// stage's job.
 pub const MAX_CRASH_STARTS: u32 = 10;
 
+/// The highest run number, and the VM starts, of a session that stops at chosen branch counts (see `middle_stop`).
+pub const MAX_STOP_RUN: u32 = 40;
+
 /// The saves a chained session may run, shared by every copy of the commands that were given it: two for a chained session,
 /// one into each checkpoint directory; four for a crash-point session (bit 0 the prepare's, bit `k` slice `k`'s), and its
 /// count of VM starts. A save is used up when it is run (`Commands::check_run`), not when it is asked about, and a save
@@ -171,6 +174,10 @@ struct CrashMode {
     slice: Option<u8>,
     /// Where each point's checkpoint is kept: the only directories a slice may save into, one each.
     point_dirs: Vec<PathBuf>,
+    /// The VM starts the session may run.
+    max_starts: u32,
+    /// A session that stops at chosen branch counts: its point directories hold saves at a branch count, which are restored as such.
+    at_count: bool,
 }
 
 /// Builds argument lists and checks them, for one session stamp.
@@ -195,6 +202,10 @@ pub struct Commands {
     /// (`Some(None)` for no limit, the prepare's). `None` is not told: every start is then refused. Not read when the limit
     /// is counted from power-on, where it is the target's own.
     start_limit: Option<Option<u64>>,
+    /// The one directory whose save was taken at a branch count and may be restored by commands that are no stops session's.
+    point_dir: Option<PathBuf>,
+    /// For a stops session: the kept save it may stop a restore of, beside the save of its own prepare.
+    stop_base: Option<PathBuf>,
 }
 
 fn shown(path: &Path) -> String {
@@ -220,6 +231,24 @@ impl Commands {
             crash: None,
             max_run: None,
             start_limit: None,
+            point_dir: None,
+            stop_base: None,
+        }
+    }
+
+    /// The same commands for restores of the save in `dir`, which was taken at a branch count.
+    pub fn with_point_dir(self, dir: Option<&Path>) -> Commands {
+        Commands {
+            point_dir: dir.map(Path::to_path_buf),
+            ..self
+        }
+    }
+
+    /// The same commands for a stops session whose first save is a kept one, in `dir`. Nothing is ever saved into it.
+    pub fn with_stop_base(self, dir: Option<&Path>) -> Commands {
+        Commands {
+            stop_base: dir.map(Path::to_path_buf),
+            ..self
         }
     }
 
@@ -264,19 +293,52 @@ impl Commands {
             crash: Some(CrashMode {
                 slice: None,
                 point_dirs,
+                max_starts: MAX_CRASH_STARTS,
+                at_count: false,
             }),
             max_run: Some(MAX_CRASH_RUN),
             ..self
         }
     }
 
+    /// The same commands for a session that stops at chosen branch counts (experimental, off unless asked for): as a
+    /// crash-point session, with `STOPS` slices, `MAX_STOP_RUN` names and starts, and a save of a slice restored with
+    /// `kind=fence`. No other commands may restore with that kind.
+    pub fn with_stop_saves(self, saves: Arc<SaveBudget>) -> Commands {
+        let layout = StateLayout::new(&self.host.state_dir, self.host.session_stamp.is_some());
+        let point_dirs = (1..=STOPS)
+            .filter_map(|k| layout.stop_checkpoint_dir(&self.stamp, k))
+            .collect();
+        Commands {
+            saves: Some(saves),
+            crash: Some(CrashMode {
+                slice: None,
+                point_dirs,
+                max_starts: MAX_STOP_RUN,
+                at_count: true,
+            }),
+            max_run: Some(MAX_STOP_RUN),
+            ..self
+        }
+    }
+
+    /// The one kind of stop these commands may restore: `fence` when they restore one of such a session's saves at a branch count.
+    fn restore_kind(&self) -> &'static str {
+        match &self.crash {
+            Some(c) if c.at_count && c.point_dirs.contains(&self.checkpoint_dir) => "fence",
+            None if self.point_dir.as_ref() == Some(&self.checkpoint_dir) => "fence",
+            _ => "ready",
+        }
+    }
+
     /// These commands as slice `point`'s: a restore of the prepare's checkpoint that may save once into that point's
     /// directory. Call it after `with_checkpoint_dir`, which takes it away; a point outside 1 to `POINTS` gives no save.
     pub fn with_slice(self, point: u8) -> Commands {
-        let valid = (1..=POINTS).contains(&point);
         Commands {
             crash: self.crash.map(|c| CrashMode {
-                slice: valid.then_some(point),
+                slice: (1..=c.point_dirs.len())
+                    .contains(&usize::from(point))
+                    .then_some(point),
                 ..c
             }),
             ..self
@@ -356,12 +418,23 @@ impl Commands {
                 .is_none()
                 .then_some((self.checkpoint_dir.as_path(), FIRST_SAVE));
         }
-        if self.checkpoint_dir != self.prepare_dir {
+        let point = crash.slice?;
+        if self.checkpoint_dir != self.prepare_dir && !self.stops_from_here(crash, point) {
             return None;
         }
-        let point = crash.slice?;
         let dir = crash.point_dirs.get(usize::from(point).checked_sub(1)?)?;
         Some((dir.as_path(), 1 << point))
+    }
+
+    /// Whether slice `point` of a stops session may restore the save in the checkpoint directory when that is not the
+    /// prepare's: the kept save it was told of, or the save of an earlier slot.
+    fn stops_from_here(&self, crash: &CrashMode, point: u8) -> bool {
+        let earlier = usize::from(point)
+            .saturating_sub(1)
+            .min(crash.point_dirs.len());
+        crash.at_count
+            && (self.stop_base.as_ref() == Some(&self.checkpoint_dir)
+                || crash.point_dirs[..earlier].contains(&self.checkpoint_dir))
     }
 
     /// The point directory of the slice these commands are, if they are one.
@@ -499,7 +572,7 @@ impl Commands {
     /// Takes one VM start of a crash-point session's ten; every other session has no such count.
     fn take_crash_start(&self) -> bool {
         match (&self.crash, &self.saves) {
-            (Some(_), Some(saves)) => saves.take_start(MAX_CRASH_STARTS),
+            (Some(crash), Some(saves)) => saves.take_start(crash.max_starts),
             _ => true,
         }
     }
@@ -569,6 +642,7 @@ impl Commands {
             &self.checkpoint_dir,
             self.max_run,
             self.expected_limit(),
+            self.restore_kind(),
             args,
         ) {
             return Err(Refusal::NotAllowed);
@@ -590,6 +664,54 @@ mod tests {
             Ok(Approved::Kldstat)
         );
         assert_eq!(Commands::pinned_kldstat()[0], KLDSTAT);
+    }
+
+    #[test]
+    fn a_stop_starts_only_from_the_prepares_save_the_named_kept_one_or_an_earlier_stop() {
+        let budget = || Arc::new(SaveBudget::new());
+        let layout = StateLayout::new(Path::new("/w/state"), false);
+        let slot = |k| layout.stop_checkpoint_dir(&stamp(), k).unwrap();
+        let kept = Path::new("/w/state/kept/aa");
+        let base = || {
+            commands()
+                .with_stop_base(Some(kept))
+                .with_stop_saves(budget())
+        };
+        let saves = |c: Commands| {
+            c.checkpoint_point(&name(3))
+                .is_some_and(|argv| c.check(&argv) == Ok(Approved::Checkpoint))
+        };
+        let from = |dir: &Path, k| base().with_checkpoint_dir(dir).with_slice(k);
+        assert!(saves(from(&layout.checkpoint_dir(&stamp()), 1)));
+        assert!(saves(from(kept, 1)));
+        assert!(saves(from(&slot(1), 2)));
+        for (dir, k) in [
+            (slot(1), 1),
+            (slot(2), 1),
+            (PathBuf::from("/w/state/kept/bb"), 1),
+            (layout.chain_checkpoint_dir(&stamp()), 1),
+        ] {
+            assert!(!saves(from(&dir, k)), "{} {k}", dir.display());
+        }
+        // A crash-point session never starts a slice from any of them.
+        let crash = commands()
+            .with_stop_base(Some(kept))
+            .with_crash_saves(budget());
+        assert!(!saves(crash.with_checkpoint_dir(kept).with_slice(1)));
+    }
+
+    #[test]
+    fn a_save_at_a_count_is_restored_as_one_only_from_the_directory_that_was_named() {
+        let point = Path::new("/w/state/ckpt-s1/x");
+        let c = commands().with_point_dir(Some(point));
+        assert_eq!(c.restore_kind(), "ready");
+        assert_eq!(c.clone().with_checkpoint_dir(point).restore_kind(), "fence");
+        let other = Path::new("/w/state/ckpt-s2/x");
+        assert_eq!(c.with_checkpoint_dir(other).restore_kind(), "ready");
+        assert_eq!(
+            commands().with_checkpoint_dir(point).restore_kind(),
+            "ready"
+        );
     }
 
     #[test]

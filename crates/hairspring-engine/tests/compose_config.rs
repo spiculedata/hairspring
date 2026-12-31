@@ -88,6 +88,7 @@ fn keys_that_would_do_nothing_are_refused_by_name() {
         "parallelism = 2",
         "pass_env = true",
         "checkpoint_at = \"start\"",
+        "branch_points = true",
     ] {
         let said = refused(&format!("{LEAST}\n{key}"));
         let name = key.split(' ').next().unwrap();
