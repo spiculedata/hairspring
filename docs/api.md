@@ -184,7 +184,7 @@ it.
   one. So a confirmation cannot record checks against a target they did not run, even for data stored by an older
   version.
 - **It runs on the server's own engine, never on a remote worker.** The server needs the failure's target in its own
-  `hairspring.toml`, and only `process` targets can be confirmed, so on a server that cannot run them (no Hermit, a
+  `hairspring.toml`, and only `process` and `compose` targets can be confirmed, so on a server that cannot run them (no Hermit, a
   host that is not Linux on x86-64) a confirmation is stored with every check `inconclusive` and says Hermit could not
   be started, exactly as `hairspring confirm` does there; it does not hang. A confirmation whose every check is inconclusive (for example because Hermit could not be started) still counts as finished. A failure's finding is read from the newest finished confirmation, so such a confirmation replaces the finding from the one before it and can move a confirmed failure back to candidate. The earlier checks stay stored and listed.
 - **Its checks are trusted.** The server is the runner, as for its own workers, so what a confirmation stores can
@@ -218,7 +218,7 @@ with status `202`. Read the result from `GET /api/failures/{id}/checks`.
 | Status | When | Message or note |
 |---|---|---|
 | 202 | accepted | `{"accepted":true}` |
-| 400 | the failure's target is not configured on this server, or is not a `process` target, or its stored bundle is for another target or cannot be read | `this server has no configuration for the failure's target, so it cannot confirm it`; `only a failure of a process target can be confirmed, and this one is not`; `the failure's bundle is for a different target, so it cannot be confirmed`; `the failure's bundle cannot be read, so it cannot be confirmed` (no target name is repeated) |
+| 400 | the failure's target is not configured on this server, or is neither a `process` nor a `compose` target, or its stored bundle is for another target or cannot be read | `this server has no configuration for the failure's target, so it cannot confirm it`; `only a failure of a process or compose target can be confirmed, and this one is neither`; `the failure's bundle is for a different target, so it cannot be confirmed`; `the failure's bundle cannot be read, so it cannot be confirmed` (no target name is repeated) |
 | 401 | no token, or a wrong one | `a valid bearer token is required` |
 | 403 | role too low; or the setting is off | `this endpoint requires the run role`; `confirmation from the browser is not enabled on this server` with `"code":"confirm_disabled"` |
 | 404 | an id that is not a failure id, or a failure the server does not know | `not found` |
@@ -418,7 +418,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 **Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
-only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+only program. Only a Compose project on the `dhyve` backend (experimental) stores such records. `GET /api/runs/{id}/trials/{seq}` lists the other services in
 `output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. Both are left out when they do not apply.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.

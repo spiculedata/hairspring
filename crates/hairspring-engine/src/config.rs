@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
+#[path = "compose_target.rs"]
+mod compose_target;
+pub use compose_target::COMPOSE_BACKENDS;
+
 pub const MAX_STEPS_CAP: u64 = 50_000_000;
 /// Most trials one run may be asked for. The server also bounds the trial rows it stores for a run by it.
 pub const MAX_TRIALS_CAP: u64 = 10_000;
@@ -111,6 +115,22 @@ pub enum TargetKind {
     Wasm {
         module: String,
     },
+    /// A Docker Compose project in one file. Every seed starts from its services once they are ready. The numbers mean what
+    /// they mean for a process target of the same backend.
+    Compose {
+        backend: String,
+        /// The file that `hairspring compose pack` wrote.
+        pack: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        memory_mib: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch_limit: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trial_timeout_secs: Option<u64>,
+        /// How long all the services together may take to be ready, in seconds.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ready_timeout_secs: Option<std::num::NonZeroU16>,
+    },
 }
 
 /// Where a `dhyve` target's guest is saved: when it has started (the default), or once the program has said it is ready.
@@ -158,6 +178,7 @@ impl TargetKind {
     pub fn checkpoint_at(&self) -> CheckpointAt {
         match self {
             TargetKind::Process { checkpoint_at, .. } => checkpoint_at.unwrap_or_default(),
+            TargetKind::Compose { .. } => CheckpointAt::Ready,
             _ => CheckpointAt::Start,
         }
     }
@@ -173,10 +194,13 @@ impl TargetKind {
         )
     }
 
-    /// The seconds a program saved once it is ready has to say so.
+    /// The seconds a program (or the services of a compose target) saved once it is ready has to say so.
     pub fn ready_timeout_secs(&self) -> u64 {
         match self {
             TargetKind::Process {
+                ready_timeout_secs, ..
+            }
+            | TargetKind::Compose {
                 ready_timeout_secs, ..
             } => {
                 ready_timeout_secs.map_or(DHYVE_DEFAULT_READY_TIMEOUT_SECS, |s| u64::from(s.get()))
@@ -193,6 +217,7 @@ impl TargetKind {
             TargetKind::Process { backend, .. } => backend
                 .as_deref()
                 .unwrap_or(DEFAULT_PROCESS_BACKEND.as_str()),
+            TargetKind::Compose { backend, .. } => backend,
         }
     }
 
@@ -201,6 +226,7 @@ impl TargetKind {
             TargetKind::Sim { .. } => "sim",
             TargetKind::Process { .. } => "process",
             TargetKind::Wasm { .. } => "wasm",
+            TargetKind::Compose { .. } => "compose",
         }
     }
 }
@@ -242,6 +268,7 @@ enum RawKind {
     Sim,
     Process,
     Wasm,
+    Compose,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +301,7 @@ struct RawTarget {
     ready_timeout_secs: Option<u64>,
     branch_points: Option<bool>,
     module: Option<String>,
+    pack: Option<String>,
     #[serde(default)]
     budget: Budget,
 }
@@ -368,31 +396,40 @@ fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result
     if hermit_only {
         return refuse("`hermit_args`, scheduler options, `pass_env` and `hang_is_violation` are not used by the `dhyve` backend");
     }
-    if raw.memory_mib.is_some_and(|mib| {
-        !(DHYVE_MIN_MEMORY_MIB..=DHYVE_MAX_MEMORY_MIB).contains(&mib)
-            || mib % DHYVE_MEMORY_STEP_MIB != 0
-    }) {
-        return refuse(&format!(
-            "`memory_mib` must be a multiple of {DHYVE_MEMORY_STEP_MIB} from {DHYVE_MIN_MEMORY_MIB} to {DHYVE_MAX_MEMORY_MIB}"
-        ));
+    check_memory(name, raw.memory_mib)?;
+    check_branch_limit(name, raw.branch_limit)?;
+    check_trial_timeout(name, raw.trial_timeout_secs)
+}
+
+fn check_memory(target: &str, mib: Option<u32>) -> Result<(), ConfigError> {
+    let is_valid = |mib: u32| {
+        (DHYVE_MIN_MEMORY_MIB..=DHYVE_MAX_MEMORY_MIB).contains(&mib)
+            && mib.is_multiple_of(DHYVE_MEMORY_STEP_MIB)
+    };
+    if mib.is_none_or(is_valid) {
+        return Ok(());
     }
-    if raw
-        .branch_limit
-        .is_some_and(|n| !(DHYVE_MIN_BRANCH_LIMIT..=DHYVE_MAX_BRANCH_LIMIT).contains(&n))
-    {
-        return refuse(&format!(
-            "`branch_limit` must be from {DHYVE_MIN_BRANCH_LIMIT} to {DHYVE_MAX_BRANCH_LIMIT} (the default is {DHYVE_DEFAULT_BRANCH_LIMIT})"
-        ));
+    Err(ConfigError::Invalid(format!(
+        "target `{target}`: `memory_mib` must be a multiple of {DHYVE_MEMORY_STEP_MIB} from {DHYVE_MIN_MEMORY_MIB} to {DHYVE_MAX_MEMORY_MIB}"
+    )))
+}
+
+fn check_branch_limit(target: &str, limit: Option<u64>) -> Result<(), ConfigError> {
+    if limit.is_none_or(|n| (DHYVE_MIN_BRANCH_LIMIT..=DHYVE_MAX_BRANCH_LIMIT).contains(&n)) {
+        return Ok(());
     }
-    if raw
-        .trial_timeout_secs
-        .is_some_and(|secs| secs > DHYVE_MAX_TRIAL_SECS)
-    {
-        return refuse(&format!(
-            "`trial_timeout_secs` for the `dhyve` backend may be at most {DHYVE_MAX_TRIAL_SECS}"
-        ));
+    Err(ConfigError::Invalid(format!(
+        "target `{target}`: `branch_limit` must be from {DHYVE_MIN_BRANCH_LIMIT} to {DHYVE_MAX_BRANCH_LIMIT} (the default is {DHYVE_DEFAULT_BRANCH_LIMIT})"
+    )))
+}
+
+fn check_trial_timeout(target: &str, secs: Option<u64>) -> Result<(), ConfigError> {
+    if secs.is_none_or(|secs| secs <= DHYVE_MAX_TRIAL_SECS) {
+        return Ok(());
     }
-    Ok(())
+    Err(ConfigError::Invalid(format!(
+        "target `{target}`: `trial_timeout_secs` for the `dhyve` backend may be at most {DHYVE_MAX_TRIAL_SECS}"
+    )))
 }
 
 /// The `checkpoint_at` key: `"start"` or `"ready"`. The message never repeats the value, which is text from a file.
@@ -413,20 +450,22 @@ fn check_ready_timeout(
     at: Option<CheckpointAt>,
     secs: Option<u64>,
 ) -> Result<(), ConfigError> {
-    let Some(secs) = secs else {
-        return Ok(());
-    };
-    if at != Some(CheckpointAt::Ready) {
+    if secs.is_some() && at != Some(CheckpointAt::Ready) {
         return Err(ConfigError::Invalid(format!(
             "target `{target}`: `ready_timeout_secs` is the time the program has to say `ready`, so it is only valid with checkpoint_at = \"ready\""
         )));
     }
-    if !(DHYVE_MIN_READY_TIMEOUT_SECS..=DHYVE_MAX_READY_TIMEOUT_SECS).contains(&secs) {
-        return Err(ConfigError::Invalid(format!(
-            "target `{target}`: `ready_timeout_secs` must be from {DHYVE_MIN_READY_TIMEOUT_SECS} to {DHYVE_MAX_READY_TIMEOUT_SECS} (the default is {DHYVE_DEFAULT_READY_TIMEOUT_SECS})"
-        )));
+    check_ready_timeout_bounds(target, secs)
+}
+
+fn check_ready_timeout_bounds(target: &str, secs: Option<u64>) -> Result<(), ConfigError> {
+    let bounds = DHYVE_MIN_READY_TIMEOUT_SECS..=DHYVE_MAX_READY_TIMEOUT_SECS;
+    if secs.is_none_or(|secs| bounds.contains(&secs)) {
+        return Ok(());
     }
-    Ok(())
+    Err(ConfigError::Invalid(format!(
+        "target `{target}`: `ready_timeout_secs` must be from {DHYVE_MIN_READY_TIMEOUT_SECS} to {DHYVE_MAX_READY_TIMEOUT_SECS} (the default is {DHYVE_DEFAULT_READY_TIMEOUT_SECS})"
+    )))
 }
 
 /// `branch_points` needs the launcher that runs a program from its own root filesystem inside the virtual machine.
@@ -450,6 +489,19 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
     if !valid_name(&name) {
         return Err(ConfigError::Invalid(format!(
             "target name `{name}` must be 1-{MAX_NAME_LEN} chars of [A-Za-z0-9_.-]"
+        )));
+    }
+    if matches!(raw.kind, RawKind::Compose) {
+        return Ok(TargetSpec {
+            description: raw.description.clone().unwrap_or_default(),
+            budget: raw.budget,
+            kind: compose_target::convert(&name, raw)?,
+            name,
+        });
+    }
+    if raw.pack.is_some() {
+        return Err(ConfigError::Invalid(format!(
+            "target `{name}`: `pack` is only valid for kind = \"compose\""
         )));
     }
     let missing = |what: &str| ConfigError::Invalid(format!("target `{name}` requires `{what}`"));
@@ -560,6 +612,8 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| missing("module"))?,
         },
+        // Turned into its target above.
+        RawKind::Compose => return Err(missing("pack")),
     };
     Ok(TargetSpec {
         description: raw.description.unwrap_or_default(),

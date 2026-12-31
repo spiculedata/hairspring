@@ -72,7 +72,14 @@
   `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password.
   `hairspring compose pack` copies a project's images, files and settings into one file. It builds, pulls and starts nothing, and
   removes the containers it creates to read the images. That file holds the values of variables and secrets, so use test passwords
-  only. Nothing can run it yet. Not covered by the support matrix; see `docs/experimental-compose.md`.
+  only. Not covered by the support matrix; see `docs/experimental-compose.md`.
+- Experimental: a target of `kind = "compose"` runs such a file on the dhyve backend, with all services in one machine. It is saved
+  once they are ready, and each seed starts the test service from there. A test that fails and a service that ends are findings,
+  with the end and the last output of each service in the bundle. It needs a guest image of its own, named by
+  `HAIRSPRING_DHYVE_COMPOSE_INITRD`. This version has not been tested on a real machine. Other targets, their input
+  ids and their results are unchanged. The files go into the machine's image without compression; when
+  `memory_mib` is too small for them, the error names one that would do. A finding can be
+  replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -94,6 +101,10 @@
 
 ### Fixed
 
+- The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
+  request's body comes a moment after its head. The work was done, but the client could lose the answer. The
+  server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
+  `docs/architecture.md`.
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.

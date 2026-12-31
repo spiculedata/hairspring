@@ -21,6 +21,14 @@ pub const SERVICE_NAME_KEY: &str = "name";
 /// Most services a record lists, and the longest name, in bytes.
 pub const MAX_SERVICES: usize = 32;
 pub const MAX_SERVICE_NAME_BYTES: usize = 128;
+/// The key of the list of ends: how each service of such a guest ended, for those that did before the machine stopped. A record
+/// without it does not say; it never means that all were still running.
+pub const ENDS_KEY: &str = "ends";
+/// Beside the name in an end: one of these two.
+pub const END_CODE_KEY: &str = "code";
+pub const END_SIGNAL_KEY: &str = "signal";
+/// Most ends a record lists.
+pub const MAX_ENDS: usize = 64;
 /// The last line of each stream of a record with [`INCOMPLETE_KEY`].
 pub const INCOMPLETE_NOTE: &str = "[... some of this trial's output was lost, here or before ...]";
 
@@ -41,12 +49,29 @@ pub struct Printed<'a> {
     pub incomplete: bool,
 }
 
+/// How a service ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// With this exit status. A guest that reports a signal as 128 and its number does so here too.
+    Code(i32),
+    Signal(i32),
+}
+
 /// The record of a trial: `main` is the program under test (in a guest that runs several services, the test service), and
 /// `services` are the others by name, in their order. Each stream is cut in the middle, with a mark there and the number of bytes
 /// left out, until the record fits. The other services get a quarter of the room of `main`.
 ///
 /// `main` is at the top of the record, as in a trial with one program, so a reader that knows nothing of services still works.
 pub fn output_json(main: Printed, services: &[(&str, Printed)]) -> String {
+    output_json_with_ends(main, services, None)
+}
+
+/// As [`output_json`], with how the services ended, in their order, when that is known.
+pub fn output_json_with_ends(
+    main: Printed,
+    services: &[(&str, Printed)],
+    ends: Option<&[(&str, End)]>,
+) -> String {
     let mut limit = OUTPUT_STREAM_BYTES;
     loop {
         let mut record = record(main, limit);
@@ -60,12 +85,28 @@ pub fn output_json(main: Printed, services: &[(&str, Printed)]) -> String {
                 })
                 .collect();
         }
+        if let Some(ends) = ends {
+            record[ENDS_KEY] = ends
+                .iter()
+                .map(|(name, end)| end_json(name, *end))
+                .collect();
+        }
         let text = record.to_string();
         if text.len() <= MAX_OUTPUT_JSON_BYTES || limit == 0 {
             return text;
         }
         limit /= 2;
     }
+}
+
+fn end_json(name: &str, end: End) -> serde_json::Value {
+    let (key, number) = match end {
+        End::Code(code) => (END_CODE_KEY, code),
+        End::Signal(signal) => (END_SIGNAL_KEY, signal),
+    };
+    let mut one = serde_json::json!({ SERVICE_NAME_KEY: name });
+    one[key] = number.into();
+    one
 }
 
 fn record(printed: Printed, limit: usize) -> serde_json::Value {
@@ -114,6 +155,30 @@ mod tests {
             read(b"a\nb\n", b"", false),
             serde_json::json!({"stdout": "a\nb\n", "stderr": ""})
         );
+    }
+
+    #[test]
+    fn the_ends_are_listed_when_they_are_known_and_the_record_still_fits() {
+        let main = Printed::default();
+        let value = |ends| -> Value {
+            serde_json::from_str(&output_json_with_ends(main, &[], ends)).unwrap()
+        };
+        assert!(value(None).get(ENDS_KEY).is_none());
+        assert_eq!(value(Some(&[]))[ENDS_KEY], serde_json::json!([]));
+        let two = [("db", End::Code(3)), ("check", End::Signal(9))];
+        assert_eq!(
+            value(Some(&two))[ENDS_KEY],
+            serde_json::json!([{"name": "db", "code": 3}, {"name": "check", "signal": 9}])
+        );
+        let name = "n".repeat(MAX_SERVICE_NAME_BYTES);
+        let many = vec![(name.as_str(), End::Code(255)); MAX_ENDS];
+        let long = vec![1u8; 200_000];
+        let main = Printed {
+            stdout: &long,
+            ..main
+        };
+        let text = output_json_with_ends(main, &[], Some(&many));
+        assert!(text.len() <= MAX_OUTPUT_JSON_BYTES, "{}", text.len());
     }
 
     #[test]

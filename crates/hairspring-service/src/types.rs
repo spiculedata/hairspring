@@ -80,11 +80,16 @@ pub struct DhyveSettings {
 
 impl DhyveSettings {
     pub(crate) fn of(kind: &TargetKind) -> Option<Self> {
-        let TargetKind::Process {
+        let (TargetKind::Process {
             memory_mib,
             branch_limit,
             ..
-        } = kind
+        }
+        | TargetKind::Compose {
+            memory_mib,
+            branch_limit,
+            ..
+        }) = kind
         else {
             return None;
         };

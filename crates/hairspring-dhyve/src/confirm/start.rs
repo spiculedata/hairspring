@@ -105,9 +105,10 @@ impl<'m> Start<'m> {
             Err(e) => return Seen::NoAnswer(text_of(&e)),
         };
         let framed = machine.user.is_some();
-        let judged = judge_for(framed, machine.ready, &trial, machine.timeout_secs);
+        let project = machine.session.project.as_deref();
+        let judged = judge_for(project, framed, machine.ready, &trial, machine.timeout_secs);
         let seen = match &judged {
-            Ok(judged) => match Ending::of(judged, &trial, framed) {
+            Ok(judged) => match Ending::of(judged, &trial, framed, project) {
                 Some(end) => Seen::Ended(end),
                 None => Seen::NoAnswer(match &judged.verdict {
                     Verdict::Hang(why) | Verdict::Inconclusive(why) | Verdict::Infra(why) => {

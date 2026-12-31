@@ -1,0 +1,10 @@
+Hairspring guest kit, Compose part (experimental)
+
+This kit holds one program that Hairspring adds to the Linux guest image of the dhyve backend, for targets of kind "compose" only:
+  hs-supervise   runs the services of a Compose project inside one guest (guest/dhyve/src/hs_supervise.c and the files beside it)
+
+It is part of Hairspring and licensed under the Apache License 2.0 (the LICENSE file of the repository). It is linked statically with
+the musl C library, which is licensed under the MIT licence; its copyright notice is in MUSL-COPYRIGHT in this kit.
+
+The image is completed on your machine with six kernel modules from Ubuntu's package archive (GPL-2.0). They are downloaded by
+get_guest_image.sh after you agree, not shipped here.

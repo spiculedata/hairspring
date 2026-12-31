@@ -348,7 +348,7 @@ fn a_failure_of_a_simulation_target_is_refused_in_fixed_words() {
     assert_eq!(status, 400, "{body}");
     assert_eq!(
         json(&body)["error"],
-        "only a failure of a process target can be confirmed, and this one is not"
+        "only a failure of a process or compose target can be confirmed, and this one is neither"
     );
     let (_, state) = http(
         "GET",
