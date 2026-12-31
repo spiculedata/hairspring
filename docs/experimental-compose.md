@@ -167,7 +167,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |
 | `tty`, `stdin_open` | no effect | services run without a terminal, and nothing can be typed to them |
-| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. It may need a higher limit than with Docker. A program may not see the limit from inside, so give a Java service `-Xmx` too |
+| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. It may need a higher limit than with Docker. |
 | `pids_limit`, `ulimits` | no effect | |
 | `cpus`, `cpu_shares`, `cpuset` | no effect | |
 | `stop_signal`, `stop_grace_period`, `logging`, `labels`, `pull_policy`, `dns` | no effect | |
