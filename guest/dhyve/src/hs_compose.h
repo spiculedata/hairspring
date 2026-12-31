@@ -11,7 +11,8 @@
 
 #define HS_HOST_OF(service) ((service) + 2)
 
-/* The hosts file of service n: itself and every service it shares a network with, one line for each shared network. */
+/* The hosts file of service n: itself and every service it shares a network with, one line for each shared network; then
+ * the user's own extra hosts. */
 void hs_hosts_write(FILE *out, const hs_plan *p, int n);
 
 /* ---- where each service stands before the save ---- */

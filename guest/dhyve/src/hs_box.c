@@ -170,7 +170,7 @@ static int own_files(const hs_plan *p, int n)
 			continue;
 		(void)snprintf(from, sizeof(from), HS_TREES "/files/%d", s->mounts[i].source);
 		(void)snprintf(path, sizeof(path), HS_RUN "/s%d/f%d", n, i);
-		if (hs_copy_file(from, path, s->mounts[i].mode) != 0)
+		if (hs_copy_file(from, path, s->mounts[i].uid, s->mounts[i].gid, s->mounts[i].mode) != 0)
 			return -1;
 	}
 	return 0;
@@ -363,8 +363,13 @@ static void mount_all(const hs_box *b)
 				continue;
 			left--;
 			if (m->kind == HS_MOUNT_TMPFS) {
+				char opts[64];
+				int o = snprintf(opts, sizeof(opts), "mode=%o", m->mode);
+
+				if (m->size != 0)
+					(void)snprintf(opts + o, sizeof(opts) - (size_t)o, ",size=%llu", m->size);
 				if (make_target(m->path, 1) != 0 ||
-				    mount("tmpfs", m->path, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777") != 0)
+				    mount("tmpfs", m->path, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, opts) != 0)
 					give_up(b, "tmpfs");
 				continue;
 			}

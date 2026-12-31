@@ -50,8 +50,8 @@ static void whole(void)
 
 	CHECK(parse("hs-plan 1\nnetwork 0 front%20net\nnetwork 1 back\n"
 		    "service 0 db service\nimage 2\narg /bin/sh\narg -c\narg echo%20%22hi%22%0a100%25\nenv A=b%3dc\nenv EMPTY=\ncwd /var/lib\n"
-		    "user 70 71\ngroups 1,2,3\nhostname db-host\nnet 1 data,store.local\nnet 0\nvolume v1 /data rw\nvolume v2 /ro ro\n"
-		    "bind 4 /conf ro\nfile 5 /run/secrets/x 0400\ntmpfs /scratch\nreadonly\ninit\nhealth 2500 7 1000\nharg /ok\nharg x\n"
+		    "user 70 71\ngroups 1,2,3\nhostname db-host\nnet 1 data,store.local\nnet 0\nhost api 192.0.2.7\nhost six 2001:db8::1\nvolume v1 /data rw\nvolume v2 /ro ro\n"
+		    "bind 4 /conf ro\nfile 5 /run/secrets/x 0400 70 71\ntmpfs /scratch 4096 0700\ntmpfs /s2 - -\nreadonly\ninit\nhealth 2500 7 1000\nharg /ok\nharg x\n"
 		    "service 1 web service\nimage 0\narg /w\nvolume v1 /shared ro\nafter 0 healthy\n"
 		    "service 2 check test\nimage 0\narg /t\narg \nafter 0 started\nafter 1 completed\nend\n") == 0);
 	CHECK(g_plan.nnetworks == 2 && strcmp(g_plan.networks[0], "front net") == 0);
@@ -62,9 +62,11 @@ static void whole(void)
 	CHECK(strcmp(s->cwd, "/var/lib") == 0 && s->uid == 70 && s->gid == 71 && s->ngroups == 3 && s->groups[2] == 3);
 	CHECK(strcmp(s->hostname, "db-host") == 0 && s->nnets == 2 && s->nets[0].network == 1 && s->nets[1].aliases == NULL);
 	CHECK(strcmp(s->nets[0].aliases, "data,store.local") == 0);
-	CHECK(s->nmounts == 5 && s->mounts[1].readonly && s->mounts[2].kind == HS_MOUNT_BIND && s->mounts[2].source == 4);
-	CHECK(s->mounts[3].kind == HS_MOUNT_FILE && s->mounts[3].mode == 0400 && s->mounts[3].readonly);
-	CHECK(s->mounts[4].kind == HS_MOUNT_TMPFS && strcmp(s->mounts[4].path, "/scratch") == 0);
+	CHECK(s->nmounts == 6 && s->mounts[1].readonly && s->mounts[2].kind == HS_MOUNT_BIND && s->mounts[2].source == 4);
+	CHECK(s->mounts[3].kind == HS_MOUNT_FILE && s->mounts[3].mode == 0400 && s->mounts[3].uid == 70 && s->mounts[3].gid == 71 && s->mounts[3].readonly);
+	CHECK(s->mounts[4].kind == HS_MOUNT_TMPFS && strcmp(s->mounts[4].path, "/scratch") == 0 && s->mounts[4].size == 4096 &&
+	      s->mounts[4].mode == 0700 && s->mounts[5].size == 0 && s->mounts[5].mode == 01777);
+	CHECK(s->nhosts == 2 && strcmp(s->hosts[0].name, "api") == 0 && strcmp(s->hosts[1].address, "2001:db8::1") == 0);
 	CHECK(s->readonly && s->init && s->has_health && s->health_timeout_ms == 2500 && s->health_retries == 7 && s->health_start_ms == 1000);
 	CHECK(s->hargc == 2 && strcmp(s->hargv[1], "x") == 0 && s->hargv[2] == NULL);
 	s = &g_plan.services[1];
@@ -128,9 +130,18 @@ static void values(void)
 	CHECK(stops(T "volume v /d wr\nend\n", "plan-value", 7));
 	CHECK(stops(T "volume v / rw\nend\n", "plan-value", 7));
 	CHECK(stops(T "bind x /d rw\nend\n", "plan-value", 7));
-	CHECK(stops(T "file 0 /d 9\nend\n", "plan-value", 7));
-	CHECK(stops(T "file 0 /d 04444\nend\n", "plan-value", 7));
-	CHECK(stops(T "tmpfs d\nend\n", "plan-value", 7));
+	CHECK(stops(T "file 0 /d 9 0 0\nend\n", "plan-value", 7));
+	CHECK(stops(T "file 0 /d 04444 0 0\nend\n", "plan-value", 7));
+	CHECK(stops(T "file 0 /d 0444\nend\n", "plan-value", 7));
+	CHECK(stops(T "file 0 /d 0444 -1 0\nend\n", "plan-value", 7));
+	CHECK(stops(T "tmpfs /d\nend\n", "plan-value", 7));
+	CHECK(stops(T "tmpfs /d 0 -\nend\n", "plan-value", 7));
+	CHECK(stops(T "tmpfs /d 64m -\nend\n", "plan-value", 7));
+	CHECK(stops(T "tmpfs /d - 8\nend\n", "plan-value", 7));
+	CHECK(stops(T "host a host-gateway\nend\n", "plan-value", 7));
+	CHECK(stops(T "host a%20b 192.0.2.1\nend\n", "plan-value", 7));
+	CHECK(stops(T "host a 192.0.2.1%0a\nend\n", "plan-value", 7));
+	CHECK(stops(T "tmpfs d - -\nend\n", "plan-value", 7));
 	CHECK(stops(T "health 0 1 0\nharg /x\nend\n", "plan-value", 7));
 	CHECK(stops(T "health 1 0 0\nharg /x\nend\n", "plan-value", 7));
 	CHECK(stops(T "after 0 done\nend\n", "plan-value", 7));
@@ -190,11 +201,14 @@ static void limits(void)
 	t = many("env A=1\n", HS_PLAN_WORDS);
 	CHECK(stops(t, "plan-limit", 6 + HS_PLAN_WORDS));
 	free(t);
-	t = many("tmpfs /a\n", HS_PLAN_MOUNTS);
+	t = many("tmpfs /a - -\n", HS_PLAN_MOUNTS);
 	CHECK(parse(t) == 0);
 	free(t);
-	t = many("tmpfs /a\n", HS_PLAN_MOUNTS + 1);
+	t = many("tmpfs /a - -\n", HS_PLAN_MOUNTS + 1);
 	CHECK(stops(t, "plan-limit", 7 + HS_PLAN_MOUNTS));
+	free(t);
+	t = many("host a 192.0.2.1\n", HS_PLAN_HOSTS + 1);
+	CHECK(stops(t, "plan-limit", 7 + HS_PLAN_HOSTS));
 	free(t);
 	/* a word of exactly the limit, and one byte more; encoded bytes count as one */
 	for (i = 0; i < 2; i++) {

@@ -10,6 +10,7 @@
  * Console lines:
  *   HS_SVC <n> <name>                         a service starts (the test service: after the save)
  *   O<n> text, E<n> text, O<n>+, E<n>+        its output, framed as hs_frame.h says with its number after the letter
+ *   HS_SVC_CHECK <n> <code>                   a health check of it ended with another code than the one before (124: it took too long)
  *   HS_SVC_END <n> <code>                     a service ended by itself (128 + signal when killed); never the test service, never one
  *                                             that the supervisor stopped
  *   HS_SVC_OOM <n> guest|limit                a process of it was killed for memory: the whole guest's, or its own limit
@@ -638,6 +639,7 @@ static int start_program(int n, const char *seed, hs_word *w)
 		return -1;
 	s->started_ns = now_ns();
 	s->failures = 0;
+	s->last_check = -1;
 	set_state(n, HS_RUNNING);
 	return 0;
 }
@@ -725,11 +727,18 @@ static int check_ended(int n, int status)
 {
 	service *s = &g_svc[n];
 	const hs_service *cfg = &g_plan.services[n];
+	int before = s->last_check;
 	int verdict;
 
 	hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
 	end_check(s);
 	s->last_check = s->check_late ? HEALTH_TIMED_OUT : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+	if (s->last_check != before) { /* so that a start that never ends can be explained from the console */
+		char line[48];
+
+		(void)snprintf(line, sizeof(line), "HS_SVC_CHECK %d %d", n, s->last_check);
+		say(line);
+	}
 	if (s->state != HS_RUNNING)
 		return 0;
 	verdict = hs_health_result(cfg, &s->failures, (s->check_ns - s->started_ns) / MS, s->last_check);

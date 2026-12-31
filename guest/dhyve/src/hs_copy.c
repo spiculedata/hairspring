@@ -164,7 +164,7 @@ int hs_copy_tree(int from, int to)
 	return keep_facts(to, &st);
 }
 
-int hs_copy_file(const char *from, const char *to, unsigned mode)
+int hs_copy_file(const char *from, const char *to, unsigned uid, unsigned gid, unsigned mode)
 {
 	int in = open(from, O_RDONLY | O_CLOEXEC);
 	int out;
@@ -172,7 +172,7 @@ int hs_copy_file(const char *from, const char *to, unsigned mode)
 	if (in < 0)
 		return -1;
 	out = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	if (out < 0 || copy_bytes(in, out) != 0 || fchmod(out, (mode_t)mode) != 0)
+	if (out < 0 || copy_bytes(in, out) != 0 || fchown(out, uid, gid) != 0 || fchmod(out, (mode_t)mode) != 0)
 		return fail_close(in, out);
 	(void)close(in);
 	return close(out);

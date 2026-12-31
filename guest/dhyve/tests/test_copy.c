@@ -67,8 +67,8 @@ int main(void)
 	CHECK(fcntl(from, F_GETFD) >= 0 && fcntl(to, F_GETFD) >= 0); /* both stay the caller's */
 	/* a name that is there already is an error, never written over */
 	CHECK(hs_copy_tree(from, to) != 0 && errno == EEXIST && same_text("b/file", "one"));
-	CHECK(hs_copy_file("a/file", "c", 0400) == 0 && same_text("c", "one") && stat("c", &st) == 0 && (st.st_mode & 07777) == 0400);
-	CHECK(hs_copy_file("a/none", "d", 0400) != 0 && errno == ENOENT);
+	CHECK(hs_copy_file("a/file", "c", getuid(), getgid(), 0400) == 0 && same_text("c", "one") && stat("c", &st) == 0 && (st.st_mode & 07777) == 0400);
+	CHECK(hs_copy_file("a/none", "d", getuid(), getgid(), 0400) != 0 && errno == ENOENT);
 	(void)close(from);
 	(void)close(to);
 	CHECK(unlink("a/file") == 0 && unlink("a/sub/deep/two") == 0 && unlink("a/empty") == 0 && unlink("a/link") == 0 && unlink("a/sub/dangling") == 0 &&

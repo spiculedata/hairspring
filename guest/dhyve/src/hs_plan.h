@@ -4,8 +4,8 @@
  *   network <n> <name>                       n counts from 0, without gaps
  *   service <n> <name> <service|test>        n counts from 0, without gaps; its own lines follow, in this order:
  *     image <k> | arg <word> ... | env <NAME=value> ... | cwd <path> | user <uid> <gid> | groups <gid,...> | hostname <name> |
- *     net <network> [<alias,...>] ... | volume <id> <path> <rw|ro> ... | bind <k> <path> <rw|ro> ... | file <k> <path> <octal> ... |
- *     tmpfs <path> ... | readonly | init | health <timeout_ms> <retries> <start_period_ms> | harg <word> ... |
+ *     net <network> [<name,...>] ... | host <name> <address> ... | volume <id> <path> <rw|ro> ... | bind <k> <path> <rw|ro> ... |
+ *     file <k> <path> <octal> <uid> <gid> ... | tmpfs <path> <bytes or -> <octal or -> ... | readonly | init | health <timeout_ms> <retries> <start_period_ms> | harg <word> ... |
  *     after <service> <started|healthy|completed> ...
  *   end
  *
@@ -21,6 +21,7 @@
 #define HS_PLAN_NETWORKS 16
 #define HS_PLAN_WORDS 4096  /* arg, env and harg of all services together */
 #define HS_PLAN_MOUNTS 512  /* volume, bind, file and tmpfs lines of all services together */
+#define HS_PLAN_HOSTS 256   /* host lines of all services together */
 #define HS_PLAN_GROUPS 64   /* for one service */
 #define HS_PLAN_NAME_MAX 128
 #define HS_PLAN_HOSTNAME_MAX 64
@@ -34,13 +35,21 @@ typedef struct {
 	int source; /* volume: its place in hs_plan.volumes; bind and file: k; tmpfs: 0 */
 	char *path;
 	int readonly;
-	unsigned mode; /* file only */
+	unsigned mode; /* file and tmpfs */
+	unsigned uid;  /* file only */
+	unsigned gid;
+	unsigned long long size; /* tmpfs only: bytes, 0 for the usual half of the memory */
 } hs_mount;
 
 typedef struct {
 	int network;
 	char *aliases; /* comma separated, or NULL */
 } hs_attach;
+
+typedef struct {
+	char *name;
+	char *address;
+} hs_extra_host;
 
 typedef struct {
 	char *name;
@@ -59,6 +68,8 @@ typedef struct {
 	char *hostname;
 	hs_attach nets[HS_PLAN_NETWORKS];
 	int nnets;
+	hs_extra_host *hosts;
+	int nhosts;
 	hs_mount *mounts; /* in the order of the plan */
 	int nmounts;
 	int readonly;
@@ -86,6 +97,8 @@ typedef struct {
 	int ncounted;
 	hs_mount mounts[HS_PLAN_MOUNTS];
 	int nmounts;
+	hs_extra_host hosts[HS_PLAN_HOSTS];
+	int nhosts;
 } hs_plan;
 
 typedef struct {

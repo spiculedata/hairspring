@@ -1,11 +1,12 @@
 #include "hs_plan.h"
 
+#include <arpa/inet.h>
 #include <string.h>
 
-#define WORDS_PER_LINE 4
+#define WORDS_PER_LINE 6
 
 enum key_rank {
-	K_IMAGE = 0, K_ARG, K_ENV, K_CWD, K_USER, K_GROUPS, K_HOSTNAME, K_NET, K_VOLUME, K_BIND, K_FILE, K_TMPFS, K_READONLY,
+	K_IMAGE = 0, K_ARG, K_ENV, K_CWD, K_USER, K_GROUPS, K_HOSTNAME, K_NET, K_HOST, K_VOLUME, K_BIND, K_FILE, K_TMPFS, K_READONLY,
 	K_INIT, K_HEALTH, K_HARG, K_AFTER, K_COUNT
 };
 
@@ -16,7 +17,7 @@ static const struct {
 	int many; /* may be given more than once */
 } KEYS[K_COUNT] = {
 	{"image", 1, 1, 0}, {"arg", 1, 1, 1}, {"env", 1, 1, 1}, {"cwd", 1, 1, 0}, {"user", 2, 2, 0}, {"groups", 1, 1, 0},
-	{"hostname", 1, 1, 0}, {"net", 1, 2, 1}, {"volume", 3, 3, 1}, {"bind", 3, 3, 1}, {"file", 3, 3, 1}, {"tmpfs", 1, 1, 1},
+	{"hostname", 1, 1, 0}, {"net", 1, 2, 1}, {"host", 2, 2, 1}, {"volume", 3, 3, 1}, {"bind", 3, 3, 1}, {"file", 5, 5, 1}, {"tmpfs", 3, 3, 1},
 	{"readonly", 0, 0, 0}, {"init", 0, 0, 0}, {"health", 3, 3, 0}, {"harg", 1, 1, 1}, {"after", 2, 2, 1},
 };
 
@@ -153,9 +154,10 @@ static int add_word(parser *ps, char *w)
 	return 0;
 }
 
-static int add_mount(parser *ps, int kind, int source, char *path, int readonly, unsigned mode)
+static int add_mount(parser *ps, hs_mount want)
 {
 	hs_plan *p = ps->p;
+	const char *path = want.path;
 	hs_mount *m;
 
 	if (!good_path(path) || strcmp(path, "/") == 0)
@@ -163,11 +165,7 @@ static int add_mount(parser *ps, int kind, int source, char *path, int readonly,
 	if (p->nmounts >= HS_PLAN_MOUNTS)
 		return bad(ps, "plan-limit");
 	m = &p->mounts[p->nmounts++];
-	m->kind = kind;
-	m->source = source;
-	m->path = path;
-	m->readonly = readonly;
-	m->mode = mode;
+	*m = want;
 	if (ps->s->nmounts++ == 0)
 		ps->s->mounts = m;
 	return 0;
@@ -243,6 +241,59 @@ static int parse_net(parser *ps, char **w, int n)
 	return 0;
 }
 
+/* Decimal bytes, at least 1. */
+static int bytes_of(const char *w, unsigned long long *out)
+{
+	unsigned long long v = 0;
+	size_t i;
+
+	for (i = 0; w[i] != '\0'; i++) {
+		if (w[i] < '0' || w[i] > '9' || i >= 18 || (i == 0 && w[i] == '0'))
+			return -1;
+		v = v * 10 + (unsigned)(w[i] - '0');
+	}
+	*out = v;
+	return i > 0 ? 0 : -1;
+}
+
+static int parse_file(parser *ps, char **w)
+{
+	hs_mount m = {.kind = HS_MOUNT_FILE, .path = w[1], .readonly = 1};
+	unsigned k;
+
+	if (number(w[0], 0x7fffffffu, &k) != 0 || octal(w[2], &m.mode) != 0 || number(w[3], 0x7fffffffu, &m.uid) != 0 ||
+	    number(w[4], 0x7fffffffu, &m.gid) != 0)
+		return bad(ps, "plan-value");
+	m.source = (int)k;
+	return add_mount(ps, m);
+}
+
+static int parse_tmpfs(parser *ps, char **w)
+{
+	hs_mount m = {.kind = HS_MOUNT_TMPFS, .path = w[0], .mode = 01777};
+
+	if ((strcmp(w[1], "-") != 0 && bytes_of(w[1], &m.size) != 0) || (strcmp(w[2], "-") != 0 && octal(w[2], &m.mode) != 0))
+		return bad(ps, "plan-value");
+	return add_mount(ps, m);
+}
+
+/* `extra_hosts`: a name and a plain address of the user's. */
+static int parse_host(parser *ps, char **w)
+{
+	hs_plan *p = ps->p;
+	unsigned char address[16];
+
+	if (!good_name(w[0], HS_PLAN_NAME_MAX * 2 - 1) || (inet_pton(AF_INET, w[1], address) != 1 && inet_pton(AF_INET6, w[1], address) != 1))
+		return bad(ps, "plan-value");
+	if (p->nhosts >= HS_PLAN_HOSTS)
+		return bad(ps, "plan-limit");
+	if (ps->s->nhosts++ == 0)
+		ps->s->hosts = &p->hosts[p->nhosts];
+	p->hosts[p->nhosts].name = w[0];
+	p->hosts[p->nhosts++].address = w[1];
+	return 0;
+}
+
 static int parse_after(parser *ps, char **w)
 {
 	hs_service *s = ps->s;
@@ -300,23 +351,20 @@ static int service_key(parser *ps, int k, char **w, int n)
 		return 0;
 	case K_NET:
 		return parse_net(ps, w, n);
+	case K_HOST:
+		return parse_host(ps, w);
 	case K_VOLUME:
 		if (w[0][0] == '\0' || access_word(w[2], &ro) != 0)
 			return bad(ps, "plan-value");
-		return add_mount(ps, HS_MOUNT_VOLUME, volume_index(p, w[0]), w[1], ro, 0);
+		return add_mount(ps, (hs_mount){.kind = HS_MOUNT_VOLUME, .source = volume_index(p, w[0]), .path = w[1], .readonly = ro});
 	case K_BIND:
 		if (number(w[0], 0x7fffffffu, &v) != 0 || access_word(w[2], &ro) != 0)
 			return bad(ps, "plan-value");
-		return add_mount(ps, HS_MOUNT_BIND, (int)v, w[1], ro, 0);
-	case K_FILE: {
-		unsigned mode;
-
-		if (number(w[0], 0x7fffffffu, &v) != 0 || octal(w[2], &mode) != 0)
-			return bad(ps, "plan-value");
-		return add_mount(ps, HS_MOUNT_FILE, (int)v, w[1], 1, mode);
-	}
+		return add_mount(ps, (hs_mount){.kind = HS_MOUNT_BIND, .source = (int)v, .path = w[1], .readonly = ro});
+	case K_FILE:
+		return parse_file(ps, w);
 	case K_TMPFS:
-		return add_mount(ps, HS_MOUNT_TMPFS, 0, w[0], 0, 0);
+		return parse_tmpfs(ps, w);
 	case K_READONLY:
 		s->readonly = 1;
 		return 0;

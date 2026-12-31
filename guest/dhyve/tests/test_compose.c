@@ -21,11 +21,11 @@ static void load(const char *text)
 
 static const char SHOP[] =
 	"hs-plan 1\nnetwork 0 front\nnetwork 1 back\n"
-	"service 0 db service\nimage 0\narg /x\nnet 1 store,data\nhealth 1000 2 5000\nharg /ok\n"
+	"service 0 db service\nimage 0\narg /x\nnet 1 db,store,data\nhealth 1000 2 5000\nharg /ok\n"
 	"service 1 migrate service\nimage 0\narg /x\nnet 1\nafter 0 healthy\n"
 	"service 2 web service\nimage 0\narg /x\nhostname www\nnet 0 site\nnet 1\nafter 0 healthy\nafter 1 completed\n"
 	"service 3 check test\nimage 0\narg /x\nnet 0\nafter 2 started\n"
-	"service 4 alone service\nimage 0\narg /x\nend\n";
+	"service 4 alone service\nimage 0\narg /x\nhost api 192.0.2.7\nend\n";
 
 static char *hosts(int n)
 {
@@ -51,7 +51,7 @@ static void names(void)
 	CHECK(strcmp(hosts(0), LOCAL "10.77.1.2\tdb store data\n10.77.1.3\tmigrate\n10.77.1.4\tweb\n") == 0);
 	CHECK(strcmp(hosts(2), LOCAL "10.77.0.4\tweb www site\n10.77.0.5\tcheck\n10.77.1.2\tdb store data\n10.77.1.3\tmigrate\n10.77.1.4\tweb\n") == 0);
 	CHECK(strcmp(hosts(3), LOCAL "10.77.0.4\tweb site\n10.77.0.5\tcheck\n") == 0); /* nothing of the back network */
-	CHECK(strcmp(hosts(4), LOCAL) == 0);
+	CHECK(strcmp(hosts(4), LOCAL "192.0.2.7\tapi\n") == 0);
 }
 
 static void order(void)

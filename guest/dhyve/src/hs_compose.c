@@ -13,6 +13,19 @@ static const hs_attach *attached(const hs_service *s, int network)
 	return NULL;
 }
 
+/* The names of one line, each once: the packer puts the service's own name among those it has on the network. */
+static void write_aliases(FILE *out, const char *list, const char *name)
+{
+	while (*list != '\0') {
+		size_t n = strcspn(list, ",");
+
+		if (strlen(name) != n || strncmp(list, name, n) != 0)
+			fprintf(out, " %.*s", (int)n, list);
+		list += n;
+		list += *list == ',';
+	}
+}
+
 void hs_hosts_write(FILE *out, const hs_plan *p, int n)
 {
 	const hs_service *me = &p->services[n];
@@ -26,21 +39,19 @@ void hs_hosts_write(FILE *out, const hs_plan *p, int n)
 		for (m = 0; m < p->nservices; m++) {
 			const hs_service *s = &p->services[m];
 			const hs_attach *at = attached(s, net);
-			const char *c;
 
 			if (at == NULL)
 				continue;
 			fprintf(out, "10.77.%d.%d\t%s", net, HS_HOST_OF(m), s->name);
 			if (m == n && i == 0 && strcmp(s->hostname, s->name) != 0)
 				fprintf(out, " %s", s->hostname);
-			if (at->aliases != NULL) {
-				fputc(' ', out);
-				for (c = at->aliases; *c != '\0'; c++)
-					fputc(*c == ',' ? ' ' : *c, out);
-			}
+			if (at->aliases != NULL)
+				write_aliases(out, at->aliases, s->name);
 			fputc('\n', out);
 		}
 	}
+	for (i = 0; i < me->nhosts; i++)
+		fprintf(out, "%s\t%s\n", me->hosts[i].address, me->hosts[i].name);
 }
 
 int hs_is_job(const hs_plan *p, int n)
