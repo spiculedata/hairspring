@@ -274,7 +274,7 @@ Stored run mode).
   runs, and remote workers do not run them). A sweep that sees one property fail has no extra report, except
   that a property failing after a first failure that named none gets its own. The server refuses further failures
   unless the run is a sweep with a first failure, with strictly rising seeds and at most 1.5 MiB of bundles in all.
-- **Simulation sweeps are not confirmed.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` targets can be confirmed.
+- **Simulation sweeps are not confirmed.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` and `compose` targets can be confirmed.
 - **Not rated.** The rate is violations out of passes and violations. Timeouts, unusable trials and infrastructure
   failures (labelled "failed in the host") are listed apart, are never in a denominator and are never described as
   passes. A host failure is an `infra` row and the sweep goes on, but three in a row end it as an error (the host is

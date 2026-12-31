@@ -65,7 +65,7 @@
 - Experimental: a target of `kind = "compose"` runs such a file on the dhyve backend, with all services in one machine. It is saved
   once they are ready, and each seed starts the test service from there. A test that fails and a service that ends are findings,
   with the end and the last output of each service in the bundle. It needs a guest image of its own, named by
-  `HAIRSPRING_DHYVE_COMPOSE_INITRD`. Other targets, their input
+  `HAIRSPRING_DHYVE_COMPOSE_INITRD`. This version has not been tested on a real machine. Other targets, their input
   ids and their results are unchanged. The files go into the machine's image without compression. An earlier build of this target
   compressed them, so the same project has another input id now, and may need a larger `memory_mib`; the error names one. A finding can be
   replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
