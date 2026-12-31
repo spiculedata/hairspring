@@ -8,6 +8,7 @@
 //! The modules below the backend are public so that the session driver and the tests against the fake can use them;
 //! they are not a stable interface.
 pub mod access;
+mod ask;
 mod assess;
 #[cfg(test)]
 mod assess_tests;

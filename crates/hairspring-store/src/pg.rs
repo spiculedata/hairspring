@@ -4,8 +4,10 @@
 //! Leasing uses `FOR UPDATE SKIP LOCKED`, so any number of workers can pull jobs concurrently.
 use crate::checks::{CheckRecord, ConfirmationOutcome, NewConfirmation};
 use crate::digest_allowance::DigestUse;
+use crate::experiments::{ExperimentRecord, NewExperiment};
 use crate::lineage::*;
 use crate::pg_checks as checks;
+use crate::pg_experiments;
 use crate::pg_explorer as explorer;
 use crate::pg_lineage as lineage;
 use crate::pg_run_end as run_end;
@@ -791,6 +793,22 @@ impl Store for PgStore {
 
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>> {
         pg_run_inputs::get(&mut *self.client()?, run_id)
+    }
+
+    fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {
+        pg_experiments::begin(&mut *self.client()?, new, now)
+    }
+
+    fn end_experiment(&self, id: &str, end_json: &str, now: i64) -> Result<bool> {
+        pg_experiments::end(&mut *self.client()?, id, end_json, now)
+    }
+
+    fn get_experiment(&self, id: &str) -> Result<Option<ExperimentRecord>> {
+        pg_experiments::get(&mut *self.client()?, id)
+    }
+
+    fn list_experiments(&self, run_id: &str, limit: u32) -> Result<Vec<ExperimentRecord>> {
+        pg_experiments::list(&mut *self.client()?, run_id, limit)
     }
 
     fn put_run_identity(&self, identity: &RunIdentity) -> Result<IdentityOutcome> {

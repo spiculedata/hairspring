@@ -15,6 +15,7 @@ mod coverage_series;
 mod decide;
 mod digest_cap;
 mod error;
+pub mod experiments;
 mod ingest;
 mod jobs;
 mod keeping;
@@ -39,6 +40,7 @@ mod sweep;
 mod tree_input;
 mod trial_class;
 mod trial_query;
+mod turns;
 mod types;
 pub mod view;
 mod workers_view;
@@ -53,6 +55,7 @@ pub use confirm::ConfirmationReceipt;
 pub use confirm_view::{CheckGuest, CheckView, FailureChecks, FindingSummary};
 pub use digest_cap::DIGEST_CAPPED_REASON;
 pub use error::ServiceError;
+pub use experiments::{BegunExperiment, ExperimentView, StartExperiment};
 pub use list_pages::{
     FailureListQuery, FailurePage, FailureScope, RunListQuery, RunPage, DEFAULT_LIST_PAGE,
     MAX_LIST_OFFSET, MAX_LIST_PAGE, STATUS_SCAN_CAP,
@@ -157,6 +160,7 @@ pub struct Service {
     progress_seen: Arc<Mutex<HashMap<String, jobs::ProgressSeen>>>,
     coverage_cache: Arc<coverage_cache::CoverageCache>,
     run_facts: Arc<run_facts::RunFactsCache>,
+    turns: Arc<turns::Turns>,
 }
 
 /// 256 random bits from the operating system, as hex.
@@ -204,6 +208,7 @@ impl Service {
             progress_seen: Arc::new(Mutex::new(HashMap::new())),
             coverage_cache: Arc::default(),
             run_facts: Arc::new(run_facts::new_cache()),
+            turns: Arc::default(),
         }
     }
 

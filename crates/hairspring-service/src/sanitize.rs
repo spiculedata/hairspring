@@ -237,6 +237,7 @@ pub fn saved_point(point: &SavedPoint) -> Option<SavedPoint> {
             ..b.clone()
         }),
         lines: Vec::new(),
+        answer: None,
         ..point.clone()
     })
 }
@@ -341,6 +342,7 @@ mod tests {
                 line: Some("a\nb".into()),
             }),
             lines: vec![],
+            answer: None,
         };
         let kept = saved_point(&good).unwrap();
         assert_eq!(kept.branch.unwrap().line.as_deref(), Some("a b"));

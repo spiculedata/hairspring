@@ -1,6 +1,6 @@
 //! `hairspring gc`: reports first, removes only with the report's `--apply --cutoff T --expect-runs N --expect-digest D`, and
 //! leaves everything it should alone.
-use hairspring_store::{now_ms, NewFailure, NewRun, RunState, SqliteStore, Store};
+use hairspring_store::{now_ms, NewExperiment, NewFailure, NewRun, RunState, SqliteStore, Store};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -567,4 +567,22 @@ fn a_removed_run_is_reported_as_not_stored_by_show() {
         "{}",
         text(&shown).1
     );
+}
+
+/// Who ran a command in a copy of a run's machine stays known after the run is gone, and the record does not hold the run.
+#[test]
+fn a_run_with_an_experiment_is_removed_and_the_record_of_the_experiment_stays() {
+    let p = Project::new("experiment");
+    let run = p.old_run(RunState::Passed, None);
+    let new = NewExperiment {
+        run_id: run.clone(),
+        trial: 0,
+        who: "Ops".into(),
+        request_json: "{}".into(),
+    };
+    p.store().begin_experiment(&new, LONG_AGO).unwrap();
+    let o = p.gc(&p.apply_args(&["--older-than", "1h"]));
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    assert!(!p.run_exists(&run));
+    assert_eq!(p.store().list_experiments(&run, 10).unwrap().len(), 1);
 }

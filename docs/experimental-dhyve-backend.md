@@ -705,6 +705,58 @@ hand when no run is going on.
 
 Over HTTP: `GET` and `POST /api/runs/{id}/points`; see [api.md](api.md).
 
+## Running a command, or reading a file, at a chosen moment of a trial
+
+**Experimental, not covered by the support matrix, no results published.** Off unless `HAIRSPRING_ALLOW_EXEC=1` is in the environment of the
+command. Tried with stand-in VM programs, and the guest's part in QEMU. Not tried on a real machine: in particular, that a restored machine
+sees the added file `opt/hs/ask` there is only read from the VM program's source.
+
+To look at what a program had in its files or its database at a moment of a finished trial, run one command there, or read one file out:
+
+```sh
+export HAIRSPRING_ALLOW_EXEC=1
+hairspring exec run_0123456789abcdef --trial 7 --after-line "job 40 done" -- /usr/local/bin/app-admin list-jobs
+hairspring copy run_0123456789abcdef --trial 7 --at 2500000000 /var/lib/app/state.json state.json
+```
+
+**What it is.** An experiment, and marked as one. The trial is repeated, stopped and checked exactly as for `hairspring branch` (see above, with
+the same needs and the same refusals); then one more machine goes on from the point, with the trial's own seed, does the one thing and ends.
+It is no run, no trial and no finding, it counts in no rate, and the run it starts from does not change. The save at the point is removed when the
+command ends, so each use repeats the trial again.
+
+**The command** runs in the program's file system, with its working folder and its environment, as root, beside the running program.
+It goes through no shell: for one, name it (`-- /bin/sh -c "..."`), and it must be in the target's `rootfs`. A name
+without a slash is looked for in the program's `PATH`. It gets `--time-ms` of guest time (5000; at most 10000) and `--output-kib` of output (64; at most 256):
+what is over that is dropped, and the answer says so. When it ends, or its time is up, everything in the machine is ended. There is no limit of its own on processes or
+memory. Its lines are shown after `out |` and `err |`, and a character that could change the terminal is shown as `?`. Its exit code is
+printed; the exit code of `hairspring exec` is 0 when there was an answer and 2 on an error, so that a script cannot take an experiment for a finding.
+
+**A file** must be a regular file of at most 1 MiB. The program is stopped while it is read. A link, a folder or a device is refused; links earlier in the path are followed inside
+the program's file system. On this side only the file you name is written, with mode 0600; one that exists is refused unless you give
+`--overwrite`, and a link is never followed. The SHA-256 that is printed is worked out on this side.
+
+**What to trust.** The program and the command are root in the guest and could forge the answer. Take it as what the guest said.
+
+**The log.** Each use is written to `exec.log` in the folder of the local results database (`.hairspring/` by default, also when the results are in PostgreSQL),
+mode 0600: a line before it starts, with the whole command, and a line when it has ended, without the output (for a file, `written` says whether it was saved on this side). When the first line cannot be written, nothing
+is run. A command line can hold a password: it is in this file as you typed it. Nothing removes the file, `hairspring gc` neither.
+
+**On a server.** `hairspring serve --allow-exec` lets callers with the `admin` role do the same over HTTP; see [api.md](api.md#apirunsidexperiments).
+`HAIRSPRING_ALLOW_EXEC` does not turn it on. It needs tokens and workers of the server's own (`--workers` above 0): the work is done on the server's machine and
+is refused for a trial that a remote worker ran. There the record is in the results database, in a table of its own that no list, rate or report reads
+and that is made by the first use. It holds the whole command and the caller's label, and not the output. `hairspring gc` does not remove it.
+
+**Beside other work.** An experiment needs the machine for itself, as a run does. A server does not start one while a dhyve run of its own workers is going or
+any dhyve run waits in the queue of its results database (also one for another server on the same database), and lets such a run wait while an experiment goes. It knows nothing of other processes: `hairspring exec` or `copy` beside a server or a
+local run, and a replay or a confirmation on the server, share the machine's lock with them. Whichever waits too long for the lock ends with an error; a sweep
+then ends early and says so. Use them when nothing else runs on the machine.
+
+**Not there:** an MCP tool, the web UI, and Docker Compose targets: running a command in a Compose project, or copying a file out of one, is not supported yet
+and is refused before anything starts.
+
+It needs a guest image made with this version's `guest/dhyve/build_image.sh --branch-points`, for the run the trial belongs to as well. An older one is
+refused before a VM starts.
+
 ## Getting the guest image on a FreeBSD machine
 
 `guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` makes the guest's kernel and initial RAM disk

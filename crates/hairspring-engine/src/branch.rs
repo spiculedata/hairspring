@@ -73,6 +73,10 @@ pub struct BranchRequest {
     /// Only repeat the trial and list its output lines with their counts: nothing is saved and no seed is run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check_only: bool,
+    /// Do this once from the point instead of running seeds. It is never sent anywhere: only a caller that runs the engine itself can
+    /// ask for it.
+    #[serde(skip)]
+    pub ask: Option<crate::ask::Ask>,
 }
 
 /// Whether `text` is an input id, whole or short.
@@ -111,6 +115,9 @@ impl BranchRequest {
             if step.behaviour.is_none() {
                 return Err(NO_BEHAVIOUR.into());
             }
+        }
+        if let Some(ask) = &self.ask {
+            return ask.field().map(|_| ());
         }
         if self.check_only {
             return Ok(());
@@ -193,6 +200,9 @@ pub struct SavedPoint {
     /// Only for `check_only`: the lines of the repeated trial.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<PointLine>,
+    /// Only for [`BranchRequest::ask`]: what came back. Never sent or stored.
+    #[serde(skip)]
+    pub answer: Option<crate::ask::Answer>,
 }
 
 impl SavedPoint {
@@ -244,6 +254,7 @@ mod tests {
             save_count: 395_000,
             steps: vec![step(8, PointAt::Branches(500))],
             check_only: false,
+            ask: None,
         }
     }
 
@@ -264,6 +275,7 @@ mod tests {
                 line: None,
             }),
             lines: vec![],
+            answer: None,
         }
     }
 
@@ -328,6 +340,42 @@ mod tests {
         no(&|r| r.input_id = "0123456789ab".into());
         no(&|r| r.input_id = "f".repeat(64));
         no(&|r| r.save_count += 1);
+    }
+
+    #[test]
+    fn a_command_and_its_answer_are_never_sent_anywhere() {
+        let mut asked = request();
+        asked.ask = Some(crate::ask::Ask {
+            what: crate::ask::What::Run(vec!["secret".into()]),
+            time_ms: 1,
+            limit: 1,
+        });
+        // The seeds do not matter: none is run.
+        assert_eq!(asked.check(8, 1), Ok(()));
+        let text = serde_json::to_string(&asked).unwrap();
+        assert_eq!(text, serde_json::to_string(&request()).unwrap());
+        let smuggled = text.replacen(
+            '{',
+            "{\"ask\":{\"what\":{\"Run\":[\"a\"]},\"time_ms\":1,\"limit\":1},",
+            1,
+        );
+        let read: BranchRequest = serde_json::from_str(&smuggled).unwrap();
+        assert_eq!(read.ask, None);
+        asked.ask.as_mut().unwrap().limit = 0;
+        assert!(asked.check(100, 10).unwrap_err().contains("size limit"));
+        let mut answered = receipt();
+        answered.answer = Some(crate::ask::Answer {
+            end: crate::ask::End::NotDone {
+                step: "exec".into(),
+                errno: 2,
+            },
+            lines: vec![],
+            file: vec![],
+        });
+        assert_eq!(
+            serde_json::to_string(&answered).unwrap(),
+            serde_json::to_string(&receipt()).unwrap()
+        );
     }
 
     #[test]
