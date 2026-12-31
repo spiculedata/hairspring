@@ -286,7 +286,8 @@ Stored run mode).
   ended by itself or by the trial's own limit (`trial_timeout_secs`, its own fuel, or a whole simulation round of
   steps). A trial cut short by what was left of the run's budget, in wall-clock time or in steps, is stored with the
   verdict `cut`, written by the code that cuts it (Hermit, WebAssembly and simulation sweeps; the VM backend does not
-  shorten a trial, so it has none). `cut` counts with the inconclusive trials in every count, so the counts still add up,
+  shorten a trial, so it has none; a seed that ran out of time beside others and was not run again alone used the whole limit of a trial,
+  and is inconclusive). `cut` counts with the inconclusive trials in every count, so the counts still add up,
   and the seed is not run. A trial killed by the run's limit decides nothing, whatever it had printed (docs/guest-protocol.md): no violation and no bundle come from it. A simulation that found its violation before its step budget ended was not killed, and stays a violation. A sweep in which every trial was cut ran no seed: with a named range it is inconclusive (exit 3), with none it is the existing error that nothing was rated (exit 2); a simulation sweep under 100,000 steps ends the same way, because a round needs that many. A coverage line for seeds with a hole in them (one cut, later ones run) names the lowest seed not run and no range. `next_seed` is the lowest seed
   that did not run: with trials running side by side, seeds after it may already have run, and they run again if the
   sweep goes on from `next_seed`. A backend that cannot tell must record the trial as cut. The server reads the verdicts
