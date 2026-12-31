@@ -174,6 +174,7 @@ fn a_backend_that_does_not_support_the_kind_is_refused() {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: Some("sim".to_string()),
         },
         other => other,
@@ -428,4 +429,32 @@ fn a_bundle_that_names_no_backend_is_said_to_be_possibly_older() {
     let said = out.warnings.join(" ");
     assert!(!out.ran, "{said}");
     assert!(said.contains("records no backend"), "{said}");
+}
+
+#[test]
+fn a_branch_is_never_given_to_a_backend_that_would_run_its_seeds_from_the_usual_start() {
+    use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
+    use hairspring_engine::trial_log::ReportedVerdict;
+    let branch = BranchRequest {
+        run_id: "run_a".into(),
+        trial: 0,
+        run_seed: 1,
+        input_id: "0123456789ab".into(),
+        steps: vec![BranchStep {
+            seed: 1,
+            at: PointAt::Branches(5),
+            verdict: ReportedVerdict::Pass,
+            reason: String::new(),
+        }],
+        check_only: false,
+    };
+    let dhyve = format!("{PROCESS}backend = \"dhyve\"\nrootfs = \"r\"\nbranch_points = true\n");
+    for (config, id) in [(PROCESS, "hermit"), (dhyve.as_str(), "dhyve")] {
+        let request = RunRequest::new("p", 9).with_branch(branch.clone());
+        let err = engine(config, &[id])
+            .run(&request, &mut |_| true)
+            .unwrap_err();
+        assert!(matches!(err, EngineError::InvalidRequest(_)), "{err}");
+        assert!(err.to_string().contains("branch_points"), "{err}");
+    }
 }

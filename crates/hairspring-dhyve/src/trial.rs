@@ -32,6 +32,9 @@ pub struct TrialRun {
     pub vm_exit: Option<i32>,
     /// The serial log; `None` when the file was never there or was refused.
     pub serial: Option<Serial>,
+    /// The seeds this VM's guest said it took anew, one for each `HS_BRANCH` line it wrote (see `branch`). Those lines are not
+    /// in `serial`. Always empty for a run that does not start from a chosen moment.
+    pub(crate) new_seeds: Vec<String>,
     /// A control stop was logged after the connect line: the VM stopped again after it was resumed. The kind says which
     /// stop it was.
     pub stop_after_resume: Option<StopLine>,
@@ -222,9 +225,16 @@ impl Session {
     }
 
     fn collect(&self, c: Collected) -> TrialRun {
-        let serial = serial::read(&c.run.uart_log, self.bounds.uart_log_bytes)
+        let read = serial::read_bytes(&c.run.uart_log, self.bounds.uart_log_bytes)
             .ok()
             .flatten();
+        let (serial, new_seeds) = match (read, &self.console_before) {
+            (Some((own, cut)), Some(before)) => {
+                let (serial, seeds) = crate::branch::joined(before, &own, cut);
+                (Some(serial), seeds)
+            }
+            (read, _) => (read.map(|(own, cut)| serial::parse(&own, cut)), Vec::new()),
+        };
         let reported_exit = serial.as_ref().is_some_and(|s| s.exit.is_some());
         let sock = c.run.control_sock.display().to_string();
         let stop_after_resume = if reported_exit {
@@ -256,6 +266,7 @@ impl Session {
             ended: c.ended,
             vm_exit: c.vm_exit,
             serial,
+            new_seeds,
             stop_after_resume,
             log_end,
             run_log_len,
