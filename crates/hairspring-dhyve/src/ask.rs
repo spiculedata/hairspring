@@ -5,7 +5,7 @@ use crate::branch::{NoPoint, Reached, RunFiles};
 use crate::error::{InfraError, InfraKind};
 use crate::frames::{self, frame_of};
 use crate::fwcfg::Inputs;
-use crate::ready_errors::{holds, image_holds};
+use crate::ready_errors::image_has;
 use crate::session::{Ended, Session};
 use crate::user_judge::safe_chars;
 use hairspring_engine::ask::{Answer, AnswerLine, Ask, End, What};
@@ -22,7 +22,7 @@ const NOT_TAKEN: &str = "the program's launcher did not say that it saw the requ
 
 /// Refuses, before any VM starts, a guest image whose launcher does not know what a command is.
 pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
-    if image_holds(base, |bytes| holds(bytes, DONE))? {
+    if image_has(base, &[DONE])? {
         return Ok(());
     }
     Err(InfraError::new(InfraKind::Settings, OLD_IMAGE))
