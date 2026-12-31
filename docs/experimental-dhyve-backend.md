@@ -213,7 +213,7 @@ the program's files, their permissions, the command, the environment and the dir
 `vmm_module_sha256`, `vm_args_sha256` (the VM program's arguments and the guest's kernel command line, with the VM's name,
 the socket and run paths, the stamp and the files of the run replaced by fixed values), `vm_cpus`, `vm_memory`,
 `branch_limit` and `hairspring_build` (what `hairspring --version` prints). Beside them, as information that is not in the
-id: `cpu_model`, `os_release` and `checkpoint_branch_count`. Everything that shapes a run is in those parts or in the bundle: the
+id: `cpu_model`, `os_release`, `host_core` and `checkpoint_branch_count`. Everything that shapes a run is in those parts or in the bundle: the
 compressed archive is in `image_sha256` (and its encoding in `archive_encoding`), and the size the RAM disk has while the archive
 is unpacked is in the kernel command line, so in `vm_args_sha256`.
 
@@ -830,7 +830,7 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 |---|---|
 | `HAIRSPRING_DHYVE_BHYVE`, `HAIRSPRING_DHYVE_BHYVECTL` | The two VM programs, by absolute path. |
 | `HAIRSPRING_DHYVE_STAMP` | The session's stamp, for example `20261201T0540Z`. With none, a stamp is taken from the counter. |
-| `HAIRSPRING_DHYVE_CORE` | The host core the VM program is started on: 1, 2 or 3. Defaults to 1. It does not move the guest: the guest's own processor runs on host core 0 whatever this says (see "Which host core a VM uses" below). |
+| `HAIRSPRING_DHYVE_CORE` | The host core a VM is pinned to: 1, 2 or 3. Defaults to 1. See "Which host core a VM uses" below. |
 | `HAIRSPRING_DHYVE_PIN_BHYVE`, `HAIRSPRING_DHYVE_PIN_BHYVECTL`, `HAIRSPRING_DHYVE_PIN_LIB` | SHA-256 of each program, and of the library directory's manifest (one `<sha256>  <name>` line for each file, sorted by name). |
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
@@ -843,14 +843,15 @@ others.
 
 ### Which host core a VM uses
 
-`HAIRSPRING_DHYVE_CORE` limits the VM program as a process: it is started under `cpuset -l <core>`, and the threads that do
-its other work stay on that core. The thread that runs the guest's processor does not. It is on host core 0, whatever the
-setting says.
+`HAIRSPRING_DHYVE_CORE` says it for the whole VM. The VM program is started under `cpuset -l <core>`, which holds the threads
+that do its other work, and it is told with `-p 0:<core>` to run the guest's processor on the same core. A start without
+that option, or with another core in it, is refused before anything runs. Core 0 cannot be chosen: it is left to the host.
 
-This is read from the source: the patched `bhyve` binds that thread to core 0 when it is not given a core for it with `-p`
-(`fbsdrun_start_thread` in `bhyverun.c`, in `packaging/dhyve/patches/dhyve-port.patch`), and Hairspring does not pass `-p`.
+Builds of Hairspring before this one did not give `-p`. The patched `bhyve` then puts the guest's processor on host core 0,
+whatever the setting says (`fbsdrun_start_thread` in `bhyverun.c`, in `packaging/dhyve/patches/dhyve-port.patch`). The VM
+program's arguments are part of the input id, so every id differs from one made by such a build.
 
-So a program that keeps host core 0 busy competes with the guest, and changing the setting does not avoid it.
+The core is not part of the input id. A finding's bundle records it beside the id, as `host_core`.
 
 ## Keeping the save for the next command
 
@@ -863,8 +864,9 @@ same input starts its seeds from that save and does not prepare again. It says s
 records `checkpoint_kept` as `reused` (or `made`, for the command that made the save).
 
 - **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
-  host's release and the time the host was started must be known, and be those the save was made with: a restart of the host makes
-  every save unusable, and so can setting its clock. All three files are read and checked first, and again before every seed,
+  host's release, the host core and the time the host was started must be known, and be those the save was made with: a restart
+  of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
+  prepares again, and the new save takes the place of the old one. All three files are read and checked first, and again before every seed,
   as always. If any of this fails, the backend says why and prepares again.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.

@@ -42,6 +42,9 @@
 
 ### Fixed
 
+- Experimental, off by default: `HAIRSPRING_DHYVE_CORE` now decides which host core runs a dhyve guest's processor. Before, it held only
+  the VM program's process, and the guest ran on host core 0. By default the guest now runs on core 1. Every dhyve input id changes
+  once, so saves kept by an earlier build are not used, and a kept save is used only on the core it was made on.
 - `POST /api/runs` refuses an unknown field with a 400. Before, a `max_trials` put beside `budget` was ignored and the run used the
   target's own number.
 - A sweep whose caller said how many seeds to run, and which ends before its last seed with no failure, is now stored as

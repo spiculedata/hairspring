@@ -26,6 +26,14 @@ fn without_removed_prefix(mut all: Vec<String>) -> Vec<String> {
     all
 }
 
+/// The reference gave the VM program no `-p`, so the guest's processor ran on host core 0 and not on the core of `cpuset -l`.
+/// Such a start is refused now. The recorded one is approved with the option put in, and only then.
+fn with_guest_core(mut start: Vec<String>) -> Vec<String> {
+    let name = start.len() - 1;
+    start.splice(name..name, ["-p".to_string(), "0:1".to_string()]);
+    start
+}
+
 /// A recorded command as it is now: the list in the fixture under `key`, without the removed prefix.
 fn recorded(fixture: &Value, key: &str) -> Vec<String> {
     without_removed_prefix(list(&fixture[key]))
@@ -96,10 +104,10 @@ fn the_reference_accepted_its_own_r4_and_r5_and_so_does_the_allow_list() {
     let reference = reference();
     assert_eq!(reference.fixture["reference_accepted"]["R4"], "R4");
     assert_eq!(reference.fixture["reference_accepted"]["R5"], "R5");
+    let r4 = recorded(&reference.fixture, "r4");
+    assert_eq!(reference.commands.check(&r4), Err(Refusal::NotAllowed));
     assert_eq!(
-        reference
-            .commands
-            .check(&recorded(&reference.fixture, "r4")),
+        reference.commands.check(&with_guest_core(r4)),
         Ok(Approved::Bhyve)
     );
     assert_eq!(
@@ -135,7 +143,7 @@ fn what_the_reference_refused_the_allow_list_refuses() {
             .check(&reference.commands.checkpoint(&foreign)),
         Err(Refusal::NotAllowed)
     );
-    let mut core_zero = recorded(&reference.fixture, "r4");
+    let mut core_zero = with_guest_core(recorded(&reference.fixture, "r4"));
     core_zero[5] = "0".to_string();
     assert_eq!(
         reference.commands.check(&core_zero),

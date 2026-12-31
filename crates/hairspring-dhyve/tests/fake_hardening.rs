@@ -370,6 +370,23 @@ fn a_start_runs_under_cpuset_on_the_pinned_core() {
 }
 
 #[test]
+fn a_prepare_and_a_trial_hold_the_guest_s_processor_to_the_set_core() {
+    for core in [1, 3] {
+        let mut rig = Rig::new(&format!("h-guest-core-{core}"));
+        rig.host.core = core;
+        let session = rig.session();
+        let prepared = session.prepare(INPUTS).unwrap();
+        session
+            .restore_trial(&prepared, 0, INPUTS.with_seed(7))
+            .unwrap();
+        let calls = rig.calls();
+        let count = |want: &str| calls.iter().filter(|c| *c == want).count();
+        assert_eq!(count(&format!("cpuset -l {core}")), 2, "{calls:?}");
+        assert_eq!(count(&format!("guest core {core}")), 2, "{calls:?}");
+    }
+}
+
+#[test]
 fn a_checkpoint_made_by_another_module_is_refused() {
     let rig = Rig::new("h-module");
     rig.ctl(&["checkpoint=old_module"]);

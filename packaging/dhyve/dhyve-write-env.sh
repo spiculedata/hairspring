@@ -7,7 +7,7 @@
 # --prefix  the install prefix of dhyve-host-setup.sh (bin/bhyve, bin/bhyvectl and lib/ are read from it).
 # --state   the state directory (must exist).
 # --kernel, --initrd  the guest kernel and initial RAM disk, as absolute paths.
-# --core    the host core the VM program is started on: 1, 2 or 3 (default 1). The guest's own processor runs on core 0 all the same.
+# --core    the host core a VM is pinned to: 1, 2 or 3 (default 1).
 # --stamp   a fixed session stamp such as 20261201T0540Z. Leave it out and the backend takes a stamp from its own
 #           counter for each session, which is what you want unless you are repeating a named session.
 # --out     the file to write. It is not overwritten if it differs; the same content is accepted again.
