@@ -482,3 +482,14 @@ fn a_stop_asked_for_before_the_machine_starts_is_a_cancelled_run_and_starts_no_m
         assert!(rig.starts().is_empty(), "{name}: no machine was started");
     }
 }
+
+#[test]
+fn a_program_that_never_gets_ready_after_a_start_that_began_too_early_does_not_wait_out_its_time() {
+    let rig = ready_rig("rb-early");
+    rig.modes(&["user began_early never_ready", "user", "user"]);
+    let began = std::time::Instant::now();
+    let out = run(&rig, &ready_spec(&rig, Some(100)), 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(rig.start_words().len(), 3, "two prepares and one seed");
+    assert!(began.elapsed() < std::time::Duration::from_secs(60));
+}
