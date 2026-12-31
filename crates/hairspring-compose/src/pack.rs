@@ -213,7 +213,7 @@ fn unreadable_files(plan: &Plan, sources: &[Source]) -> Vec<String> {
             };
             if file.mode & bit == 0 && matches!(sources[file.index], Source::File(_)) {
                 notices.push(format!(
-                    "service {}: runs as user {}, which may not read {}: its file has the mode {:04o}, and in the service it belongs to user {}. Make the file readable for all, or set `uid`",
+                    "service {}: runs as user {}, which may not read {}: its file has the mode {:04o}, and in the service it belongs to user {}. Make the file readable for all",
                     service.name, service.uid, file.path, file.mode, file.uid
                 ));
             }

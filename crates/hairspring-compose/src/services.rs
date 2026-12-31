@@ -36,6 +36,9 @@ impl Bind {
     }
 }
 
+/// The user, the group and the mode of a file.
+type Rights = (u32, u32, u32);
+
 /// Where the bytes of a secret or config come from.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Source {
@@ -214,30 +217,47 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The mode of a secret or config. Compose mounts a file as it is, and takes a `mode` only for what comes from a variable.
-    fn mode(&mut self, what: &str, used: &Value, source: &Source) -> Result<u32, String> {
-        let written = match &used["mode"] {
-            Value::Null => None,
-            // `"0440"`, which is how Docker prints it.
-            mode => Some(octal(mode).ok_or_else(|| format!("`{what}.mode` {FORM}"))?),
+    /// The owner, group and mode of a secret or config. Compose mounts a file as it is, and takes these keys only for what
+    /// comes from a variable.
+    fn rights(&mut self, what: &str, used: &Value, source: &Source) -> Result<Rights, String> {
+        let written = |key: &str, read: fn(&Value) -> Option<u32>| match &used[key] {
+            Value::Null => Ok(None),
+            value => read(value)
+                .map(Some)
+                .ok_or_else(|| format!("`{what}.{key}` {FORM}")),
         };
+        // The mode is `"0440"`, which is how Docker prints it.
+        let (uid, gid, mode) = (
+            written("uid", id)?,
+            written("gid", id)?,
+            written("mode", octal)?,
+        );
         let Source::File(path) = source else {
-            return Ok(written.unwrap_or(SECRET_MODE));
-        };
-        let found = std::fs::metadata(path);
-        let found = found.map_err(|e| {
-            let shown = near(self.project_dir, path);
-            format!("the file {shown} of `{what}` cannot be read: {e}")
-        })?;
-        let own = found.mode() & MODE_BITS;
-        if written.is_some_and(|mode| mode != own) {
-            self.notices.push(format!(
-                "service {}: the `mode` in `{what}` has no effect: {} keeps the mode it has here ({own:04o}), as with Docker Compose",
-                self.name,
-                near(self.project_dir, path)
+            return Ok((
+                uid.unwrap_or(0),
+                gid.unwrap_or(0),
+                mode.unwrap_or(SECRET_MODE),
             ));
-        }
-        Ok(own)
+        };
+        let shown = near(self.project_dir, path);
+        let found = std::fs::metadata(path)
+            .map_err(|e| format!("the file {shown} of `{what}` cannot be read: {e}"))?;
+        let own = found.mode() & MODE_BITS;
+        let lost = [("uid", uid, 0), ("gid", gid, 0), ("mode", mode, own)];
+        let lost = lost
+            .iter()
+            .filter(|(_, written, has)| written.is_some_and(|w| w != *has));
+        let lost: Vec<String> = lost.map(|(key, ..)| format!("`{key}`")).collect();
+        let (keys, have) = match lost.as_slice() {
+            [] => return Ok((0, 0, own)),
+            [one] => (one.clone(), "has"),
+            [first @ .., last] => (format!("{} and {last}", first.join(", ")), "have"),
+        };
+        self.notices.push(format!(
+            "service {}: the {keys} in `{what}` {have} no effect, as with Docker Compose: {shown} keeps the mode it has here ({own:04o}), and in the service it belongs to root",
+            self.name
+        ));
+        Ok((0, 0, own))
     }
 
     fn files(&mut self, service: &Value, places: &mut Places) -> Result<Vec<File>, String> {
@@ -257,14 +277,11 @@ impl<'a> Builder<'a> {
                 } else {
                     places.take(&format!("{folder}/{target}"))?
                 };
-                let owner = |key: &str| match &used[key] {
-                    Value::Null => Ok(0),
-                    value => id(value).ok_or_else(|| format!("`{kind}.{key}` {FORM}")),
-                };
+                let (uid, gid, mode) = self.rights(kind, used, &source)?;
                 files.push(File {
-                    uid: owner("uid")?,
-                    gid: owner("gid")?,
-                    mode: self.mode(kind, used, &source)?,
+                    uid,
+                    gid,
+                    mode,
                     index: place(&mut self.files, source),
                     path,
                 });

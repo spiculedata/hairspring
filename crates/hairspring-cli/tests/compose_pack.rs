@@ -406,7 +406,7 @@ fn a_mounted_project_folder_does_not_get_the_pack_that_is_being_made() {
     let said = text(&output);
     assert_eq!(output.status.code(), Some(0), "{said}");
     assert!(
-        said.contains("written into ., which a service mounts"),
+        said.contains("written into the project folder, which a service mounts"),
         "{said}"
     );
     let members = made.members();
@@ -511,6 +511,49 @@ fn what_a_volume_starts_with_is_in_the_figure_for_the_memory() {
     assert!(said.contains(" 5 MiB of files"), "{said}");
     let said = with("volume-empty", "/other");
     assert!(said.contains(" 3 MiB of files"), "{said}");
+}
+
+#[test]
+fn the_number_of_files_that_a_volume_starts_with_is_in_the_figure_for_the_memory() {
+    // 8000 names fit the smallest guest, and twice as many do not.
+    let with = |name: &str, target: &str| {
+        let mut project = one_service();
+        let volume = json!([{"type": "volume", "source": "v", "target": target}]);
+        project["services"]["check"]["volumes"] = volume;
+        let made = Project::new(name, &project);
+        let mut tar = TestTar::new().dir("data").dir("etc");
+        tar = tar.file("etc/passwd", b"app:x:7:8::/home/app:/bin/sh\n");
+        for n in 0..8000 {
+            tar = tar.file(&format!("data/{n}"), b"");
+        }
+        made.write("tar", &tar.end());
+        made.packs()
+    };
+    let (copied, empty) = (with("names", "/data"), with("no-names", "/other"));
+    assert!(empty.contains("of at least 256;"), "{empty}");
+    assert!(!copied.contains("of at least 256;"), "{copied}");
+}
+
+#[test]
+fn a_secret_that_the_user_may_read_through_another_group_is_no_notice() {
+    let said = |name: &str, groups: &[u8]| {
+        let mut project = one_service();
+        project["services"]["check"]["secrets"] = json!([{"source": "s"}]);
+        let made = Project::new(name, &project);
+        project["secrets"] = json!({"s": {"file": made.0.join("pw")}});
+        made.write("project", project.to_string().as_bytes());
+        made.write("pw", b"x");
+        let mode = std::fs::Permissions::from_mode(0o640);
+        std::fs::set_permissions(made.0.join("pw"), mode).unwrap();
+        let tar = TestTar::new()
+            .dir("etc")
+            .file("etc/passwd", b"app:x:7:8::/home/app:/bin/sh\n")
+            .file("etc/group", groups);
+        made.write("tar", &tar.end());
+        made.packs()
+    };
+    assert!(said("not-in-group", b"root:x:0:\n").contains("may not read /run/secrets/s"));
+    assert!(!said("in-group", b"root:x:0:app\n").contains("may not read"));
 }
 
 #[test]
