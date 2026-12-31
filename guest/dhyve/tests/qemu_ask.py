@@ -74,7 +74,7 @@ def main():
 
     def ask(name, wanted, field=None, **req):
         """Restores the save with the request and checks each pattern against the console."""
-        machines.append(qemu_branch.Machine(a, os.path.join(a.scratch, "m%d" % len(machines)), initrd, 42, 1, save, field or request(**req)))
+        machines.append(qemu_branch.Machine(a, os.path.join(a.scratch, "m%d" % len(machines)), initrd, 42, 1, save, ask=field or request(**req)))
         text = machines[-1].go_on().finish()
         for pattern in wanted:
             check("%s: %s" % (name, pattern), re.search(pattern, text, re.M), text)
