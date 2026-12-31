@@ -56,12 +56,10 @@ fn sweep(
     let mut r = rig_with(name, &script, false, vec![], |_| {});
     configure(&mut r, trials, width);
     let (engine, _dir): (Engine, _) = r.engine();
-    engine
-        .run(
-            &RunRequest::new("svc", 1).with_mode(RunMode::Sweep),
-            &mut |_| true,
-        )
-        .unwrap()
+    let req = RunRequest::new("svc", 1).with_mode(RunMode::Sweep);
+    hairspring_engine::judged::checked(|sink| {
+        engine.run(&req.with_judged_sink(sink), &mut |_| true)
+    })
 }
 
 fn seed_of(f: &FailureReport) -> u64 {

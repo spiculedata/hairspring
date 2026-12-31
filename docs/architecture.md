@@ -262,6 +262,20 @@ Stored run mode).
   simulation target), run in the same batches of `parallelism`, judged in seed order, bounded by the trial budget, the
   wall-clock budget and, for simulations, the step budget. The progress callback is called after every batch and a
   cancel keeps the trials judged so far.
+- **Stored as judged.** A backend hands over each row once nothing can change it any more (on Hermit a violation is
+  first confirmed), and each failure that will be in its result (`hairspring_engine::judged`). A thread beside the run
+  stores them: a failing trial at once, passing trials together at most about 100 ms later (a remote worker sends them
+  about once a second). The run never waits for the store. It does share the computer
+  with it: storing early costs one more write for each trial, and that write costs more with PostgreSQL than with SQLite.
+  When the run ends, only the rows not stored yet are added, so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
+  refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
+  later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
+  stored twice. If the last attempt fails nothing, the run is stored as failed all the same, and its error says that the failure is an earlier attempt's. The same holds
+  when only the failing trial's row was stored and not its failure: before that row is dropped, a `failing_trial_dropped` event of the run notes the
+  seed, the trial and its reason, and a passing retry does not make the run pass. What the
+  store fails to take is handed to it again four times a second (by a remote worker once a second). A run that is killed loses at most what was judged in the last moment, and
+  what the store had not taken by then; so does a cancelled one. A remote worker sends the bundle
+  of a failure with the run's result, so for a remote run that is cancelled the failing trial is kept, with its seed and reason, and the bundle is not.
 - **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout, `cut` for a trial the
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
   it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
@@ -329,8 +343,8 @@ Stored run mode).
   dhyve search is `inconclusive` too, with `no_answer` in its outcome in place of the sweep summary. Simulation and
   WebAssembly searches have no such outcome: a wasm trial cut by the run's wall clock is the run's own limit, and fuel
   exhaustion is a violation.
-  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (rows
-  an earlier attempt left are not read). Any violation row makes the run `failed`, with no failure record, so its text
+  The server does not take a worker's word for a pass or an `inconclusive` over the rows it holds for the attempt (of the
+  rows an earlier attempt left it reads only whether one is a violation). Any violation row makes the run `failed`, with no failure record, so its text
   says "a trial was a violation, but the worker sent no failure record" and names the lowest violating seed and its
   trial (the row's reason is the guest's text, so it stays on the trial). A run in which every row it holds is
   unrated is an `error`, unless rows are missing (fewer held than the worker reported), when it is `inconclusive`; a

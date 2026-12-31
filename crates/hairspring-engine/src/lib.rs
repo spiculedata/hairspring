@@ -18,6 +18,7 @@ mod format_sweep;
 pub mod guest_env;
 pub mod head_tail;
 pub mod hermit_args;
+pub mod judged;
 pub mod kept_output;
 pub mod mode;
 pub mod no_answer;
