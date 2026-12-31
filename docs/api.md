@@ -555,7 +555,7 @@ The request and who made it are recorded before anything starts, and nothing sta
 another gets `429` with `Retry-After`, and is not queued. There is no limit on the whole time and no way to cancel: the trial is repeated first, which can take
 many minutes, and stopping the server is the only way to end it early.
 
-An experiment never goes beside a dhyve run of the server's own workers. While such a run is going, or any dhyve run waits in the queue, `POST` answers `409` with
+An experiment never goes beside a dhyve run of the server's own workers. While such a run is going, or a cancelled one is still being ended (it already reads `cancelled`), or any dhyve run waits in the queue, `POST` answers `409` with
 `"code":"exec_host_busy"` and nothing is recorded. The queue is that of the results database: when several servers share one, a run that waits for another
 server or for a remote worker blocks an experiment here too. While an experiment runs, a worker that takes such a run waits with it (it shows as `running`).
 A run that still waits when the server is stopped is not started and goes back to the queue; this counts as one of the three times a run is taken up. It still reads
