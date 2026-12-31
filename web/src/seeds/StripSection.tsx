@@ -7,7 +7,6 @@ import {
   STRIP_COUNTS_CAPTION,
   STRIP_NOTE,
   STRIP_TITLE,
-  stripSummary,
   stripTruncated,
 } from '../wording';
 import { StripCanvas } from './StripCanvas';
@@ -56,9 +55,8 @@ export function StripSection({ strip, loading, error, onOpen }: Props) {
   return (
     <section aria-labelledby="strip-title">
       <h2 id="strip-title">{STRIP_TITLE}</h2>
-      <p>{stripSummary(countCodes(strip.codes))}</p>
-      <p className="muted">{STRIP_NOTE}</p>
       <StripCanvas codes={strip.codes} onOpen={onOpen} />
+      <p className="muted">{STRIP_NOTE}</p>
       {loading && <p className="muted">{LOADING_TRIALS}</p>}
       {strip.truncated && <p className="note">{stripTruncated(MAX_STRIP_TRIALS)}</p>}
       {error !== undefined && <ErrorLine message={error} />}

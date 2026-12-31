@@ -7,7 +7,7 @@ const passed = (trials: number, completion?: RunCompletion) => runOutcome({ stat
 describe('runOutcome for a passed run whose completion is known', () => {
   it('shows "No failure seen" with the trial count, never "passed" and never a planned count it was not given', () => {
     const o = passed(30, { kind: 'complete' });
-    expect(o).toMatchObject({ label: 'No failure seen', scope: '30 trials', tone: 'good' });
+    expect(o).toMatchObject({ label: 'No failure seen', scope: '30 trials', tone: 'idle' });
     expect(o.scope).not.toMatch(/planned/);
     expect(passed(1, { kind: 'complete' }).scope).toBe('1 trial');
     expect(passed(4790, { kind: 'complete' }).scope).toBe('4,790 trials');

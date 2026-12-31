@@ -6,12 +6,12 @@
   padding: .4rem .9rem;
   border: 0;
   border-bottom: 3px solid transparent;
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
   background: transparent;
   color: var(--text-muted);
 }
 .tabs [role="tab"]:hover { background: var(--surface-2); color: var(--text); }
-.tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
 .tabs [role="tab"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .tabs .count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 

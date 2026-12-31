@@ -1,23 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { stripBinText, STRIP_KEYS_NOTE, stripSummary } from '../wording';
-import { binStrip, countCodes, keyToBin, nextNotableBin, worstTrial, type StripBin, type StripCode } from './strip';
-import { layoutBars, STRIP_HEIGHT } from './stripLayout';
+import { drawStrip } from './drawStrip';
+import { binStrip, countCodes, keyToBin, marksFor, nextNotableBin, worstTrial, type StripBin } from './strip';
+import { STRIP_HEIGHT } from './stripLayout';
+import { useCanvasTheme } from './useCanvasTheme';
 
-/** CSS variable that colours each class. Colour only adds emphasis: height, the table and the words say the same. */
-const COLOUR_VARS: Readonly<Record<StripCode, string>> = {
-  v: '--bad',
-  x: '--gap',
-  u: '--muted',
-  i: '--gap',
-  e: '--muted',
-  '-': '--line',
-  p: '--good',
-};
-const ACTIVE_VAR = '--fg';
-/** Used only when a token is missing; the canvas resolves it against its own text colour. */
-const FALLBACK_COLOUR = 'currentColor';
-
-function useWidth(ref: RefObject<HTMLDivElement | null>): number {
+/** The width of an element in whole pixels, kept up to date. */
+export function useWidth(ref: RefObject<HTMLDivElement | null>): number {
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = ref.current;
@@ -32,65 +21,51 @@ function useWidth(ref: RefObject<HTMLDivElement | null>): number {
   return width;
 }
 
-function colour(style: CSSStyleDeclaration, name: string): string {
-  return style.getPropertyValue(name).trim() || FALLBACK_COLOUR;
-}
-
-function draw(canvas: HTMLCanvasElement, bins: readonly StripBin[], width: number, active: number | undefined): void {
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * ratio));
-  canvas.height = Math.round(STRIP_HEIGHT * ratio);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, STRIP_HEIGHT);
-  const style = getComputedStyle(canvas);
-  const bars = layoutBars(bins, width, STRIP_HEIGHT);
-  for (const bar of bars) {
-    ctx.fillStyle = colour(style, COLOUR_VARS[bar.code]);
-    ctx.fillRect(bar.x, STRIP_HEIGHT - bar.h, bar.w, bar.h);
-  }
-  const mark = active === undefined ? undefined : bars[active];
-  if (mark) {
-    ctx.strokeStyle = colour(style, ACTIVE_VAR);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(mark.x - 1, 1, mark.w + 2, STRIP_HEIGHT - 2);
-  }
-}
-
 interface Props {
   codes: string;
   /** Open the table at this trial (its sequence number). */
   onOpen: (trial: number) => void;
+  /** The trial the page is about, marked in the strip. */
+  here?: number;
+  /** What the keys do, in words. */
+  keysNote?: string;
+  /** What pressing a mark does, shown after the counts. */
+  pressNote?: string;
 }
 
 /**
- * The strip, drawn on a canvas: one pixel per trial while there are no more trials than pixels, and a mark per group of
- * trials (showing the worst in it) past that. The canvas is decoration; the control is the slider around it, which
+ * The strip, drawn on a canvas: a mark per trial while they stand apart, and past that a mark per group of trials that
+ * shows the share that failed. The canvas is decoration; the control is the slider around it, which
  * keyboard users operate and which reads out the same words the counts table below it gives.
  */
-export function StripCanvas({ codes, onOpen }: Props) {
+export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE, pressNote }: Props) {
+  const keysId = useId();
+  const theme = useCanvasTheme();
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const width = useWidth(wrap);
-  const bins = useMemo(() => binStrip(codes, width), [codes, width]);
+  const bins = useMemo(() => binStrip(codes, marksFor(codes.length, width)), [codes, width]);
   const [active, setActive] = useState<number>();
   const current = active === undefined ? undefined : bins[active];
 
+  const hereBin = here === undefined ? -1 : bins.findIndex((b) => here >= b.start && here < b.end);
+
   useEffect(() => {
-    if (canvas.current && bins.length > 0) draw(canvas.current, bins, width, active);
-  }, [bins, width, active]);
+    if (canvas.current && bins.length > 0) {
+      drawStrip(canvas.current, bins, { width, height: STRIP_HEIGHT, active, here: hereBin < 0 ? undefined : hereBin });
+    }
+  }, [bins, width, active, hereBin, theme]);
 
   const textOf = (bin: StripBin | undefined): string =>
     bin === undefined ? stripSummary(countCodes(codes)) : stripBinText(bin.start, bin.end, countCodes(codes.slice(bin.start, bin.end)));
 
   const open = (bin: StripBin | undefined) => bin && onOpen(worstTrial(codes, bin));
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const from = active ?? 0;
+    const from = active ?? Math.max(0, hereBin);
     if (e.key === 'Enter' || e.key === ' ') {
       open(bins[from]);
     } else if (e.key === 'n' || e.key === 'p') {
-      const next = nextNotableBin(bins, active ?? (e.key === 'n' ? -1 : bins.length), e.key === 'n' ? 1 : -1);
+      const next = nextNotableBin(bins, active ?? (hereBin >= 0 ? hereBin : e.key === 'n' ? -1 : bins.length), e.key === 'n' ? 1 : -1);
       if (next === undefined) return;
       setActive(next);
     } else {
@@ -116,9 +91,9 @@ export function StripCanvas({ codes, onOpen }: Props) {
         aria-label="Judged trials, in judging order"
         aria-valuemin={0}
         aria-valuemax={Math.max(0, bins.length - 1)}
-        aria-valuenow={active ?? 0}
+        aria-valuenow={active ?? Math.max(0, hereBin)}
         aria-valuetext={textOf(current)}
-        aria-describedby="strip-keys"
+        aria-describedby={keysId}
         style={{ height: STRIP_HEIGHT }}
         onKeyDown={onKeyDown}
         onMouseMove={(e) => setActive(binAt(e.clientX))}
@@ -130,8 +105,9 @@ export function StripCanvas({ codes, onOpen }: Props) {
       <p className="muted strip-status" role="status">
         {textOf(current)}
       </p>
-      <p id="strip-keys" className="muted strip-keys">
-        {STRIP_KEYS_NOTE}
+      {pressNote !== undefined && <p className="muted strip-press">{pressNote}</p>}
+      <p id={keysId} className="muted strip-keys">
+        {keysNote}
       </p>
     </>
   );

@@ -72,7 +72,7 @@ export function PropertiesCompared({ a, b }: { a: Side<PropertyRow>; b: Side<Pro
       </ScrollRegion>
       {pairs.length > limit && (
         <p>
-          <button type="button" onClick={() => setLimit(limit + STEP)}>
+          <button type="button" className="secondary" onClick={() => setLimit(limit + STEP)}>
             {w.showMore(limit, pairs.length)}
           </button>
         </p>

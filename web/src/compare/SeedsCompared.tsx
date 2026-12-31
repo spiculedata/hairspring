@@ -128,7 +128,7 @@ export function SeedsCompared({ runA, runB, a, b }: Props) {
       )}
       {rows.length > limit && (
         <p>
-          <button type="button" onClick={() => setLimit(limit + STEP)}>
+          <button type="button" className="secondary" onClick={() => setLimit(limit + STEP)}>
             {w.showMore(limit, rows.length)}
           </button>
         </p>

@@ -77,8 +77,8 @@ describe('FailuresTable', () => {
     expect(withFinding).toContain('Server state: confirmed');
     const without = renderToString(<FailuresTable failures={[failure()]} />);
     expect(text(without)).not.toContain('State');
-    expect(without.match(/<th[ >]/g)).toHaveLength(7);
-    expect(withFinding.match(/<th[ >]/g)).toHaveLength(8);
+    expect(without.match(/<th[ >]/g)).toHaveLength(6);
+    expect(withFinding.match(/<th[ >]/g)).toHaveLength(7);
   });
 
   it('shows a state this browser does not know as Unknown, not as a rung', () => {

@@ -14,6 +14,9 @@ export const CHOOSE_OTHERS = 'Choose other runs';
 // ---- Choosing ----
 export const CHOOSE_BUTTON = 'Compare';
 export const RUN_ID_PROBLEM = 'A run id has letters, digits, hyphens and underscores only, such as run_1a2b3c.';
+export const CHOOSE_FIRST_TITLE = 'Choose the first run';
+export const CHOOSE_FIRST_NOTE = 'The newest runs. The next step lists the other runs of the same target.';
+export const NO_RUNS = 'No runs yet, so there is nothing to compare.';
 export const chooseTitle = (target: string): string => `Other runs of ${target}`;
 export const NO_OTHER_RUNS = 'There is no other run of this target among the newest runs. A run id can be typed in above.';
 export const OTHERS_NOTE = 'The newest runs of the same target. An older one can be typed in above by its id.';

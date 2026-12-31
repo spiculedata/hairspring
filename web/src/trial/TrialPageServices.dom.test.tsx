@@ -14,7 +14,7 @@ const service = (n: number, name: string, over: Partial<ServiceOutput> = {}): Se
   ...over,
 });
 
-function serve(body: TrialDetailResponse) {
+function serve(body: TrialDetailResponse, run?: unknown) {
   const outputs: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -25,6 +25,7 @@ function serve(body: TrialDetailResponse) {
         const from = new URL(url, 'http://x').searchParams.get('service') ?? 'test';
         return new Response(`first of ${from}\nsecond of ${from}\n`);
       }
+      if (run !== undefined && /\/runs\/run_0123$/.test(url)) return new Response(JSON.stringify(run));
       return /\/trials\/\d+$/.test(url) ? new Response(JSON.stringify(body)) : new Response('{"error":"not found"}', { status: 404 });
     }),
   );
@@ -64,6 +65,14 @@ describe('the output of a trial with several services', () => {
     await waitFor(() => expect(document.querySelector('[aria-current="location"]')?.textContent).toContain('second of 2'));
     expect((screen.getByLabelText('Service') as HTMLSelectElement).value).toBe('2');
     expect(screen.getByRole('tab', { name: 'stderr' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('leads back to the run by the name of its target, at an address that names a line as well', async () => {
+    serve(several(), { run: { id: 'run_0123', target: 'orders' }, failures: [] });
+    mount('?stream=stderr&line=2&service=2');
+    const trail = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    await waitFor(() => expect(trail.querySelectorAll('a')[1].textContent).toBe('orders'));
+    await waitFor(() => expect(document.querySelector('[aria-current="location"]')?.textContent).toContain('second of 2'));
   });
 
   it('has no choice of services when there is one program', async () => {
