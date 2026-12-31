@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import './tabs.css';
 
 export interface TabSpec {
@@ -36,6 +36,15 @@ export function targetIndex(key: string, index: number, count: number): number |
  */
 export function Tabs({ label, idPrefix, tabs, selected, onSelect, children }: TabsProps) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const row = useRef<HTMLDivElement>(null);
+  // On a phone the row scrolls sideways, and an address can open a tab that is past its edge.
+  useLayoutEffect(() => {
+    const tab = buttons.current.get(selected)?.getBoundingClientRect();
+    const box = row.current?.getBoundingClientRect();
+    if (tab === undefined || box === undefined || row.current === null) return;
+    if (tab.right > box.right) row.current.scrollLeft += tab.right - box.right;
+    else if (tab.left < box.left) row.current.scrollLeft -= box.left - tab.left;
+  }, [selected]);
   const tabId = (id: string) => `${idPrefix}-tab-${id}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -50,7 +59,7 @@ export function Tabs({ label, idPrefix, tabs, selected, onSelect, children }: Ta
 
   return (
     <>
-      <div className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      <div ref={row} className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
             key={t.id}

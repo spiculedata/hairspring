@@ -22,7 +22,7 @@ function SeedLink({ runId, trial }: { runId: string; trial: OutputTrial }) {
 function SeedList({ runId, trials, group, text }: { runId: string; trials: readonly OutputTrial[]; group: TrialGroup; text: TextState }) {
   if (trials.length === 0) return null;
   return (
-    <details open={group === 'failed' && text !== 'unknown'}>
+    <details className="output-seed-list" open={group === 'failed' && text !== 'unknown'}>
       <summary>{`${groupLabel(group)}: ${textLabel(text).toLowerCase()} (${formatCount(trials.length)})`}</summary>
       {trials.length > MAX_LISTED && <p className="muted">{seedsListed(MAX_LISTED, trials.length)}</p>}
       <ul>
@@ -40,8 +40,8 @@ export function OutputSeeds({ runId, seeds }: { runId: string; seeds: SeedsSoFar
   return (
     <section aria-labelledby="output-seeds-title">
       <h3 id="output-seeds-title">Seeds</h3>
-      <div className="table-scroll" role="region" aria-label="Trials with and without the text, scrollable" tabIndex={0}>
-        <table>
+      <div className="table-scroll output-seeds-scroll" role="region" aria-label="Trials with and without the text, scrollable" tabIndex={0}>
+        <table className="output-seeds">
           <thead>
             <tr>
               <th scope="col">Trials</th>

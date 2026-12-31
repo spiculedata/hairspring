@@ -234,3 +234,59 @@ fn a_directory_path_too_long_for_a_socket_is_refused_before_anything_starts() {
     assert_eq!(err.kind, InfraKind::Settings);
     assert!(rig.calls().is_empty());
 }
+
+const BEGAN_EARLY: &str = "the machine began before it was set up; this start cannot be used";
+
+fn starts(rig: &Rig) -> usize {
+    rig.start_words().len()
+}
+
+#[test]
+fn a_start_whose_guest_began_before_the_set_up_is_made_again_under_a_new_name() {
+    let rig = Rig::new("prep-early-once");
+    rig.modes(&["began_early", ""]);
+    let session = rig.session();
+    let prepared = session.prepare(INPUTS).unwrap();
+    assert_eq!(starts(&rig), 2);
+    assert_ne!(prepared.name.as_str(), FIRST_NAME);
+    let said = session.notices().join("\n");
+    assert!(
+        said.contains(&format!("{BEGAN_EARLY}. It is started again (2 of 3)")),
+        "{said}"
+    );
+    assert!(rig.vms().is_empty(), "{:?}", rig.vms());
+    // The first start had been saved, and neither its save nor its copy of the memory is left.
+    let saves = std::fs::read_dir(prepared.record.dir.parent().unwrap()).unwrap();
+    assert_eq!(saves.count(), 1);
+    let is_memory = |p: &std::path::PathBuf| p.ends_with("state_mem.bin");
+    assert!(!rig.left("bin").iter().any(is_memory));
+}
+
+#[test]
+fn three_such_starts_are_an_error_with_its_own_text() {
+    for mode in ["began_early", "no_start_lines"] {
+        let rig = Rig::new(&format!("prep-{}", mode.replace('_', "-")));
+        let e = failure_of(&rig, mode);
+        assert_eq!(e.kind, InfraKind::BeganEarly, "{mode}");
+        assert_eq!(e.to_string(), BEGAN_EARLY);
+        assert_eq!(starts(&rig), 3, "{mode}");
+        assert!(rig.vms().is_empty());
+    }
+}
+
+#[test]
+fn a_session_with_one_name_for_its_prepare_does_not_start_again() {
+    let mut rig = Rig::new("prep-early-stamp");
+    rig.host.session_stamp = Some(hairspring_dhyve::vmname::Stamp::from_counter(77));
+    let e = failure_of(&rig, "began_early");
+    assert_eq!(e.kind, InfraKind::BeganEarly);
+    assert_eq!(starts(&rig), 1);
+}
+
+#[test]
+fn another_error_of_a_start_that_shows_neither_line_keeps_its_own_text() {
+    let rig = Rig::new("prep-no-lines-other");
+    let e = failure_of(&rig, "no_start_lines shutdown_exit=3");
+    assert_eq!(e.kind, InfraKind::ShutdownFailed);
+    assert_eq!(starts(&rig), 1);
+}

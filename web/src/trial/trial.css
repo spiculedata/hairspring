@@ -1,8 +1,9 @@
 /* Results explorer: failure page. Every fact is also in words or a table cell; marks and bars only add emphasis. */
 .trial-header h1 { margin-bottom: .25rem; }
-.note { border-left: 4px solid var(--gap); padding-left: .75rem; margin: .5rem 0; }
+.note { border-left: var(--post) solid var(--gap); padding-left: .75rem; margin: .5rem 0; }
+.trial-steps { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0; padding: 0; list-style: none; }
 .failing { list-style: none; padding: 0; }
-.failing > li { border-left: 3px solid var(--bad); padding-left: .75rem; margin: .75rem 0; }
+.failing > li { border-left: var(--post) solid var(--bad); padding-left: .75rem; margin: .75rem 0; }
 .failing p { margin: .2rem 0; }
 .witness-line { overflow-wrap: anywhere; }
 
@@ -10,8 +11,11 @@ table.lanes, table.procs { margin-top: 0; min-width: 40rem; }
 table.lanes tbody th, table.procs tbody th { color: var(--fg); font-weight: 600; font-size: inherit; overflow-wrap: anywhere; }
 table.lanes td, table.procs td { overflow-wrap: anywhere; vertical-align: top; }
 
+table.lanes td.num, table.procs td.num { white-space: nowrap; overflow-wrap: normal; }
+table.lanes tbody th { min-width: 9rem; }
+
 /* A lane is drawn to its own thread's evaluation count; the mark sits at the witness's place within it. */
-.lane { display: block; position: relative; min-width: 8rem; height: 10px; background: var(--line); border-radius: 5px; margin-top: .45rem; }
+.lane { display: block; position: relative; min-width: 8rem; height: 10px; background: var(--line); border-radius: var(--radius-s); margin-top: .45rem; }
 .lane-mark { position: absolute; top: -5px; transform: translateX(-50%); color: var(--bad); font-weight: 700; line-height: 1; }
 
 pre.output-tail { max-height: 22rem; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
@@ -27,7 +31,7 @@ pre.slices { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; 
 .note.caveat { font-weight: 600; }
 
 /* Taller lanes, each with the label of its own scale beneath it. */
-table.lanes .lane { height: 22px; border-radius: 11px; margin-top: .2rem; min-width: 12rem; }
+table.lanes .lane { height: 22px; margin-top: .2rem; min-width: 12rem; }
 table.lanes .lane-mark { top: 0; font-size: 1.1rem; }
 .lane-scale { display: block; font-size: .8rem; margin-top: .15rem; }
 
@@ -35,7 +39,7 @@ table.lanes .lane-mark { top: 0; font-size: 1.1rem; }
 .output-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .5rem 0; }
 .output-tabs { display: flex; gap: .25rem; }
 .output-tabs .tab { background: var(--bg); color: var(--fg); border-color: var(--border-strong); }
-.output-tabs .tab-on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.output-tabs .tab-on { background: var(--accent-soft); color: var(--fg); box-shadow: inset 0 -3px 0 var(--accent); }
 .inline-check { flex-direction: row; align-items: center; gap: .4rem; }
 .output-tail .ln { display: inline-block; min-width: 3.5ch; margin-right: 1ch; text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
 .output-tail .out-hit { background: var(--accent-soft); }

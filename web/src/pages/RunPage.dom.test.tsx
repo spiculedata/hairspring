@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from '../explorer/fixtures';
+import { header, page } from '../explorer/fixtures';
 import { NO_FAILURES_YET } from '../wording';
 import type { FailureSummary, Run, RunDetail } from '../types';
+import { stripPage } from '../seeds/fixtures';
 import { RunPage } from './RunPage';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -32,7 +33,7 @@ const failure: FailureSummary = {
   created_at: 2,
 };
 
-function serve(detail: RunDetail, events?: string) {
+function serve(detail: RunDetail, events?: string, codes?: string) {
   return vi.fn(async (url: string) => {
     const u = String(url);
     if (u.includes('/events') && events !== undefined) return new Response(events);
@@ -40,14 +41,16 @@ function serve(detail: RunDetail, events?: string) {
     if (u === '/api/targets') return json({ targets: [{ name: 'g', kind: 'process', description: '', budget: {}, backend: 'dhyve', capabilities: { shared_start: true } }] });
     if (u.includes('/properties')) return json(page());
     if (u.includes('/coverage')) return json({}, 404);
+    if (u.includes('/strip')) return codes === undefined ? json({}, 404) : json(stripPage({ codes }));
+    if (u.includes('/trials')) return json({ run_id: 'run_1', trials: [], next_cursor: null, scanned_trials: 0 });
     if (u.startsWith('/api/runs/run_1')) return json(detail);
     return json({}, 404);
   });
 }
 
-const mount = async (search: string, detail: RunDetail = { run, failures: [failure] }, events?: string) => {
+const mount = async (search: string, detail: RunDetail = { run, failures: [failure] }, events?: string, codes?: string) => {
   window.history.replaceState({}, '', `/runs/run_1${search}`);
-  vi.stubGlobal('fetch', serve(detail, events));
+  vi.stubGlobal('fetch', serve(detail, events, codes));
   const view = render(<RunPage id="run_1" />);
   await waitFor(() => expect(screen.queryByText(/Loading run/)).toBeNull());
   return view;
@@ -87,7 +90,7 @@ describe('RunPage tabs', () => {
     expect(tab(/^Properties/).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => expect(screen.getByRole('tabpanel').querySelector('table')).not.toBeNull());
     expect(screen.queryByText('lease handed out twice')).toBeNull();
-    expect(screen.queryByRole('link', { name: /Browse every judged seed/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Judged trials' })).toBeNull();
   });
 
   it('opens the tab the address names', async () => {
@@ -130,9 +133,25 @@ describe('RunPage tabs', () => {
 
   it('keeps the facts, the run panel and the actions above the tabs on every tab', async () => {
     await mount('?tab=activity');
-    expect(screen.getByText('lock-lease')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: /lock-lease/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel run' })).toBeTruthy();
     expect(screen.getByText('Seed')).toBeTruthy();
+  });
+
+  it('opens a failed run that reported no property on its failures, with no filters over nothing', async () => {
+    const none = { degraded: 0, perturbing: 0, inconclusive: 0, report_missing: 0 };
+    const empty = { ...page({ header: header({ excluded: none }) }), counts_by_status: {}, properties: [], total: 0 };
+    const others = serve({ run: { ...run, state: 'failed' }, failures: [failure] });
+    window.history.replaceState({}, '', '/runs/run_1');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/properties') ? json(empty) : others(url))));
+    render(<RunPage id="run_1" />);
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs[0]?.textContent).toContain('Failures');
+    expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tab(/Properties/));
+    expect(window.location.search).toBe('?tab=properties');
+    expect(await screen.findByText(/No trial of this run reported a property/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Filter by id prefix/)).toBeNull();
   });
 
   it('shows the activity log only on the Activity tab', async () => {
@@ -162,7 +181,7 @@ describe('RunPage tabs', () => {
     const strip = { run_id: 'run_1', first_seq: 0, codes: '', legend: [], next_cursor: null, scanned_trials: 0 };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/strip') ? json(strip) : others(url))));
     render(<RunPage id="run_1" />);
-    await waitFor(() => expect(screen.getByText(/stored/)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/stored/).length).toBeGreaterThan(0));
     expect(document.body.textContent).toContain('5 trials');
     expect(document.body.textContent).not.toMatch(/No seed has been judged|before a seed was judged/);
   });
@@ -177,10 +196,37 @@ describe('RunPage tabs', () => {
     expect(screen.getByText(NO_FAILURES_YET)).toBeTruthy();
   });
 
-  it('links to the seed explorer from Seeds and trials, which keeps its own address', async () => {
-    await mount('?tab=seeds');
-    const link = screen.getByRole('link', { name: /Browse every judged seed/ });
-    expect(link.getAttribute('href')).toBe('/runs/run_1/seeds');
+  it('shows the seed explorer in the Seeds tab, under the same title, and gives it its own address', async () => {
+    await mount('?tab=seeds', undefined, undefined, 'ppv');
+    expect(screen.getByRole('heading', { level: 1, name: /lock-lease/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Judged trials' })).toBeTruthy();
+    expect(screen.getAllByRole('slider')).toHaveLength(1);
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds'));
+  });
+
+  it('goes to the address of the seeds, and back to the run, from the tab list', async () => {
+    await mount('');
+    fireEvent.click(tab(/^Seeds/));
+    expect(window.location.pathname).toBe('/runs/run_1/seeds');
+    fireEvent.click(tab(/^Failures/));
+    expect(window.location.pathname + window.location.search).toBe('/runs/run_1?tab=failures');
+  });
+
+  it('keeps the address of filtered seeds when the tab that is open is pressed again', async () => {
+    window.history.replaceState({}, '', '/runs/run_1/seeds?verdict=violation');
+    vi.stubGlobal('fetch', serve({ run, failures: [failure] }, undefined, 'ppv'));
+    render(<RunPage id="run_1" seeds />);
+    fireEvent.click(await screen.findByRole('tab', { name: /^Seeds/ }));
+    expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds?verdict=violation');
+  });
+
+  it('keeps the search of the output when the tab that is open is pressed again', async () => {
+    const address = '?tab=output&q=lost&stream=stderr&verdict=violation';
+    await mount(address);
+    expect(tab(/^Output/).getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByLabelText('Text in a line') as HTMLInputElement).value).toBe('lost');
+    fireEvent.click(tab(/^Output/));
+    expect(window.location.search).toBe(address);
   });
 
   it('moves between tabs with the arrow keys', async () => {
@@ -234,5 +280,48 @@ describe('RunPage before the first trial', () => {
     await mount('', { run: untried, failures: [] }, event(1, { ...waiting, message: 'a\u202eb<b>c</b>' }));
     await waitFor(() => expect(valueOf('Now')).toContain('<b>c</b>'));
     expect(valueOf('Now')).not.toContain('\u202e');
+  });
+});
+
+describe('RunPage, where to go next', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
+  const filled = (container: HTMLElement) => [...container.querySelectorAll('.actions .button:not(.secondary)')].map((e) => e.textContent);
+
+  it('shows the trail back to the run list', async () => {
+    await mount('');
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(trail.querySelector('a')?.getAttribute('href')).toBe('/runs');
+    expect(trail.textContent).toContain('lock-lease');
+  });
+
+  it('puts the failure first, and the first failing trial of the strip second', async () => {
+    const { container } = await mount('', undefined, undefined, 'ppvpv');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Open the first failing trial' }).getAttribute('href')).toBe('/runs/run_1/trials/2'));
+    expect(screen.getByRole('link', { name: 'Open the failure' }).getAttribute('href')).toBe('/failures/fail_1');
+    expect(filled(container)).toEqual(['Open the failure']);
+  });
+
+  it('makes the failing trial the next step where no failure is stored', async () => {
+    const { container } = await mount('', { run, failures: [] }, undefined, 'v');
+    await waitFor(() => expect(filled(container)).toEqual(['Open the first failing trial']));
+  });
+
+  it('offers no failing trial on a run whose trials did not fail, and draws no trace without trials', async () => {
+    await mount('', { run, failures: [] }, undefined, 'ppp');
+    await waitFor(() => expect(screen.getByRole('slider')).toBeTruthy());
+    expect(screen.queryByRole('link', { name: 'Open the first failing trial' })).toBeNull();
+    cleanup();
+    await mount('', { run, failures: [] });
+    expect(screen.queryByRole('slider')).toBeNull();
+  });
+
+  it('reads out the counts of the trace, which a canvas cannot', async () => {
+    await mount('', undefined, undefined, 'ppv');
+    const trace = await waitFor(() => screen.getByRole('slider'));
+    expect(trace.getAttribute('aria-valuetext')).toContain('3 judged: 1 failed');
   });
 });

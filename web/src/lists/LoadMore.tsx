@@ -48,6 +48,7 @@ export function LoadMore({ label, what, shown, hasMore, loading, endReached, onL
       {hasMore && (
         <p>
           <button
+            className="secondary"
             type="button"
             onClick={() => {
               if (!loading) onLoadMore();

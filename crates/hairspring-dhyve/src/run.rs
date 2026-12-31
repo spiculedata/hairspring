@@ -690,14 +690,22 @@ fn run_loop(
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         ordinal += seeds.len() as u64;
         if let [seed] = seeds[..] {
-            let began = Instant::now();
+            let mut began = Instant::now();
             let inputs = inputs.with_seed(seed);
-            let trial = if at_once > 1 {
+            let mut trial = if at_once > 1 {
                 session.restore_alone(&prepared, ordinal32, inputs)
             } else {
                 session.restore_trial(&prepared, ordinal32, inputs)
             };
-            match count.one(seed, trial, began, None) {
+            let mut cancelled = false;
+            if let Some(why) = wrong_stop_of(&trial) {
+                if count.may_go_again(progress, &mut cancelled) {
+                    began = Instant::now();
+                    trial = count.once_more(&prepared, seed, inputs, trial, &why);
+                }
+            }
+            let stop = count.one(seed, trial, began, None);
+            match stop.or_else(|| cancelled.then(|| Stop::Sweep(CANCELLED.to_string()))) {
                 Some(Stop::Now(outcome)) => return *outcome,
                 Some(Stop::Sweep(text)) => return count.end(Some(text)),
                 None => continue,
@@ -769,7 +777,7 @@ fn count_group(
         let before = |took| began.checked_sub(took).unwrap_or(began);
         let mut no_second_go = None;
         match &run {
-            Ok(trial) if trial.ended == Ended::Cap => {
+            Ok(trial) if trial.ended == Ended::Cap && trial.wrong_stop.is_none() => {
                 // Its time ran while it shared the host with others, so alone it may well end in time.
                 let why = if cancelled || stop.is_some() {
                     Some("the run ended")
@@ -800,6 +808,12 @@ fn count_group(
             // An error does not say how long its seed took. It is no more than the group did.
             Err(_) => began = before(group_took),
         }
+        if let Some(why) = wrong_stop_of(&run) {
+            if !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled) {
+                began = Instant::now();
+                run = count.once_more(prepared, *seed, inputs, run, &why);
+            }
+        }
         match count.one(*seed, run, began, no_second_go) {
             Some(Stop::Now(outcome)) => return Some(Stop::Now(outcome)),
             // The first reason is the one that would have ended the sweep.
@@ -809,6 +823,11 @@ fn count_group(
     }
     let was_cancelled = || Stop::Sweep(CANCELLED.to_string());
     stop.or_else(|| cancelled.then(was_cancelled))
+}
+
+/// Why nothing of `trial` may be used, when its VM did not stop where it was told to.
+fn wrong_stop_of(trial: &Result<TrialRun, InfraError>) -> Option<InfraError> {
+    trial.as_ref().ok()?.wrong_stop.clone()
 }
 
 /// The judgement of a trial that ran out of time beside others and was not run again alone, for `why`. What its own judgement says of
@@ -869,6 +888,38 @@ impl Count<'_> {
             message: format!("trial {}{how}", self.tally.trials + 1),
             input_id: None,
         })
+    }
+
+    /// Whether a seed whose VM did not stop where it was told to gets its second trial now. A session whose stamp is given has no
+    /// name for one. `cancelled` is set when the run was asked to stop.
+    fn may_go_again(
+        &self,
+        progress: &mut dyn FnMut(Progress) -> bool,
+        cancelled: &mut bool,
+    ) -> bool {
+        if self.session.host.session_stamp.is_some() || self.time_is_used() {
+            return false;
+        }
+        *cancelled = !self.say_next(progress, ", once more");
+        !*cancelled
+    }
+
+    /// The second and last trial of such a seed; `first` gave no answer, for `why`, and only its logs are kept.
+    fn once_more(
+        &self,
+        prepared: &crate::prepare::Prepared,
+        seed: u64,
+        inputs: Inputs,
+        first: Result<TrialRun, InfraError>,
+        why: &InfraError,
+    ) -> Result<TrialRun, InfraError> {
+        if let Ok(first) = &first {
+            self.session.clean_trial(first, true);
+        }
+        self.session.say(format!(
+            "seed {seed}: {why}. It is run once more, and only that counts"
+        ));
+        self.session.restore_again(prepared, inputs.with_seed(seed))
     }
 
     /// The end of the run after its last trial, or for `why`.

@@ -16,7 +16,7 @@ describe('ThemeSwitch', () => {
 
   it('is a labelled group of three buttons, system pressed by default', () => {
     const { getByRole, getAllByRole } = render(<ThemeSwitch />);
-    expect(getByRole('group', { name: 'Colour theme' })).toBeTruthy();
+    expect(getByRole('region', { name: 'Colour theme' })).toBeTruthy();
     const buttons = getAllByRole('button');
     expect(buttons.map((b) => b.textContent)).toEqual(['System', 'Light', 'Dark']);
     expect(buttons.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);

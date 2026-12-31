@@ -1,12 +1,13 @@
 import { api } from '../api';
+import { Crumbs } from '../components/Crumbs';
 import { ErrorBoundary, ErrorNotice } from '../components/ErrorBoundary';
 import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
-import { comparePath, isRunId, useSearch } from '../router';
+import { comparePath, isRunId, runPath, useSearch } from '../router';
 import type { RunDetail } from '../types';
 import { usePolling, type Polled } from '../usePolling';
-import { ChooseRuns, OtherRuns } from './ChooseRuns';
+import { ChooseRuns, NewestRuns, OtherRuns } from './ChooseRuns';
 import './compare.css';
 import { budgetsDiffer, inputsOf } from './compareModel';
 import * as w from './compareWording';
@@ -179,7 +180,12 @@ function Body({ a, b }: { a: string | undefined; b: string | undefined }) {
   if (a !== undefined && b !== undefined) return <Pair a={a} b={b} />;
   if (a !== undefined) return <OneChosen id={a} empty="B" />;
   if (b !== undefined) return <OneChosen id={b} empty="A" />;
-  return <ChooseRuns />;
+  return (
+    <>
+      <ChooseRuns />
+      <NewestRuns />
+    </>
+  );
 }
 
 /** Two runs side by side, named by the address (`/compare?a=...&b=...`), or a way to choose them when it names fewer. */
@@ -192,6 +198,7 @@ export function ComparePage() {
   const [a, b] = [id('a'), id('b')];
   return (
     <>
+      {a !== undefined && <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: a, to: runPath(a) }, { label: 'Compare' }]} />}
       <h1>{w.TITLE}</h1>
       <p className="muted">{w.INTRO}</p>
       <Body key={`${a ?? ''}|${b ?? ''}`} a={a} b={b} />

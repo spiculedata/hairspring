@@ -6,6 +6,7 @@ import { OutputHits } from './OutputHits';
 import { OutputSeeds } from './OutputSeeds';
 import { answerSentence, filterLabel, gapSentences, LINES_NOT_REACHED, OUTPUT_INTRO } from './outputWording';
 import { MAX_TEXT_CHARS, outputSearchPath, queryFromSearch, STREAMS, VERDICTS, type OutputQuery } from './query';
+import './output.css';
 import { useOutputSearch } from './useOutputSearch';
 
 function SearchForm({ search, onSearch }: { search: string; onSearch: (q: OutputQuery) => void }) {
@@ -17,7 +18,7 @@ function SearchForm({ search, onSearch }: { search: string; onSearch: (q: Output
     if (draft.text !== '') onSearch(draft);
   };
   return (
-    <form className="row filters" role="search" aria-label="Search the output of this run" onSubmit={submit}>
+    <form className="row filters output-search" role="search" aria-label="Search the output of this run" onSubmit={submit}>
       <label>
         Text in a line
         <input type="search" value={draft.text} maxLength={MAX_TEXT_CHARS} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
@@ -48,7 +49,7 @@ function SearchForm({ search, onSearch }: { search: string; onSearch: (q: Output
         <input type="checkbox" checked={draft.ignoreCase} onChange={(e) => setDraft({ ...draft, ignoreCase: e.target.checked })} />
         Ignore case
       </label>
-      <button type="submit" disabled={draft.text === ''}>
+      <button type="submit" className="secondary" disabled={draft.text === ''}>
         Search
       </button>
     </form>
@@ -61,7 +62,7 @@ function Results({ runId, query, turn }: { runId: string; query: OutputQuery; tu
   return (
     <>
       <div role="status">
-        {seeds !== undefined && <p>{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds, query)}</p>}
+        {seeds !== undefined && <p className="lead">{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds, query)}</p>}
       </div>
       {seeds === undefined && busy && <Loading what="the kept output" />}
       {error !== undefined && <ErrorLine message={error} />}
@@ -75,7 +76,7 @@ function Results({ runId, query, turn }: { runId: string; query: OutputQuery; tu
           {areLinesMissing && <p>{LINES_NOT_REACHED}</p>}
           {!busy && (seeds.cursor !== undefined || error !== undefined || areLinesMissing) && (
             <p>
-              <button type="button" onClick={more}>
+              <button type="button" className="secondary" onClick={more}>
                 Search the rest
               </button>
             </p>

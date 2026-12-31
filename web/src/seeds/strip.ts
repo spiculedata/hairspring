@@ -62,6 +62,18 @@ export interface StripBin {
   readonly end: number;
   /** The most severe class among its trials. */
   readonly worst: StripCode;
+  /** How many of its trials failed. */
+  readonly failed: number;
+}
+
+/** The least room for one trial's own mark. With less, marks would touch and many failures would read as one slab. */
+const MIN_SLOT_PX = 5;
+/** The room for the mark of a group, which is wide enough to show a share and still stand apart from the next. */
+const GROUP_SLOT_PX = 8;
+
+/** How many marks fit in `width`: one for each trial if they stand apart, or one for each group of trials. */
+export function marksFor(trials: number, width: number): number {
+  return trials * MIN_SLOT_PX <= width ? trials : Math.min(trials, Math.floor(width / GROUP_SLOT_PX));
 }
 
 const asCode = (c: string | undefined): StripCode => (c !== undefined && c in SEVERITY ? (c as StripCode) : UNKNOWN_CODE);
@@ -76,11 +88,13 @@ export function binStrip(codes: string, maxBins: number): StripBin[] {
     const start = Math.floor((i * n) / count);
     const end = Math.floor(((i + 1) * n) / count);
     let worst: StripCode = 'p';
+    let failed = 0;
     for (let j = start; j < end; j++) {
       const code = asCode(codes[j]);
+      if (code === 'v') failed++;
       if (SEVERITY[code] > SEVERITY[worst]) worst = code;
     }
-    bins.push({ start, end, worst });
+    bins.push({ start, end, worst, failed });
   }
   return bins;
 }
