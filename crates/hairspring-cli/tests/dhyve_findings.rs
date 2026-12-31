@@ -4,6 +4,7 @@
 //! `HAIRSPRING_TEST_FAKE_VMM`.
 #![cfg(all(unix, feature = "dhyve-fake"))]
 use hairspring_core::bundle::Bundle;
+use hairspring_store::{SqliteStore, Store};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -219,7 +220,6 @@ fn ctrl_c_after_two_findings_leaves_both_bundles() {
 
 #[test]
 fn what_each_seed_printed_is_stored_with_the_run() {
-    use hairspring_store::{SqliteStore, Store};
     let rig = Rig::new("stored-output", &["user exit_odd"], 20);
     std::fs::write(rig.root.join("fake/events"), "O seed {seed}\nE HS\n").unwrap();
     let o = rig
@@ -810,7 +810,6 @@ fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
 /// Three seeds at once, what each of them printed, and a confirmation under the same setting.
 #[test]
 fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
-    use hairspring_store::{SqliteStore, Store};
     let rig = Rig::new("three-confirm", &["user exit_odd"], 20);
     with_memory(&rig);
     std::fs::write(rig.root.join("fake/events"), "O a needle\n").unwrap();
@@ -837,7 +836,6 @@ fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
 
 /// The newest run of the store.
 fn newest_run(rig: &Rig) -> Option<hairspring_store::RunRecord> {
-    use hairspring_store::{SqliteStore, Store};
     let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).ok()?;
     store.list_runs(1).ok()?.pop()
 }
@@ -877,7 +875,6 @@ fn a_finding_of_a_run_for_a_set_time_is_confirmed_by_its_run_id() {
 /// The finding was stored while the run went on. Its command is killed before the run ends.
 #[test]
 fn a_finding_stored_by_a_run_that_was_killed_can_be_confirmed() {
-    use hairspring_store::{SqliteStore, Store};
     let rig = Rig::new("killed-confirm", &MODES, 20);
     let mut cli = rig.spawn(
         &["test", "t", "--sweep", "--for", "10m", "--seed", "1"],
@@ -913,4 +910,120 @@ fn a_finding_stored_by_a_run_that_was_killed_can_be_confirmed() {
     let said = text(&o);
     assert_eq!(o.status.code(), Some(1), "{said}");
     assert!(said.contains("finding: confirmed"), "{said}");
+}
+
+/// A rig whose trials can be branched from, and its first run: seeds 101 to 103, all passing.
+fn with_a_run_to_branch_from(name: &str) -> (Rig, String) {
+    let rig = Rig::new(name, &["user timeline"], 60);
+    let image = b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH end";
+    std::fs::write(rig.root.join("img/initrd"), image).unwrap();
+    std::fs::write(rig.root.join("fake/ctl"), "cpu_entry=long\n").unwrap();
+    let program = "200 O started {seed}\n4000 O half way {seed}\n20000 exit\n";
+    std::fs::write(rig.root.join("fake/timeline"), program).unwrap();
+    let config = rig.root.join("hairspring.toml");
+    let text_of = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text_of + "branch_points = true\n").unwrap();
+    let o = rig
+        .command(&["test", "t", "--sweep", "--seeds", "101..104"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let run = store_of(&rig).list_runs(1).unwrap().remove(0);
+    (rig, run.id)
+}
+
+fn store_of(rig: &Rig) -> SqliteStore {
+    SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap()
+}
+
+/// The seeds of the guests that were started, in order.
+fn started(rig: &Rig) -> Vec<String> {
+    let log = std::fs::read_to_string(rig.root.join("fake/trials.log")).unwrap_or_default();
+    log.lines()
+        .map(|l| l.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_branch_checks_its_start_first_and_stores_each_trial_once_while_it_runs() {
+    let (rig, parent) = with_a_run_to_branch_from("branch-kept");
+    let before = started(&rig).len();
+    let hold = rig.root.join("fake/hold");
+    std::fs::write(&hold, "").unwrap();
+    // The repeated trial has an even seed, so it passes again as it did.
+    from_now(&rig, &["user timeline exit_odd hold_seed=203"]);
+    let args = [
+        "branch",
+        &parent,
+        "--trial",
+        "1",
+        "--at",
+        "5000",
+        "--seeds",
+        "4",
+        "--first-seed",
+        "200",
+    ];
+    let mut cli = rig.spawn(&args, &[]);
+    let store = store_of(&rig);
+    let rows = |run: &str| -> Vec<(u64, u64)> {
+        let all = store.list_trials(run, None, 100).unwrap();
+        all.iter().map(|t| (t.seq, t.seed)).collect()
+    };
+    let until = Instant::now() + PATIENCE;
+    let run = loop {
+        let newest = store.list_runs(1).unwrap().remove(0);
+        if newest.id != parent && !rows(&newest.id).is_empty() {
+            break newest;
+        }
+        assert!(
+            cli.try_wait().unwrap().is_none(),
+            "nothing was stored before the end"
+        );
+        assert!(Instant::now() < until, "no trial was stored");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Seed 203 is held, so the run still goes on. What is stored now came after the start was checked: the trial, its stop
+    // and its second half.
+    assert!(cli.try_wait().unwrap().is_none(), "the run has ended");
+    assert_eq!(
+        started(&rig)[before..before + 4],
+        ["seed=102", "seed=102", "seed=102", "seed=200"]
+    );
+    std::fs::remove_file(&hold).unwrap();
+    let o = cli.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert_eq!(rows(&run.id), [(0, 200), (1, 201), (2, 202), (3, 203)]);
+    let findings = store.list_failures(&run.id).unwrap();
+    assert_eq!(findings.len(), 2, "seeds 201 and 203: {findings:?}");
+    assert_eq!(started(&rig)[before..].len(), 7);
+    assert_eq!(rows(&parent), [(0, 101), (1, 102), (2, 103)]);
+}
+
+#[test]
+fn a_branch_whose_start_is_not_the_same_again_stores_no_trial() {
+    let (rig, parent) = with_a_run_to_branch_from("branch-refused");
+    let before = started(&rig).len();
+    from_now(&rig, &["user timeline first_drift_mem"]);
+    let args = [
+        "branch",
+        &parent,
+        "--trial",
+        "1",
+        "--at",
+        "5000",
+        "--seeds",
+        "4",
+        "--first-seed",
+        "200",
+    ];
+    let o = rig.command(&args).output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let store = store_of(&rig);
+    let run = store.list_runs(1).unwrap().remove(0);
+    assert_ne!(run.id, parent);
+    assert!(store.list_trials(&run.id, None, 100).unwrap().is_empty());
+    assert!(store.list_failures(&run.id).unwrap().is_empty());
+    let guests = &started(&rig)[before..];
+    assert!(guests.iter().all(|s| s == "seed=102"), "{guests:?}");
 }
