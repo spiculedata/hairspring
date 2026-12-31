@@ -638,3 +638,20 @@ fn an_output_search_refuses_what_it_cannot_use_and_never_repeats_it() {
         }
     }
 }
+
+#[test]
+fn the_output_of_a_service_is_asked_for_by_a_small_number() {
+    let (server, run) = boot();
+    let path = format!("/api/runs/{run}/trials/1/output/stdout");
+    let plain = get(server.addr(), Some(READ), &path);
+    let zero = get(server.addr(), Some(READ), &format!("{path}?service=0"));
+    assert_eq!((plain.status, zero.status), (200, 200));
+    assert_eq!(plain.body, zero.body);
+    let none = get(server.addr(), Some(READ), &format!("{path}?service=1"));
+    assert_eq!(none.status, 404, "the trial has one program");
+    for bad in ["33", "-1", "+1", "001", "db", "..%2f1", ""] {
+        let r = get(server.addr(), Some(READ), &format!("{path}?service={bad}"));
+        assert_eq!(r.status, 400, "{bad}");
+        assert_eq!(r.json()["error"], "`service` is not valid");
+    }
+}

@@ -2,11 +2,10 @@
 //!
 //! The record is JSON a worker sent, so nothing in it is trusted: each part is read on its own, and a part that is not
 //! the expected shape or size is left out rather than cut or guessed at.
-use crate::view::{OmittedBytes, ScheduleView};
+use crate::view::{GuestService, OmittedBytes, ScheduleView, ServiceOutput};
+use hairspring_engine::output_record::{parts, Part, STREAMS};
 use serde_json::Value;
 
-/// The streams a trial's kept output can hold.
-pub(crate) const STREAMS: [&str; 2] = ["stdout", "stderr"];
 /// Longest text field of a schedule summary that is served.
 const MAX_SCHEDULE_FIELD_BYTES: usize = 8 * 1024;
 
@@ -15,6 +14,8 @@ const MAX_SCHEDULE_FIELD_BYTES: usize = 8 * 1024;
 pub(crate) struct OutputMeta {
     pub streams: Vec<&'static str>,
     pub omitted: OmittedBytes,
+    pub incomplete: bool,
+    pub services: Vec<ServiceOutput>,
     pub schedule: Option<ScheduleView>,
 }
 
@@ -35,8 +36,28 @@ fn schedule(v: &Value) -> Option<ScheduleView> {
     })
 }
 
-fn omitted(v: &Value, key: &str) -> u64 {
-    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+fn streams(part: &Part) -> Vec<&'static str> {
+    STREAMS.into_iter().filter(|s| part.has(s)).collect()
+}
+
+fn omitted(part: &Part) -> OmittedBytes {
+    OmittedBytes {
+        stdout: part.omitted_bytes("stdout"),
+        stderr: part.omitted_bytes("stderr"),
+    }
+}
+
+fn service(part: &Part) -> Option<ServiceOutput> {
+    let id = part.service.as_ref()?;
+    Some(ServiceOutput {
+        service: id.number,
+        guest: GuestService {
+            name: id.name.clone(),
+        },
+        output_streams: streams(part),
+        output_omitted_bytes: omitted(part),
+        output_incomplete: part.is_incomplete(),
+    })
 }
 
 impl OutputMeta {
@@ -45,15 +66,15 @@ impl OutputMeta {
         let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
             return OutputMeta::default();
         };
+        let (parts, _) = parts(&v).unwrap_or_default();
+        let Some(main) = parts.first() else {
+            return OutputMeta::default();
+        };
         OutputMeta {
-            streams: STREAMS
-                .into_iter()
-                .filter(|s| v.get(*s).and_then(Value::as_str).is_some())
-                .collect(),
-            omitted: OmittedBytes {
-                stdout: omitted(&v, "stdout_omitted_bytes"),
-                stderr: omitted(&v, "stderr_omitted_bytes"),
-            },
+            streams: streams(main),
+            omitted: omitted(main),
+            incomplete: main.is_incomplete(),
+            services: parts.iter().filter_map(service).collect(),
             schedule: v.get("schedule").and_then(schedule),
         }
     }

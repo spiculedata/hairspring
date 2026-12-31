@@ -9,6 +9,8 @@ export interface OutputRun {
   finished: boolean;
   trials_run: number;
   trials_stored: number;
+  /** Why the stored trials may not be all that ran; null when they are. */
+  incomplete: string | null;
 }
 
 export interface OutputRead {
@@ -31,10 +33,14 @@ export interface OutputHit {
   seed: string;
   class: TrialClass;
   group: TrialGroup;
+  /** The number of the service that printed the line; absent for the program under test or the test service. */
+  service?: number;
   stream: StreamName;
   line: number;
   matches: number;
   guest: {
+    /** The service's name. Untrusted. */
+    service?: string;
     before: string;
     matched: string;
     after: string;
@@ -52,7 +58,7 @@ export interface OutputTrial {
   text: TextState;
   why: string | null;
   lines: number;
-  first: { stream: StreamName; line: number } | null;
+  first: { service?: number; stream: StreamName; line: number } | null;
 }
 
 interface OutputPage {
@@ -68,6 +74,8 @@ export interface OutputHitsPage extends OutputPage {
 
 export interface OutputSeedsPage extends OutputPage {
   trials: OutputTrial[];
+  /** Why this page cannot say that no trial has the text; null when all that was asked for was read. The server decides. */
+  unread: string | null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -83,23 +91,28 @@ const READ_KEYS = ['trials', 'searched', 'searched_in_part', 'not_kept', 'over_a
 function isPage(v: unknown): v is Record<string, unknown> {
   if (!isObject(v) || !isObject(v.run) || !isObject(v.read)) return false;
   const { run, read } = v;
-  if (typeof run.finished !== 'boolean' || !isCount(run.trials_run) || !isCount(run.trials_stored)) return false;
+  if (typeof run.finished !== 'boolean' || !isCount(run.trials_run) || !isCount(run.trials_stored) || !isReason(run.incomplete)) return false;
   return READ_KEYS.every((k) => isCount(read[k])) && (v.next_cursor === null || typeof v.next_cursor === 'string');
 }
+
+const isReason = (v: unknown): boolean => v === null || typeof v === 'string';
+
+const isService = (v: unknown): boolean => v === undefined || isCount(v);
 
 const isRow = (v: unknown): v is Record<string, unknown> => isObject(v) && isCount(v.seq) && typeof v.seed === 'string' && isGroup(v.group);
 
 function isHit(v: unknown): boolean {
   if (!isRow(v) || !isStream(v.stream) || !isCount(v.line) || !isCount(v.matches) || !isObject(v.guest)) return false;
   const g = v.guest;
+  if (!isService(v.service) || !(g.service === undefined || typeof g.service === 'string')) return false;
   const texts = [g.before, g.matched, g.after].every((t) => typeof t === 'string');
   return texts && isContext(g.context_before) && isContext(g.context_after);
 }
 
 function isTrial(v: unknown): boolean {
   if (!isRow(v) || !isText(v.text) || !isCount(v.lines)) return false;
-  return v.first === null || (isObject(v.first) && isStream(v.first.stream) && isCount(v.first.line));
+  return v.first === null || (isObject(v.first) && isStream(v.first.stream) && isCount(v.first.line) && isService(v.first.service));
 }
 
 export const isHitsPage = (v: unknown): v is OutputHitsPage => isPage(v) && Array.isArray(v.hits) && v.hits.every(isHit);
-export const isSeedsPage = (v: unknown): v is OutputSeedsPage => isPage(v) && Array.isArray(v.trials) && v.trials.every(isTrial);
+export const isSeedsPage = (v: unknown): v is OutputSeedsPage => isPage(v) && isReason(v.unread) && Array.isArray(v.trials) && v.trials.every(isTrial);

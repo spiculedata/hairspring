@@ -1,9 +1,9 @@
 import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { outputLinePath } from '../router';
-import { classLabel, classMark } from '../wording';
+import { classMark } from '../wording';
 import type { HitsSoFar } from './model';
-import { ORDER_NOTE, hitsShown, timesInLine } from './outputWording';
+import { ORDER_NOTE, hitsShown, outcomeLabel, timesInLine } from './outputWording';
 import type { OutputContextLine, OutputHit } from './types';
 
 /** The server already bounds each piece; this only keeps a wrong answer from filling the page. */
@@ -26,12 +26,17 @@ function ContextLine({ line }: { line: OutputContextLine }) {
 function Hit({ runId, hit }: { runId: string; hit: OutputHit }) {
   const g = hit.guest;
   const place = `Seed ${hit.seed}, trial ${hit.seq}, ${hit.stream} line ${hit.line}`;
-  const to = outputLinePath(runId, hit.seq, hit.stream, hit.line);
+  const to = outputLinePath(runId, hit.seq, hit.stream, hit.line, hit.service);
   return (
     <div className="output-hit">
       <p>
         {to === undefined ? place : <Link to={to}>{place}</Link>}{' '}
-        <span className={`class-${hit.class}`}>{`${classMark(hit.class)} ${classLabel(hit.class)}`}</span>
+        {g.service !== undefined && (
+          <>
+            service <Text text={g.service} />{' '}
+          </>
+        )}
+        <span className={`class-${hit.class}`}>{`${classMark(hit.class)} ${outcomeLabel(hit.class)}`}</span>
         <span className="muted">{timesInLine(hit.matches)}</span>
       </p>
       <pre className="output-tail">
@@ -73,7 +78,7 @@ export function OutputHits({ runId, hits, busy, onMore }: Props) {
       <p>{hitsShown(hits.hits.length, more)}</p>
       <p className="muted">{ORDER_NOTE}</p>
       {hits.hits.map((h) => (
-        <Hit key={`${h.seq}-${h.stream}-${h.line}`} runId={runId} hit={h} />
+        <Hit key={`${h.seq}-${h.service ?? 0}-${h.stream}-${h.line}`} runId={runId} hit={h} />
       ))}
       {more && (
         <p>

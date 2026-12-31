@@ -22,8 +22,23 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// How a stored run ended.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// By itself, having run as many trials as it stored and this many more.
+    Ran(u64),
+    Failed,
+    Cancelled,
+    /// Not yet.
+    Running,
+}
+
 /// A finished run in a new database, one trial per entry, seeds from 10 up.
 fn stored(dir: &Path, trials: &[(ReportedVerdict, Option<&str>)]) -> String {
+    stored_until(dir, trials, End::Ran(0))
+}
+
+fn stored_until(dir: &Path, trials: &[(ReportedVerdict, Option<&str>)], end: End) -> String {
     let registry = Arc::new(default_registry());
     let engine = Engine::new(registry.clone(), Config::from_registry(&registry));
     let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&dir.join("db")).unwrap());
@@ -34,7 +49,7 @@ fn stored(dir: &Path, trials: &[(ReportedVerdict, Option<&str>)]) -> String {
         seed: Some(1),
         budget: Some(Budget {
             max_steps: 1000,
-            max_trials: n,
+            max_trials: n + 10,
             wall_secs: 30,
         }),
     };
@@ -51,12 +66,29 @@ fn stored(dir: &Path, trials: &[(ReportedVerdict, Option<&str>)]) -> String {
             r
         })
         .collect();
-    svc.ingest_trials(&job.job_id, &worker, &reports).unwrap();
-    let outcome = RunOutcome {
-        trials_reported: Some(n),
-        ..RunOutcome::passed(n, n, 1)
-    };
-    svc.complete(&job.job_id, &worker, &outcome).unwrap();
+    for chunk in reports.chunks(200) {
+        svc.ingest_trials(&job.job_id, &worker, chunk).unwrap();
+    }
+    match end {
+        End::Ran(more) => {
+            let outcome = RunOutcome {
+                trials_reported: Some(n + more),
+                ..RunOutcome::passed(n + more, n + more, 1)
+            };
+            svc.complete(&job.job_id, &worker, &outcome).unwrap();
+        }
+        End::Failed => {
+            let mut job = Some(job);
+            while let Some(j) = job {
+                svc.fail(&j.job_id, &worker, "the host went away").unwrap();
+                job = svc.lease(&worker).unwrap();
+            }
+        }
+        End::Cancelled => {
+            svc.cancel_run(&run.id).unwrap();
+        }
+        End::Running => {}
+    }
     run.id
 }
 
@@ -110,9 +142,19 @@ fn nothing_is_only_a_plain_no_when_everything_was_read() {
     let (code, out, _) = search(&dir, &[&run, "zzz"]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("what was not read may have it"), "{out}");
-    let (code, out, _) = search(&dir, &[&run, "zzz", "--seed", "10"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("no trial's output has the text"), "{out}");
+    for (filters, said) in [
+        (vec!["--seed", "10"], "no trial with seed 10 has the text; "),
+        (
+            vec!["--seed", "10", "--verdict", "pass", "--stream", "stderr"],
+            "no trial with seed 10 and verdict pass has the text in stderr; ",
+        ),
+    ] {
+        let (code, out, _) = search(&dir, &[&[run.as_str(), "zzz"], &filters[..]].concat());
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains(said), "{out}");
+        assert!(out.contains("nothing else was searched"), "{out}");
+        assert!(!out.contains("no trial's output"), "{out}");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -211,5 +253,69 @@ fn an_unknown_run_and_text_that_cannot_be_searched_are_errors() {
     assert_eq!(code, 2);
     assert!(err.contains("`q` is not valid"), "{err}");
     assert_eq!(search(&dir, &[&run, "a", "--context", "6"]).0, 2);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_run_that_may_have_run_more_than_is_stored_is_never_a_plain_no() {
+    for (name, end, reason, said) in [
+        ("whole", End::Ran(0), None, "no trial's output has the text"),
+        (
+            "more",
+            End::Ran(3),
+            Some("not_stored"),
+            "trials not read: 3 (ran, but not stored)",
+        ),
+        (
+            "failed",
+            End::Failed,
+            Some("ended_in_error"),
+            "the run ended in an error",
+        ),
+        (
+            "cancelled",
+            End::Cancelled,
+            Some("cancelled"),
+            "the run was cancelled",
+        ),
+        (
+            "running",
+            End::Running,
+            Some("not_finished"),
+            "the run has not finished",
+        ),
+    ] {
+        let dir = scratch(name);
+        let run = stored_until(&dir, &[(Pass, Some("a\n")), (Pass, Some("b\n"))], end);
+        let (code, out, err) = search(&dir, &[&run, "zzz"]);
+        assert_eq!(
+            code,
+            if reason.is_none() { 0 } else { 3 },
+            "{name}: {out}{err}"
+        );
+        assert!(out.contains(said), "{name}: {out}");
+        let (_, out, _) = search(&dir, &[&run, "zzz", "--json"]);
+        let summary: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+        assert_eq!(summary["read_everything"], reason.is_none(), "{name}");
+        assert_eq!(summary["unread"], json!(reason), "{name}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[test]
+fn every_page_of_a_long_run_is_read_before_the_answer() {
+    let dir = scratch("pages");
+    let mut trials = vec![(Pass, None); hairspring_service::MAX_OUTPUT_TRIALS as usize];
+    trials.push((Violation, Some("needle\n")));
+    let run = stored(&dir, &trials);
+    let (code, out, err) = search(&dir, &[&run, "needle", "--json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let lines: Vec<Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["read"]["trials"], trials.len());
+    assert_eq!(lines[0]["trials"]["failed"]["present"], 1);
+    assert_eq!(lines[1]["seq"], trials.len() - 1);
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -6,30 +6,30 @@
 //!
 //! Every request is bounded: in trials, in bytes of output read, in time, and in the size of its answer. One that stops
 //! early hands back a cursor and says why. Lines come in a fixed order: by trial in judging order, then standard output
-//! before standard error, then by line number. Within a stream that is the order the lines were recorded in; between
+//! before standard error, then by line number; in a guest with several services the test service comes first, then the
+//! others in the record's order. Within a stream that is the order the lines were recorded in; between
 //! the two streams, and between threads or processes that share one, the records give no order and none is claimed.
-mod kept;
 mod query;
 mod text;
 mod view;
 
 pub use query::{OutputQuery, DEFAULT_CONTEXT_LINES, MAX_CONTEXT_LINES, MAX_NEEDLE_CHARS};
 pub use view::{
-    OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputPlace, OutputRead,
-    OutputRun, OutputSeedsPage, OutputTrial,
+    OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputPlace, OutputPlaceText,
+    OutputRead, OutputRun, OutputSeedsPage, OutputTrial,
 };
 
-use crate::output_view::STREAMS;
+use crate::output_reader::Fetched;
 use crate::query::{page_size, parse_cursor};
 use crate::scan::{Flow, ScanEnd};
 use crate::trial_class::TrialClass;
 use crate::view::GUEST_NOTE;
 use crate::{Result, Service};
+use hairspring_engine::output_record::{OutputRecord, ServiceId, Stream};
 use hairspring_store::{RunRecord, TrialOutputRow};
-use kept::{Gap, Kept};
 use query::{Place, Search};
 use std::time::{Duration, Instant};
-use text::{head, lines, tail, visible, Match, CONTEXT_CHARS, SIDE_CHARS};
+use text::{head, tail, visible, Match, CONTEXT_CHARS, SIDE_CHARS};
 
 /// Hits in one page when a caller gives no limit, and at most.
 pub const DEFAULT_OUTPUT_HITS: u32 = 50;
@@ -90,8 +90,25 @@ impl Meter {
     }
 }
 
-fn line_path(run_id: &str, seq: u64, stream: &str, line: u64) -> String {
-    format!("/runs/{run_id}/trials/{seq}?stream={stream}&line={line}")
+/// Longest name of a service in an answer, in characters.
+const MAX_SERVICE_CHARS: usize = 128;
+
+/// The page of the web UI that shows a line. A service is named by its number: its name is not to be trusted in a link.
+fn line_path(run_id: &str, seq: u64, stream: &Stream, line: u64) -> String {
+    let name = stream.name;
+    let path = format!("/runs/{run_id}/trials/{seq}?stream={name}&line={line}");
+    match &stream.service {
+        None => path,
+        Some(service) => format!("{path}&service={}", service.number),
+    }
+}
+
+fn service_number(stream: &Stream) -> Option<usize> {
+    stream.service.as_ref().map(|s| s.number)
+}
+
+fn service_name(service: &ServiceId) -> String {
+    head(&service.name, MAX_SERVICE_CHARS).text
 }
 
 fn context_line(all: &[&str], index: usize) -> OutputContextLine {
@@ -103,12 +120,19 @@ fn context_line(all: &[&str], index: usize) -> OutputContextLine {
     }
 }
 
-fn hit_text(all: &[&str], index: usize, m: Match, context: usize) -> OutputHitText {
+fn hit_text(
+    stream: &Stream,
+    all: &[&str],
+    index: usize,
+    m: Match,
+    context: usize,
+) -> OutputHitText {
     let line = all[index];
     let before = tail(&line[..m.start], SIDE_CHARS);
     let after = head(&line[m.end..], SIDE_CHARS);
     let last = all.len().min(index + 1 + context);
     OutputHitText {
+        service: stream.service.as_ref().map(service_name),
         before: before.text,
         matched: visible(&line[m.start..m.end]),
         after: after.text,
@@ -139,25 +163,28 @@ impl Hits<'_> {
     }
 
     /// Adds the matching lines of a trial. False when the page filled up before the trial's end.
-    fn add(&mut self, row: &TrialOutputRow, record: &Kept) -> bool {
+    fn add(&mut self, row: &TrialOutputRow, record: &OutputRecord) -> bool {
         for stream in &record.streams {
-            let position = STREAMS.iter().position(|s| *s == stream.name).unwrap_or(0);
+            let position = stream.position();
             let done = match self.from {
                 Some(place) => place.lines_done(row.seq, position),
                 None => Some(0),
             };
             let Some(done) = done else { continue };
-            let all = lines(&stream.text);
+            let all = stream.lines();
             for index in usize::try_from(done).unwrap_or(usize::MAX)..all.len() {
+                if stream.is_note(&all, index) {
+                    continue;
+                }
                 let Some(m) = self.search.needle.find(all[index]) else {
                     continue;
                 };
                 if self.is_full() {
                     return false;
                 }
-                let guest = hit_text(&all, index, m, self.search.context);
+                let guest = hit_text(stream, &all, index, m, self.search.context);
                 self.text_bytes += guest.bytes();
-                self.push(row, stream.name, index as u64 + 1, m.count, guest);
+                self.push(row, stream, index as u64 + 1, m.count, guest);
                 self.at = Some(Place::Line(row.seq, position, index as u64 + 1));
             }
         }
@@ -167,7 +194,7 @@ impl Hits<'_> {
     fn push(
         &mut self,
         row: &TrialOutputRow,
-        stream: &'static str,
+        stream: &Stream,
         line: u64,
         matches: u32,
         guest: OutputHitText,
@@ -179,7 +206,8 @@ impl Hits<'_> {
             verdict: row.verdict.as_str(),
             class: class.as_str(),
             group: class.group(),
-            stream,
+            service: service_number(stream),
+            stream: stream.name,
             line,
             matches,
             path: line_path(self.run_id, row.seq, stream, line),
@@ -188,22 +216,18 @@ impl Hits<'_> {
     }
 }
 
-fn judge(
-    run_id: &str,
-    row: &TrialOutputRow,
-    record: &std::result::Result<Kept, Gap>,
-    s: &Search,
-) -> OutputTrial {
+fn judge(run_id: &str, row: &TrialOutputRow, fetched: &Fetched, s: &Search) -> OutputTrial {
     let (mut count, mut first) = (0, None);
-    for stream in record.iter().flat_map(|k| &k.streams) {
-        for (index, line) in lines(&stream.text).into_iter().enumerate() {
-            if s.needle.find(line).is_some() {
+    for stream in fetched.output.iter().flat_map(|r| &r.streams) {
+        let all = stream.lines();
+        for (index, line) in all.iter().enumerate() {
+            if !stream.is_note(&all, index) && s.needle.find(line).is_some() {
                 count += 1;
-                first.get_or_insert((stream.name, index as u64 + 1));
+                first.get_or_insert((stream, index as u64 + 1));
             }
         }
     }
-    let gap = gap_of(record);
+    let gap = fetched.gap();
     let class = TrialClass::of_output(row);
     let (text, why) = match (count, gap) {
         (0, None) => ("absent", None),
@@ -220,17 +244,14 @@ fn judge(
         why,
         lines: count,
         first: first.map(|(stream, line)| OutputPlace {
-            stream,
+            service: service_number(stream),
+            stream: stream.name,
             line,
+            guest: stream.service.as_ref().map(|s| OutputPlaceText {
+                service: service_name(s),
+            }),
             path: line_path(run_id, row.seq, stream, line),
         }),
-    }
-}
-
-fn gap_of(record: &std::result::Result<Kept, Gap>) -> Option<Gap> {
-    match record {
-        Ok(kept) => kept.gap,
-        Err(gap) => Some(*gap),
     }
 }
 
@@ -241,31 +262,23 @@ fn walk_stop(end: &ScanEnd) -> Option<&'static str> {
 
 impl Service {
     fn output_run(&self, run: &RunRecord) -> Result<OutputRun> {
-        Ok(OutputRun {
-            state: run.state.as_str(),
-            finished: run.state.is_terminal(),
-            trials_run: run.trials,
-            trials_stored: self.store.count_trials(&run.id)?,
-        })
+        let stored = self.store.count_trials(&run.id)?;
+        Ok(OutputRun::new(run.state, run.trials, stored))
     }
 
-    /// The streams of a trial that are to be searched. The record is looked up by the reference its row holds, never by
-    /// anything a caller sent.
-    fn output_record(
+    /// The streams of a trial that are to be searched, counted against the limits.
+    fn searched_output(
         &self,
         row: &TrialOutputRow,
         search: &Search,
         meter: &mut Meter,
-    ) -> Result<std::result::Result<Kept, Gap>> {
-        let Some(hash) = row.output_ref.as_deref() else {
-            return Ok(Err(kept::no_record(row.kept)));
-        };
-        let Some(bytes) = self.store.get_blob(hash)? else {
-            return Ok(Err(Gap::Unreadable));
-        };
-        meter.records += 1;
-        meter.bytes += bytes.len() as u64;
-        Ok(kept::read(&bytes, &search.streams).ok_or(Gap::Unreadable))
+    ) -> Result<Fetched> {
+        let fetched = self.kept_output(row.output_ref.as_deref(), row.kept, &search.streams)?;
+        if let Some(bytes) = fetched.bytes {
+            meter.records += 1;
+            meter.bytes += bytes;
+        }
+        Ok(fetched)
     }
 
     /// One page of the lines of a run's kept output that have a text. `None` for an unknown run.
@@ -298,12 +311,12 @@ impl Service {
             if stopped.is_some() {
                 return Ok(Flow::Stop);
             }
-            let record = self.output_record(row, &search, &mut meter)?;
+            let fetched = self.searched_output(row, &search, &mut meter)?;
             if !from.is_some_and(|p| p.is_within(row.seq)) {
-                read.count(gap_of(&record));
+                read.count(fetched.gap());
                 page.at = Some(Place::Line(row.seq, 0, 0));
             }
-            if record.as_ref().is_ok_and(|kept| !page.add(row, kept)) {
+            if fetched.output.as_ref().is_ok_and(|r| !page.add(row, r)) {
                 stopped = Some("page");
                 return Ok(Flow::Stop);
             }
@@ -345,9 +358,9 @@ impl Service {
                 if stopped.is_some() {
                     return Ok(Flow::Stop);
                 }
-                let record = self.output_record(row, &search, &mut meter)?;
-                read.count(gap_of(&record));
-                trials.push(judge(run_id, row, &record, &search));
+                let fetched = self.searched_output(row, &search, &mut meter)?;
+                read.count(fetched.gap());
+                trials.push(judge(run_id, row, &fetched, &search));
             }
             at = Some(row.seq);
             Ok(Flow::Continue)
@@ -355,6 +368,7 @@ impl Service {
         let stopped = stopped.or_else(|| walk_stop(&end));
         Ok(Some(OutputSeedsPage {
             run_id: run_id.to_owned(),
+            unread: run.unread(&read),
             run,
             trials,
             next_cursor: stopped.and(at).map(|seq| seq.to_string()),

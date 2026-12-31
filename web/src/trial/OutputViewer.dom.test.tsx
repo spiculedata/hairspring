@@ -96,6 +96,13 @@ describe('OutputViewer', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows the line it was opened at whole, however long, and cuts the others', () => {
+    const text = `${'a'.repeat(3000)}needle\n${'b'.repeat(3000)}other\n`;
+    render(<OutputViewer streams={['stdout']} tails={{ stdout: { status: 'ready', text } }} omittedBytes={{ stdout: 0, stderr: 0 }} target={{ stream: 'stdout', line: 1 }} onDownload={() => undefined} />);
+    expect(document.querySelector('[aria-current="location"]')?.textContent).toContain('needle');
+    expect(screen.getByRole('tabpanel').textContent).not.toContain('other');
+  });
+
   it('says when the output has no such line', () => {
     render(<OutputViewer streams={['stdout']} tails={tails} omittedBytes={{ stdout: 0, stderr: 0 }} target={{ stream: 'stdout', line: 99 }} onDownload={() => undefined} />);
     expect(screen.getByRole('alert').textContent).toBe('The kept output of this stream has no line 99.');

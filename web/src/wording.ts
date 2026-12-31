@@ -264,6 +264,8 @@ export function outputOmitted(bytes: number): string {
   return `${formatCount(bytes)} ${bytes === 1 ? 'byte' : 'bytes'} cut from the middle of the stream; its start and end were kept`;
 }
 
+export const TEST_SERVICE = 'Test service';
+export const OUTPUT_LOST = 'Some of this output was lost before it was recorded. How much is not known.';
 export const OUTPUT_ORDER_NOTE =
   'Line numbers count the kept lines of this stream from 1. Lines are in the order they were recorded; no time order between stdout and stderr, or between threads that write to one, is recorded.';
 

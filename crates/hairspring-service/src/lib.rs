@@ -18,6 +18,7 @@ mod ingest;
 mod jobs;
 mod list_pages;
 pub mod ndjson;
+mod output_reader;
 mod output_search;
 mod output_view;
 mod properties;
@@ -50,9 +51,9 @@ pub use list_pages::{
 };
 pub use output_search::{
     OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputLimits, OutputPlace,
-    OutputQuery, OutputRead, OutputRun, OutputSeedsPage, OutputTrial, DEFAULT_CONTEXT_LINES,
-    DEFAULT_OUTPUT_HITS, DEFAULT_OUTPUT_TRIALS, MAX_CONTEXT_LINES, MAX_NEEDLE_CHARS,
-    MAX_OUTPUT_HITS, MAX_OUTPUT_TRIALS,
+    OutputPlaceText, OutputQuery, OutputRead, OutputRun, OutputSeedsPage, OutputTrial,
+    DEFAULT_CONTEXT_LINES, DEFAULT_OUTPUT_HITS, DEFAULT_OUTPUT_TRIALS, MAX_CONTEXT_LINES,
+    MAX_NEEDLE_CHARS, MAX_OUTPUT_HITS, MAX_OUTPUT_TRIALS,
 };
 pub use query::{
     PropertyQuery, SeedQuery, StripQuery, TrialQuery, DEFAULT_PAGE, MAX_PAGE, MAX_PREFIX_BYTES,

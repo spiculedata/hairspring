@@ -1,17 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading } from '../components/Notices';
 import { navigate, useSearch } from '../router';
-import { verdictFilterLabel } from '../wording';
 import { OutputHits } from './OutputHits';
 import { OutputSeeds } from './OutputSeeds';
-import { answerSentence, gapSentences, OUTPUT_INTRO } from './outputWording';
+import { answerSentence, filterLabel, gapSentences, LINES_NOT_REACHED, OUTPUT_INTRO } from './outputWording';
 import { MAX_TEXT_CHARS, outputSearchPath, queryFromSearch, STREAMS, VERDICTS, type OutputQuery } from './query';
 import './output.css';
 import { useOutputSearch } from './useOutputSearch';
 
-function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q: OutputQuery) => void }) {
-  const [draft, setDraft] = useState(initial);
+function SearchForm({ search, onSearch }: { search: string; onSearch: (q: OutputQuery) => void }) {
+  const [draft, setDraft] = useState(() => queryFromSearch(search));
+  // Another address fills the form in again, but keeps its elements: a rebuilt form would lose the keyboard's place.
+  useEffect(() => setDraft(queryFromSearch(search)), [search]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (draft.text !== '') onSearch(draft);
@@ -28,7 +29,7 @@ function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q:
           <option value="">All</option>
           {VERDICTS.map((v) => (
             <option key={v} value={v}>
-              {verdictFilterLabel(v)}
+              {filterLabel(v)}
             </option>
           ))}
         </select>
@@ -57,10 +58,11 @@ function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q:
 
 function Results({ runId, query, turn }: { runId: string; query: OutputQuery; turn: number }) {
   const { seeds, hits, busy, error, more } = useOutputSearch(runId, query, turn);
+  const areLinesMissing = !busy && hits !== undefined && hits.hits.length === 0 && hits.cursor !== undefined;
   return (
     <>
       <div role="status">
-        {seeds !== undefined && <p className="lead">{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds)}</p>}
+        {seeds !== undefined && <p className="lead">{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds, query)}</p>}
       </div>
       {seeds === undefined && busy && <Loading what="the kept output" />}
       {error !== undefined && <ErrorLine message={error} />}
@@ -71,7 +73,8 @@ function Results({ runId, query, turn }: { runId: string; query: OutputQuery; tu
               <li key={s}>{s}</li>
             ))}
           </ul>
-          {!busy && (seeds.cursor !== undefined || error !== undefined) && (
+          {areLinesMissing && <p>{LINES_NOT_REACHED}</p>}
+          {!busy && (seeds.cursor !== undefined || error !== undefined || areLinesMissing) && (
             <p>
               <button type="button" className="secondary" onClick={more}>
                 Search the rest
@@ -102,8 +105,8 @@ export function OutputSearchPanel({ runId }: { runId: string }) {
     <section aria-labelledby="output-search-title">
       <h2 id="output-search-title">Output</h2>
       <p className="muted">{OUTPUT_INTRO}</p>
-      <SearchForm key={search} initial={query} onSearch={onSearch} />
-      {query.text !== '' && <Results runId={runId} query={query} turn={turn} />}
+      <SearchForm search={search} onSearch={onSearch} />
+      {query.text !== '' && <Results key={search} runId={runId} query={query} turn={turn} />}
     </section>
   );
 }

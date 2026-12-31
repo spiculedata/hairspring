@@ -5,6 +5,8 @@ export interface SeedsSoFar {
   readonly run: OutputRun;
   readonly read: OutputRead;
   readonly trials: readonly OutputTrial[];
+  /** Why the pages read so far cannot say that no trial has the text, from the first that could not; null when all were read. */
+  readonly unread: string | null;
   /** Where the search goes on; undefined once it has reached the last trial. */
   readonly cursor?: string;
 }
@@ -30,6 +32,7 @@ export function addSeeds(before: SeedsSoFar | undefined, page: OutputSeedsPage):
     run: page.run,
     read: before === undefined ? page.read : addRead(before.read, page.read),
     trials: [...(before?.trials ?? []), ...page.trials],
+    unread: before?.unread ?? page.unread,
     cursor: page.next_cursor ?? undefined,
   };
 }
@@ -43,10 +46,7 @@ export const trialsWith = (s: SeedsSoFar, group: TrialGroup, text: TextState): r
 
 export const countOf = (s: SeedsSoFar, text: TextState): number => s.trials.filter((t) => t.text === text).length;
 
-/** Trials the run says it ran that have no stored row, so nothing about them can be searched. */
-export const notStored = (run: OutputRun): number => Math.max(0, run.trials_run - run.trials_stored);
-
-/** Whether there was something to read and all of it was read: only then does "no line has it" speak for the run. */
+/** Whether there was something to read and the server read all of it, to the last page. */
 export function readEverything(s: SeedsSoFar): boolean {
-  return s.cursor === undefined && s.run.finished && notStored(s.run) === 0 && s.read.trials > 0 && s.read.searched === s.read.trials;
+  return s.cursor === undefined && s.unread === null && s.read.trials > 0;
 }

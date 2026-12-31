@@ -940,10 +940,15 @@ unescaped.
 - **Bounds.** A request reads at most 64 MiB of output and starts no further trial after 2 seconds, and returns a cursor
   instead of reading on. The text is found with a plain substring search; there are no patterns, so no text can make a line
   expensive. A page holds at most 200 lines (2000 trials) and about 256 KiB of guest text. The server runs at most 4
-  searches at once and refuses more with 429, so that they cannot take all blocking threads or store connections.
+  searches at once, 2 for one caller, and refuses more with 429, so that they cannot take all blocking threads or store connections.
 - **Unread is not absent.** A row without output, with output that was cut, or that cannot be parsed is counted apart, and a trial is
-  `absent` only when all of its output was read. The Hermit backend records how much it left out of the middle of a stream, but not that it
+  `absent` only when all of its output was read. Whether an answer speaks for all that was asked is decided in one place,
+  `OutputRun::unread`; a run that was cancelled or ended in an error never does. The page and the command print what it says. The Hermit backend records how much it left out of the middle of a stream, but not that it
   dropped the beginning of one; that cut leaves a stream of a known length, so a stream of such a length counts as cut.
+- **One reader.** `hairspring_engine::output_record` reads a stored output record: the streams of the program or of each service, the lines
+  that are whole, and the gap, if any (`Gap`: not kept, over the allowance, unreadable, a stream missing, cut, or lost before the
+  host had it). The service's `output_reader.rs` fetches the record. New code that looks through kept output uses these two. The notes that a
+  recorder writes about missing output are not lines of the program and never match.
 - **Names.** Nothing from the request becomes a file name: the run id is checked like every other, and blobs are opened by the hash in the row.
 - **Order.** `seq`, stream, line number. A stored line has no time and no source, so none is given.
 

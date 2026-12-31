@@ -1,18 +1,20 @@
 /** Every phrase the Output tab writes itself. */
-import { formatCount, plural } from '../wording';
-import { countOf, notStored, readEverything, type SeedsSoFar } from './model';
-import type { TextState, TrialGroup } from './types';
+import { classLabel, formatCount, plural, verdictFilterLabel } from '../wording';
+import type { TrialClass } from '../trial/types';
+import { countOf, readEverything, type SeedsSoFar } from './model';
+import type { OutputQuery } from './query';
+import type { OutputRun, TextState, TrialGroup } from './types';
 
 export const OUTPUT_INTRO =
   "Searches what this run's trials wrote to standard output and standard error, as far as it was kept. Most passing trials keep no output, and a long stream loses part of it.";
 export const ORDER_NOTE =
-  'Lines are listed by trial, then standard output before standard error, then by line number. Each stream is in the order it was recorded; no time order between the two streams, or between threads or processes that share one, is recorded.';
+  'Lines are listed by trial, then standard output before standard error, then by line number. In a trial with several services the test service comes first. Each stream is in the order it was recorded; no time order between the two streams, between services, or between threads or processes that share a stream, is recorded.';
 export const NOT_FINISHED = 'The run has not finished, so more trials can follow. Search again to include them.';
 
 export const GROUPS: readonly TrialGroup[] = ['failed', 'passed', 'other'];
 export const TEXT_STATES: readonly TextState[] = ['present', 'absent', 'unknown'];
 
-const GROUP_LABELS: Record<TrialGroup, string> = { failed: 'Failed', passed: 'Held', other: 'Other' };
+const GROUP_LABELS: Record<TrialGroup, string> = { failed: 'Failed', passed: 'Passed', other: 'Other' };
 const TEXT_LABELS: Record<TextState, string> = { present: 'Has the text', absent: 'Does not have it', unknown: 'Cannot tell' };
 const WHY: Record<string, string> = {
   not_kept: 'no output was kept',
@@ -20,8 +22,12 @@ const WHY: Record<string, string> = {
   unreadable: 'stored output cannot be read',
   stream_missing: 'only one stream was kept',
   cut: 'part of the output was cut',
+  lost: 'part of the output was lost before it was recorded',
 };
 
+/** The words of the API and the command line, so that one search reads the same in all three. */
+export const outcomeLabel = (c: TrialClass): string => (c === 'pass' ? 'passed' : classLabel(c));
+export const filterLabel = (verdict: string): string => (verdict === 'pass' ? 'passed' : verdictFilterLabel(verdict));
 export const groupLabel = (g: TrialGroup): string => GROUP_LABELS[g];
 export const textLabel = (t: TextState): string => TEXT_LABELS[t];
 /** Why it cannot be told for a trial; a reason this browser does not know still says that something was not read. */
@@ -29,31 +35,47 @@ export const whyText = (why: string | null): string => (why === null ? '' : (WHY
 
 const trialsText = (n: number): string => plural(n, 'trial', 'trials');
 
+/** Why the run's stored trials may not be all it ran. */
+function missingTrials(why: string, run: OutputRun): string {
+  if (why === 'not_finished') return NOT_FINISHED;
+  if (why === 'ended_in_error') return 'The run ended in an error. Trials that were not reported cannot be searched, and the one that caused the error may be among them.';
+  if (why === 'cancelled') return 'The run was cancelled. Trials that were not reported cannot be searched.';
+  if (why === 'not_stored') return `${trialsText(Math.max(0, run.trials_run - run.trials_stored))}: ran but not stored.`;
+  return 'It is not known how many trials the run ran, so some may be missing.';
+}
+
 /** What was not read, one sentence each; empty when everything was. */
 export function gapSentences(s: SeedsSoFar): string[] {
   const { read, run } = s;
   const gaps: ReadonlyArray<readonly [number, string]> = [
     [read.not_kept, 'kept no output'],
     [read.over_allowance, "had output that was dropped, because the run's allowance was used up"],
-    [read.searched_in_part, 'could be searched only in part, because some of the output was cut or not kept'],
+    [read.searched_in_part, 'could be searched only in part, because some of the output was cut, lost or not kept'],
     [read.unreadable, 'have stored output that cannot be read'],
-    [notStored(run), 'ran but are not stored'],
   ];
   const said = gaps.filter(([n]) => n > 0).map(([n, what]) => `${trialsText(n)}: ${what}.`);
-  return run.finished ? said : [...said, NOT_FINISHED];
+  return run.incomplete === null ? said : [...said, missingTrials(run.incomplete, run)];
 }
 
-/** The answer in one sentence. It says "no" for the run only when all of the run was read. */
-export function answerSentence(s: SeedsSoFar): string {
+/** The verdict that was asked for, before "trial": the filters are named, so that no answer is read as one for the whole run. */
+const kindOf = (q: OutputQuery): string => (q.verdict === undefined ? '' : `${filterLabel(q.verdict)} `);
+
+/** The answer in one sentence. It says "no" only when all that was asked about was read, and names what that was. */
+export function answerSentence(s: SeedsSoFar, q: OutputQuery): string {
   const present = countOf(s, 'present');
-  const looked = trialsText(s.read.trials);
-  if (s.cursor !== undefined) return `The search stopped after ${looked}, before the end of the run. ${formatCount(present)} of them have the text so far.`;
+  const kind = kindOf(q);
+  const looked = plural(s.read.trials, `${kind}trial`, `${kind}trials`);
+  const where = q.stream === undefined ? '' : ` in ${q.stream}`;
+  if (s.cursor !== undefined) return `The search stopped after ${looked}, before the end of the run. ${formatCount(present)} of them have the text${where} so far.`;
   if (s.read.trials === 0) return 'No stored trial fits, so nothing was searched.';
   if (s.read.searched + s.read.searched_in_part === 0) return `None of the output of ${looked} could be read, so nothing was searched.`;
-  if (present > 0) return `${formatCount(present)} of ${looked} have the text.`;
-  if (readEverything(s)) return `No trial has the text. All output of ${looked} was read.`;
-  return `No line that was read has the text, but not everything could be read. Of ${looked}, ${formatCount(s.read.searched)} were read whole.`;
+  if (present > 0) return `${formatCount(present)} of ${looked} have the text${where}.`;
+  if (!readEverything(s)) return `No line that was read has the text${where}, but not everything could be read. Of ${looked}, ${formatCount(s.read.searched)} ${s.read.searched === 1 ? 'was' : 'were'} read whole.`;
+  if (q.verdict === undefined && q.stream === undefined) return `No trial has the text. All output of ${looked} was read.`;
+  return `No ${kind}trial has the text${where}. ${looked} ${s.read.trials === 1 ? 'was' : 'were'} searched, and nothing else.`;
 }
+
+export const LINES_NOT_REACHED = 'Some trials have the text, but the search for its lines stopped before it reached them.';
 
 export const seedsListed = (shown: number, total: number): string => `The first ${formatCount(shown)} of ${formatCount(total)} are listed.`;
 

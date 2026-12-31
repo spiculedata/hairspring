@@ -1,7 +1,7 @@
 import type { OutputHit, OutputHitsPage, OutputRead, OutputRun, OutputSeedsPage, OutputTrial } from './types';
 
 /** Builders for tests: each returns a new value and none is mutated. */
-export const runFacts = (over: Partial<OutputRun> = {}): OutputRun => ({ state: 'failed', finished: true, trials_run: 3, trials_stored: 3, ...over });
+export const runFacts = (over: Partial<OutputRun> = {}): OutputRun => ({ state: 'failed', finished: true, trials_run: 3, trials_stored: 3, incomplete: null, ...over });
 
 export const read = (over: Partial<OutputRead> = {}): OutputRead => ({
   trials: 3,
@@ -46,6 +46,7 @@ export const seedsPage = (over: Partial<OutputSeedsPage> = {}): OutputSeedsPage 
   ],
   next_cursor: null,
   stopped: null,
+  unread: 'output_not_read',
   ...over,
 });
 
