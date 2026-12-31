@@ -804,6 +804,9 @@ fn a_finding_of_a_branch_is_not_replayed_or_confirmed_from_the_usual_start() {
     );
     let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
     assert_eq!(bundle.params["branch_of"], "run_a/1");
+    // The machine was made ready for the run that was branched from, whose first seed is 101, and the finding's own seed is 201.
+    assert_eq!(bundle.params["prepare_seed"], "101");
+    assert_eq!(bundle.seed, 201);
     let before = rig.start_words().len();
     let text = replay(&rig, &spec, &bundle).unwrap_err();
     assert!(text.contains("chosen moment"), "{text}");
