@@ -186,7 +186,7 @@ it.
 - **It runs on the server's own engine, never on a remote worker.** The server needs the failure's target in its own
   `hairspring.toml`, and only `process` and `compose` targets can be confirmed, so on a server that cannot run them (no Hermit, a
   host that is not Linux on x86-64) a confirmation is stored with every check `inconclusive` and says Hermit could not
-  be started, exactly as `hairspring confirm` does there; it does not hang. A confirmation whose every check is inconclusive (for example because Hermit could not be started) still counts as finished. A failure's finding is read from the newest finished confirmation, so such a confirmation replaces the finding from the one before it and can move a confirmed failure back to candidate. The earlier checks stay stored and listed.
+  be started, exactly as `hairspring confirm` does there; it does not hang. A failure's finding is read from the newest finished confirmation. One in which a check is `inconclusive` is passed over when its other checks show nothing against the finding so far and nothing beyond it: it is stored and listed, and the finding stays as it was. See [determinism.md](determinism.md) for each state.
 - **Its checks are trusted.** The server is the runner, as for its own workers, so what a confirmation stores can
   move a failure's state, and a claim, in either direction. Any `run` token can start one while the setting is on.
 - **At most one at a time per failure, and at most N at once.** A second request for a failure that already has
@@ -213,7 +213,10 @@ A real reply, for an accepted request:
 {"accepted":true}
 ```
 
-with status `202`. Read the result from `GET /api/failures/{id}/checks`.
+with status `202`. Read the result from `GET /api/failures/{id}/checks`. In that answer `finding` is the state,
+`confirmation_id` the confirmation it comes from, and `latest_without_answer` the id of the newest confirmation when it
+changed nothing because checks of it were inconclusive, else `null`. When it is set, the last try showed nothing new, whatever
+`finding` says.
 
 | Status | When | Message or note |
 |---|---|---|

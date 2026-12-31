@@ -216,8 +216,8 @@ fn run(s: &AppState, mut running: Running, id: &str, who: &str) {
 }
 
 /// How the confirmation that has just ended went, in words for the log, from its own checks: "finished" when every
-/// check ran, or why it stopped early (`cancelled`, `wall budget exhausted`). The failure's finding, which comes from
-/// the newest confirmation that finished and so can be an earlier one, is given beside it and is not the outcome.
+/// check ran (and that it changed nothing, when inconclusive checks are why), or why it stopped early (`cancelled`, `wall budget
+/// exhausted`). The failure's finding, which can come from an earlier confirmation, is given beside it and is not the outcome.
 fn outcome_text(checks: &hairspring_service::FailureChecks) -> String {
     let newest = checks.checks.last().map(|c| c.confirmation_id.as_str());
     let own = || {
@@ -235,6 +235,9 @@ fn outcome_text(checks: &hairspring_service::FailureChecks) -> String {
     let finding = &checks.finding;
     match stopped {
         Some(why) => format!("stopped early: {why}; the failure's finding is {finding}"),
+        None if checks.latest_without_answer.is_some() => {
+            format!("finished and changed nothing, because checks were inconclusive; the failure's finding is {finding}")
+        }
         None => format!("finished; the failure's finding is {finding}"),
     }
 }
@@ -365,6 +368,7 @@ mod tests {
             failure_id: A.into(),
             finding: finding.into(),
             confirmation_id: Some("conf_old".into()),
+            latest_without_answer: None,
             environment_pinned: false,
             checks: list,
         }
@@ -393,6 +397,21 @@ mod tests {
         let text = outcome_text(&checks("confirmed", list));
 
         assert_eq!(text, "finished; the failure's finding is confirmed");
+    }
+
+    #[test]
+    fn a_confirmation_without_an_answer_is_logged_as_one_that_changed_nothing() {
+        let list = vec![
+            view("conf_old", "pass", &[]),
+            view("conf_new", "inconclusive", &[]),
+        ];
+        let mut checks = checks("confirmed", list);
+        checks.latest_without_answer = Some("conf_new".into());
+
+        assert_eq!(
+            outcome_text(&checks),
+            "finished and changed nothing, because checks were inconclusive; the failure's finding is confirmed"
+        );
     }
 
     #[test]

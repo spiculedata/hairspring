@@ -142,6 +142,20 @@
 
 ### Changed
 
+- A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
+  other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
+  Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,
+  and so does a seed that failed in another way than recorded: it takes a "not reproducible" failure back to candidate. It no longer lowers
+  a stronger finding.
+  The try is still stored and listed: the failure page, `hairspring confirm` and `hairspring show` say that the latest confirmation
+  changed nothing, and `GET /api/failures/{id}/checks` and the MCP tool `get_failure_checks` name it in the new field
+  `latest_without_answer`. Findings are worked out when they are read, so
+  a failure that an earlier version showed as candidate for this reason shows its earlier state again. When a failure holds the most
+  checks it can, confirmations without an answer are dropped first and the ones that its finding rests on last.
+- `hairspring confirm` takes its exit code from the checks of the confirmation it has just made, not from what earlier ones found. It
+  exits 3 when a check that was asked for gave no answer or did not run. Before, it exited 1 when the reruns and the replay repeated the
+  failure and `--strict-verify` or `--control` gave no answer, and 0 when one of the reruns and the replay missed and the other gave no answer.
+  A confirmation that ran out of time exited with the code of the earlier finding.
 - A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
   nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
   (experimental) now says that a target may have several processes.

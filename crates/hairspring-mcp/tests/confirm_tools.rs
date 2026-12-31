@@ -19,6 +19,12 @@ fn server_with_failure() -> (McpServer, String) {
 
 /// The failure of `server_with_failure`, and `more` further large confirmations after its first one.
 fn server_with_confirmations(more: i64) -> (McpServer, String) {
+    let (server, _, failure) = server_and_service(more);
+    (server, failure)
+}
+
+/// The same, with the service behind the server.
+fn server_and_service(more: i64) -> (McpServer, Service, String) {
     let registry = Arc::new(default_registry());
     let engine = Engine::new(registry.clone(), Config::from_registry(&registry));
     let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
@@ -67,7 +73,26 @@ fn server_with_confirmations(more: i64) -> (McpServer, String) {
         svc.record_confirmation(&failure.id, RUNNER, true, &[big])
             .unwrap();
     }
-    (McpServer::new(svc, engine, false), failure.id)
+    (McpServer::new(svc.clone(), engine, false), svc, failure.id)
+}
+
+#[test]
+fn a_try_without_an_answer_is_named_and_leaves_the_finding() {
+    let (server, svc, failure) = server_and_service(0);
+    let of = |v: &Value| v["result"]["structuredContent"].clone();
+    let before = of(&call(&server, json!({ "failure_id": failure }), Role::Read));
+    assert!(before["latest_without_answer"].is_null(), "{before}");
+    let none = CheckResult::new(CheckKind::SameSeedRerun, CheckStatus::Inconclusive);
+    svc.record_confirmation(&failure, RUNNER, true, &[none.with_times(9, 10)])
+        .unwrap();
+    let after = of(&call(&server, json!({ "failure_id": failure }), Role::Read));
+    assert_eq!(after["finding"], before["finding"]);
+    assert_eq!(after["confirmation_id"], before["confirmation_id"]);
+    let newest = &after["checks"][1]["confirmation_id"];
+    assert!(
+        newest.is_string() && after["latest_without_answer"] == *newest,
+        "{after}"
+    );
 }
 
 fn call(server: &McpServer, args: Value, role: Role) -> Value {

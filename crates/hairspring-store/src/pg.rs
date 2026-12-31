@@ -727,8 +727,13 @@ impl Store for PgStore {
         trials::run_contributors(&mut *self.client()?, run_id)
     }
 
-    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
-        checks::add(&mut *self.client()?, new, now)
+    fn add_confirmation_keeping(
+        &self,
+        new: &NewConfirmation,
+        keep: &[String],
+        now: i64,
+    ) -> Result<ConfirmationOutcome> {
+        checks::add(&mut *self.client()?, new, keep, now)
     }
 
     fn list_failure_checks(&self, failure_id: &str) -> Result<Vec<CheckRecord>> {
