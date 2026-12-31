@@ -197,6 +197,8 @@ pub(crate) struct Held {
 /// an answer go first, because they decide nothing, and those in `keep` last, because a finding rests on them. Within
 /// each group untrusted ones go first and then the oldest, so a runner nobody trusts cannot push out a trusted answer.
 /// The confirmation being added is never among them.
+/// Accepted, because it is rare: a finding that comes from a cut confirmation loses the finished one that was passed over for it
+/// when that one is dropped, and a later cut one can then change it.
 pub(crate) fn to_drop(held: &[Held], keep: &[String], adding: usize) -> Vec<String> {
     let mut total: u64 = held.iter().map(|h| h.checks).sum::<u64>() + adding as u64;
     let mut order: Vec<&Held> = held.iter().collect();
