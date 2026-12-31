@@ -130,6 +130,7 @@ Bundles are in .hairspring/bundles.
 - Every minute a line says how many trials ran, how many ways of failing there are, and how long ago the last new one was found. A search
   that finds nothing new for a long time may need another test more than it needs more time.
 - `--stop-after N` ends it once N different ways of failing were found. The run it was in is then stored as cancelled.
+- A finding's bundle is written to `.hairspring/bundles` when it is judged, so a search that is killed leaves it there.
 - Ctrl-C ends it, keeps everything judged and prints the summary.
 - Every failing trial takes about 1 KB of memory until the end. That matters only for quick trials that nearly all fail, for hours: give those `--stop-after`.
 - Each run starts its target afresh, and the time a backend needs before the first trial of a run (a prepare on `dhyve`) is not cut short, so the command can take longer than the time given.

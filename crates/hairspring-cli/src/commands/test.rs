@@ -236,7 +236,10 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
     refuse_confirm_without_backend_support(ctx, args, &names)?;
     refuse_unwritable_bundle_dir(ctx, args, &names)?;
     if let Some(time) = args.run_for {
-        return super::run_on::run(ctx, &ctx.engine, args, &names, time, out, err);
+        // As below: a run can last as long as the search, so a finding's bundle is written when it is judged.
+        let sink = bundle_sink(&args.bundle_dir, &Kept::default());
+        let engine = ctx.engine.clone().with_finding_sink(sink);
+        return super::run_on::run(ctx, &engine, args, &names, time, out, err);
     }
     let svc = ctx.service()?;
     if let Err(e) = interrupt::install_sigint_handler() {

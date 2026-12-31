@@ -897,6 +897,9 @@ fn a_finding_stored_by_a_run_that_was_killed_can_be_confirmed() {
         assert!(Instant::now() < until, "no finding was stored");
         std::thread::sleep(Duration::from_millis(50));
     };
+    // Its file is there too, although the run goes on.
+    wait_for_bundles(&rig, 1);
+    assert!(cli.try_wait().unwrap().is_none(), "the run has ended");
     cli.kill().unwrap();
     cli.wait().unwrap();
     let stored = Bundle::decode(&String::from_utf8(stored).unwrap()).unwrap();

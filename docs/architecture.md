@@ -266,10 +266,8 @@ Stored run mode).
   first confirmed), and each failure that will be in its result (`hairspring_engine::judged`). A thread beside the run
   stores them: a failing trial at once, passing trials together at most about 100 ms later (a remote worker sends them
   about once a second). The run never waits for the store. It does share the computer
-  with it. On a busy laptop, with a third of the trials failing, the time until the last of 10,000 trials that did nothing grew by about 0.1 ms a trial with
-  SQLite. With PostgreSQL in a container two measurements gave about 2 and 4 ms a trial, and up to about 6 ms, widely spread, for trials of
-  2 ms; with trials of 20 ms neither showed a difference. When the run ends, only the rows not stored yet are added,
-  so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
+  with it: storing early costs one more write for each trial, and that write costs more with PostgreSQL than with SQLite.
+  When the run ends, only the rows not stored yet are added, so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
   refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
   later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
   stored twice. If the last attempt fails nothing, the run is stored as failed all the same, and its error says that the failure is an earlier attempt's. The same holds
