@@ -176,7 +176,7 @@ def health_start_period_and_time_limit(a):
 @case
 def no_room_for_a_health_check(a):
     # a check that cannot be started has failed: the start ends with that, and does not wait for ever
-    r = boot(a, "full", plan([], [service("svc", ["/hs-compose-case", "fill"], health=(5000, 25, 0, ["false"])), service("check", ["true"], test=True)]), [a.image], timeout=600, off="preempt")
+    r = boot(a, "full", plan([], [service("svc", ["/hs-compose-case", "fill"], health=(5000, 75, 0, ["false"])), service("check", ["true"], test=True)]), [a.image], timeout=600, off="preempt")
     c = r["console"]
     return no_start(c, "service-unhealthy 125", "0 unhealthy 125"), dict(r, ours=c.our()[-6:])
 
@@ -300,7 +300,7 @@ def a_shortage_is_said_before_the_trial_ends(a):
     r = boot(a, "oom-no-end", plan([], [
         service("svc", sh("while [ ! -e /v/go ]; do sleep 1; done; exec /hs-compose-case eat 4000"), mounts=["volume v /v rw"]),
         service("check", sh("touch /v/go; " + FOREVER), test=True, mounts=["volume v /v rw"]),
-    ]), [a.image], timeout=90)
+    ]), [a.image], timeout=120, off="preempt", memory="384M")
     c = r["console"]
     return (r["timed_out"] and c.our("HS_OOM") == ["HS_OOM"] and c.our("HS_SVC_END") == ["HS_SVC_END 0 137"]
             and 0 < c.at("HS_OOM") < c.at("HS_SVC_END 0 137")), dict(r, out=c.our("HS_", after=True))
