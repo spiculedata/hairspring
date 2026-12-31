@@ -80,5 +80,5 @@ the computer, unless a backend makes time and threads repeatable too. So in plai
 ## Where it works
 
 - **In plain Docker or on any Linux computer**: tried, with the tests in `guest/commands/tests`.
-- **As the command of a Hermit target or of a `dhyve` target**: `hs-run` is an ordinary program, but it has not been tried there.
+- **As the command of a Hermit target or of a `dhyve` target**: `hs-run` is an ordinary program there. No results are published.
 - **`sim` and `wasm` targets**: no. Nothing starts commands there. Use Hermit or `dhyve`.
