@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { useBranchPoints } from '../abilities';
 import { Link } from '../components/Layout';
 import { branchFormPath, failurePath, trialPath } from '../router';
 import { CopyButtons } from '../share/CopyButton';
 import { trialSummary } from '../share/summary';
+import { type RerunWithoutFaults, useRunWithoutFaults, WithoutFaultsButton, WithoutFaultsNote } from '../timeline/RunWithoutFaults';
 import type { RunContext } from './TrialHeader';
 import type { TrialRow } from './types';
 
@@ -40,6 +41,8 @@ interface Props {
   context: RunContext | undefined;
   /** The run's target, once it is known. */
   target?: string;
+  /** Faults were planned for this trial. */
+  hadFaults?: boolean;
 }
 
 /** The way to the form that runs other seeds from inside this trial, for a target that can. */
@@ -48,14 +51,37 @@ function FromAMoment({ runId, seq, target }: { runId: string; seq: number; targe
   return useBranchPoints(target) && to !== undefined ? <Link className="button secondary" to={to}>{FROM_A_MOMENT}</Link> : null;
 }
 
-/** What a reader can do from a trial: go to the run's bundle failure, copy the link, copy a summary with no program output. */
-export function TrialActions({ runId, trial, context, target }: Props) {
+/**
+ * The row itself. For a failed trial that had faults, the first question is whether it fails without them, so that is the
+ * main button when it can be pressed; otherwise the main one is the way to the shortest steps.
+ */
+function Row({ failureHref, rerun, failed, children }: { failureHref: string | undefined; rerun?: RerunWithoutFaults; failed: boolean; children: ReactNode }) {
+  const rerunLeads = failed && rerun?.canStart === true;
+  return (
+    <>
+      <div className="row trial-actions">
+        {rerun !== undefined && <WithoutFaultsButton rerun={rerun} main={rerunLeads} />}
+        {failureHref !== undefined && <Link className={rerunLeads ? 'button secondary' : 'button'} to={failureHref}>{LINK_TEXT}</Link>}
+        {children}
+      </div>
+      {rerun !== undefined && <WithoutFaultsNote rerun={rerun} />}
+    </>
+  );
+}
+
+/** Only for a trial that had faults, so that another trial asks the server nothing more. */
+function RowAfterFaults({ target, seed, ...rest }: { target: string | undefined; seed: string; failureHref: string | undefined; failed: boolean; children: ReactNode }) {
+  return <Row {...rest} rerun={useRunWithoutFaults(target, seed)} />;
+}
+
+/** What a reader can do from a trial: run it without its faults, go to the run's bundle failure, copy the link or a summary with no program output. */
+export function TrialActions({ runId, trial, context, target, hadFaults = false }: Props) {
   const failureId = useRunFailureId(runId);
   const failureHref = failureId === undefined ? undefined : failurePath(failureId);
   const link = (): string => new URL(trialPath(runId, trial.seq) ?? window.location.pathname, window.location.href).href;
-  return (
-    <div className="row trial-actions">
-      {failureHref !== undefined && <Link className="button" to={failureHref}>{LINK_TEXT}</Link>}
+  const row = { failureHref, failed: trial.verdict === 'violation' };
+  const others = (
+    <>
       {target !== undefined && <FromAMoment runId={runId} seq={trial.seq} target={target} />}
       <CopyButtons
         items={[
@@ -73,6 +99,7 @@ export function TrialActions({ runId, trial, context, target }: Props) {
           },
         ]}
       />
-    </div>
+    </>
   );
+  return hadFaults ? <RowAfterFaults {...row} target={target} seed={trial.seed}>{others}</RowAfterFaults> : <Row {...row}>{others}</Row>;
 }

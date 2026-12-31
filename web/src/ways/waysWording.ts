@@ -21,7 +21,7 @@ export function seedsOf(way: Way): string {
 
 /** What the lines were compared with, or why there was nothing to compare. */
 export function comparedWith(w: RunWays): string {
-  if (w.can_compare) return `Compared with the output of ${formatCount(w.passing.outputs_read)} of the ${plural(w.passing.trials, 'trial', 'trials')} that passed.`;
+  if (w.can_compare) return `Compared with the output of ${formatCount(w.passing.outputs_read)} of the ${plural(w.passing.trials, 'trial', 'trials')} that did not fail.`;
   const why =
     w.passing.outputs_read === 0
       ? 'No output of a passing trial could be read'

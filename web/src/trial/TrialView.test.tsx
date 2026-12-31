@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { detail, HEALTH_CLEAN, proc, property, record, schedule, trialRow } from './fixtures';
+import { SHOP_EVENTS, SHOP_PLAN } from '../timeline/fixtures';
 import { TrialView, type TrialViewProps } from './TrialView';
 
 const text = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
@@ -24,8 +25,14 @@ describe('TrialView header', () => {
     expect(t).toMatch(/wal\.c\s*:2231/);
   });
 
-  it('shows the label chip and, for a worker that is not trusted, the unverified chip', () => {
-    expect(text(view())).toContain('label not declared');
+  it('says that no label was declared only under About this page, in plain words, and only when the run says so', () => {
+    expect(text(view())).not.toMatch(/label (was |not )?declared/);
+    const html = view({ context: { stoppedAtFirstFailure: false, completionLabel: 'complete', labelNotDeclared: true } });
+    expect(html.indexOf('No label was declared for this run')).toBeGreaterThan(html.indexOf('id="about-title"'));
+    expect(text(html)).toContain('Nothing records how much help the test had');
+  });
+
+  it('shows the unverified chip for a worker that is not trusted', () => {
     expect(text(view())).not.toContain('unverified worker data');
     const untrusted = detail({ trial: trialRow({ worker_trusted: false }) });
     expect(text(view({ detail: untrusted }))).toContain('unverified worker data');
@@ -147,8 +154,18 @@ describe('TrialView detail that was not kept', () => {
   it('says so, and shows no lanes, processes or witness', () => {
     const d = detail({ trial: trialRow({ kept: 'none', has_detail: false, has_output: false }), guest: { detail: null, schedule: null }, output_streams: [] });
     const t = text(view({ detail: d, tails: {} }));
-    expect(t).toContain('No detail was kept for this trial');
+    expect(t).toContain('The properties, threads and processes of this trial were not kept.');
     expect(t).not.toContain('Threads');
+  });
+
+  it('says it quietly, below what the page does have, and says what is missing and why', () => {
+    const missing = (over: Parameters<typeof trialRow>[0]) =>
+      view({ detail: detail({ trial: trialRow({ has_detail: false, ...over }), guest: { detail: null, schedule: null, events: SHOP_EVENTS, faults: SHOP_PLAN } }), tails: {} });
+    const html = missing({ report_missing: true });
+    expect(html).not.toContain('note caveat');
+    expect(html.indexOf('sent no property report')).toBeGreaterThan(html.indexOf('id="timeline-title"'));
+    expect(text(html)).not.toContain('No detail');
+    expect(text(missing({ kept: 'dropped_cap' }))).toContain('had used up its space');
   });
 
   it('says when the kept property list was left out for size', () => {

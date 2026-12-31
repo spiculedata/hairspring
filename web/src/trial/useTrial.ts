@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { usePolling, type Polled } from '../usePolling';
+import { CHIP_LABEL_NOT_DECLARED } from '../wording';
 import { trialApi } from './api';
 import type { TailState } from './OutputTail';
 import type { RunContext } from './TrialHeader';
@@ -26,7 +27,11 @@ export function useRunContext(runId: string): RunContext | undefined {
       .properties(runId, { limit: 1 }, ctl.signal)
       .then((page) => {
         if (!ctl.signal.aborted) {
-          setContext({ stoppedAtFirstFailure: page.header.stopped_at_first_failure, completionLabel: page.header.completion_label });
+          setContext({
+            stoppedAtFirstFailure: page.header.stopped_at_first_failure,
+            completionLabel: page.header.completion_label,
+            labelNotDeclared: page.claim?.chips.includes(CHIP_LABEL_NOT_DECLARED) === true,
+          });
         }
       })
       .catch(() => undefined);

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from '../components/Layout';
 import { EMPTY_QUERY, outputSearchPath } from '../output/query';
 import type { OutputLine } from '../router';
-import { OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
+import { missingDetailText, OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
 import { AboutSection } from './AboutSection';
 import { rankedCaveats } from './caveats';
 import { failingProperties, laneRows } from './model';
@@ -37,8 +37,6 @@ export interface TrialViewProps {
   onService?: (service: number) => void;
   /** Shown under the header: links and copy buttons, which need the browser and are left out of a plain render. */
   actions?: ReactNode;
-  /** Under the time line of a trial that had faults: the way to run its seed without them. */
-  withoutFaults?: ReactNode;
 }
 
 const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
@@ -47,7 +45,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions, withoutFaults }: TrialViewProps) {
+export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -59,7 +57,6 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
   const [lead, ...rest] = rankedCaveats({
     stoppedAtFirstFailure: context?.stoppedAtFirstFailure === true,
     perturbing: trial.perturbing,
-    noDetail: !hasDetail && !happened,
     truncated: kept?.truncated === true,
   });
   const part = outputPart(detail, service);
@@ -72,14 +69,15 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
       {lead !== undefined && <p className="note caveat">{lead}</p>}
       <TrialNav items={navItems(hasDetail, happened)} />
       <TimelineSection {...happenings} services={services.map((s) => s.guest.name)} />
-      {happened && withoutFaults}
-      {hasDetail && (
+      {hasDetail ? (
         <>
           <WitnessSection failing={failing} procs={props.procs} />
           <ThreadLanes rows={laneRows(props.procs, failing)} />
           <ProcessesSection procs={props.procs} />
           <HealthSection health={props.health} degraded={trial.degraded} />
         </>
+      ) : (
+        <p className="muted">{missingDetailText(trial)}</p>
       )}
       <ScheduleSection trial={trial} schedule={detail.guest.schedule} />
       <section aria-labelledby="output-title">
@@ -97,7 +95,7 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
         </p>
         <p className="muted">{RAW_EVENTS_NOTE}</p>
       </section>
-      <AboutSection caveats={rest} />
+      <AboutSection caveats={rest} labelNotDeclared={context?.labelNotDeclared} />
     </>
   );
 }

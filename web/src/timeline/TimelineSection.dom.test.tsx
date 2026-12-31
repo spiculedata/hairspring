@@ -1,15 +1,11 @@
 // @vitest-environment happy-dom
 import axe from 'axe-core';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api';
-import { resetMeForTests } from '../meStore';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { detail } from '../trial/fixtures';
 import { TrialView } from '../trial/TrialView';
 import { isTrialDetail } from '../trial/types';
-import type { Target } from '../types';
 import { events, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
-import { RunWithoutFaults } from './RunWithoutFaults';
 import { TimelineSection } from './TimelineSection';
 
 const text = (): string => document.body.textContent ?? '';
@@ -63,40 +59,5 @@ describe('TimelineSection', () => {
     render(<TrialView detail={one} context={undefined} tails={{}} onDownload={() => undefined} />);
     expect(screen.getByRole('heading', { name: 'What happened, in guest time' })).toBeTruthy();
     expect(text()).toContain('Output lines have no time of their own');
-    render(<TrialView detail={{ ...one, guest: { ...one.guest, detail: null } }} context={undefined} tails={{}} onDownload={() => undefined} />);
-    expect(text()).not.toContain('only its row is shown');
-  });
-});
-
-describe('RunWithoutFaults', () => {
-  const target = (faults?: readonly string[]): Target => ({ name: 'shop', kind: 'compose', description: '', faults });
-  beforeEach(() => {
-    resetMeForTests();
-    vi.spyOn(api, 'me').mockResolvedValue({ role: 'run', open_mode: false, can: { read: true, run: true, admin: false }, roles: ['read', 'run', 'admin'] });
-  });
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
-  it('starts the same seed without faults and opens the run', async () => {
-    vi.spyOn(api, 'targets').mockResolvedValue([target(['cut'])]);
-    const start = vi.spyOn(api, 'startRun').mockResolvedValue({ run: { id: 'run_2' } } as Awaited<ReturnType<typeof api.startRun>>);
-    render(<RunWithoutFaults target="shop" seed="1041" />);
-    const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'Run again without the faults' });
-    await waitFor(() => expect(button.disabled).toBe(false));
-    fireEvent.click(button);
-    await waitFor(() => expect(window.location.pathname).toBe('/runs/run_2'));
-    expect(start).toHaveBeenCalledWith({ target: 'shop', seed: 1041, without_faults: true });
-  });
-
-  it.each([
-    ['a target that has no faults', target(), '1'],
-    ['a seed the browser cannot send exactly', target(['cut']), '18446744073709551615'],
-  ])('is not offered for %s', async (_, t, seed) => {
-    vi.spyOn(api, 'targets').mockResolvedValue([t]);
-    const { container } = render(<RunWithoutFaults target="shop" seed={seed} />);
-    await waitFor(() => expect(api.targets).toHaveBeenCalled());
-    expect(container.innerHTML).toBe('');
   });
 });

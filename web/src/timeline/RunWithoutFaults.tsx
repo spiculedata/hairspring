@@ -13,8 +13,17 @@ function useHasFaults(target: string | undefined): boolean {
   return (targets?.find((t) => t.name === target)?.faults?.length ?? 0) > 0;
 }
 
-/** Runs a trial's seed once more and leaves the faults out: the first question after a failure that had some. */
-export function RunWithoutFaults({ target, seed }: { target: string | undefined; seed: string }) {
+export interface RerunWithoutFaults {
+  readonly canStart: boolean;
+  readonly pending: boolean;
+  readonly note: string;
+  /** Why the run could not be started. */
+  readonly message: string | undefined;
+  readonly start: () => void;
+}
+
+/** Runs a trial's seed once more and leaves the faults out: the first question after a failure that had some. Undefined when it cannot be offered. */
+export function useRunWithoutFaults(target: string | undefined, seed: string): RerunWithoutFaults | undefined {
   const access = startAccess(useMe());
   const hasFaults = useHasFaults(target);
   const [message, setMessage] = useState<string>();
@@ -23,7 +32,7 @@ export function RunWithoutFaults({ target, seed }: { target: string | undefined;
   const inFlight = useRef(false);
   const exact = Number(seed);
   // The browser cannot send a larger seed exactly, and another seed would be another trial.
-  if (target === undefined || !hasFaults || !Number.isSafeInteger(exact)) return null;
+  if (target === undefined || !hasFaults || !Number.isSafeInteger(exact)) return undefined;
 
   const start = async () => {
     if (inFlight.current) return;
@@ -40,21 +49,30 @@ export function RunWithoutFaults({ target, seed }: { target: string | undefined;
       setPending(false);
     }
   };
+  return { canStart: access.canStart, pending, note: access.note ?? w.WITHOUT_FAULTS_NOTE, message, start: () => void start() };
+}
+
+const NOTE_ID = 'without-faults-note';
+
+export function WithoutFaultsButton({ rerun, main }: { rerun: RerunWithoutFaults; main: boolean }) {
   return (
-    <div className="without-faults">
-      <div className="actions">
-        <button type="button" className="secondary" disabled={pending || !access.canStart} aria-describedby="without-faults-note" onClick={start}>
-          {pending ? w.WITHOUT_FAULTS_STARTING : w.WITHOUT_FAULTS}
-        </button>
-      </div>
-      <p className="muted" id="without-faults-note">
-        {access.note ?? w.WITHOUT_FAULTS_NOTE}
+    <button type="button" className={main ? undefined : 'secondary'} disabled={rerun.pending || !rerun.canStart} aria-describedby={NOTE_ID} onClick={rerun.start}>
+      {rerun.pending ? w.WITHOUT_FAULTS_STARTING : w.WITHOUT_FAULTS}
+    </button>
+  );
+}
+
+export function WithoutFaultsNote({ rerun }: { rerun: RerunWithoutFaults }) {
+  return (
+    <>
+      <p className="muted" id={NOTE_ID}>
+        {rerun.note}
       </p>
-      {message !== undefined && (
+      {rerun.message !== undefined && (
         <p className="error" role="alert">
-          {message}
+          {rerun.message}
         </p>
       )}
-    </div>
+    </>
   );
 }

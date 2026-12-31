@@ -310,7 +310,7 @@ trial could not be shown to be the same run, nothing was run from there, and the
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
 slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. The sentence above it says how many of the planned faults were
 carried out, and whether one was still going on at the last event. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
-**Run again without the faults** starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
+**Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
 
 **A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a target with several services it
 also lists them as one stored trial of the newest run left them: the faults each had and how it ended, or that this is not known.
@@ -360,7 +360,7 @@ so it can be bookmarked or shared. The page needs the `read` role and starts not
   records of each run, and its stored trials counted as failed, did not fail or no clear result. A trial that was
   inconclusive, cut short, unusable or hit by an infrastructure error has no clear result, and neither has a pass that
   lost events or sent no report. A simulation trial that did not fail counts as one that did not fail, although the seed
-  explorer lists it as excluded (it is in no rate). Warnings the run finished with are listed under the table.
+  explorer adds that it is not counted in a rate. Warnings the run finished with are listed under the table.
 - **Seeds**: every seed either run has a stored trial for, with both results (each a link to its trial) and how they
   compare. The **Show** list narrows the table and has the count of each group; it opens on the seeds that differ when
   there are any.
