@@ -4,6 +4,7 @@ use common::{quick, tiny_bounds, user_spec, Rig};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::Budget;
+use hairspring_engine::kept_output::INCOMPLETE_NOTE;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
@@ -74,5 +75,11 @@ fn a_seed_with_no_exit_report_keeps_what_it_printed() {
     let row = &out.trial_log[0];
     assert_eq!(row.verdict, ReportedVerdict::Infra);
     assert_eq!((row.exit_code, row.signal), (None, None));
-    assert_eq!(output(row)["stdout"], "the last words\n");
+    let v = output(row);
+    assert_eq!(
+        v["stdout"],
+        format!("the last words\n{INCOMPLETE_NOTE}\n"),
+        "it may have written more"
+    );
+    assert_eq!(v["incomplete"], true);
 }

@@ -64,7 +64,11 @@ export function TrialView({ detail, context, tails, onDownload, actions }: Trial
         {streams.length > 0 ? (
           <OutputViewer streams={streams} tails={tails} omittedBytes={detail.output_omitted_bytes} onDownload={onDownload} />
         ) : (
-          <p className="muted">No output was kept for this trial.</p>
+          <p className="muted">
+            {trial.kept === 'dropped_cap'
+              ? 'The output of this trial was dropped: its run had used its allowance for kept output.'
+              : 'No output was kept for this trial.'}
+          </p>
         )}
         <p className="muted">{RAW_EVENTS_NOTE}</p>
       </section>

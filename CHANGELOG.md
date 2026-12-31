@@ -10,7 +10,9 @@
 
 - Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
   what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
-  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`.
+  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its
+  allowance of 64 MiB is now marked as dropped, for the Hermit backend too. **Upgrade the server before its workers:** a server
+  older than this refuses the output record of such a worker when it has the new key `incomplete`, and all trials of that batch with it.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.

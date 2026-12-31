@@ -299,11 +299,16 @@ its end however long that takes; only quiet time counts against the wait.
 trials below what the program printed and what its properties reported. Runs stored by an earlier version stay as they are.
 
 - *Which trials keep their output:* every trial that did not pass, the first 32 of a run, and each seed that is a multiple of
-  100, up to 64 MiB for a run. The Hermit backend has the same rule.
+  100, up to 64 MiB for a run. The Hermit backend has the same rule. A trial whose output was dropped because the run had used
+  its 64 MiB says so: its row has `kept: "dropped_cap"`, shown as "dropped (size cap)", where a trial that was not chosen has `none`.
 - *How much:* 64 KiB of standard output and 64 KiB of standard error, less when the two would not fit in a record of 128 KiB.
-  A longer stream keeps its start and its end, with a line `[... N bytes omitted ...]` between them. When the guest itself had to
-  drop output, or a part could not be read back, each stream ends with the line
-  `[... some of this trial's output was lost, here or before ...]`.
+  A longer stream keeps its start and its end, with a line `[... N bytes omitted ...]` between them.
+- *When some may be missing:* the guest itself had to drop output, the console was too long or a part of it could not be read back,
+  a program wrote to the console itself (that line is not stored), or the trial did not end by its exit report: the VM
+  died, or the time, the branches or the memory ran out. The last thing written may then never have reached the host. Each stream
+  then ends with the line `[... some of this trial's output was lost, here or before ...]`, and the trial has
+  `output_incomplete: true` in the API.
+- *Work operations:* the number that the program reports through an SDK, up to 9223372036854775807.
 - *Only what came after the save:* what a program with `checkpoint_at = "ready"` printed before it said `ready` is the same for
   every seed and is in no trial's output.
 - *A target with no `rootfs`* has no separate streams: its whole console is stored as standard output.

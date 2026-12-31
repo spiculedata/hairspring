@@ -76,6 +76,9 @@ pub struct NewTrial {
     pub detail: Option<Vec<u8>>,
     /// Kept output tails (JSON), stored in the blob table.
     pub output: Option<Vec<u8>>,
+    /// The worker had detail or output and dropped them, the run's allowance being used up: stored as
+    /// [`KeptState::DroppedCap`]. Not looked at when there is detail or output.
+    pub kept_dropped: bool,
     /// What to store instead of this trial when its digest would pass the run's digest allowance: the same trial
     /// (same sequence number and seed) with a smaller digest. The store keeps it in place of the original and counts
     /// the substitution. A batch whose digest does not fit and offers none is refused whole.

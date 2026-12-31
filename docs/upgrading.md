@@ -147,7 +147,10 @@ results you want to keep, and restore a backup instead.
 2. **Stop every server and worker** that uses the database. A process left running on the old build can keep writing in
    the old way after the database has moved on (architecture.md gives an example for sweeps).
 3. **Upgrade the server and all workers together**, on every host, to the same build. The documentation does not describe a
-   mixed-build setup, and architecture.md says to stop every older server and worker before upgrading.
+   mixed-build setup, and architecture.md says to stop every older server and worker before upgrading. If they can't change at the same moment, the
+   server goes first: a worker with the dhyve backend (experimental, off by default) can send a trial's output with the key
+   `incomplete` or `services`, which a server older than those keys refuses together with every trial in that batch, so the run
+   ends as an error. An older worker works with a newer server.
 4. Start the server, then the workers. Check `hairspring --version` on each, and open the Workers page.
 5. To go back, stop everything, put the old binary back, and **restore the backup** over the database. Anything stored
    after the backup is lost.

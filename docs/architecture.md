@@ -109,6 +109,7 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 | `sim` | yes | no | yes | no | no | no | no | not stated |
 | `wasm` | yes | no | yes | no | no | no | no | not stated |
 | `hermit` | yes | yes | no | yes | no | no | yes | 64 |
+| `dhyve` (experimental, off by default) | no | no | no | no | no | no | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -363,7 +364,7 @@ Stored run mode).
   `get_run`, once the run is over.
 - **Memory.** A sweep keeps a record per trial until it finishes, so its in-memory log is bounded
   (`HermitSettings::sweep_kept_bytes` and `sweep_digest_bytes`). Kept detail and output stop at 64 MiB: the later rows
-  stay and leave those parts out. Digests are never altered or left out of a row (they carry the property statistics, and
+  stay, leave those parts out and say so (`kept_dropped`, stored as `dropped_cap`). Digests are never altered or left out of a row (they carry the property statistics, and
   a catalog update must reach the server before a digest refers to it). Instead, a sweep whose digests reach 64 MiB, the
   server's own per-run allowance (`MAX_DIGEST_BYTES_PER_RUN`; a test keeps the two equal), ends after the batch in
   progress, so it holds at most one batch more. It then holds fewer rows than its budget without having run out of time,

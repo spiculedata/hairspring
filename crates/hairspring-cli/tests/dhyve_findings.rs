@@ -472,3 +472,34 @@ fn a_long_violation_marker_is_still_a_finding_in_a_plain_test_and_a_sweep() {
         }
     }
 }
+
+/// Nothing a guest prints may cost the run its rows, or a program could hide its own finding.
+#[test]
+fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
+    use hairspring_store::{RunState, SqliteStore, Store};
+    let event = |l: &str| format!("E HAIRSPRING_EVENT {l}\n");
+    let work = event(r#"{"v":1,"kind":"work","proc":"p1","ops":18446744073709551615}"#);
+    let line = event(
+        r#"{"v":1,"kind":"catalog","proc":"p1","id":"a.id","type":"always","must_hit":true,"loc":{"file":"a.c","line":18446744073709551615}}"#,
+    );
+    let text_of_a_finding = "O HAIRSPRING_VIOLATION: a\\xe2\\x80\\x8bb\n".to_string();
+    for (name, said) in [("work", work), ("line", line), ("text", text_of_a_finding)] {
+        let rig = Rig::new(&format!("cli-huge-{name}"), &["user exit_odd"], 20);
+        let console = [
+            event(r#"{"v":1,"kind":"hello","sdk":"c","sdk_version":"0.1.0","proc":"p1","catalog_hash":"x","signal_handlers":false}"#),
+            said,
+            event(r#"{"v":1,"kind":"end","proc":"p1","reason":"exit","status":0,"sites":0,"evals":0,"dropped":0,"threads":0}"#),
+        ]
+        .concat();
+        std::fs::write(rig.root.join("fake/events"), console).unwrap();
+        let out = rig
+            .command(&["test", "t", "--sweep", "--seeds", "1..4"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+        let run = store.list_runs(1).unwrap().remove(0);
+        assert_eq!((run.state, run.error), (RunState::Failed, None), "{name}");
+        assert_eq!(store.count_trials(&run.id).unwrap(), 3, "{name}");
+    }
+}

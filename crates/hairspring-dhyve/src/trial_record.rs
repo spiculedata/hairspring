@@ -6,13 +6,13 @@
 use crate::frames::decode;
 use crate::judge::{props_of_lines, Judged};
 use crate::serial::Serial;
-use crate::user_judge::marks_of;
+use crate::user_judge::{has_stray_line, marks_of};
 use crate::BACKEND_ID;
 use hairspring_engine::claim_standing::trials_count_in_rates;
 use hairspring_engine::kept_output::{keeps_detail, output_json, Printed};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::sweep::{MAX_DIGEST_BYTES_IN_MEMORY, MAX_KEPT_BYTES_IN_MEMORY};
-use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+use hairspring_engine::trial_log::{counter, ReportedVerdict, TrialReport};
 use hairspring_props::limits::{EVENT_PREFIX, MAX_IDS_PER_RUN};
 use hairspring_props::record::TrialRecord;
 use hairspring_props::{
@@ -42,17 +42,20 @@ struct Read {
     props: TrialProps,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    /// Some output was lost: the guest kept no more, the console was too long, or a part could not be read back.
+    /// Some output was or may have been lost: the guest kept no more, the console was too long, a part could not be read back,
+    /// a line on the console was not the program's in a frame, or the program did not end in a way that is believed, so
+    /// what it wrote last may never have reached the console.
     incomplete: bool,
 }
 
-fn read(serial: &Serial, framed: bool) -> Read {
+fn read(serial: &Serial, judged: &Judged, framed: bool) -> Read {
+    let cut_short = serial.truncated || (judged.exit_code.is_none() && judged.signal.is_none());
     if !framed {
         return Read {
             props: props_of_lines(&serial.lines),
             stdout: stream(&serial.lines),
             stderr: Vec::new(),
-            incomplete: serial.truncated,
+            incomplete: cut_short,
         };
     }
     let decoded = decode(&serial.lines);
@@ -60,7 +63,10 @@ fn read(serial: &Serial, framed: bool) -> Read {
         props: props_of_lines(&decoded.ordered),
         stdout: stream(&decoded.stdout),
         stderr: stream(&decoded.stderr),
-        incomplete: serial.truncated || marks_of(&serial.lines).cut || decoded.malformed > 0,
+        incomplete: cut_short
+            || marks_of(&serial.lines).cut
+            || decoded.malformed > 0
+            || has_stray_line(&serial.lines, true),
     }
 }
 
@@ -111,10 +117,10 @@ impl Records {
         let Some(serial) = evidence.serial else {
             return bare;
         };
-        let read = read(serial, evidence.framed);
+        let read = read(serial, evidence.judged, evidence.framed);
         let counted = self.counted(
             TrialReport {
-                work_ops: read.props.total_work(),
+                work_ops: counter(read.props.total_work()),
                 ..bare
             },
             &read.props,
@@ -167,7 +173,8 @@ impl Records {
         }
     }
 
-    /// A run holds its records until it ends, so what they keep is bounded: past the bound a record has no detail and output.
+    /// A run holds its records until it ends, so what they keep is bounded: past the bound a record has no detail and
+    /// output, and says that they were dropped.
     fn bounded(&mut self, row: TrialReport) -> TrialReport {
         let len = |t: &Option<String>| t.as_ref().map_or(0, String::len) as u64;
         let with = self.kept_bytes + len(&row.detail) + len(&row.output);
@@ -175,6 +182,7 @@ impl Records {
             return TrialReport {
                 detail: None,
                 output: None,
+                kept_dropped: true,
                 ..row
             };
         }

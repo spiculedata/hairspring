@@ -239,6 +239,8 @@ pub struct TrialDetail {
     pub guest: GuestDetail,
     pub output_streams: Vec<&'static str>,
     pub output_omitted_bytes: OmittedBytes,
+    /// Output was or may have been lost before the host had it, nobody knows how much.
+    pub output_incomplete: bool,
     pub guest_note: &'static str,
 }
 
