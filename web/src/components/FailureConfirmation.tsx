@@ -1,5 +1,7 @@
 import { api } from '../api';
-import { LADDER_HEADING, NO_CHECKS_HINT, NO_CHECKS_HINT_SLOW, NO_CHECKS_TEXT, noChecksCommand } from '../confirmationWording';
+import {
+  LADDER_HEADING, NO_ANSWER_KEEPS_TEXT, NO_ANSWER_TEXT, NO_CHECKS_HINT, NO_CHECKS_HINT_SLOW, NO_CHECKS_TEXT, noChecksCommand,
+} from '../confirmationWording';
 import { Term } from '../glossary/Term';
 import { usePolling } from '../usePolling';
 import { CheckTable } from './CheckTable';
@@ -27,6 +29,7 @@ export function FailureConfirmation({ failureId, refusal, wallSecs }: { failureI
       <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />
     );
   }
+  const noAnswer = data.latest_without_answer !== undefined && data.latest_without_answer !== null;
   // With no checks to run and none stored, there is nothing to climb: the reason stands alone, and no ladder is drawn.
   if (refusal !== undefined && data.checks.length === 0) {
     return (
@@ -42,6 +45,12 @@ export function FailureConfirmation({ failureId, refusal, wallSecs }: { failureI
     <>
       {checks.error !== undefined && <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />}
       <ConfirmationLadder finding={data.finding} environmentPinned={data.environment_pinned} />
+      {noAnswer && (
+        <p role="note">
+          {NO_ANSWER_TEXT}
+          {data.confirmation_id !== null && data.confirmation_id !== data.latest_without_answer && ` ${NO_ANSWER_KEEPS_TEXT}`}
+        </p>
+      )}
       {refusal === undefined && <ConfirmRun failureId={failureId} wallSecs={wallSecs} onFinished={checks.reload} />}
       {data.checks.length === 0 ? (
         <>

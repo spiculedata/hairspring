@@ -100,6 +100,7 @@ fn same_confirmation(stored: &[CheckRecord], new: &NewConfirmation) -> bool {
 pub(crate) fn add(
     conn: &mut Connection,
     new: &NewConfirmation,
+    keep: &[String],
     now: i64,
 ) -> Result<ConfirmationOutcome> {
     validate(new)?;
@@ -128,21 +129,23 @@ pub(crate) fn add(
     }
     let held = {
         let mut stmt = tx.prepare(
-            "SELECT confirmation_id, COUNT(*), MAX(runner_trusted) FROM failure_checks WHERE failure_id=? \
+            "SELECT confirmation_id, COUNT(*), MAX(runner_trusted), \
+             MAX(status NOT IN ('inconclusive','skipped')) FROM failure_checks WHERE failure_id=? \
              GROUP BY confirmation_id ORDER BY MIN(created_at), MIN(rowid)",
         )?;
         let rows = stmt
             .query_map([&new.failure_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)? as u64,
-                    r.get::<_, i64>(2)? != 0,
-                ))
+                Ok(Held {
+                    id: r.get(0)?,
+                    checks: r.get::<_, i64>(1)? as u64,
+                    trusted: r.get::<_, i64>(2)? != 0,
+                    has_answer: r.get::<_, i64>(3)? != 0,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
-    for id in to_drop(&held, new.checks.len()) {
+    for id in to_drop(&held, keep, new.checks.len()) {
         tx.execute("DELETE FROM failure_checks WHERE confirmation_id=?", [id])?;
     }
     for (ordinal, c) in new.checks.iter().enumerate() {
