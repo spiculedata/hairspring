@@ -11,6 +11,9 @@
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. The
   page goes by a new capability of the target's backend, `shared_start`, in `GET /api/targets` and the MCP `list_targets` tool. See `docs/web-ui.md`.
+- Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
+  that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
+  by the support matrix; see `docs/experimental-bugs.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
