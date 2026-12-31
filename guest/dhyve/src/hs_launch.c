@@ -60,6 +60,10 @@
 #endif
 #if HS_BRANCH_POINTS
 #include "hs_branch.h"
+#include "hs_seedfile.h"
+
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include "hsctl3_real.h"
 #endif
 
@@ -312,6 +316,24 @@ static long long now_ns(void)
 }
 #endif
 
+#if HS_BRANCH_POINTS
+/* Makes the folder of the file with the present seed, inside the program's root, and opens it to write in. The program sees another mount of
+ * it, on top and read-only. -1 with errno. */
+static int open_seed_folder(void)
+{
+	int dir;
+
+	if ((mkdir("/run", 0755) != 0 && errno != EEXIST) || (mkdir(HS_SEEDFILE_DIR, 0755) != 0 && errno != EEXIST) ||
+	    mount("tmpfs", HS_SEEDFILE_DIR, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=64k") != 0)
+		return -1;
+	dir = open(HS_SEEDFILE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dir < 0 || mount(HS_SEEDFILE_DIR, HS_SEEDFILE_DIR, NULL, MS_BIND, NULL) != 0 ||
+	    mount(NULL, HS_SEEDFILE_DIR, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0)
+		return -1;
+	return dir;
+}
+#endif
+
 static int run_mode(const char *seed_text, unsigned off, int ready)
 {
 	hs_fail f;
@@ -344,6 +366,7 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 #if HS_BRANCH_POINTS
 	hs_branch look;
 	int look_on = hs_branch_wanted(HS_BRANCH_FILE);
+	int seed_dir = -1;
 
 	if (look_on < 0)
 		return report_fail("branch", errno);
@@ -384,6 +407,13 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 	ow.before = hs_read_oom(vmstat);
 	if (hs_root_enter(&f) != 0 || hs_root_mounts(&f) != 0)
 		return report_fail(f.stage, f.err);
+#if HS_BRANCH_POINTS
+	if (look_on) {
+		seed_dir = open_seed_folder();
+		if (seed_dir < 0 || hs_seedfile_put(seed_dir, ready ? HS_SEEDFILE_FIRST : seed_text) != 0)
+			return report_fail("seed-file", errno);
+	}
+#endif
 	if (ready && hs_ready_pipes_make(&rs.rp, HS_READY_DIR) != 0)
 		return report_fail("ready-pipes", errno);
 	devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
@@ -494,6 +524,8 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 #if HS_BRANCH_POINTS
 	if (!ready)
 		(void)snprintf(seedtxt, sizeof(seedtxt), "%s", seed_text);
+	if (look_on && ready && hs_seedfile_put(seed_dir, seedtxt) != 0)
+		return ready_fail("seed-file", errno);
 	/* Only now: a program that was started later would have the I/O ports too. */
 	if (look_on && hs_branch_start(&look, &hs_real_ops, seedtxt) != 0)
 		return ready_fail("branch", EPERM);
@@ -525,6 +557,8 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 			if (fresh < 0)
 				return ready_fail("branch", EIO);
 			if (fresh > 0) { /* every seeded part starts again from the new seed, in the order of a start */
+				if (hs_seedfile_put(seed_dir, seedtxt) != 0)
+					return ready_fail("seed-file", errno);
 				hs_rng_seed(&rng, look.seed);
 				hs_plan_prelude(&rng, &pre);
 				if (HS_RNG_PHASE && !(off & HS_OFF_RNG) && add_entropy(&pre) != 0)

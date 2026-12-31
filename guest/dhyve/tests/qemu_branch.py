@@ -151,17 +151,24 @@ def case(a, mode, check):
         first.wait_for(SAVE_AFTER)
         first.save(save)
         check(mode, "nothing is said before the save", "HS_BRANCH" not in first.text())
+        check(mode, "the file held the seed", file_seeds(first.text())[-1:] == ["42"])
         for name, seed, look in (("unchanged", 42, 0), ("same seed", 42, 1), ("other", 77, 1), ("largest", 2**64 - 1, 2**64 - 1)):
             text = machine(name.replace(" ", "-"), seed, look, save).go_on().finish()
             said = re.findall(r"^HS_BRANCH .*$", text, re.M)
             check(mode, name + ": the program ran to its end", "tick 199 " in text and "HS_EXIT 0 0" in text)
             check(mode, name + ": it did not start again", "HS_READY" not in text and "HS_JOB" not in text and "tick 0 " not in text)
             check(mode, name + ": said " + repr(said), said == ([] if look == 0 else ["HS_BRANCH %d" % seed]))
+            check(mode, name + ": the file has the seed now given", file_seeds(text) == ([] if seed == 42 else [str(seed)]))
             if mode == "ready":
                 check(mode, name + ": the program was given the seed", "program seed %d\n" % seed in text)
     finally:
         for m in machines:
             m.stop()
+
+
+def file_seeds(text, service=""):
+    """What the program found in /run/hairspring/seed, each time that it changed."""
+    return re.findall(r"^O%s file (\d+)$" % service, text, re.M)
 
 
 def build(a, program):
@@ -176,8 +183,9 @@ def compose_case(a, check):
     build(a, program)
     with open(program, "rb") as f:
         image = composekit.Tree().file("x", f.read(), 0o755).dir("tmp", 0o1777).dir("etc")
-    run = ["/x", "plain"]
-    text = composekit.plan([], [composekit.service("side", run), composekit.service("check", run, test=True)])
+    run = ["/x", "plain", "100000"]  # to the end of the test: the disk takes a while to fill
+    fills = ["/x", "full"]  # the seed's file has to be replaced then too
+    text = composekit.plan([], [composekit.service("side", run), composekit.service("check", fills, test=True)])
     initrd = os.path.join(a.scratch, "compose-initrd.cpio")
     with open(initrd, "wb") as out, open(os.path.join(a.image_dir, "initrd-compose.cpio"), "rb") as f:
         out.write(f.read())
@@ -200,6 +208,8 @@ def compose_case(a, check):
         first.wait_for("O1 " + SAVE_AFTER)
         first.save(save)
         ok("nothing is said before the save", "HS_BRANCH" not in first.text())
+        ok("the disk is full", "O1 disk full\n" in first.text())
+        ok("the file held 0 and then the seed", [file_seeds(first.text(), n) for n in (0, 1)] == [["0", "42"], ["42"]])
         after = {}
         for name, seed, look in (("unchanged", 42, 0), ("unchanged again", 42, 0), ("same seed", 42, 1), ("other", 77, 1)):
             text = machine(name, seed, look, save).go_on().finish()
@@ -208,6 +218,7 @@ def compose_case(a, check):
             after[name] = [numbers(text, n) for n in (0, 1)]
             ok(name + ": the test ran to its end", c.our()[-1:] == ["HS_EXIT 0 0"] and "O1 tick 199 " in text)
             ok(name + ": nothing started again", not c.our("HS_READY") and not c.our("HS_JOB") and not c.our("HS_SVC 0") and not c.our("HS_SVC 1"))
+            ok(name + ": the file has the seed now given in both", [file_seeds(text, n) for n in (0, 1)] == [[] if seed == 42 else [str(seed)]] * 2)
             ok(name + ": said " + repr(said), said == ([] if look == 0 else ["HS_BRANCH %d" % seed]))
         # The two services take turns at one source, so the numbers of both are looked at together. A few may differ when the turns do.
         first_ten = {name: set(both[0][:10] + both[1][:10]) for name, both in after.items()}
