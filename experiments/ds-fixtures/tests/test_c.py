@@ -474,6 +474,8 @@ def test_a_client_with_failed_operations_exits_3_in_both_modes():
     check(CLI_C0.match(r.stdout.strip()), "crash client line has the wrong shape: %r" % r.stdout)
     f = kv(r.stdout.strip())
     check(r.returncode == 3 and f["ok"] == "0" and f["fail"] == "60", "crash client: rc %d %r" % (r.returncode, r.stdout))
+    said = r.stderr.splitlines()
+    check(len(said) == 60 and all("unexpected reply: ERR" in l for l in said), "each failure must say why: %r" % r.stderr[:300])
 
 
 def _build_c(tmp, source, flags, name):
@@ -482,6 +484,19 @@ def _build_c(tmp, source, flags, name):
     b = subprocess.run([cc, "-std=gnu11", "-O1", "-pthread"] + flags + ["-o", out, source], capture_output=True, text=True)
     check(b.returncode == 0, "build of %s failed: %s" % (name, b.stderr[-300:]))
     return out
+
+
+def test_a_connect_that_ends_in_a_reset_during_a_restart_is_tried_again():
+    with Trial() as bins, Trial() as tmp:
+        for name in ("dsl", "dsnode"):
+            os.symlink(os.path.abspath(exe(name)), os.path.join(bins, name))
+        shim = os.path.join(ROOT, "tests", "connect_reset.h")
+        _build_c(bins, os.path.join(ROOT, "c", "dscli.c"), ["-include", shim], "dscli")
+        r = run_c0(620001, 1, tmp=tmp, bin_dir=bins)
+        check_c0_trial(r, tmp, 620001, 1)
+        cli = kv([l for l in r.stdout.splitlines() if " role=cli " in l][0])
+        check(int(cli["reset"]) >= 1, "the forced reset was not counted: %r" % cli)
+    check_no_leftovers([CRASH_PORT])
 
 
 def test_pure_helpers_and_the_output_and_path_guards():
@@ -948,6 +963,7 @@ TESTS = [
     test_bad_node_and_tag_names_are_refused_before_any_path_is_built,
     test_a_group_kill_that_only_killed_the_pid_is_caught,
     test_a_client_with_failed_operations_exits_3_in_both_modes,
+    test_a_connect_that_ends_in_a_reset_during_a_restart_is_tried_again,
     test_pure_helpers_and_the_output_and_path_guards,
     test_a_victim_that_died_before_the_kill_is_not_reported_as_killed,
     test_an_unexpected_death_of_the_final_incarnation_is_counted,

@@ -83,6 +83,9 @@ role=cli ops=60 ok fail eof reset refused resent hist=<hex16>
 role=launch kills restarts stragglers unexpected live_after seq_ok hist=<hex16> ok
 ```
 
+`dscli` also says on stderr why an operation failed for good. With `--reconnect`, `reset` counts connections that ended in a
+reset, and connects that did; both are tried again.
+
 The launcher exits 0 when every check passed and 3 otherwise (2 for a usage or set-up error). In `exits=`, a value is
 the exit code, or `sig<N>` if the process was killed by a signal.
 
