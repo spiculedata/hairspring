@@ -252,21 +252,25 @@ async fn a_body_that_arrives_in_time_reaches_the_handler() {
 
 #[tokio::test]
 async fn a_body_that_nothing_needs_never_turns_the_answer_into_a_408() {
-    // Arrange: the body's own deadline passes before the answer stops waiting for it.
-    let mut state = state_with(Duration::from_secs(60), tokens());
-    state.body_read_timeout = SHORT;
-
-    for path in ["/api/runs/run_0/cancel", "/api/failures/fail_0/confirm"] {
+    for (path, want) in [
+        ("/api/runs/run_0/cancel", StatusCode::NOT_FOUND),
+        ("/api/failures/fail_0/confirm", StatusCode::FORBIDDEN),
+    ] {
+        // Arrange: the body's own deadline passes before the answer stops waiting for it. A state for each route, because
+        // the rate limit of a test state is low.
+        let mut state = state_with(Duration::from_secs(60), tokens());
+        state.body_read_timeout = SHORT;
         let req = |body| request("POST", path, "127.0.0.1", Some(RUN_TOKEN), body);
-        let want = send(&state, req(Body::empty())).await.status();
 
         // Act
-        let res = send(&state, req(stalled_body())).await;
+        let without = send(&state, req(Body::empty())).await;
+        let stalled = send(&state, req(stalled_body())).await;
 
         // Assert
-        assert_ne!(want, StatusCode::REQUEST_TIMEOUT);
-        assert_eq!(res.status(), want, "{path}");
-        assert_eq!(res.headers()[header::CONNECTION], "close", "{path}");
+        assert_eq!(without.status(), want, "{path}");
+        assert!(!without.headers().contains_key(header::CONNECTION));
+        assert_eq!(stalled.status(), want, "{path}");
+        assert_eq!(stalled.headers()[header::CONNECTION], "close", "{path}");
     }
 }
 
