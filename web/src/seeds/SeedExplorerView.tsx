@@ -1,9 +1,6 @@
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorLine } from '../components/ErrorLine';
-import { GuestText } from '../components/GuestText';
-import { Link } from '../components/Layout';
 import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
-import { runPath } from '../router';
 import type { Excluded } from '../types';
 import {
   continueReading,
@@ -14,7 +11,6 @@ import {
   NO_TRIALS_MATCH,
   runningNote,
   scannedNoMatch,
-  SEEDS_TITLE,
   stoppedRunNote,
 } from '../wording';
 import { withProperty, type SeedFilters } from './filters';
@@ -23,8 +19,6 @@ import { StripSection } from './StripSection';
 import type { StripModel } from './useStrip';
 import type { SeedTrialsModel } from './useSeedTrials';
 import { TrialTable } from './TrialTable';
-
-const TARGET_CHARS = 80;
 
 /** What the run says about how it ended and what it left out, from the first row of its property page. */
 export interface SeedContext {
@@ -35,7 +29,6 @@ export interface SeedContext {
 
 export interface SeedExplorerViewProps {
   runId: string;
-  target: string;
   context: SeedContext | undefined;
   /** The lowest failing seed of the run, as a decimal string. */
   firstFailingSeed: string | null | undefined;
@@ -92,7 +85,7 @@ function TrialsBody(props: SeedExplorerViewProps) {
       />
       {more !== null && (
         <p>
-          <button type="button" onClick={onLoadMore} disabled={trials.loadingMore}>
+          <button type="button" className="secondary" onClick={onLoadMore} disabled={trials.loadingMore}>
             {trials.rows.length === 0 ? continueReading(Number(more)) : loadMoreTrials(trials.rows.length, total)}
           </button>
         </p>
@@ -101,20 +94,14 @@ function TrialsBody(props: SeedExplorerViewProps) {
   );
 }
 
-/** The seed explorer as a pure function of its data, so it renders the same on the server for tests. */
+/** The seed explorer, the content of a run's Seeds tab, as a pure function of its data, so it renders the same on the server for tests. */
 export function SeedExplorerView(props: SeedExplorerViewProps) {
-  const { runId, target, context, firstFailingSeed, live, strip, filters, filterBar, onFilters, onOpen } = props;
+  const { runId, context, firstFailingSeed, live, strip, filters, filterBar, onFilters, onOpen } = props;
   const judged = strip.strip.codes.length;
   const lastTrial = strip.strip.nextSeq > 0 ? strip.strip.nextSeq - 1 : undefined;
   const excluded = context === undefined ? undefined : excludedText(context.excluded);
   return (
     <>
-      <p>
-        <Link to={runPath(runId)}>← Run</Link>
-      </p>
-      <h1>
-        {SEEDS_TITLE}: <GuestText text={target} max={TARGET_CHARS} expandable={false} />
-      </h1>
       {context !== undefined && <p className="muted">{context.completionLabel}</p>}
       {context?.stoppedAtFirstFailure === true && <p className="note">{stoppedRunNote(lastTrial)}</p>}
       {live && <p className="muted">{runningNote(judged)}</p>}

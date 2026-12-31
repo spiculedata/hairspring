@@ -1,5 +1,6 @@
 /* Results explorer: seed explorer. Meaning is always in the text; colour, height and marks only add emphasis. */
-.strip { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; cursor: crosshair; }
+/* No frame: the marks stand on one line, the line of the trace. */
+.strip { position: relative; border-bottom: 1px solid var(--border-strong); overflow: hidden; cursor: pointer; }
 .strip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .strip canvas { display: block; }
 .strip-status { min-height: 1.5em; margin: .35rem 0; }
@@ -8,9 +9,9 @@ table.strip-counts { width: auto; margin-top: .5rem; }
 table.strip-counts caption { text-align: left; color: var(--muted); font-size: .8rem; padding: .25rem 0; }
 table.strip-counts th, table.strip-counts td { padding: .2rem .75rem .2rem 0; }
 .class-v, .class-violation { color: var(--bad); }
-.class-x, .class-infra, .class-i, .class-inconclusive { color: var(--gap); }
-.class-u, .class-unusable, .class-e, .class-excluded { color: var(--muted); }
-.class-p, .class-pass { color: var(--good); }
+.class-x, .class-infra, .class-u, .class-unusable, .class-i, .class-inconclusive { color: var(--gap); }
+.class-e, .class-excluded { color: var(--muted); }
+.class-p, .class-pass { color: var(--neutral); }
 
 /* Row height is 40px = 8px + 23px clipped block + 8px + 1px border (ROW_HEIGHT and CLIP_HEIGHT in rowMetrics.ts). */
 table.seeds { margin-top: 0; table-layout: fixed; width: 100%; }

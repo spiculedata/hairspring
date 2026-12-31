@@ -109,9 +109,16 @@ button.linklike { background: none; color: var(--fg); border: 0; font-weight: in
 .badge-gap { color: var(--gap); background: var(--gap-bg); border-color: var(--gap-line); }
 .badge-scope { margin-left: .35rem; font-size: .75rem; font-weight: 400; line-height: 1.4; display: inline-block; vertical-align: middle; }
 .badge::before { margin-right: .3em; }
+/* The dot of something that is going on dims and comes back, one beat in two seconds. Nothing else moves by itself. */
+.badge-busy::before { animation: beat 1s ease-in-out infinite alternate; }
+@keyframes beat { from { opacity: 1; } to { opacity: .35; } }
 .badge-good::before { content: '✓' / ''; } .badge-bad::before { content: '✕' / ''; } .badge-busy::before { content: '●' / ''; } .badge-idle::before { content: '–' / ''; } .badge-gap::before { content: '△' / ''; }
 .muted { color: var(--muted); } .error { color: var(--bad); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; } .facts dt { color: var(--muted); } .facts dd { margin: 0; }
+/* The facts that name a run: one quiet row under its title, which wraps between facts and not inside an id. */
+.facts.facts-row { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0 0 var(--space-4); font-size: var(--text-s); }
+.facts-row > div { display: flex; gap: .4rem; min-width: 0; } .facts-row dd { min-width: 0; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; }
 pre { max-width: 100%; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-m); padding: .6rem .75rem; font-size: var(--text-xs); }
 .log { max-height: 18rem; } .state { margin: .25rem 0 .5rem 1.5rem; white-space: pre-wrap; }
 .timeline { list-style: none; padding: 0; counter-reset: s; } .timeline li { border-left: 2px solid var(--line); padding: .15rem 0 .15rem .75rem; margin-left: .5rem; }

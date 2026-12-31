@@ -1,3 +1,6 @@
+import { runPath } from '../router';
+import { seedsPath } from '../seeds/filters';
+
 export type RunTabId = 'properties' | 'seeds' | 'failures' | 'activity';
 
 export const RUN_TABS: readonly { id: RunTabId; label: string }[] = [
@@ -18,4 +21,9 @@ export function runTabFromSearch(search: string): RunTabId {
 /** The query string that selects `tab`: empty for the first tab, so the plain run address keeps working. */
 export function runTabSearch(tab: RunTabId): string {
   return tab === DEFAULT_RUN_TAB ? '' : `?tab=${tab}`;
+}
+
+/** The address of a tab. The seeds have an address of their own, which also holds their filters. */
+export function runTabPath(runId: string, tab: RunTabId): string {
+  return (tab === 'seeds' ? seedsPath(runId, {}) : undefined) ?? `${runPath(runId)}${runTabSearch(tab)}`;
 }

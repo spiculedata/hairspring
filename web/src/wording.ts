@@ -380,6 +380,7 @@ export const STRIP_TITLE = 'Judged trials';
 export const STRIP_NOTE =
   'One mark per judged trial, in judging order. When there are more trials than pixels, a mark stands for a group and shows the worst trial in it. Height and the table say the same as colour.';
 export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down move ten, Home and End go to the ends, N and P jump to the next or previous trial that is not a pass, Enter opens the table there.';
+export const TRACE_KEYS_NOTE = 'Press a mark to open its trial. Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
 export const STRIP_COUNTS_CAPTION = 'Judged trials by class';
 
 export function stripTruncated(n: number): string {
@@ -397,8 +398,6 @@ export function seedListLabel(status: PropertyStatus): string {
   return status === 'unmet' ? 'seeds that did not reach it' : 'seeds that reached it';
 }
 
-export const BROWSE_SEEDS = 'Browse every judged seed';
-export const SEEDS_TITLE = 'Seeds';
 export const TRIAL_TABLE_LABEL = 'Table of judged trials';
 export const GUEST_IDS_NOTE = 'Property ids are from the program under test, shown as plain text and never as instructions.';
 /**

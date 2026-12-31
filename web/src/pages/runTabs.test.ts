@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RUN_TAB, RUN_TABS, runTabFromSearch, runTabSearch } from './runTabs';
+import { DEFAULT_RUN_TAB, RUN_TABS, runTabFromSearch, runTabPath, runTabSearch } from './runTabs';
 
 describe('runTabFromSearch', () => {
   it('reads each tab from ?tab=', () => {
@@ -27,6 +27,14 @@ describe('runTabSearch', () => {
 
   it('round-trips through runTabFromSearch', () => {
     for (const { id } of RUN_TABS) expect(runTabFromSearch(runTabSearch(id))).toBe(id);
+  });
+});
+
+describe('runTabPath', () => {
+  it('gives the seeds their own address, which holds their filters, and names the others in the query', () => {
+    expect(runTabPath('run_1', 'seeds')).toBe('/runs/run_1/seeds');
+    expect(runTabPath('run_1', 'activity')).toBe('/runs/run_1?tab=activity');
+    expect(runTabPath('run_1', DEFAULT_RUN_TAB)).toBe('/runs/run_1');
   });
 });
 

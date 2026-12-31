@@ -11,7 +11,6 @@ const trialsPhrase = (n: number): string => `${formatCount(n)} ${n === 1 ? 'tria
 export const SHOWS_HEADING = 'What this run shows';
 export const DOES_NOT_SHOW_HEADING = 'What it does not show';
 export const PANEL_LABEL = 'What this run shows and does not show';
-export const OUTCOME_LABEL = 'Outcome';
 
 // ---- Runs that make no result claim ----
 export const LIVE_SHOWS = 'The run has not finished, so nothing here is a result yet.';
