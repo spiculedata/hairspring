@@ -1,6 +1,7 @@
 import { TierChips } from '../components/TierChips';
 import type { PropertyPage } from '../types';
-import { excludedText, noClaimSentence, runCounts, workersText } from '../wording';
+import { NoClaim } from './NoClaim';
+import { excludedText, runCounts, workersText } from '../wording';
 
 /**
  * The top of the overview: the generated headline, label chips, the claim sentence (only when the server made one),
@@ -15,7 +16,7 @@ export function RunSummary({ page }: { page: PropertyPage }) {
         <strong>{page.headline}</strong>
       </p>
       <TierChips chips={claim.chips} caveats={claim.caveats} unverified={header.unverified_worker_data} />
-      <p className={claim.text ? 'claim' : 'muted'}>{claim.text ?? noClaimSentence(claim.withheld)}</p>
+      {claim.text ? <p className="claim">{claim.text}</p> : <NoClaim withheld={claim.withheld} />}
       <p className="muted">{runCounts(header)}</p>
       <p className="muted">{workersText(header.workers_contributing, header.workers_untrusted)}</p>
       {excluded && <p className="excluded">{excluded}</p>}

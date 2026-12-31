@@ -73,3 +73,8 @@ table.props .clip-line > a { display: inline-block; line-height: 24px; }
 .unmet { border-left: 4px solid var(--gap); padding-left: .75rem; margin-top: 1.5rem; }
 .unmet ul { padding-left: 1.2rem; }
 .unmet .kind { color: var(--muted); }
+
+.no-claim { color: var(--muted); }
+.no-claim ul { margin: .35rem 0; padding-left: 1.2rem; max-width: 75ch; }
+.no-claim summary { cursor: pointer; width: fit-content; min-height: 24px; }
+.no-claim summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

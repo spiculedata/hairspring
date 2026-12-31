@@ -37,7 +37,7 @@ describe('PropertyOverviewView header', () => {
   it('shows the claim sentence only when the server sent one, otherwise why not', () => {
     expect(textOf(render(page({ claim: claim({ text: 'The claim.', withheld: [] }) })))).toContain('The claim.');
     const withheld = textOf(render(page({ claim: claim({ withheld: ['no label was declared'] }) })));
-    expect(withheld).toContain('No claim sentence: no label was declared');
+    expect(withheld).toContain('no label was declared');
   });
 
   it('shows "unverified worker data" when the header says so', () => {
