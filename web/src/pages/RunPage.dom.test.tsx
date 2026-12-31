@@ -235,6 +235,15 @@ describe('RunPage tabs', () => {
     expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds?verdict=violation');
   });
 
+  it('keeps the search of the output when the tab that is open is pressed again', async () => {
+    const address = '?tab=output&q=lost&stream=stderr&verdict=violation';
+    await mount(address);
+    expect(tab(/^Output/).getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByLabelText('Text in a line') as HTMLInputElement).value).toBe('lost');
+    fireEvent.click(tab(/^Output/));
+    expect(window.location.search).toBe(address);
+  });
+
   it('moves between tabs with the arrow keys', async () => {
     await mount('');
     fireEvent.keyDown(tab(/^Properties/), { key: 'End' });

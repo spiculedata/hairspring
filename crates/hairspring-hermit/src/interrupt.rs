@@ -50,9 +50,23 @@ extern "C" fn on_sigint(_signum: i32) {
 /// is a request; a second one ends the process.
 /// An error means the handler was not installed and Ctrl-C will end the process in the usual way.
 pub fn install_sigint_handler() -> std::io::Result<()> {
+    install(on_sigint)
+}
+
+extern "C" fn on_each_sigint(_signum: i32) {
+    request();
+}
+
+/// As [`install_sigint_handler`], but a second Ctrl-C does not end the process either. For a command that has something to
+/// remove before it ends, and that is certain to end by itself.
+pub fn install_lasting_sigint_handler() -> std::io::Result<()> {
+    install(on_each_sigint)
+}
+
+fn install(handler: extern "C" fn(i32)) -> std::io::Result<()> {
     clear();
-    // SAFETY: `on_sigint` only stores to an atomic and calls `signal`, both async-signal-safe.
-    let previous = unsafe { signal(SIGINT, on_sigint as extern "C" fn(i32) as usize) };
+    // SAFETY: both handlers only store to an atomic and may call `signal`, which are async-signal-safe.
+    let previous = unsafe { signal(SIGINT, handler as usize) };
     if previous == SIG_ERR {
         return Err(std::io::Error::last_os_error());
     }

@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
 /// How long `docker` may take for one answer, and how much it may print.
@@ -161,6 +161,138 @@ fn collect(
     Ok((out.unwrap_or_default(), err.unwrap_or_default()))
 }
 
+/// Why a stream of output was of no use.
+#[derive(Debug)]
+pub(crate) enum StreamError {
+    Stopped(Stopped),
+    /// The program ended with an error of its own.
+    Failed,
+    /// What reads the output refused it.
+    Refused(String),
+}
+
+const CHUNK: usize = 128 * 1024;
+const CHUNKS_WAITING: usize = 8;
+/// How much may follow what was read. An archive can have some empty blocks after its end.
+const MAX_REST: u64 = 1 << 20;
+
+type Chunk = std::io::Result<Vec<u8>>;
+
+/// The standard output of a program that is running. Reading ends with an error when the program is silent for too long or
+/// the user stops the command.
+pub(crate) struct Pipe<'a> {
+    chunks: Receiver<Chunk>,
+    chunk: Vec<u8>,
+    read: usize,
+    quiet: Duration,
+    stop: &'a AtomicBool,
+    stopped: Option<Stopped>,
+    at_end: bool,
+}
+
+impl Read for Pipe<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let end = Instant::now() + self.quiet;
+        while self.read == self.chunk.len() && !self.at_end {
+            if let Err(stopped) = may_go_on(end, self.stop) {
+                self.stopped = Some(stopped);
+                return Err(std::io::Error::other("stopped"));
+            }
+            match self.chunks.recv_timeout(LOOK_EVERY) {
+                Ok(chunk) => (self.chunk, self.read) = (chunk?, 0),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => self.at_end = true,
+            }
+        }
+        let count = buffer.len().min(self.chunk.len() - self.read);
+        buffer[..count].copy_from_slice(&self.chunk[self.read..self.read + count]);
+        self.read += count;
+        Ok(count)
+    }
+}
+
+fn send_chunks(mut stream: impl Read, send: &SyncSender<Chunk>) {
+    loop {
+        let mut chunk = vec![0; CHUNK];
+        let read = match stream.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(count) => {
+                chunk.truncate(count);
+                Ok(chunk)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => Err(e),
+        };
+        let failed = read.is_err();
+        // Nobody reads any more when this fails, so there is nobody to tell.
+        if send.send(read).is_err() || failed {
+            return;
+        }
+    }
+}
+
+/// Runs a program and gives its standard output to `consume` as it comes. The program may take as long as it needs, but be
+/// silent for `quiet` at most. What it says on standard error is thrown away.
+pub(crate) fn stream<T>(
+    mut command: Command,
+    quiet: Duration,
+    stop: &AtomicBool,
+    consume: impl FnOnce(&mut Pipe) -> Result<T, String>,
+) -> Result<T, StreamError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let started = command.spawn().map_err(Stopped::NotStarted);
+    let mut group = Group(started.map_err(StreamError::Stopped)?);
+    let (send, chunks) = sync_channel(CHUNKS_WAITING);
+    if let Some(stdout) = group.0.stdout.take() {
+        std::thread::spawn(move || send_chunks(stdout, &send));
+    }
+    let mut pipe = Pipe {
+        chunks,
+        chunk: Vec::new(),
+        read: 0,
+        quiet,
+        stop,
+        stopped: None,
+        at_end: false,
+    };
+    let consumed = consume(&mut pipe);
+    let rest = match consumed {
+        Ok(_) => std::io::copy(&mut (&mut pipe).take(MAX_REST), &mut std::io::sink()),
+        Err(_) => Ok(0),
+    };
+    if let Some(stopped) = pipe.stopped.take() {
+        return Err(StreamError::Stopped(stopped));
+    }
+    if !pipe.at_end {
+        let went_on = "it goes on after its end".to_string();
+        return Err(StreamError::Refused(consumed.err().unwrap_or(went_on)));
+    }
+    // A program that failed explains an output that ends too early better than the reader can.
+    if !ended_well(&mut group.0, Instant::now() + quiet, stop).map_err(StreamError::Stopped)? {
+        return Err(StreamError::Failed);
+    }
+    rest.map_err(|e| StreamError::Refused(e.to_string()))?;
+    consumed.map_err(StreamError::Refused)
+}
+
+fn ended_well(child: &mut Child, end: Instant, stop: &AtomicBool) -> Result<bool, Stopped> {
+    loop {
+        if let Some(status) = child.try_wait().map_err(Stopped::Lost)? {
+            return Ok(status.success());
+        }
+        may_go_on(end, stop)?;
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -272,5 +404,63 @@ mod tests {
             let result = shell(script, limits, false);
             assert!(matches!(result, Err(Stopped::TooMuch)), "{script}");
         }
+    }
+
+    fn stream_shell(script: &str, quiet: u64, stop: bool) -> Result<Vec<u8>, StreamError> {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        let quiet = Duration::from_millis(quiet);
+        stream(command, quiet, &AtomicBool::new(stop), |pipe| {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            Ok(bytes)
+        })
+    }
+
+    #[test]
+    fn an_output_larger_than_what_waits_comes_through_whole() {
+        let script = "/usr/bin/head -c 5000000 /dev/zero";
+        assert_eq!(
+            stream_shell(script, 20_000, false).unwrap().len(),
+            5_000_000
+        );
+    }
+
+    #[test]
+    fn a_stream_ends_when_the_program_is_silent_or_fails_or_the_user_stops_it() {
+        let silent = stream_shell("echo a; sleep 60", 300, false);
+        assert!(matches!(
+            silent,
+            Err(StreamError::Stopped(Stopped::TooSlow))
+        ));
+        let stopped = stream_shell("sleep 60", 20_000, true);
+        assert!(matches!(
+            stopped,
+            Err(StreamError::Stopped(Stopped::Interrupted))
+        ));
+        let failed = stream_shell("echo a; exit 3", 20_000, false);
+        assert!(matches!(failed, Err(StreamError::Failed)));
+    }
+
+    #[test]
+    fn output_that_is_refused_or_never_ends_stops_the_program() {
+        let consume = |read: u64| {
+            stream(
+                Command::new("yes"),
+                Duration::from_secs(20),
+                &AtomicBool::new(false),
+                |pipe| {
+                    let mut bytes = Vec::new();
+                    let read = pipe.take(read).read_to_end(&mut bytes);
+                    read.map_err(|e| e.to_string())?;
+                    if bytes.is_empty() {
+                        return Err("refused".to_string());
+                    }
+                    Ok(())
+                },
+            )
+        };
+        assert!(matches!(consume(0), Err(StreamError::Refused(why)) if why == "refused"));
+        assert!(matches!(consume(9), Err(StreamError::Refused(why)) if why.contains("goes on")));
     }
 }

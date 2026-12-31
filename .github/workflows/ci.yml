@@ -52,11 +52,12 @@ jobs:
           HAIRSPRING_TEST_FAKE_VMM: ${{ github.workspace }}/target/debug/dhyve-fake-vmm
         run: cargo test --locked -p hairspring-cli --features dhyve-fake --no-fail-fast
       # Also off by default, so the workspace's own Clippy run does not see it. `docker` is a stand-in script in these tests,
-      # except in one that uses the real `docker compose config` and starts nothing.
+      # except in one that uses the real `docker compose config` and starts nothing. One more, for `compose pack`, uses the
+      # real Docker only when it is given an image, and is skipped here.
       - name: Clippy with the experimental compose command
         run: cargo clippy --locked -p hairspring-cli --features compose --all-targets -- -D warnings
       - name: Test the experimental compose command
-        run: cargo test --locked -p hairspring-cli --features compose --test compose
+        run: cargo test --locked -p hairspring-cli --features compose --test compose --test compose_pack
 
   rust:
     name: Rust (${{ matrix.os }})

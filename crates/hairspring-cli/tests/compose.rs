@@ -247,10 +247,8 @@ fn an_env_file_outside_the_project_is_named() {
     let files = format!(r#"[{{"path": "{written}", "required": true}}]"#);
     let project = project_with_env_files("env-outside", &files);
     let out = text(&project.check(&[]).stdout);
-    let wanted = format!(
-        "notice: service db: `env_file` reads {}, which is outside the project folder",
-        outside.display()
-    );
+    let folder = other.0.file_name().unwrap().to_str().unwrap();
+    let wanted = format!("notice: service db: `env_file` reads ../{folder}/a$b.env, which is outside the project folder");
     assert!(out.contains(&wanted), "{out}");
 }
 
@@ -260,7 +258,7 @@ fn an_env_file_that_is_missing_or_cannot_be_worked_out_gets_a_notice() {
     let project = project_with_env_files("env-unknown", files);
     let out = text(&project.check(&[]).stdout);
     assert!(
-        out.contains("names /no/n$o.env, which does not exist"),
+        out.contains("/no/n$o.env, which does not exist") && out.contains("names ../"),
         "{out}"
     );
     assert!(

@@ -61,7 +61,7 @@ Read the first lines of each page. This route is experimental, it's off by defau
 - [../packaging/dhyve/README.md](../packaging/dhyve/README.md): one ordered path from a bare machine to a first run, and then to your own program.
 - [experimental-dhyve-backend.md](experimental-dhyve-backend.md): the reference for what the backend does and doesn't do.
 - [dhyve-internals.md](dhyve-internals.md): for maintainers: how the backend works inside.
-- [experimental-compose.md](experimental-compose.md): a check that says which keys of a Docker Compose file could be taken. It can't run the file yet.
+- [experimental-compose.md](experimental-compose.md): which keys of a Docker Compose file could be taken, and how to pack the project into one file. Nothing can run it yet.
 
 ## Contributing and maintaining
 

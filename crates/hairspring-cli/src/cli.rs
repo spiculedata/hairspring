@@ -71,7 +71,7 @@ pub enum Command {
     Mcp,
     /// Create an API token for the server (printed once).
     Token(crate::commands::token::TokenArgs),
-    /// Experimental: look at a Docker Compose project.
+    /// Experimental: look at a Docker Compose project, or pack it into one file.
     #[cfg(feature = "compose")]
     Compose {
         #[command(subcommand)]
