@@ -5,7 +5,7 @@
  *   service <n> <name> <service|test>        n counts from 0, without gaps; its own lines follow, in this order:
  *     image <k> | arg <word> ... | env <NAME=value> ... | cwd <path> | user <uid> <gid> | groups <gid,...> | hostname <name> |
  *     net <network> [<name,...>] ... | host <name> <address> ... | volume <id> <path> <rw|ro> ... | bind <k> <path> <rw|ro> ... |
- *     file <k> <path> <octal> <uid> <gid> ... | tmpfs <path> <bytes or -> <octal or -> ... | readonly | init | health <timeout_ms> <retries> <start_period_ms> | harg <word> ... |
+ *     file <k> <path> <octal> <uid> <gid> ... | tmpfs <path> <bytes or -> <octal or -> <rw|ro> ... | readonly | init | memory <bytes> | health <timeout_ms> <retries> <start_period_ms> | harg <word> ... |
  *     after <service> <started|healthy|completed> ...
  *   end
  *
@@ -73,6 +73,7 @@ typedef struct {
 	hs_mount *mounts; /* in the order of the plan */
 	int nmounts;
 	int readonly;
+	unsigned long long memory; /* the most it may have, in bytes; 0 for no limit of its own */
 	int init;
 	int has_health;
 	unsigned health_timeout_ms;

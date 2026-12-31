@@ -7,7 +7,7 @@
 
 enum key_rank {
 	K_IMAGE = 0, K_ARG, K_ENV, K_CWD, K_USER, K_GROUPS, K_HOSTNAME, K_NET, K_HOST, K_VOLUME, K_BIND, K_FILE, K_TMPFS, K_READONLY,
-	K_INIT, K_HEALTH, K_HARG, K_AFTER, K_COUNT
+	K_INIT, K_MEMORY, K_HEALTH, K_HARG, K_AFTER, K_COUNT
 };
 
 static const struct {
@@ -17,8 +17,8 @@ static const struct {
 	int many; /* may be given more than once */
 } KEYS[K_COUNT] = {
 	{"image", 1, 1, 0}, {"arg", 1, 1, 1}, {"env", 1, 1, 1}, {"cwd", 1, 1, 0}, {"user", 2, 2, 0}, {"groups", 1, 1, 0},
-	{"hostname", 1, 1, 0}, {"net", 1, 2, 1}, {"host", 2, 2, 1}, {"volume", 3, 3, 1}, {"bind", 3, 3, 1}, {"file", 5, 5, 1}, {"tmpfs", 3, 3, 1},
-	{"readonly", 0, 0, 0}, {"init", 0, 0, 0}, {"health", 3, 3, 0}, {"harg", 1, 1, 1}, {"after", 2, 2, 1},
+	{"hostname", 1, 1, 0}, {"net", 1, 2, 1}, {"host", 2, 2, 1}, {"volume", 3, 3, 1}, {"bind", 3, 3, 1}, {"file", 5, 5, 1}, {"tmpfs", 4, 4, 1},
+	{"readonly", 0, 0, 0}, {"init", 0, 0, 0}, {"memory", 1, 1, 0}, {"health", 3, 3, 0}, {"harg", 1, 1, 1}, {"after", 2, 2, 1},
 };
 
 typedef struct {
@@ -133,13 +133,18 @@ static int good_aliases(const char *w)
 /* Absolute, not too long, and no `..` in it. */
 static int good_path(const char *w)
 {
-	const char *c;
+	size_t n;
 
 	if (w[0] != '/' || strlen(w) > HS_PLAN_PATH_MAX)
 		return 0;
-	for (c = w; (c = strstr(c, "/..")) != NULL; c += 3)
-		if (c[3] == '/' || c[3] == '\0')
+	if (w[1] == '\0')
+		return 1;
+	for (; *w == '/'; w += n) { /* one way to write a path: no empty part, no `.` and no `..` */
+		w++;
+		n = strcspn(w, "/");
+		if (n == 0 || (n == 1 && w[0] == '.') || (n == 2 && w[0] == '.' && w[1] == '.'))
 			return 0;
+	}
 	return 1;
 }
 
@@ -272,7 +277,8 @@ static int parse_tmpfs(parser *ps, char **w)
 {
 	hs_mount m = {.kind = HS_MOUNT_TMPFS, .path = w[0], .mode = 01777};
 
-	if ((strcmp(w[1], "-") != 0 && bytes_of(w[1], &m.size) != 0) || (strcmp(w[2], "-") != 0 && octal(w[2], &m.mode) != 0))
+	if ((strcmp(w[1], "-") != 0 && bytes_of(w[1], &m.size) != 0) || (strcmp(w[2], "-") != 0 && octal(w[2], &m.mode) != 0) ||
+	    access_word(w[3], &m.readonly) != 0)
 		return bad(ps, "plan-value");
 	return add_mount(ps, m);
 }
@@ -371,6 +377,8 @@ static int service_key(parser *ps, int k, char **w, int n)
 	case K_INIT:
 		s->init = 1;
 		return 0;
+	case K_MEMORY:
+		return bytes_of(w[0], &s->memory) != 0 ? bad(ps, "plan-value") : 0;
 	case K_HEALTH:
 		if (number(w[0], 0x7fffffffu, &s->health_timeout_ms) != 0 || s->health_timeout_ms == 0 ||
 		    number(w[1], 1000000u, &s->health_retries) != 0 || s->health_retries == 0 ||
@@ -467,10 +475,14 @@ static int open_service(parser *ps, char **w)
 static int open_network(parser *ps, char **w)
 {
 	hs_plan *p = ps->p;
+	const char *c;
 	unsigned v;
 
 	if (ps->s != NULL)
 		return bad(ps, "plan-order");
+	for (c = w[1]; *c != '\0'; c++)
+		if ((unsigned char)*c < 0x20 || *c == 0x7f)
+			return bad(ps, "plan-value");
 	if (p->nnetworks >= HS_PLAN_NETWORKS)
 		return bad(ps, "plan-limit");
 	if (number(w[0], HS_PLAN_NETWORKS, &v) != 0 || w[1][0] == '\0')
