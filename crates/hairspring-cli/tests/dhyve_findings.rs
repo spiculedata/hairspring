@@ -834,3 +834,80 @@ fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
     assert_eq!(confirmed.status.code(), Some(1), "{said}");
     assert!(said.contains("finding: verified"), "{said}");
 }
+
+/// The newest run of the store.
+fn newest_run(rig: &Rig) -> Option<hairspring_store::RunRecord> {
+    use hairspring_store::{SqliteStore, Store};
+    let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).ok()?;
+    store.list_runs(1).ok()?.pop()
+}
+
+#[test]
+fn a_finding_of_a_run_for_a_set_time_is_confirmed_by_its_run_id() {
+    let rig = Rig::new("for-confirm", &["user exit_odd"], 20);
+    let o = rig
+        .command(&[
+            "test",
+            "t",
+            "--sweep",
+            "--for",
+            "10m",
+            "--stop-after",
+            "1",
+            "--seed",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("enough different ways of failing"), "{said}");
+    let run = newest_run(&rig).unwrap();
+    let o = rig
+        .command(&["confirm", &run.id, "--strict-verify"])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
+    let shown = text(&rig.command(&["show", &run.id]).output().unwrap());
+    assert!(shown.contains("verified"), "{shown}");
+}
+
+/// The finding was stored while the run went on. Its command is killed before the run ends.
+#[test]
+fn a_finding_stored_by_a_run_that_was_killed_can_be_confirmed() {
+    use hairspring_store::{SqliteStore, Store};
+    let rig = Rig::new("killed-confirm", &MODES, 20);
+    let mut cli = rig.spawn(
+        &["test", "t", "--sweep", "--for", "10m", "--seed", "1"],
+        &[],
+    );
+    let until = Instant::now() + PATIENCE;
+    let stored = loop {
+        let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db"));
+        let bundle = store.ok().and_then(|s| {
+            let run = s.list_runs(1).ok()?.pop()?;
+            let failure = s.list_failures(&run.id).ok()?.into_iter().next()?;
+            s.get_blob(&failure.bundle_hash).ok()?
+        });
+        if let Some(b) = bundle {
+            break b;
+        }
+        assert!(Instant::now() < until, "no finding was stored");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    cli.kill().unwrap();
+    cli.wait().unwrap();
+    let stored = Bundle::decode(&String::from_utf8(stored).unwrap()).unwrap();
+    let on_disk = Bundle::decode(&std::fs::read_to_string(&rig.bundles()[0]).unwrap()).unwrap();
+    assert_eq!(stored, on_disk, "both have all that a replay needs");
+    from_now(&rig, &["user exit_odd"]);
+    let o = rig
+        .command(&["confirm", &rig.bundles()[0].display().to_string()])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+}
