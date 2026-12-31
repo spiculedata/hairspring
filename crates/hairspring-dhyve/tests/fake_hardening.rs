@@ -77,6 +77,37 @@ fn a_vm_that_ignores_destroy_and_a_kill_that_is_refused_end_in_an_error_within_a
 }
 
 #[test]
+fn a_vm_that_will_not_end_leaves_its_logs_and_no_copy_of_its_memory() {
+    let rig = Rig::new("h-memory");
+    let timings = Timings {
+        trial_cap: Duration::from_secs(1),
+        ..quick()
+    };
+    let session = rig
+        .session_with(timings)
+        .with_terminator(Terminator::AlwaysRefused);
+    let prepared = session.prepare(INPUTS).unwrap();
+    rig.modes(&["", "hang ignore_destroy"]);
+    rig.ctl(&["destroy=fail"]);
+    let err = session.restore_trial(&prepared, 0, INPUTS).unwrap_err();
+    assert_eq!(err.kind, InfraKind::VmDidNotExit, "{err}");
+    let left = rig.left("bin");
+    assert!(
+        !left.iter().any(|p| p.ends_with("r02/state_mem.bin")),
+        "{left:?}"
+    );
+    assert_eq!(
+        rig.left("log")
+            .iter()
+            .filter(|p| p.parent().unwrap().ends_with("r02"))
+            .count(),
+        2,
+        "{:?}",
+        rig.left("log")
+    );
+}
+
+#[test]
 fn a_vm_that_ignores_term_is_ended_by_the_kill_and_a_destroy_that_failed_is_an_error() {
     let rig = Rig::new("h-ignore-term");
     let session = rig.session_with(short_cap());
