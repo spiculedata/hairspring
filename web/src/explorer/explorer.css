@@ -53,7 +53,7 @@ table.props tbody td, table.props tbody th { padding: 8px .5rem; border-bottom: 
 .prop-sub { color: var(--muted); font-size: .8rem; }
 .guest-text { unicode-bidi: isolate; white-space: pre-wrap; word-break: break-word; }
 .clip-line .guest-text { white-space: nowrap; }
-.guest-esc { font-family: ui-monospace, monospace; font-size: .85em; background: var(--line); border-radius: 3px; padding: 0 .15em; }
+.guest-esc { font-family: var(--font-mono); font-size: .85em; background: var(--line); border-radius: 3px; padding: 0 .15em; }
 .guest-trunc { color: var(--muted); font-style: italic; }
 .guest-more { text-decoration: underline; color: var(--accent); }
 

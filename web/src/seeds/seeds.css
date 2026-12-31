@@ -19,9 +19,9 @@ table.seeds thead th { position: sticky; top: 0; background: var(--card); z-inde
 table.seeds tbody td, table.seeds tbody th { padding: 8px .5rem; border-bottom: 1px solid var(--line); overflow: hidden; vertical-align: top; font-weight: 400; line-height: 1.25; }
 table.seeds tbody th.verdict { font-weight: 600; white-space: nowrap; }
 table.seeds tr.start-row td, table.seeds tr.start-row th { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: .85rem; }
+.mono { font-family: var(--font-mono); font-size: .85rem; }
 table.seeds button.linklike { color: var(--accent); text-decoration: underline; padding: 0; font: inherit; }
-table.seeds button.fp-filter { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: .85rem; }
+table.seeds button.fp-filter { font-family: var(--font-mono); font-size: .85rem; }
 
 .seed-filters .row { align-items: end; }
 .prop-chip { display: inline-flex; gap: .35rem; align-items: baseline; }
