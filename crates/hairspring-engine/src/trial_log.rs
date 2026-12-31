@@ -64,7 +64,7 @@ pub struct TrialReport {
     pub output: Option<String>,
 }
 
-/// The largest counter a record may carry: the store's integers are signed. A larger one is refused with its whole batch, so
+/// The largest counter a record may carry: the store's integers are signed. A server does not take a record with a larger one, so
 /// a number that comes from the guest goes through [`counter`] first.
 pub const MAX_COUNTER: u64 = i64::MAX as u64;
 
@@ -76,17 +76,21 @@ pub fn counter(n: u64) -> u64 {
 /// Longest reason kept for a trial, in characters.
 pub const MAX_REASON_CHARS: usize = 500;
 
-/// The start of the reason a server writes for a trial whose digest it did not store. A server refuses a worker's reason
-/// that starts with it, and the whole batch with it.
+/// The start of the reason a server writes for a trial whose digest it did not store. A server does not take a
+/// worker's record whose reason starts with it.
 pub const DIGEST_CAPPED_REASON: &str =
     "digest not stored: the run's digest allowance is used up. Worker's reason: ";
 
-/// Put before a text that starts with [`DIGEST_CAPPED_REASON`], so that it is not taken for the server's.
+/// The start of the reason a server writes for a trial whose record it could not take as sent. A worker may not send it, as
+/// with [`DIGEST_CAPPED_REASON`].
+pub const ROW_REFUSED_REASON: &str = "not stored as sent: ";
+
+/// Put before a text that starts with [`DIGEST_CAPPED_REASON`] or [`ROW_REFUSED_REASON`], so that it is not taken for the server's.
 const NOT_THE_SERVER: &str = "reported: ";
 
 /// The text with each control and invisible character as a space, runs of spaces collapsed, and [`NOT_THE_SERVER`] in
-/// front if it starts with the server's own words. The text may be the guest's, and a server refuses a reason with such a
-/// character or start, and the whole batch with it.
+/// front if it starts with the server's own words. The text may be the guest's, and a server does not take a record whose
+/// reason has such a character or start.
 fn spaced(text: &str) -> String {
     let spaced: String = text
         .chars()
@@ -100,7 +104,10 @@ fn spaced(text: &str) -> String {
         .collect();
     let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
     // Without the space that the words end in: the text is trimmed here, and a note put after it later adds the space.
-    if collapsed.starts_with(DIGEST_CAPPED_REASON.trim_end()) {
+    if [DIGEST_CAPPED_REASON, ROW_REFUSED_REASON]
+        .iter()
+        .any(|words| collapsed.starts_with(words.trim_end()))
+    {
         return format!("{NOT_THE_SERVER}{collapsed}");
     }
     collapsed
@@ -312,9 +319,13 @@ mod tests {
                 "a b c",
                 "a server refuses these"
             );
-            let forged = format!("{DIGEST_CAPPED_REASON}x");
-            assert_eq!(f(&forged), format!("reported: {forged}"));
-            assert_eq!(f(&f(&forged)), f(&forged));
+            for words in [DIGEST_CAPPED_REASON, ROW_REFUSED_REASON] {
+                let forged = format!("{words}x");
+                assert_eq!(f(&forged), format!("reported: {forged}"));
+                assert_eq!(f(&f(&forged)), f(&forged));
+                let bare = words.trim_end();
+                assert_eq!(f(words), format!("reported: {bare}"));
+            }
         }
         assert_eq!(one_line(&"x".repeat(900)).chars().count(), MAX_REASON_CHARS);
     }

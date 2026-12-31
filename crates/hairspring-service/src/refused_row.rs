@@ -10,11 +10,10 @@
 //! starts with it was written here.
 use crate::digest_cap::{excluded_digest, is_capped_reason};
 use crate::{Result, Service};
+pub use hairspring_engine::trial_log::ROW_REFUSED_REASON;
 use hairspring_props::valid::is_plain_text;
 use hairspring_store::{NewTrial, TrialVerdict, MAX_TRIAL_REASON_CHARS};
 
-/// The start of the reason of a trial that was not stored as its worker sent it.
-pub const ROW_REFUSED_REASON: &str = "not stored as sent: ";
 /// What stands between the rule and the worker's own reason.
 const WORKERS_REASON: &str = ". Worker's reason: ";
 /// Longest text of a rule that is stored.
