@@ -537,7 +537,8 @@ not used as a result.
 never a result: it is in no list of runs or failures, no rate, report or bundle, and the run it starts from does not change.
 
 Every route here needs the `admin` role. `POST` answers `403` with `"code":"exec_disabled"` unless the server was started with `hairspring serve --allow-exec`,
-which is refused without tokens. The commands are root in the copy of the machine.
+which is refused without tokens. The commands are root in the copy of the machine. Every admin can read the records, and the kept answers and files, of
+what the other admins asked for.
 
 **Put no password in a command.** The command line is stored in the results database as it was typed, every admin can read it there, and it stays after `hairspring gc`,
 also when the run itself was removed.
@@ -549,7 +550,15 @@ also when the run itself was removed.
 
 An unknown field is a `400`, and a body over 64 KiB a `413`. The answer is `202` with `{"experiment": {...}}`; the work goes on, also when the client leaves.
 The request and who made it are recorded before anything starts, and nothing starts when that fails (`500`). One runs at a time:
-another gets `429` with `Retry-After`, and is not queued. A server without workers of its own answers `409` with `"code":"exec_remote"`, and a trial that a
+another gets `429` with `Retry-After`, and is not queued. There is no limit on the whole time and no way to cancel: the trial is repeated first, which can take
+many minutes, and stopping the server is the only way to end it early.
+
+An experiment never goes beside a dhyve run of the server's own workers. While such a run is going or waiting to start, `POST` answers `409` with
+`"code":"exec_host_busy"` and nothing is recorded; while an experiment runs, a worker that takes such a run waits with it (it shows as `running`). A run of another
+backend waits only when no worker is left for it. This covers the workers and experiments of this one server only. A replay or a confirmation, another server or a
+`hairspring` command on the same machine still share the backend's lock with them: whichever waits too long for it ends with an error, and a sweep ends early and says so.
+
+A server without workers of its own answers `409` with `"code":"exec_remote"`, and a trial that a
 remote worker ran is a `400`.
 
 `GET /api/experiments/{id}` gives the record: `id`, `run_id`, `trial`, `who` (the token's label and key, never the token), `request`, `started_at`, `finished_at`,
@@ -563,7 +572,7 @@ Beside it, `answer` has the output as `lines` (`{"stream": "out" | "err", "text"
 `GET /api/experiments/{id}/file` gives the bytes of the file as a download (`application/octet-stream`), while the answer is kept; after that, `404`.
 
 `GET /api/runs/{id}/experiments` gives `{"enabled": ..., "experiments": [...]}`, the newest 100 records without answers. They can be read when the switch is off
-again, and after the run was removed. For an admin of a server with the switch on, `GET /api/me` has `can.exec` and the limits under `exec`.
+again, and after the run was removed. For an admin of a server with the switch on and workers of its own, `GET /api/me` has `can.exec` and the limits under `exec`.
 
 ## `GET /api/runs/{id}/events`
 

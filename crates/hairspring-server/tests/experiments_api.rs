@@ -10,7 +10,7 @@ use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_engine::EngineError;
 use hairspring_server::{start, Auth, RunningServer, ServerConfig};
 use hairspring_service::{Service, StartRun};
-use hairspring_store::{SqliteStore, Store};
+use hairspring_store::{RunState, SqliteStore, Store};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -22,8 +22,10 @@ const RUN: &str = "run-token-0123456789abcdef0";
 const ADMIN: &str = "admin-token-0123456789abcdef";
 const PAGE: &[u8] = b"<script>alert(1)</script>\x00\xff";
 
-/// Answers a command with two lines and a copy with `PAGE`. `held` makes a command wait for a word.
+/// Answers a command with two lines and a copy with `PAGE`. `held` makes the command `wait`, and an ordinary run,
+/// wait for a word.
 struct Answers {
+    runs: Arc<AtomicUsize>,
     ran: Arc<AtomicUsize>,
     held: Mutex<Receiver<()>>,
 }
@@ -45,8 +47,12 @@ impl Backend for Answers {
         _: Budget,
         _: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<RunOutcome, EngineError> {
-        let asked = req.branch.as_ref().expect("only experiments run here");
-        let ask = asked.ask.as_ref().expect("only experiments run here");
+        let Some(asked) = req.branch.as_ref() else {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let _ = self.held.lock().unwrap().recv();
+            return Ok(RunOutcome::passed(0, 1, 5));
+        };
+        let ask = asked.ask.as_ref().expect("only experiments branch here");
         self.ran.fetch_add(1, Ordering::SeqCst);
         let done = |bytes| End::Done {
             code: 7,
@@ -115,11 +121,14 @@ fn point() -> SavedPoint {
 }
 
 struct Rig {
+    /// Dropped before the server, which waits for its worker: a test that fails then ends.
+    go: Sender<()>,
     server: RunningServer,
     run: String,
     store: Arc<SqliteStore>,
     ran: Arc<AtomicUsize>,
-    go: Sender<()>,
+    /// The ordinary runs that were started.
+    runs: Arc<AtomicUsize>,
 }
 
 fn config(on: bool, workers: usize) -> ServerConfig {
@@ -135,10 +144,12 @@ fn config(on: bool, workers: usize) -> ServerConfig {
 fn rig(cfg: ServerConfig, remote: bool) -> Rig {
     let (go, held) = channel();
     let ran = Arc::new(AtomicUsize::new(0));
+    let runs = Arc::new(AtomicUsize::new(0));
     let registry = Arc::new(hairspring_engine::demos::default_registry());
     let config = Config::parse("[target.p]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"r\"\ncommand = [\"/p\"]\nbranch_points = true\n").unwrap();
     let engine = Engine::new(registry, config).with_backend(Arc::new(Answers {
         ran: ran.clone(),
+        runs: runs.clone(),
         held: Mutex::new(held),
     }));
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
@@ -168,6 +179,7 @@ fn rig(cfg: ServerConfig, remote: bool) -> Rig {
         run: run.id,
         store,
         ran,
+        runs,
         go,
     }
 }
@@ -258,8 +270,30 @@ impl Rig {
         }
     }
 
+    /// Starts an ordinary run for the server's worker.
+    fn start_run(&self) -> String {
+        let body = json!({"target": "p", "seed": 9}).to_string();
+        let r = self.call(Some(RUN), "/api/runs", Some(&body));
+        assert_eq!(r.status, 201, "{}", r.json());
+        r.json()["run"]["id"].as_str().unwrap().to_string()
+    }
+
+    fn until_passed(&self, id: &str) {
+        until("the run has passed", || {
+            self.store.get_run(id).unwrap().unwrap().state == RunState::Passed
+        });
+    }
+
     fn records(&self) -> usize {
         self.store.list_experiments(&self.run, 100).unwrap().len()
+    }
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !is() {
+        assert!(Instant::now() < end, "not in time: {what}");
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -499,6 +533,8 @@ fn what_belongs_to_a_remote_worker_is_refused_in_words() {
             .json()["enabled"],
         false
     );
+    let me = only_remote.call(Some(ADMIN), "/api/me", None).json();
+    assert!(me["can"].get("exec").is_none() && me.get("exec").is_none());
     assert_eq!(only_remote.records(), 0);
 
     let far = rig(config(true, 1), true);
@@ -528,4 +564,58 @@ fn an_agent_over_mcp_has_no_tool_for_it() {
             assert!(!name.contains(word), "{name}");
         }
     }
+}
+
+#[test]
+fn an_experiment_and_a_run_of_the_servers_workers_never_go_side_by_side() {
+    let rig = rig(config(true, 1), false);
+    let first = rig.start_run();
+    until("the run goes", || rig.runs.load(Ordering::SeqCst) == 1);
+    let r = rig.post(run(&["ls"]));
+    assert_eq!(
+        (r.status, &r.json()["code"]),
+        (409, &json!("exec_host_busy"))
+    );
+    let why = r.json()["error"].to_string();
+    assert!(why.contains("a run of the dhyve backend"), "{why}");
+    assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
+    rig.go.send(()).unwrap();
+    rig.until_passed(&first);
+
+    let id = rig.started(run(&["wait"]));
+    let second = rig.start_run();
+    // Several times as long as an idle worker waits before it looks for a job.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(rig.runs.load(Ordering::SeqCst), 1, "the run waits");
+    rig.go.send(()).unwrap();
+    assert_eq!(rig.ended(&id)["experiment"]["state"], "ended");
+    rig.go.send(()).unwrap();
+    rig.until_passed(&second);
+}
+
+#[test]
+fn a_client_that_leaves_early_leaves_no_record_of_something_that_never_ran() {
+    use std::io::Write;
+    let rig = rig(config(true, 1), false);
+    let body = run(&["ls"]).to_string();
+    let head = format!(
+        "POST {} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {ADMIN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        rig.path(),
+        body.len()
+    );
+    for n in 0..100 {
+        let mut c = std::net::TcpStream::connect(rig.server.addr()).unwrap();
+        c.write_all(format!("{head}{body}").as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_micros(n * 20));
+        drop(c);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    until("every record has its end", || {
+        let all = rig.store.list_experiments(&rig.run, 1000).unwrap();
+        !all.is_empty() && all.iter().all(|e| e.end_json.is_some())
+    });
+    assert_eq!(
+        rig.store.list_experiments(&rig.run, 1000).unwrap().len(),
+        rig.ran.load(Ordering::SeqCst)
+    );
 }

@@ -730,6 +730,11 @@ is run. A command line can hold a password: it is in this file as you typed it. 
 is refused for a trial that a remote worker ran. There the record is in the results database, in a table of its own that no list, rate or report reads
 and that is made by the first use. It holds the whole command and the caller's label, and not the output. `hairspring gc` does not remove it.
 
+**Beside other work.** An experiment needs the machine for itself, as a run does. A server does not start one while a dhyve run of its own workers is going or
+waiting to start, and lets such a run wait while an experiment goes. It knows nothing of other processes: `hairspring exec` or `copy` beside a server or a
+local run, and a replay or a confirmation on the server, share the machine's lock with them. Whichever waits too long for the lock ends with an error; a sweep
+then ends early and says so. Use them when nothing else runs on the machine.
+
 **Not there:** an MCP tool, the web UI, and a choice of the service in a Docker Compose target.
 
 It needs a guest image made with this version's `guest/dhyve/build_image.sh --branch-points`, for the run the trial belongs to as well. An older one is

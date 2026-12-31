@@ -757,7 +757,7 @@ impl Service {
     }
 }
 
-fn is_dhyve(kind: &TargetKind) -> bool {
+pub(crate) fn is_dhyve(kind: &TargetKind) -> bool {
     kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
 }
 

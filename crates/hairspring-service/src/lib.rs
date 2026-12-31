@@ -37,6 +37,7 @@ mod sweep;
 mod tree_input;
 mod trial_class;
 mod trial_query;
+mod turns;
 mod types;
 pub mod view;
 mod workers_view;
@@ -151,6 +152,7 @@ pub struct Service {
     progress_seen: Arc<Mutex<HashMap<String, jobs::ProgressSeen>>>,
     coverage_cache: Arc<coverage_cache::CoverageCache>,
     run_facts: Arc<run_facts::RunFactsCache>,
+    turns: Arc<turns::Turns>,
 }
 
 /// 256 random bits from the operating system, as hex.
@@ -198,6 +200,7 @@ impl Service {
             progress_seen: Arc::new(Mutex::new(HashMap::new())),
             coverage_cache: Arc::default(),
             run_facts: Arc::new(run_facts::new_cache()),
+            turns: Arc::default(),
         }
     }
 

@@ -1,6 +1,7 @@
 //! Job lifecycle: leasing, progress, heartbeats, completion and local execution.
 use crate::completion::hit_time_or_step_limit;
 use crate::decide::{decide, Decision, Evidence, NamedRange};
+use crate::points::is_dhyve;
 use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
@@ -607,28 +608,39 @@ impl Service {
                     }
                 }
             });
+            let go_on = || {
+                if stop.load(Ordering::SeqCst) {
+                    abort.set(match on_stop {
+                        OnStop::Requeue => Abort::Stop,
+                        OnStop::Cancel(_) => Abort::Cancelled,
+                    });
+                    return false;
+                }
+                if self
+                    .store
+                    .get_run(&job.run_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|r| r.state == RunState::Cancelled)
+                {
+                    abort.set(Abort::Cancelled);
+                    return false;
+                }
+                true
+            };
             let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let spec = engine.config().targets.get(&job.target);
+                let _turn = match spec.is_some_and(|s| is_dhyve(&s.kind)) {
+                    false => None,
+                    true => match self.turns.run(&go_on) {
+                        None => return Ok(RunOutcome::error("stopped before it was started")),
+                        turn => turn,
+                    },
+                };
                 engine.run(&req, &mut |p| {
                     let _ = self.report_progress(&job.run_id, &p);
                     let _ = self.heartbeat(&job.job_id, worker_id);
-                    if stop.load(Ordering::SeqCst) {
-                        abort.set(match on_stop {
-                            OnStop::Requeue => Abort::Stop,
-                            OnStop::Cancel(_) => Abort::Cancelled,
-                        });
-                        return false;
-                    }
-                    if self
-                        .store
-                        .get_run(&job.run_id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|r| r.state == RunState::Cancelled)
-                    {
-                        abort.set(Abort::Cancelled);
-                        return false;
-                    }
-                    true
+                    go_on()
                 })
             }));
             done.store(true, Ordering::SeqCst);

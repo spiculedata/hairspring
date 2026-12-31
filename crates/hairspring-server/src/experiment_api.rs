@@ -77,8 +77,9 @@ impl Experiments {
         }
     }
 
+    /// Whether one can be started here.
     pub fn enabled(&self) -> bool {
-        self.on
+        self.on && self.local
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -168,38 +169,50 @@ pub async fn start(
         .slots
         .try_acquire()
         .ok_or_else(|| ApiError::too_many_requests(BUSY_TEXT, RETRY_AFTER_SECS))?;
-    let who = caller.who();
-    let state = s.clone();
-    // The permit goes with the work, so that a client that leaves does not let a second one in beside it.
-    let (begun, running) = blocking(move || {
-        let begun = state
-            .svc
-            .begin_experiment(&state.engine, &run, &body, &who)?;
-        let owner = state.experiments.clone();
-        owner.held().running = Some(begun.record.id.clone());
-        let running = Running {
-            owner,
-            outcome: None,
-            _permit: permit,
-        };
-        Ok((begun, running))
-    })
-    .await?;
-    let record = shown(&begun.record, "running");
-    caller.log_action(&format!(
-        "experiment {} of {} started",
-        begun.record.id, begun.record.run_id
-    ));
+    // One piece of work that nobody can drop half way: a client that leaves before it has its answer would otherwise leave a record of
+    // something that never ran.
+    let (tell, told) = tokio::sync::oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
-        run_it(&s, &begun, running)
+        match begin(&s, &caller, &run, &body, permit) {
+            Ok((begun, running)) => {
+                let _ = tell.send(Ok(shown(&begun.record, "running")));
+                run_it(&s, begun, running);
+            }
+            Err(e) => drop(tell.send(Err(e))),
+        }
     }));
+    let record = told
+        .await
+        .map_err(|_| ApiError::internal("an experiment ended before it was begun"))??;
     Ok((StatusCode::ACCEPTED, Json(json!({ "experiment": record }))).into_response())
 }
 
-fn run_it(s: &AppState, begun: &BegunExperiment, mut running: Running) {
+fn begin(
+    s: &AppState,
+    caller: &Caller,
+    run: &str,
+    body: &StartExperiment,
+    permit: ReplayPermit,
+) -> Result<(BegunExperiment, Running), ApiError> {
+    let begun = s
+        .svc
+        .begin_experiment(&s.engine, run, body, &caller.who())?;
+    let (id, of) = (&begun.record.id, &begun.record.run_id);
+    let owner = s.experiments.clone();
+    owner.held().running = Some(id.clone());
+    caller.log_action(&format!("experiment {id} of {of} started"));
+    let running = Running {
+        owner,
+        outcome: None,
+        _permit: permit,
+    };
+    Ok((begun, running))
+}
+
+fn run_it(s: &AppState, begun: BegunExperiment, mut running: Running) {
     let go_on = || !s.stopping.load(Ordering::SeqCst);
     let id = &begun.record.id;
-    running.outcome = Some(match s.svc.run_experiment(&s.engine, begun, &go_on) {
+    running.outcome = Some(match s.svc.run_experiment(&s.engine, &begun, &go_on) {
         Ok(Ok((_, answer))) => Ok(Arc::new(answer)),
         Ok(Err(why)) => Err(why),
         Err(e) => {
@@ -211,6 +224,8 @@ fn run_it(s: &AppState, begun: &BegunExperiment, mut running: Running) {
         }
     });
     eprintln!("hairspring-server: experiment {id} has ended");
+    // The turn on the machine ends before the permit does: the next one in finds both free.
+    drop(begun);
 }
 
 /// A record with its state. `experiment` is there so that nobody takes the object for a result.
@@ -250,7 +265,7 @@ pub async fn list(
         .map(|v| shown(v, state_of(v, running.as_ref() == Some(&v.id))))
         .collect();
     Ok(Json(json!({
-        "enabled": s.experiments.on && s.experiments.local,
+        "enabled": s.experiments.enabled(),
         "experiments": all,
     })))
 }

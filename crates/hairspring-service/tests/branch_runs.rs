@@ -12,7 +12,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{ReplayOutcome, RunOutcome};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_engine::EngineError;
-use hairspring_service::{Service, ServiceError, StartBranch, StartRun};
+use hairspring_service::{Service, ServiceError, StartBranch, StartExperiment, StartRun};
 use hairspring_store::{
     sha256_hex, BranchOutcome, CutKind, IdentityOutcome, NewBranch, NewRun, RunIdentity, RunRecord,
     RunState, Store,
@@ -511,4 +511,79 @@ fn gc_removes_a_run_with_all_its_branches_or_not_at_all() {
     assert_eq!(report.runs_deleted(), 2);
     assert!(store.get_run(&from.id).unwrap().is_none());
     assert!(store.get_run(&child.id).unwrap().is_none());
+}
+
+/// Both need the machine for themselves: a run beside an experiment could end before its time.
+#[test]
+fn an_experiment_waits_for_no_run_and_a_dhyve_run_waits_for_the_experiment() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let start = StartExperiment {
+        trial: 1,
+        at: PointAt::Branches(5000),
+        command: Some(vec!["ls".into()]),
+        copy: None,
+        time_ms: None,
+        output_kib: None,
+    };
+    let queued = |target: &str| {
+        let req = StartRun {
+            target: target.into(),
+            seed: Some(1),
+            budget: Some(Budget {
+                max_steps: 1000,
+                max_trials: 1,
+                wall_secs: 30,
+            }),
+        };
+        svc.start_run(&engine, &req).unwrap().id
+    };
+    let state = |id: &str| store.get_run(id).unwrap().unwrap().state;
+
+    let waiting = queued("p");
+    let why = svc
+        .begin_experiment(&engine, &from.id, &start, "test")
+        .err()
+        .expect("a dhyve run waits to start");
+    assert!(
+        why.to_string().contains("a run of the dhyve backend"),
+        "{why}"
+    );
+    assert!(svc.experiments_of(&from.id).unwrap().is_empty());
+    assert!(svc.execute_next(&engine, "w").unwrap());
+    assert_eq!(state(&waiting), RunState::Passed);
+
+    // A run of another backend is no reason, and is not held up.
+    let other = queued("lock-lease");
+    let begun = svc
+        .begin_experiment(&engine, &from.id, &start, "test")
+        .unwrap();
+    assert!(svc.execute_next(&engine, "w").unwrap());
+    assert!(state(&other).is_terminal());
+
+    let (held, dropped) = (queued("p"), queued("p"));
+    std::thread::scope(|s| {
+        let work = |n: &'static str| {
+            let (svc, engine) = (&svc, &engine);
+            s.spawn(move || svc.execute_next(engine, n).unwrap())
+        };
+        let workers = [work("w1"), work("w2")];
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!state(&held).is_terminal() && !state(&dropped).is_terminal());
+        // One that is cancelled does not wait on.
+        svc.cancel_run(&dropped).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !workers.iter().any(|w| w.is_finished()) {
+            assert!(std::time::Instant::now() < end, "it still waits");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!state(&held).is_terminal());
+        drop(begun);
+        for w in workers {
+            assert!(w.join().unwrap());
+        }
+    });
+    assert_eq!(state(&held), RunState::Passed);
+    assert_eq!(state(&dropped), RunState::Cancelled);
 }

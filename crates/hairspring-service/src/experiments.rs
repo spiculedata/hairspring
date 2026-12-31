@@ -4,15 +4,17 @@
 //! cannot reach a rate, a finding, a report or a bundle. Who asked for what is recorded before anything starts, and nothing starts
 //! when that fails; how it ended is recorded before the answer is given to anybody. What a command printed and what a file held are
 //! not stored.
+use crate::turns::ExperimentTurn;
 use crate::{sanitize, Result, Service, ServiceError};
 use hairspring_core::environment::is_unsafe_display_char;
 use hairspring_engine::ask::{Answer, Ask, End, What, MAX_FILE_BYTES, MAX_TIME_MS};
 use hairspring_engine::backend::RunRequest;
 use hairspring_engine::branch::PointAt;
+use hairspring_engine::config::DHYVE_BACKEND_ID;
 use hairspring_engine::engine::Engine;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::EngineError;
-use hairspring_store::{now_ms, sha256_hex, ExperimentRecord, NewExperiment};
+use hairspring_store::{now_ms, sha256_hex, ExperimentRecord, NewExperiment, RunFilter, RunState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -21,6 +23,8 @@ pub const DEFAULT_OUTPUT_KIB: u32 = 64;
 /// Records one list answers with at most.
 pub const MAX_EXPERIMENTS_LISTED: u32 = 100;
 const KIB: u32 = 1024;
+const QUEUE_PAGE: u32 = 200;
+const HOST_BUSY: &str = "a run of the dhyve backend is going or waiting to start on this server, and an experiment does not go beside one; try again when it has finished";
 const REMOTE_TRIAL: &str = "the trial was run by a remote worker, and an experiment runs only on the machine of the server. Use `hairspring exec` or `hairspring copy` on the worker's machine";
 
 /// What to do, and where. Either `command` or `copy` is given.
@@ -69,10 +73,11 @@ impl StartExperiment {
     }
 }
 
-/// An experiment that is recorded and may now be run.
+/// An experiment that is recorded and may now be run. While there is one, no run of the dhyve backend starts here.
 pub struct BegunExperiment {
     pub record: ExperimentView,
     request: RunRequest,
+    _turn: ExperimentTurn,
 }
 
 /// The record of an experiment, as it is shown.
@@ -126,6 +131,12 @@ impl Service {
         if self.store.worker_secret_hash(&trial.worker_id)?.is_some() {
             return Err(ServiceError::InvalidRequest(REMOTE_TRIAL.into()));
         }
+        // The turn first: a run that is queued after the look at the queue then waits.
+        let turn = self.turns.experiment();
+        let turn = match turn {
+            Some(turn) if !self.dhyve_run_is_queued()? => turn,
+            _ => return Err(ServiceError::Busy(HOST_BUSY.into())),
+        };
         let new = NewExperiment {
             run_id: parent.id,
             trial: trial.seq,
@@ -136,7 +147,26 @@ impl Service {
         Ok(BegunExperiment {
             record: record.into(),
             request: RunRequest::new(parent.target, 0).with_branch(branch),
+            _turn: turn,
         })
+    }
+
+    fn dhyve_run_is_queued(&self) -> Result<bool> {
+        let queued = RunFilter {
+            state: Some(RunState::Queued),
+            ..RunFilter::default()
+        };
+        let mut seen = 0;
+        loop {
+            let page = self.store.list_runs_page(&queued, seen, QUEUE_PAGE)?;
+            if page.iter().any(|r| r.backend == DHYVE_BACKEND_ID) {
+                return Ok(true);
+            }
+            if page.len() < QUEUE_PAGE as usize {
+                return Ok(false);
+            }
+            seen += u64::from(QUEUE_PAGE);
+        }
     }
 
     /// Runs a recorded experiment and records how it ended. The answer is given only when that was recorded.

@@ -100,7 +100,7 @@ impl From<ServiceError> for Failed {
     fn from(e: ServiceError) -> Self {
         match e {
             // Caller-correctable problems are safe to show (as one short line: see `reply_for`).
-            ServiceError::InvalidRequest(m) => Failed::Tool(m),
+            ServiceError::InvalidRequest(m) | ServiceError::Busy(m) => Failed::Tool(m),
             ServiceError::NotFound(w) => Failed::Tool(format!("not found: {w}")),
             ServiceError::Engine(hairspring_engine::EngineError::Backend(m)) => internal(m),
             // The caller can fix this (retry with `allow_environment_change`), so say what it is, briefly.
