@@ -1,5 +1,6 @@
 import { RUNS_FILTERED_EMPTY } from '../lists/listWording';
 import type { Run } from '../types';
+import { START_PATH } from '../router';
 import { StatusBadge } from './StatusBadge';
 import { Link } from './Layout';
 import { TimeStamp } from './TimeStamp';
@@ -44,7 +45,7 @@ export function RunsTable({ runs, filtered = false }: { runs: readonly Run[]; fi
                 RUNS_FILTERED_EMPTY
               ) : (
                 <>
-                  No runs yet. Start one above, or run <code>hairspring test</code>.
+                  No runs yet. <Link to={START_PATH}>Start a run</Link>, or use <code>hairspring test</code>.
                 </>
               )}
             </td>

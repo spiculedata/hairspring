@@ -1,11 +1,7 @@
 import { useCallback } from 'react';
-import { api } from '../api';
 import { LoadFailed, Loading } from '../components/Notices';
-import { StartRunForm } from '../components/StartRunForm';
 import { RunsTable } from '../components/RunsTable';
 import { UpdatedAt } from '../components/UpdatedAt';
-import { startAccess } from '../me';
-import { useMe } from '../meStore';
 import { RunFilterBar } from '../lists/FilterBars';
 import { hasRunFilters, runFiltersFromSearch, runFiltersToSearch, type RunFilters } from '../lists/filters';
 import { runsPage } from '../lists/listApi';
@@ -13,21 +9,13 @@ import { loadMoreRuns } from '../lists/listWording';
 import { LoadMore } from '../lists/LoadMore';
 import { useListPages } from '../lists/useListPages';
 import { useAddressFilters } from '../lists/useAddressFilters';
-import { navigate } from '../router';
 import type { Run } from '../types';
-import { usePolling } from '../usePolling';
 
 /** Runs asked for per request; the server allows up to 500. */
 const PAGE_SIZE = 50;
 const POLL_MS = 2000;
 
 const runId = (run: Run): string => run.id;
-
-function NewRun() {
-  const targets = usePolling(api.targets, 60_000);
-  const access = startAccess(useMe());
-  return <StartRunForm targets={targets.data ?? []} start={api.startRun} onStarted={navigate} access={access} />;
-}
 
 /**
  * The runs the filters let through, newest first. The newest page is loaded again every two seconds so a run's state
@@ -71,7 +59,6 @@ export function Runs() {
   return (
     <>
       <h1>Runs</h1>
-      <NewRun />
       <RunFilterBar filters={filters} onChange={setFilters} />
       <RunsList key={search} filters={filters} />
     </>

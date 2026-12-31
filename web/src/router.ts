@@ -91,9 +91,18 @@ export function comparePath(a?: string, b?: string): string {
   return text === '' ? '/compare' : `/compare?${text}`;
 }
 
+/** The page with the form that starts a run. */
+export const START_PATH = '/start';
+
+/** The start page with a target already chosen. The name is only ever text for the form to look up in the server's list. */
+export function startPath(target?: string): string {
+  return target === undefined || target === '' ? START_PATH : `${START_PATH}?${new URLSearchParams({ target }).toString()}`;
+}
+
 export type Route =
   | { name: 'overview' }
   | { name: 'runs' }
+  | { name: 'start' }
   | { name: 'run'; id: string }
   | { name: 'seeds'; id: string }
   | { name: 'trial'; id: string; seq: string }
@@ -110,6 +119,7 @@ export function matchRoute(path: string): Route {
   const parts = path.split('/').filter(Boolean);
   if (parts.length === 0) return { name: 'overview' };
   if (parts.length === 1 && parts[0] === 'runs') return { name: 'runs' };
+  if (parts.length === 1 && parts[0] === 'start') return { name: 'start' };
   if (parts.length === 2 && parts[0] === 'runs') return { name: 'run', id: parts[1] };
   if (parts.length === 3 && parts[0] === 'runs' && parts[2] === 'seeds' && RUN_ID.test(parts[1])) return { name: 'seeds', id: parts[1] };
   if (parts.length === 4 && parts[0] === 'runs' && !RUN_ID.test(parts[1])) return { name: 'notfound' };

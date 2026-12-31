@@ -143,6 +143,7 @@ describe('axe-core over the main pages', () => {
   it.each([
     ['/', 'Overview'],
     ['/runs', 'Runs'],
+    ['/start', 'Start a run'],
     ['/failures', 'Failures'],
     ['/targets', 'Targets'],
     ['/workers', 'Workers'],

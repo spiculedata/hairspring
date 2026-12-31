@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSearchProbe } from '../search/useSearchAvailable';
 import { Layout } from './Layout';
@@ -13,13 +13,13 @@ afterEach(() => {
 });
 
 describe('Layout with search', () => {
-  it('puts the search box in the top bar between the brand and the theme switch once the server has search', async () => {
+  it('puts the search box in the top bar between the brand and the Menu button once the server has search', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"`q` is not valid"}', { status: 400 })));
     const { container } = render(<Layout path="/">body</Layout>);
     await settle();
     const header = container.querySelector('header.topbar') as HTMLElement;
     const parts = [...header.children].map((c) => c.className || c.getAttribute('role'));
-    expect(parts).toEqual(['topbar-id', 'search', 'theme-switch']);
+    expect(parts).toEqual(['topbar-id', 'search', 'secondary menu-button']);
     expect(screen.getByRole('combobox', { name: 'Search ids and names' })).toBeTruthy();
     expect(container.querySelectorAll('nav')).toHaveLength(1);
   });
@@ -29,7 +29,36 @@ describe('Layout with search', () => {
     const { container } = render(<Layout path="/">body</Layout>);
     await settle();
     const header = container.querySelector('header.topbar') as HTMLElement;
-    expect([...header.children].map((c) => c.className || c.getAttribute('role'))).toEqual(['topbar-id', 'theme-switch']);
+    expect([...header.children].map((c) => c.className || c.getAttribute('role'))).toEqual(['topbar-id', 'secondary menu-button']);
     expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it.each([{ metaKey: true }, { ctrlKey: true }])('moves to the search box with Command or Control and K (%o)', async (modifier) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"`q` is not valid"}', { status: 400 })));
+    render(<Layout path="/">body</Layout>);
+    await settle();
+    const box = screen.getByRole('combobox', { name: 'Search ids and names' });
+    fireEvent.keyDown(window, { key: 'k' });
+    expect(document.activeElement).not.toBe(box);
+    fireEvent.keyDown(window, { key: 'k', ...modifier });
+    expect(document.activeElement).toBe(box);
+  });
+});
+
+describe('the Menu button of a narrow window', () => {
+  it('opens and closes the navigation, says which, and closes it when a link is followed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
+    const { container, rerender } = render(<Layout path="/">body</Layout>);
+    await settle();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    const rail = container.querySelector(`#${menu.getAttribute('aria-controls')}`) as HTMLElement;
+    expect(rail.querySelector('nav')).not.toBeNull();
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    expect(rail.className).toContain('rail-open');
+    rerender(<Layout path="/runs">body</Layout>);
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(rail.className).not.toContain('rail-open');
   });
 });

@@ -12,6 +12,7 @@ import { WorkersPage } from './workers/WorkersPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { RunPage } from './pages/RunPage';
 import { Runs } from './pages/Runs';
+import { StartPage } from './pages/StartPage';
 import { MissingPageContext } from './PageStatus';
 import { pageTitle } from './pageTitle';
 import { matchRoute, usePath, useSearch } from './router';
@@ -55,6 +56,7 @@ export function App() {
       <div key={`${path}${route.name === 'seeds' ? search : ''}:${epoch}`}>
         {route.name === 'overview' && <OverviewPage />}
         {route.name === 'runs' && <Runs />}
+        {route.name === 'start' && <StartPage />}
         {route.name === 'run' && <RunPage id={route.id} />}
         {route.name === 'seeds' && <SeedsPage id={route.id} />}
         {route.name === 'failures' && <FailuresPage />}

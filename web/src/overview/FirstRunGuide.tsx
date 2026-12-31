@@ -1,4 +1,5 @@
 import { Link } from '../components/Layout';
+import { startPath } from '../router';
 import './overview.css';
 import { firstSafeTargetName } from './overviewModel';
 import {
@@ -69,7 +70,7 @@ export function FirstRunGuide({ targets, targetsFailed }: Props) {
         <Step text={GUIDE_STEP_BROWSER} />
       </ol>
       <p>
-        <Link to="/runs">{GUIDE_RUNS_LINK}</Link>
+        <Link to={startPath(name)} className="button">{GUIDE_RUNS_LINK}</Link>
       </p>
       <p className="muted">{GUIDE_NOT_A_RESULT}</p>
       <p className="muted">{GUIDE_PROCESS_NOTE}</p>

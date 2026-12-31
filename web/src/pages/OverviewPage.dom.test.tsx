@@ -102,7 +102,7 @@ describe('OverviewPage', () => {
         ]),
       );
       expect(container.querySelector('table')).toBeNull();
-      expect(container.querySelector('a[href="/runs"]')).not.toBeNull();
+      expect(container.querySelector('a[href="/start"]')).not.toBeNull();
     });
 
     it('makes no health claim, and no pass-looking badge', async () => {
