@@ -264,7 +264,7 @@ pub(super) fn write_interrupted(err: &mut dyn Write, stored: bool) -> CmdResult<
     };
     writeln!(
         err,
-        "hairspring: interrupted; any check still running was stopped and its Hermit processes were killed ({kept})"
+        "hairspring: interrupted; any check still running was stopped and what it had started was ended ({kept})"
     )?;
     Ok(crate::EXIT_INTERRUPTED)
 }
@@ -278,7 +278,7 @@ pub fn run(
     if let Err(e) = interrupt::install_sigint_handler() {
         writeln!(
             err,
-            "warning: cannot catch Ctrl-C ({e}); it will end hairspring without stopping Hermit"
+            "warning: cannot catch Ctrl-C ({e}); it will end hairspring without ending what a check has started"
         )?;
     }
     let req = request(args);
@@ -449,6 +449,24 @@ mod tests {
                 assert_eq!(write_stored(&mut out, &checks).unwrap(), code, "{own:?}");
             }
         }
+    }
+
+    /// A miss beside a run that failed otherwise is no fix, so it is not the 0 of a miss.
+    #[test]
+    fn a_miss_beside_another_failure_exits_3() {
+        let mut other = view("c2", "bundle_replay", "fail", true);
+        let how = ("other_failure".to_string(), "exit 4".to_string());
+        other.guest.detail = BTreeMap::from([how]);
+        let mut checks = after_a_confirmed_finding(other);
+        checks.finding = "candidate".into();
+        checks.confirmation_id = Some("c2".into());
+        let mut out = Vec::new();
+        assert_eq!(
+            write_stored(&mut out, &checks).unwrap(),
+            crate::EXIT_INCONCLUSIVE
+        );
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("another failure"), "{said}");
     }
 
     #[test]

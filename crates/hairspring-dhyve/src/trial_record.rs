@@ -8,6 +8,7 @@ use crate::judge::{props_of_lines, Judged};
 use crate::serial::Serial;
 use crate::user_judge::{has_stray_line, marks_of};
 use crate::BACKEND_ID;
+use hairspring_core::point::encoding::sha256_hex;
 use hairspring_engine::claim_standing::trials_count_in_rates;
 use hairspring_engine::kept_output::{keeps_detail, output_json, Printed};
 use hairspring_engine::report::{RunOutcome, RunStatus};
@@ -68,6 +69,22 @@ fn read(serial: &Serial, judged: &Judged, framed: bool) -> Read {
             || decoded.malformed > 0
             || has_stray_line(&serial.lines, true),
     }
+}
+
+/// SHA-256 of what the program printed, each stream with its length before it.
+pub(crate) fn output_sha256(serial: &Serial, framed: bool) -> String {
+    let (stdout, stderr) = if framed {
+        let decoded = decode(&serial.lines);
+        (stream(&decoded.stdout), stream(&decoded.stderr))
+    } else {
+        (stream(&serial.lines), Vec::new())
+    };
+    let mut bytes = Vec::with_capacity(stdout.len() + stderr.len() + 16);
+    for stream in [&stdout, &stderr] {
+        bytes.extend_from_slice(&(stream.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(stream);
+    }
+    sha256_hex(&bytes)
 }
 
 /// Whether the program reported anything through an SDK.

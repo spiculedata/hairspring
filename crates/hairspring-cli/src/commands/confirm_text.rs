@@ -84,6 +84,12 @@ pub(super) fn write_checks(out: &mut dyn Write, lines: &[CheckLine]) -> io::Resu
             "inconclusive: environment differs from the recording; this does not show the bug is fixed"
         )?;
     }
+    if lines.iter().any(|l| l.detail.contains_key("other_failure")) {
+        writeln!(
+            out,
+            "another failure: the seed still fails, but not as recorded; this does not show the bug is fixed"
+        )?;
+    }
     Ok(())
 }
 

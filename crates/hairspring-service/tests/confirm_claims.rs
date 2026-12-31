@@ -7,9 +7,10 @@ use common::fixture::*;
 use common::*;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::confirm::{CheckKind, CheckResult, CheckStatus};
+use hairspring_engine::trial_log::TrialReport;
 use hairspring_props::claim_text::{BuildRecord, Label, SeedSelection};
-use hairspring_service::{PropertyPage, PropertyQuery, Service};
-use hairspring_store::{NewFailure, Store};
+use hairspring_service::{PropertyPage, PropertyQuery, RunCompletion, Service};
+use hairspring_store::{NewFailure, RunState, Store};
 use std::sync::Arc;
 
 fn declared() -> Label {
@@ -32,11 +33,17 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(|_| {})
+}
+
+/// The same run, with `spoil` applied to what the worker sends.
+fn rig_with(spoil: impl Fn(&mut Vec<TrialReport>)) -> Rig {
     let (svc, store, engine) = setup();
     let (remote, secret) = svc.register_remote_worker("remote", "{}").unwrap();
     svc.set_worker_trust(&remote.id, true).unwrap();
     let job = lease_with_budget(&svc, &engine, &remote.id, 6);
-    let reports = trial_set(&mut Recorder::new());
+    let mut reports = trial_set(&mut Recorder::new());
+    spoil(&mut reports);
     svc.ingest_trials_with_secret(&job.job_id, &remote.id, Some(&secret), &reports)
         .unwrap();
     finish(&svc, &job, &remote.id, passed(6, Some(6)));
@@ -454,4 +461,33 @@ fn a_confirmation_that_ran_nothing_leaves_a_verified_claim_open() {
     let p = page(&rig);
     assert!(p.claim.allowed, "{:?}", p.claim.withheld);
     assert_eq!(p.claim.text.as_deref(), Some(before.as_str()));
+}
+
+/// A confirmation goes by the failure and its bundle, not by the run's rows. It confirms the finding, and leaves the run
+/// what it was: failed, with some trials not stored as sent, and with no claim.
+#[test]
+fn a_confirmation_confirms_a_finding_of_a_run_with_refused_rows_and_leaves_the_run_as_it_was() {
+    // The refused row is another trial's, then the failing trial's own.
+    for refused in [0, 2] {
+        let rig = rig_with(|reports| reports[refused].work_ops = u64::MAX);
+        let run_now = || {
+            let run = rig.store.get_run(&rig.run_id).unwrap().unwrap();
+            let p = page(&rig);
+            assert_eq!(p.header.completion, RunCompletion::RowsRefused);
+            (run.state, p.header.trials_rated, p.notes, run.error)
+        };
+        let before = run_now();
+        assert_eq!(before.0, RunState::Failed);
+
+        record(&rig, true, &[rerun(true), replay(true)]);
+
+        let checks = rig.svc.failure_checks(&rig.failure_id).unwrap().unwrap();
+        assert_eq!(checks.finding, "confirmed");
+        assert_eq!(run_now(), before);
+        // Trial data is missing, so there is no sentence about the run, whatever the confirmation says of its failure.
+        let claim = page(&rig).claim;
+        assert_eq!(claim.text, None);
+        let why = claim.withheld.join("; ");
+        assert!(why.contains("some trials were not stored as sent"), "{why}");
+    }
 }

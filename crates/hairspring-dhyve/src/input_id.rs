@@ -317,8 +317,28 @@ fn id_of(parts: &[(&'static str, String)]) -> String {
     sha256_hex(text.as_bytes())
 }
 
+/// The parts of the id that belong to the host and to Hairspring. Every other part is the program or the machine it is given.
+pub(crate) const HOST_PARTS: [&str; 5] = [
+    "bhyve_sha256",
+    "bhyvectl_sha256",
+    "lib_manifest_sha256",
+    "vmm_module_sha256",
+    "hairspring_build",
+];
+
 /// What changed between two sets of parts, in words, for a line a user is shown. Empty when nothing did.
 pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static str> {
+    changed_parts(before, now)
+        .into_iter()
+        .map(|(_, words)| words)
+        .collect()
+}
+
+/// [`what_changed`], with the name of each part.
+pub(crate) fn changed_parts(
+    before: &[(String, String)],
+    now: &InputId,
+) -> Vec<(&'static str, &'static str)> {
     let differs = |name: &str| {
         let old = before.iter().find(|(n, _)| n == name).map(|(_, v)| v);
         let new = now.parts.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
@@ -350,7 +370,7 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
         ("hairspring_build", "the build of Hairspring changed"),
     ] {
         if differs(name) {
-            said.push(words);
+            said.push((name, words));
         }
     }
     said

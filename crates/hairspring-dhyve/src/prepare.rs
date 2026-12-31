@@ -9,7 +9,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
 use crate::host::Timings;
 use crate::hostlock::HostLock;
-use crate::layout::{RunPaths, StateLayout};
+use crate::layout::{RunPaths, StateLayout, CHECKPOINT_FILES};
 use crate::logs::{keep_tail, len_now, Breach};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
@@ -48,6 +48,51 @@ pub struct Prepared {
 }
 
 pub(crate) const PREPARE_RUN: u32 = 1;
+
+/// What a prepare writes that is as large as the guest's memory. Unless the prepare ends well, or everything is to be kept, it is
+/// removed when this is dropped: after a stop or an error nobody else knows of it. What was there before is left alone.
+struct Unfinished {
+    files: Vec<PathBuf>,
+    dir: Option<PathBuf>,
+}
+
+impl Unfinished {
+    fn watch(ckpt_dir: &Path, memory: &Path, keep_all: bool) -> Unfinished {
+        let is_there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+        if keep_all {
+            return Unfinished {
+                files: Vec::new(),
+                dir: None,
+            };
+        }
+        Unfinished {
+            files: CHECKPOINT_FILES
+                .iter()
+                .map(|f| ckpt_dir.join(f))
+                .chain([memory.to_path_buf()])
+                .filter(|p| !is_there(p))
+                .collect(),
+            dir: (!is_there(ckpt_dir)).then(|| ckpt_dir.to_path_buf()),
+        }
+    }
+
+    fn is_finished(&mut self) {
+        self.files.clear();
+        self.dir = None;
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+        // Only an empty directory goes: what else may be in it is not this prepare's.
+        if let Some(dir) = &self.dir {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
 
 struct Boot {
     stamp: Stamp,
@@ -210,6 +255,7 @@ impl Session {
             .with_start_limit(self.host.shape.prepare_limit());
         let run = self.layout.run_paths(&stamp, &name);
         let ckpt_dir = self.layout.checkpoint_dir(&stamp);
+        let mut unfinished = Unfinished::watch(&ckpt_dir, &run.state_mem, self.keep_all);
         self.make_dirs(&run)?;
         std::fs::create_dir_all(&ckpt_dir)
             .map_err(|e| InfraError::io("create the checkpoint directory", &e))?;
@@ -247,7 +293,9 @@ impl Session {
             },
             tick,
         );
-        if done.is_err() && !self.keep_all {
+        if done.is_ok() {
+            unfinished.is_finished();
+        } else if !self.keep_all {
             keep_tail(&run.run_log);
             keep_tail(&run.uart_log);
         }

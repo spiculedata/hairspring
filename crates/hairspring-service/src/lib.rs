@@ -209,13 +209,17 @@ impl Service {
             .config()
             .targets
             .values()
-            .map(|t| TargetInfo {
+            .map(|t| (t, engine.backend_info(t)))
+            .map(|(t, info)| TargetInfo {
                 name: t.name.clone(),
                 kind: t.kind.name().to_string(),
                 description: t.description.clone(),
                 budget: t.budget,
                 backend: t.kind.backend_id().to_string(),
-                capabilities: engine.backend_info(t).map(|info| info.capabilities),
+                confirm_wall_secs: info
+                    .as_ref()
+                    .and_then(|info| info.limits.default_confirm_seconds),
+                capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
             })
             .collect()

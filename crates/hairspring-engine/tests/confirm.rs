@@ -1,5 +1,6 @@
 //! The confirmation pipeline's vocabulary: check results, the finding state derived from them, the request limits and
 //! the logging guard.
+use hairspring_engine::backend_info::BackendLimits;
 use hairspring_engine::confirm::*;
 use hairspring_props::claim_text::FindingState;
 use std::collections::BTreeMap;
@@ -230,7 +231,9 @@ fn bounding_strips_control_characters_from_text() {
 
 #[test]
 fn the_default_request_runs_three_reruns_and_nothing_optional() {
-    let r = ConfirmRequest::default().validated().unwrap();
+    let r = ConfirmRequest::default()
+        .validated(ConfirmLimits::default())
+        .unwrap();
     assert_eq!(r.reruns, DEFAULT_RERUNS);
     assert_eq!(DEFAULT_RERUNS, 3);
     assert!(r.control.is_none() && !r.strict_verify && !r.allow_environment_change);
@@ -241,16 +244,47 @@ fn a_request_outside_the_limits_is_refused() {
     let with = |f: fn(&mut ConfirmRequest)| {
         let mut r = ConfirmRequest::default();
         f(&mut r);
-        r.validated()
+        r.validated(ConfirmLimits::default())
     };
     assert!(with(|r| r.reruns = 0).is_err());
     assert!(with(|r| r.reruns = MAX_RERUNS + 1).is_err());
     assert!(with(|r| r.reruns = MAX_RERUNS).is_ok());
-    assert!(with(|r| r.wall_secs = 0).is_err());
-    assert!(with(|r| r.wall_secs = MAX_WALL_SECS + 1).is_err());
+    assert!(with(|r| r.wall_secs = Some(0)).is_err());
+    assert!(with(|r| r.wall_secs = Some(MAX_WALL_SECS + 1)).is_err());
     assert!(with(|r| r.control = Some(String::new())).is_err());
     assert!(with(|r| r.control = Some("x".repeat(65))).is_err());
     assert!(with(|r| r.control = Some("fixed-build".into())).is_ok());
+}
+
+#[test]
+fn a_backend_that_states_no_confirmation_limits_has_the_ones_every_backend_had() {
+    let limits = ConfirmLimits::of(&BackendLimits::default());
+    assert_eq!(limits, ConfirmLimits::default());
+    assert_eq!((limits.default_secs, limits.max_secs), (120, 600));
+    let r = ConfirmRequest::default().validated(limits).unwrap();
+    assert_eq!(r.wall_secs, Some(120));
+    assert_eq!(r.wall(), std::time::Duration::from_secs(120));
+}
+
+#[test]
+fn a_backend_whose_confirmation_takes_minutes_states_its_own_limits() {
+    let limits = ConfirmLimits::of(&BackendLimits {
+        default_confirm_seconds: Some(1_800),
+        max_confirm_seconds: Some(7_200),
+        ..BackendLimits::default()
+    });
+    let ask = |secs| {
+        ConfirmRequest {
+            wall_secs: secs,
+            ..ConfirmRequest::default()
+        }
+        .validated(limits)
+    };
+    assert_eq!(ask(None).unwrap().wall_secs, Some(1_800));
+    assert_eq!(ask(Some(7_200)).unwrap().wall_secs, Some(7_200));
+    let why = ask(Some(7_201)).unwrap_err().to_string();
+    assert!(why.contains("1-7200"), "{why}");
+    assert!(ask(Some(0)).is_err());
 }
 
 #[test]

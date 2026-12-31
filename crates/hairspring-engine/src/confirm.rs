@@ -10,8 +10,8 @@ mod result;
 mod state;
 
 pub use request::{
-    forbidden_logging, ConfirmRequest, DEFAULT_RERUNS, DEFAULT_WALL_SECS, MAX_CONTROL_NAME_CHARS,
-    MAX_RERUNS, MAX_WALL_SECS,
+    forbidden_logging, ConfirmLimits, ConfirmRequest, DEFAULT_RERUNS, DEFAULT_WALL_SECS,
+    MAX_CONTROL_NAME_CHARS, MAX_RERUNS, MAX_WALL_SECS,
 };
 pub use result::{
     CheckCounts, CheckKind, CheckResult, CheckStatus, MAX_ARTEFACTS, MAX_ARTEFACT_CHARS,
@@ -20,5 +20,5 @@ pub use result::{
 };
 pub use state::{
     answer_of, environment_pinned, finding_status, standing, FindingStatus, Standing,
-    ENVIRONMENT_CHANGED_KEY, RAN_KEY,
+    ENVIRONMENT_CHANGED_KEY, OTHER_FAILURE_KEY, RAN_KEY,
 };

@@ -72,6 +72,8 @@ export const ENV_NOT_REPORTED = 'Not reported';
 
 export const NO_CHECKS_TEXT = 'No checks recorded. This failure has not been confirmed.';
 export const NO_CHECKS_HINT = 'To record checks, run the command below. It needs Hermit, which runs on Linux on x86-64.';
+/** For a backend that states its own limit: its confirmation takes minutes, and it is not Hermit. */
+export const NO_CHECKS_HINT_SLOW = "To record checks, run the command below on the machine that runs this target's backend. It takes minutes.";
 const FAILURE_ID = /^fail_[0-9a-f]{16}$/;
 /** The command to record checks. An id not in the server's format is replaced by a placeholder, never echoed. */
 export const noChecksCommand = (failureId: string): string => `hairspring confirm ${FAILURE_ID.test(failureId) ? failureId : '<failure id>'}`;
