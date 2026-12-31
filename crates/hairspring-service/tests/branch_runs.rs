@@ -105,6 +105,7 @@ impl Backend for Machine {
                 save_count: 395_000 + u64::from(self.0 == Plays::OtherSave),
                 branch: receipt(req),
                 lines: vec![],
+                answer: None,
             }),
             ..RunOutcome::passed(0, budget.max_trials, 5)
         })

@@ -31,6 +31,10 @@
   do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points` and a VM module that can save a machine in
   the middle of a run. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
   setting nothing changes: images, input ids and results stay as they are.
+- Experimental, off unless `HAIRSPRING_ALLOW_EXEC=1` is set: `hairspring exec RUN --trial N --at COUNT -- COMMAND` runs one command in a copy of a finished
+  trial's machine at a chosen moment, and `hairspring copy` reads one file out of it (dhyve targets with `branch_points = true`). The answer is
+  marked as an experiment and stored nowhere; each use is written to `exec.log`. Not yet shown on a real machine and not covered by the support
+  matrix; see `docs/experimental-dhyve-backend.md`. A guest image for branch points must be built again; other images do not change.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.

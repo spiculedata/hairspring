@@ -48,6 +48,7 @@ fn serve() -> (RunningServer, String) {
             save_count: 9,
             branch: None,
             lines: vec![],
+            answer: None,
         }),
         ..RunOutcome::passed(0, 1, 5)
     };
@@ -151,6 +152,7 @@ impl Backend for Answers {
                 save_count: 9,
                 branch: receipt,
                 lines: vec![],
+                answer: None,
             }),
             ..RunOutcome::passed(0, budget.max_trials, 5)
         })

@@ -107,6 +107,8 @@ pub struct Session {
     pub(crate) stop_base: Option<PathBuf>,
     /// What the console already held when the save that is restored was made (see `branch`).
     pub(crate) console_before: Option<Arc<Vec<u8>>>,
+    /// The request the one restore of a command is given beside its inputs (see `ask`).
+    pub(crate) ask: Option<Arc<str>>,
     /// The guest image is a user-program one: a prepare is refused unless its serial log says so, and says what the
     /// launcher found wrong when it does.
     pub(crate) user_guest: bool,
@@ -141,6 +143,7 @@ impl Session {
             point_dir: None,
             stop_base: None,
             console_before: None,
+            ask: None,
             user_guest: false,
             ready_timeout_secs: None,
             chain: crate::chain::ChainTimings::default(),

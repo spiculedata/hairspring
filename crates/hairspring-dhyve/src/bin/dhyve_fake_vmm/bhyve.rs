@@ -340,7 +340,9 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
         return 64;
     };
     if VmName::parse(&p.name).is_none()
-        || p.fwcfg.len() != 6 + usize::from(p.fwcfg.contains_key("look"))
+        || p.fwcfg.len()
+            != 6 + usize::from(p.fwcfg.contains_key("look"))
+                + usize::from(p.fwcfg.contains_key("ask"))
     {
         eprintln!("bad name or input files");
         return 64;

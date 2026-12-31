@@ -14,6 +14,9 @@
 //! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `first_drift_mem`
 //! and `first_drift_regs` (the state at the end differs after any restore), `no_branch_line`,
 //! `wrong_branch_line` and `two_branch_lines`.
+//!
+//! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
+//! `ask_answer` and ends.
 use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
 use super::scenario::Fake;
 use super::user;
@@ -114,8 +117,24 @@ fn hash(parts: &[&str]) -> u64 {
     })
 }
 
+/// What a machine with a request writes, from `from` on.
+fn asked(vm: &Vm, guest: &Guest, from: u64, ask: &str) -> (Vec<(u64, String)>, u64, i32) {
+    let request = std::fs::read_to_string(ask).unwrap_or_default();
+    vm.fake.append("asks.log", request.trim_end_matches(' '));
+    let mut at = from + BRANCH_AT;
+    let mut lines = vec![(at, format!("HS_BRANCH {}", guest.seed_at(from)))];
+    for line in vm.fake.read("ask_answer").lines() {
+        at += line.len() as u64 + 1;
+        lines.push((at, line.to_string()));
+    }
+    (lines, at + 1, 0)
+}
+
 /// Everything the guest writes, each line with the count its last byte is written at, and the count and code of its exit.
-fn script(vm: &Vm, guest: &Guest) -> (Vec<(u64, String)>, u64, i32) {
+fn script(vm: &Vm, guest: &Guest, from: u64) -> (Vec<(u64, String)>, u64, i32) {
+    if let Some(ask) = vm.p.fwcfg.get("ask") {
+        return asked(vm, guest, from, ask);
+    }
     let mut lines = vec![(guest.origin + JOB_AT, JOB_LINE.to_string())];
     for (at, seed) in guest.seeds.iter().skip(1) {
         if vm.has("no_branch_line") {
@@ -203,7 +222,7 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
         "trials.log",
         &format!("seed={seed} from={from} look={look} name={}", vm.p.name),
     );
-    let (lines, end, code) = script(vm, &guest);
+    let (lines, end, code) = script(vm, &guest, from);
     let end = end + u64::from(middle && vm.has("drift_end")) * 5;
     let fence = fence_target(&vm.p);
     let mut clock = Clock {

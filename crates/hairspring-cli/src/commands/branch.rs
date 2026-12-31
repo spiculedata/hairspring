@@ -14,12 +14,16 @@ use hairspring_service::{Service, StartBranch};
 use hairspring_store::RunState;
 use std::io::Write;
 
-fn point(args: &BranchArgs) -> CmdResult<PointAt> {
-    match (args.at, &args.after_line) {
+pub(super) fn point(
+    at: Option<u64>,
+    after_line: Option<&String>,
+    occurrence: u32,
+) -> CmdResult<PointAt> {
+    match (at, after_line) {
         (Some(n), None) => Ok(PointAt::Branches(n)),
         (None, Some(text)) => Ok(PointAt::AfterLine {
             text: text.clone(),
-            occurrence: args.occurrence,
+            occurrence,
         }),
         _ => Err("say where the point is with --at COUNT or --after-line TEXT".into()),
     }
@@ -38,7 +42,7 @@ pub fn run(
     if args.list_lines {
         return list_lines(ctx, args, &svc, out);
     }
-    let at = point(args)?;
+    let at = point(args.at, args.after_line.as_ref(), args.occurrence)?;
     check_bundle_dir(&args.bundle_dir)?;
     let kept = Kept::default();
     let cap = args
