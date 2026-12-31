@@ -100,7 +100,7 @@ only by the backend's user. A plain restore approves no checkpoint command at al
 
 ## The guest image script
 
-`guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
+`guest/dhyve/get_guest_image.sh --out NEWDIR [--kit KITDIR] [--yes] [--from DIR]` (and `--compose`, see "Several services in one guest") is a POSIX `sh` script that needs only FreeBSD base tools (`fetch`, `ar`, `tar`, `awk`, `sort`, `mktemp`, `find`) and no root, package or compiler. It shows the files it will download (the Ubuntu `linux-image-6.17.0-42-generic` and `busybox-static` packages, both GPL-2.0, and the guest kit below, with sizes and where they come from) and asks first; `--yes` skips the question and `--from DIR` uses `.deb` files already in DIR (DIR must not be inside `--out`; nothing in it is ever changed). `--out` must be a real folder of yours with mode 0700, not a link: the script makes it, or accepts one it made earlier, and works only inside it. Each download goes to a `mktemp` name inside `NEWDIR/dl`, is checked for size and SHA-256 before it is opened, and is then renamed into place; a file already there that does not match is left alone and the run stops. Packages are read with `ar` and `tar` only: no maintainer script runs, only the one named file is read from each, and a link, a duplicate or a name that leaves the folder is refused. The kernel and busybox inside are checked against the pinned files, the image is written by the script itself (the same newc archives as `tools/cpio_newc.py`), built beside the final place, checked again and renamed to `NEWDIR/image`. A finished image that verifies is kept as it is; one that does not is moved aside (`image.old.*`), never deleted. A lock stops two runs at once and a lock left by a run that is gone is reported, not removed. Exit status: 0 done, 1 declined, 2 refused before anything was done, 3 a check failed, 4 a download failed, 5 a write failed (for example a full disk). `fetch(1)` follows redirects (the files come through `launchpad.net` and `launchpadlibrarian.net`) and has no option to refuse a redirect to plain HTTP, so the SHA-256 check is what protects the content; the script says so before it downloads.
 
 ## The guest kit
 
@@ -176,6 +176,100 @@ image says so on the console, so a run prints the `TEST IMAGE:` line and a norma
 `guest/dhyve/tests/qemu_e2e.py` builds a target image with the backend's own code (`dhyve-user-tool`, built with the
 `driver` feature), boots it in QEMU and judges the real console log with the backend's own judge. It tests function only,
 not dhyve, and skips with a message naming what is missing when QEMU, a kernel, a base image or a compiler is absent.
+
+## Several services in one guest
+
+### Experimental, not covered by the support matrix, no results published
+
+For targets of `kind = "compose"`. One guest runs all services of a Docker Compose project, each in a box of its own, and one of them is
+the test. This part describes the guest's side: `hs-supervise` (`guest/dhyve/src/hs_supervise.c` and the files beside it), its image and
+its tests. It has run in QEMU only. That shows that it works; it says nothing about whether a run repeats, and it has not been run on
+dhyve yet.
+
+**The image.** `initrd-compose.cpio` is the ordinary image followed by one more archive: `hs-supervise`, the name `hs-launch` as a link
+to it (so the two init scripts stay as they are), and six modules of the pinned kernel, still compressed: `veth`, `bridge`, `stp`, `llc`,
+`overlay` and `sch_netem`. The kernel unpacks them and checks their signatures. The ordinary image doesn't change, so neither do the
+input ids and seeds of other targets. There are two ways to make it:
+
+- `build_image.sh --compose MODULES`, where MODULES is a folder with the six `.ko.zst` files. Each is checked against its SHA-256.
+- `get_guest_image.sh --compose --compose-kit DIR`, which also downloads Ubuntu's `linux-modules-6.17.0-42-generic` package (42 MB,
+  GPL-2.0) and takes only these six files out of it. DIR is the folder `compose-kit` that `build_kit.sh --compose` writes. Without
+  `--compose` the script neither shows nor downloads any of this. It can be added to a finished image folder later.
+
+The Compose kit is an archive of its own, so that the guest kit keeps its bytes and its pin. **No release has it yet.** Its pins in
+`get_guest_image.sh` (`COMPOSE_KIT_ARCHIVE_BYTES`, `COMPOSE_KIT_ARCHIVE_SHA256`, `COMPOSE_BYTES`, `COMPOSE_SHA256`) are empty, and until they are filled in
+the script refuses `--compose` without `--compose-kit`, and says that the image it makes has no pin.
+
+**What it reads.** The host adds one archive for the target: `hs/plan.txt` (the services, one key to a line; `hs_plan.h` has the format and
+the limits), `hs/ready` with the word `compose`, `hs/tree` with the totals to count again, and the files below `hs/root/images`,
+`hs/root/binds` and `hs/root/files`.
+
+**A service's box**
+
+| Part | How |
+|---|---|
+| Files | An overlay of its image (never written) and its own changes. Volumes are shared by the services that name them and start with what the image has at that place. Mounts are made in order of depth |
+| Processes | A process namespace of its own. Its first process is the program, or a small init with `init` |
+| Network | A network namespace with one cable (`eth0`, `eth1`, ...) for each network of the project. Network n is `10.77.n.0/24`, and service m has the address `.(m+2)` in it. Names are in `/etc/hosts`; there is no name server and no way out |
+| Rights | Docker's usual capabilities without `CAP_MKNOD`, and a filter that refuses system calls such as `mount`, `unshare`, `setns`, `bpf`, `keyctl` and `io_uring_setup`. No device works outside a box's own `/dev` |
+| Memory | `mem_limit` is the limit of its cgroup. Files are in memory here, so what a service writes counts too, and so does the first content of a volume |
+| Processors | One, and the services share it. There is no cgroup controller for it: it would give each service a share of its own, and a thread that is held back would then still run against the other services |
+
+A box reads `cpuset cpu memory pids` in its `cgroup.controllers`, although the guest has only the last two. A Java machine takes no notice of
+a memory limit unless all are named, and then makes its heap a quarter of the guest. With this file, Java 17 and 21 read the service's limit
+and one processor.
+
+The boxes keep services apart so that they behave as they do in containers. They are not a wall against a hostile image, and the host
+treats everything on the console as text that can't be trusted.
+
+**The start.** Services start in the order of `after`. Every service with a health check is checked once a second until its first success; one
+without a check counts as up when it has run for a second. A failed check doesn't count during the start period. When all are up, or have ended with 0 where
+another service waits for that, the box of the test service is made, and only then `HS_READY` is printed and the machine is saved. The start has fixed
+random numbers. After a restore the seed is read, mixed into the kernel's random numbers, and handed to the test service as `HAIRSPRING_SEED`.
+From then on one thread of any service may be held back at seeded moments, as with a single program.
+
+**The end.** The trial ends when the test service ends. If another service dies before that, the test goes on, and the host makes the
+finding out of `HS_SVC_END`. All processes are killed at the end, and `HS_EXIT` comes last.
+
+**Console lines**, besides those of `hs-launch` (<n> is the service's number in the plan)
+
+| Line | Meaning |
+|---|---|
+| `HS_SVC <n> <name>` | the service starts |
+| `O<n> text`, `E<n> text`; `O<n>+`, `E<n>+` when the line goes on | its output, framed as for one program |
+| `H<n> text` | the last output of a failed health check |
+| `HS_SVC_CHECK <n> <code>` | its health check gave another code than before; 124: took too long, 125: couldn't be started |
+| `HS_SVC_WAIT <n>` | once a minute before the save: the start still waits for it |
+| `HS_SVC_END <n> <code>` | it ended by itself; never the test service |
+| `HS_SVC_OOM <n> guest` | a process of it was killed because the whole guest was short of memory |
+| `HS_SVC_OOM <n> limit <files> <limit>` | a process of it was killed at its own limit. In bytes: its files, read right after the kill, and the limit. At most ten `HS_SVC_OOM` lines for a service |
+| `HS_CUT <n>` | its output is cut from here on |
+| `HS_EVENT <seq> <time_ns> <kind> <n or n/network> <detail>` | something happened after the save: `start`, `end`, `stop`, `cut`, `heal`, `healthy`, `unhealthy` |
+| `HS_SVC_FAIL <n> <what> <number>`, then `HS_LAUNCH_FAIL <stage> <number>` | the start failed and no seed was run |
+
+A trial's 512 KiB of console output are shared out: half for the test service, a quarter split evenly between the others, and a quarter for whoever needs more.
+
+**Whose memory it was.** The kernel counts how often a service met its own limit, and how many of its processes were killed for whatever
+reason. No more kills are called the service's own than times it met its limit; the rest are the guest's. The kernel's log is asked too, because
+it says of each kill which it was. When either points at the whole guest, `HS_OOM` is printed at once and the seed has no answer,
+whatever the lines of the services say: when a service meets its limit and the guest runs short within the same second, the second kill can be called `limit` too.
+
+**Why the memory line has two numbers.** On an ordinary machine the kernel can write files back to the disk when a service comes near its
+limit. Here it can't. A service that keeps many files can so be killed here and not elsewhere, and that must not be reported as its bug. With files above a tenth of the
+limit the host gives no answer for the seed. When the files can't be read, the line gives the limit in their place, with the same effect. The number is
+taken a moment after the kill: a service that removes its files in that moment can still be blamed wrongly.
+
+**Images that fail here though they run elsewhere.** An image that makes device nodes when it starts (`mknod`) fails. So does a read-only mount on `/etc` without
+an empty file `hosts`, `hostname` and `resolv.conf` in it (`HS_SVC_FAIL <n> etc-readonly 30`), and a service whose volumes start with more than
+its `mem_limit` (`HS_SVC_FAIL <n> setup-memory 12`).
+
+**Not done:** a name server, IPv6, a way out to the internet, publishing ports to the host. Restarts, stops and link cuts of a service are in the supervisor,
+and only tests use them so far.
+
+**Tests.** `guest/dhyve/tests/run_unit.sh` has the rules without Linux calls. `guest/dhyve/tests/qemu_pack.py` boots a file that
+`hairspring compose pack` wrote, with the host's own code to build the image and to judge the console. `guest/dhyve/tests/qemu_compose.py` boots the image with
+plans made by hand; it covers the start order, health checks, networks, memory kills, stops and link cuts, attempts to leave a box, and with `--postgres`, `--java` and `--go` a small shop with a real
+database, the memory limit as Java sees it, and Go programs of 64 and 32 bits. A boot in QEMU has no save and no restore: the trial goes on from `HS_READY`, and time is the computer's own.
 
 ## The program's archive and the memory rule
 
