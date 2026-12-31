@@ -30,7 +30,7 @@ const targetOn = (backend: string, shared_start?: boolean): Target => ({
 
 describe('SavedPointPanel', () => {
   beforeEach(() => {
-    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('sim', false), targetOn('dhyve', true), targetOn('older')]);
+    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('sim', false), targetOn('dhyve', true), targetOn('older'), { ...targetOn('not-here'), capabilities: null }]);
   });
   afterEach(() => {
     cleanup();
@@ -72,7 +72,7 @@ describe('SavedPointPanel', () => {
     expect(lines[1]?.textContent).toContain('640 seeds');
   });
 
-  it.each(['sim', 'older', 'unheard-of'])('is left out, and asks for no trials, unless the server says the backend shares a start: %s', async (backend) => {
+  it.each(['sim', 'older', 'not-here', 'unheard-of'])('is left out, and asks for no trials, unless the server says the backend shares a start: %s', async (backend) => {
     const { strip } = serve('eve');
     const { container } = mount(backend);
     await waitFor(() => expect(api.targets).toHaveBeenCalled());
