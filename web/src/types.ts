@@ -36,6 +36,8 @@ export interface Target {
   backend?: string;
   /** `null` when the server does not have the backend, which means "not known", not "no". Absent from an old server. */
   capabilities?: Capabilities | null;
+  /** How long one confirmation started here may take, when the backend states its own; else `/api/me` says it. */
+  confirm_wall_secs?: number;
   /** Only for a `dhyve` target. */
   dhyve?: DhyveSettings;
 }
@@ -175,6 +177,10 @@ export interface ReplayResult {
   ran?: boolean;
   environment_changed?: boolean;
   warnings?: string[];
+  /** Why a replay that ran and did not reproduce the failure shows nothing. */
+  inconclusive?: string;
+  /** How the target failed when it failed, but not as recorded: neither the finding nor a fix. */
+  other_failure?: string;
 }
 
 // ---- Results explorer (GET /api/runs/{id}/properties and /properties/{idx}) ----

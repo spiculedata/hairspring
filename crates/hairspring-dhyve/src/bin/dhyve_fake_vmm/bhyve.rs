@@ -18,6 +18,9 @@
 //! (make runs) prints a launch-failure line and does not report ready; `events_hang` (restore runs) prints the scripted
 //! lines, with no exit report, and holds until destroyed.
 //!
+//! `final_regs=HEX`, `final_mem=HEX`, `final_devices=HEX` and `branches=N` (restore runs) change what the log of a normal exit
+//! says of the VM's final state.
+//!
 //! `exit_past_log_bound` (restore runs) writes more run-log output than any bound in one write after the exit report.
 //!
 //! Chain words (restore runs): `chain_stop` makes the restored VM stop a second time after its connect line,
@@ -924,11 +927,20 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         // The guest's exit call ends the VM as the real one does: the exit and the three hashes, with the status the report gives.
         let status = if signal > 0 { 128 + signal } else { code };
         let status = status + i32::from(vm.has("exit_status_differs"));
+        // `branches=N`: how many branches the program used after the restore.
+        let used = big_word_value(&vm.words, "branches").unwrap_or(251);
+        vm.det(&format!(
+            "VTIME 3141495121 -> 3141496128 (+{used} branches)"
+        ));
         vm.det("VMEXIT reason=VMCALL(26) rip=0x4003a7");
         vm.det("VMCALL nr=0xff rbx=0 rcx=0x65 rdx=0xfffffff3");
         vm.det(&format!("VMCALL_EXIT: code={status}"));
         for name in ["final_regs", "final_mem", "final_devices"] {
-            vm.det(&format!("STATE_HASH {name}=0x10b8a092f329ec41"));
+            // `final_regs=HEX`, `final_mem=HEX` and `final_devices=HEX`: another final state than every other start's.
+            let hash = word_text(&vm.words, name)
+                .unwrap_or("10b8a092f329ec41")
+                .to_string();
+            vm.det(&format!("STATE_HASH {name}=0x{hash}"));
         }
     }
     0
