@@ -1,0 +1,380 @@
+//! Branch runs through the service: linking them to the trial they start from, what they are refused for, and what is made
+//! of a worker's receipt. A stand-in backend plays the dhyve one; that one's own tests cover the machine side.
+mod common;
+use common::setup;
+use hairspring_core::bundle::Bundle;
+use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::branch::{BranchReceipt, PointAt, ReachedStep, SavedPoint};
+use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
+use hairspring_engine::engine::Engine;
+use hairspring_engine::mode::RunMode;
+use hairspring_engine::report::{ReplayOutcome, RunOutcome};
+use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+use hairspring_engine::EngineError;
+use hairspring_service::{Service, ServiceError, StartBranch, StartRun};
+use hairspring_store::{CutKind, RunRecord, RunState, Store};
+use std::sync::Arc;
+
+const ID: &str = "0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123";
+/// The count the stand-in finds for a point that is named by a line.
+const LINE_AT: u64 = 777;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Plays {
+    Right,
+    /// Runs plain seeds and says nothing of the branch, as a worker of an older version does.
+    KnowsNoBranches,
+    /// Says that the repeated trial was another one.
+    Differs,
+}
+
+struct Machine(Plays);
+
+fn receipt(req: &RunRequest) -> Option<BranchReceipt> {
+    let asked = req.branch.as_ref()?;
+    let reached = |at: &PointAt| match at {
+        PointAt::Branches(n) => *n,
+        PointAt::AfterLine { .. } => LINE_AT,
+    };
+    Some(BranchReceipt {
+        run_id: asked.run_id.clone(),
+        trial: asked.trial,
+        checked: true,
+        same_devices: true,
+        steps: asked
+            .steps
+            .iter()
+            .map(|s| ReachedStep {
+                seed: s.seed,
+                branches: reached(&s.at),
+            })
+            .collect(),
+        line: Some("ready\u{202e} now".into()),
+    })
+}
+
+impl Backend for Machine {
+    fn id(&self) -> &'static str {
+        "dhyve"
+    }
+    fn supports(&self, kind: &TargetKind) -> bool {
+        matches!(kind, TargetKind::Process { .. })
+    }
+    fn takes_branches(&self) -> bool {
+        true
+    }
+    fn run(
+        &self,
+        spec: &TargetSpec,
+        req: &RunRequest,
+        budget: Budget,
+        progress: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        progress(Progress {
+            steps: 0,
+            trials: 0,
+            message: "prepared".into(),
+            input_id: Some(ID[..12].into()),
+        });
+        if self.0 == Plays::Differs && req.branch.is_some() {
+            return Ok(RunOutcome::error("trial 1 did not run the same way again"));
+        }
+        let trial = |i| TrialReport::without_events(i, req.seed + i, ReportedVerdict::Pass, "", 1);
+        let says = spec.kind.branch_points() && self.0 != Plays::KnowsNoBranches;
+        Ok(RunOutcome {
+            trial_log: (0..budget.max_trials).map(trial).collect(),
+            saved_point: says.then(|| SavedPoint {
+                input_id: ID.into(),
+                save_count: 395_000,
+                branch: receipt(req),
+                lines: vec![],
+            }),
+            ..RunOutcome::passed(0, budget.max_trials, 5)
+        })
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        Err(EngineError::Replay("unsupported".into()))
+    }
+}
+
+fn engine_that(plays: Plays, on: bool) -> Engine {
+    let registry = Arc::new(hairspring_engine::demos::default_registry());
+    let points = if on { "branch_points = true\n" } else { "" };
+    let config = Config::parse(&format!(
+        "[target.p]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"rootfs\"\ncommand = [\"/p\"]\n{points}"
+    ))
+    .unwrap()
+    .with_registry_defaults(&registry);
+    Engine::new(registry, config).with_backend(Arc::new(Machine(plays)))
+}
+
+fn parent(svc: &Service, engine: &Engine) -> RunRecord {
+    let req = StartRun {
+        target: "p".into(),
+        seed: Some(100),
+        budget: Some(Budget {
+            max_steps: 1000,
+            max_trials: 5,
+            wall_secs: 30,
+        }),
+    };
+    let run = svc
+        .run_sync_with_mode(engine, &req, RunMode::Sweep)
+        .unwrap()
+        .run;
+    assert_eq!(run.state, RunState::Passed, "{:?}", run.error);
+    run
+}
+
+fn ask(trial: u64, at: PointAt) -> StartBranch {
+    StartBranch {
+        trial,
+        at,
+        seeds: 10,
+        first_seed: Some(500),
+        wall_secs: None,
+    }
+}
+
+fn after(occurrence: u32) -> PointAt {
+    PointAt::AfterLine {
+        text: "ready".into(),
+        occurrence,
+    }
+}
+
+/// Starts the branch and runs it to its end.
+fn branch(svc: &Service, engine: &Engine, from: &str, req: &StartBranch) -> RunRecord {
+    let run = svc.start_branch(engine, from, req, "test").unwrap();
+    assert!(svc.execute_next(engine, "local-w").unwrap());
+    svc.get_run(&run.id).unwrap().unwrap().run
+}
+
+/// Everything stored of a run that a reader can see.
+fn all_of(svc: &Service, store: &Arc<dyn Store>, id: &str) -> String {
+    let run = store.get_run(id).unwrap();
+    let trials = store.list_trials(id, None, 500).unwrap();
+    let events = store.list_events(id, 0, 1000).unwrap();
+    let detail = serde_json::to_string(&svc.get_run(id).unwrap()).unwrap();
+    format!("{run:?}{trials:?}{events:?}{detail}")
+}
+
+#[test]
+fn a_branch_is_a_run_of_its_own_linked_to_the_trial_and_the_parent_does_not_change() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let before = all_of(&svc, &store, &from.id);
+    let run = branch(&svc, &engine, &from.id, &ask(3, PointAt::Branches(5000)));
+    assert_eq!(run.state, RunState::Passed, "{:?}", run.error);
+    assert_eq!((run.trials, run.seed), (10, 500));
+    assert_eq!(all_of(&svc, &store, &from.id), before);
+
+    let stored = store.get_tree_branch(&run.id).unwrap().unwrap();
+    assert_eq!((stored.cut_kind, stored.cut_at), (CutKind::Branches, 5000));
+    assert_eq!((&stored.tree_id, stored.source_node), (&from.id, 0));
+    let node = store.get_tree_node(&from.id, 0).unwrap().unwrap();
+    assert_eq!((&node.run_id, node.seq), (&from.id, 3));
+
+    let points = svc.run_points(&engine, &from.id, None).unwrap().unwrap();
+    assert!(points.available && points.branch_of.is_none(), "{points:?}");
+    assert_eq!(points.input_id.as_deref(), Some(ID), "the whole id");
+    assert_eq!(points.save_count, Some(395_000));
+    let b = &points.branches[0];
+    assert_eq!((&b.run_id, b.trial, b.level), (&run.id, 3, 1));
+    assert_eq!((b.trial_seed.as_str(), b.branches), ("103", Some(5000)));
+    assert_eq!(
+        (b.checked, b.violations, b.seeds),
+        (Some(true), Some(0), 10)
+    );
+    assert_eq!(b.point.as_deref(), Some(stored.point_hash.as_str()));
+    assert_eq!(b.line.as_deref(), Some("ready  now"), "one plain line");
+    let own = svc.run_points(&engine, &run.id, None).unwrap().unwrap();
+    assert_eq!(own.branch_of.as_ref(), Some(b));
+}
+
+#[test]
+fn a_point_named_by_a_line_gets_its_count_from_the_receipt() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let named = branch(&svc, &engine, &from.id, &ask(0, after(2)));
+    let counted = branch(&svc, &engine, &from.id, &ask(0, PointAt::Branches(LINE_AT)));
+    assert_eq!(store.get_tree_branch(&named.id).unwrap().unwrap().cut_at, 0);
+    let views = svc.run_points(&engine, &from.id, None).unwrap().unwrap();
+    assert_eq!(views.branch_count, 2);
+    let (new, old) = (&views.branches[0], &views.branches[1]);
+    assert_eq!((&new.run_id, &old.run_id), (&counted.id, &named.id));
+    assert_eq!((&old.at, old.branches), (&after(2), Some(LINE_AT)));
+    assert_eq!(old.point, new.point, "the same point, however it was named");
+    let one = svc.run_points(&engine, &from.id, Some(1)).unwrap().unwrap();
+    assert_eq!((one.branches.len(), one.branch_count), (1, 2));
+}
+
+#[test]
+fn a_branch_of_a_branch_carries_both_stops_and_a_third_level_is_refused() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let one = branch(&svc, &engine, &from.id, &ask(2, after(1)));
+    let second = StartBranch {
+        first_seed: Some(900),
+        ..ask(4, PointAt::Branches(60))
+    };
+    let two = branch(&svc, &engine, &one.id, &second);
+    assert_eq!(two.state, RunState::Passed, "{:?}", two.error);
+    let config: serde_json::Value = serde_json::from_str(&two.config_json).unwrap();
+    let asked = &config["branch"];
+    assert_eq!(asked["run_seed"], "100", "the seed of the run at the root");
+    assert_eq!(asked["input_id"], ID);
+    assert_eq!(asked["steps"][0]["at"]["branches"], LINE_AT, "{asked}");
+    assert_eq!(asked["steps"][0]["seed"], "102");
+    assert_eq!(asked["steps"][1]["seed"], "504");
+    let link = store.get_tree_branch(&two.id).unwrap().unwrap();
+    assert_eq!(link.tree_id, from.id, "one tree");
+    let node = store.get_tree_node(&from.id, link.source_node).unwrap();
+    let node = node.unwrap();
+    assert_eq!((node.depth, node.cut_at), (1, LINE_AT));
+    assert_eq!(node.cut_kind, CutKind::Branches);
+
+    // The root lists its own branch only, and so does the first branch.
+    let of = |id: &str| svc.run_points(&engine, id, None).unwrap().unwrap();
+    assert_eq!(of(&from.id).branches.len(), 1);
+    assert_eq!(of(&one.id).branches[0].level, 2);
+    let last = of(&two.id);
+    assert!(!last.available && last.why_not.unwrap().contains("2 levels"));
+    let err = svc.start_branch(&engine, &two.id, &ask(0, PointAt::Branches(5)), "test");
+    assert!(matches!(err, Err(ServiceError::InvalidRequest(m)) if m.contains("2 levels")));
+}
+
+#[test]
+fn a_result_without_the_receipt_is_not_used() {
+    let (svc, _, _) = setup();
+    let from = parent(&svc, &engine_that(Plays::Right, true));
+    let old = engine_that(Plays::KnowsNoBranches, true);
+    let run = branch(&svc, &old, &from.id, &ask(1, PointAt::Branches(5000)));
+    assert_eq!(run.state, RunState::Error);
+    assert!(run.error.unwrap().contains("did not say that it repeated"));
+    let view = svc.run_points(&old, &from.id, None).unwrap().unwrap();
+    assert_eq!(view.branches[0].checked, Some(false));
+
+    // A run that says itself that the trial differed keeps its own words.
+    let differs = engine_that(Plays::Differs, true);
+    let run = branch(&svc, &differs, &from.id, &ask(1, PointAt::Branches(5001)));
+    assert!(run
+        .error
+        .unwrap()
+        .contains("did not run the same way again"));
+}
+
+#[test]
+fn nothing_is_stored_for_a_branch_that_is_refused() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let runs = store.list_runs(100).unwrap().len();
+    let refuse = |engine: &Engine, id: &str, req: StartBranch, part: &str| {
+        let result = svc.start_branch(engine, id, &req, "test");
+        let text = result.unwrap_err().to_string();
+        assert!(text.contains(part), "{part}: {text}");
+    };
+    let base = || ask(0, PointAt::Branches(5000));
+    refuse(&engine, "run_none", base(), "not found");
+    refuse(&engine, &from.id, ask(5, after(1)), "not found: trial 5");
+    let zero = ask(0, PointAt::Branches(0));
+    refuse(&engine, &from.id, zero, "after the save");
+    let off = engine_that(Plays::Right, false);
+    refuse(&off, &from.id, base(), "branch_points = true");
+    let many = StartBranch {
+        seeds: 1001,
+        ..base()
+    };
+    refuse(&engine, &from.id, many, "1 to 1000");
+    let own = StartBranch {
+        first_seed: Some(95),
+        ..base()
+    };
+    refuse(&engine, &from.id, own, "must not include 100");
+    assert_eq!(store.list_runs(100).unwrap().len(), runs);
+    assert!(store.get_tree(&from.id).unwrap().is_none());
+    let start = StartRun {
+        target: "p".into(),
+        seed: Some(1),
+        budget: None,
+    };
+    let open = svc.start_run(&engine, &start).unwrap();
+    refuse(&engine, &open.id, base(), "not finished");
+}
+
+#[test]
+fn a_random_range_never_holds_the_seed_of_the_trial() {
+    let (svc, _, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let any = StartBranch {
+        first_seed: None,
+        ..ask(0, PointAt::Branches(9))
+    };
+    for _ in 0..20 {
+        let run = svc.start_branch(&engine, &from.id, &any, "test").unwrap();
+        assert!(100u64.wrapping_sub(run.seed) >= any.seeds, "{}", run.seed);
+    }
+}
+
+#[test]
+fn without_the_setting_nothing_is_added_to_what_is_stored_or_sent() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, false);
+    let run = parent(&svc, &engine);
+    assert_eq!(
+        run.config_json,
+        r#"{"target":"p","seed":100,"budget":{"max_steps":1000,"max_trials":5,"wall_secs":30},"mode":"sweep"}"#
+    );
+    let events = store.list_events(&run.id, 0, 1000).unwrap();
+    let finished = events.iter().find(|e| e.kind == "finished").unwrap();
+    assert!(!finished.payload_json.contains("saved_point"));
+    let points = svc.run_points(&engine, &run.id, None).unwrap().unwrap();
+    assert!(!points.available && points.branches.is_empty());
+    let shown = |on| serde_json::to_string(&svc.list_targets(&engine_that(Plays::Right, on)));
+    assert!(!shown(false).unwrap().contains("branch_points"));
+    assert!(shown(true).unwrap().contains("\"branch_points\":true"));
+}
+
+#[test]
+fn a_branch_to_start_is_read_strictly() {
+    let read = |text: &str| serde_json::from_str::<StartBranch>(text);
+    let ok =
+        read(r#"{"trial":7,"at":{"branches":500},"seeds":10,"first_seed":"18446744073709551615"}"#);
+    assert_eq!(ok.unwrap().first_seed, Some(u64::MAX));
+    let line = read(r#"{"trial":7,"at":{"after_line":{"text":"x","occurrence":1}},"seeds":10}"#);
+    assert_eq!(line.unwrap().first_seed, None);
+    for bad in [
+        r#"{"trial":7,"at":{"branches":500},"seeds":10,"first_seed":18446744073709551615}"#,
+        r#"{"trial":7,"at":{"branches":500},"seeds":10,"first_seed":"-1"}"#,
+        r#"{"trial":7,"at":{"branches":500},"seeds":10,"more":1}"#,
+        r#"{"trial":7,"at":{"steps":500},"seeds":10}"#,
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn gc_removes_a_run_with_all_its_branches_or_not_at_all() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let child = branch(&svc, &engine, &from.id, &ask(1, PointAt::Branches(500)));
+    let later = i64::MAX / 2;
+    for alone in [&from.id, &child.id] {
+        let report = store
+            .retention_delete(std::slice::from_ref(alone), later, false)
+            .unwrap();
+        assert_eq!(report.runs_deleted(), 0, "{alone}");
+        assert!(store.get_run(alone).unwrap().is_some());
+    }
+    let both = [from.id.clone(), child.id.clone()];
+    let report = store.retention_delete(&both, later, false).unwrap();
+    assert_eq!(report.runs_deleted(), 2);
+    assert!(store.get_run(&from.id).unwrap().is_none());
+    assert!(store.get_run(&child.id).unwrap().is_none());
+}

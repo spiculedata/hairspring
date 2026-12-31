@@ -683,6 +683,7 @@ fn hermit_engine(dir: &Path, script: &str, trials: u64) -> Engine {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {
