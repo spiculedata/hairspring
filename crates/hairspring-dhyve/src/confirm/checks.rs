@@ -19,7 +19,7 @@ const FLAG_STILL_FAILS: &str = "control failed: the fixed build still fails at t
 const NOTHING_TO_COMPARE: &str =
     "not every rerun and replay gave the recorded failure, so there are no ends to compare";
 const DID_NOT_FAIL: &str = "the seed did not fail";
-const SAME_PROGRAM: &str = "the control is the same program as the target, with the same input, so it is not a control; nothing was run for it";
+const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 const NO_FINAL_STATE: &str = "the log of a VM did not end with its final state";
 const MACHINE: &str =
@@ -350,7 +350,7 @@ impl<'c> Checks<'c> {
             }
         };
         let input = input_now(&machine.session, machine.ready);
-        if input.id == self.case.input.id {
+        if same_program(&input, &self.case.input) {
             return Ok(named(self.inconclusive(kind, started, SAME_PROGRAM)));
         }
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
@@ -509,6 +509,17 @@ impl<'c> Checks<'c> {
         }
         Ok(result)
     }
+}
+
+/// Whether two inputs run the same program. The guest image decides it: the packs of two Compose projects can differ in what is only for
+/// the reader, such as their notices, and then the ids differ and the images do not.
+fn same_program(a: &InputId, b: &InputId) -> bool {
+    let image = |id: &InputId| {
+        let part = id.parts.iter().find(|(name, _)| *name == "image_sha256");
+        part.map(|(_, sha)| sha.clone())
+            .filter(|sha| sha != UNKNOWN)
+    };
+    a.id == b.id || image(a).is_some_and(|sha| image(b) == Some(sha))
 }
 
 /// A setting of the machine or of the guest that the control does not share with the target, by name.
