@@ -103,7 +103,8 @@ impl HttpBody for DeadlineBody {
     }
 }
 
-/// Counts open event streams per caller, so one caller cannot hold every slot of the server-wide cap.
+/// Counts what each caller has open of one kind (event streams, output searches), so one caller cannot hold every slot of
+/// the server-wide cap.
 pub struct CallerStreams {
     max_per_caller: usize,
     open: Mutex<HashMap<String, usize>>,
