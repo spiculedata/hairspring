@@ -137,3 +137,31 @@ fn a_progress_message_and_failure_reason_come_back_as_clean_text() {
     assert!(events.contains(CLEANED), "{events:?}");
     assert_clean(&events);
 }
+
+#[test]
+fn an_input_id_that_is_not_text_is_left_out_and_the_report_is_kept() {
+    let srv = boot();
+    let (_, text) = call(
+        &srv,
+        "POST",
+        "/api/runs",
+        Some(&json!({ "target": "pubsub-atomic", "seed": 1 })),
+    );
+    let run_id = json_of(&text)["run"]["id"].as_str().unwrap().to_string();
+    let named = json!({ "name": "remote" });
+    let (_, text) = call(&srv, "POST", "/api/worker/register", Some(&named));
+    let mut body = json_of(&text);
+    let (_, text) = call(&srv, "POST", "/api/worker/lease", Some(&body));
+    let job = json_of(&text)["job_id"].as_str().unwrap().to_string();
+    body["steps"] = json!(7);
+    body["trials"] = json!(0);
+    body["message"] = json!("getting ready");
+    for odd in [json!(7), json!(["a"]), json!({ "a": 1 }), json!(null)] {
+        body["input_id"] = odd;
+        let path = format!("/api/worker/jobs/{job}/progress");
+        let (status, text) = call(&srv, "POST", &path, Some(&body));
+        assert_eq!(status, 200, "{text}");
+    }
+    let (_, text) = call(&srv, "GET", &format!("/api/runs/{run_id}"), None);
+    assert_eq!(json_of(&text)["run"]["steps"], 7, "{text}");
+}

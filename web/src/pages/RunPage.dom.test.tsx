@@ -174,11 +174,12 @@ describe('RunPage before the first trial', () => {
 
   const waiting = { message: 'waiting for the program: 30 s so far', steps: 0, trials: 0 };
   const event = (id: number, data: object) => `id: ${id}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`;
+  const untried: Run = { ...run, steps: 0, trials: 0 };
   const starting = { message: 'starting', steps: 0, trials: 0, input_id: 'ab8ad84e25a2' };
   const valueOf = (term: string) => screen.queryByText(term, { selector: 'dt' })?.nextElementSibling?.textContent;
 
   it('says what the run is doing and the id of its input, whichever tab is open', async () => {
-    await mount('', { run, failures: [] }, event(1, starting) + event(2, waiting));
+    await mount('', { run: untried, failures: [] }, event(1, starting) + event(2, waiting));
     await waitFor(() => expect(valueOf('Now')).toBe(waiting.message));
     expect(valueOf('Input id')).toBe('ab8ad84e25a2');
   });
@@ -190,6 +191,12 @@ describe('RunPage before the first trial', () => {
     expect(valueOf('Input id')).toBeUndefined();
   });
 
+  it('does not say what it did before the first trial once the run counts one, though that report was not stored', async () => {
+    await mount('', { run: { ...run, trials: 3 }, failures: [] }, event(1, starting));
+    await waitFor(() => expect(valueOf('Input id')).toBe('ab8ad84e25a2'));
+    expect(valueOf('Now')).toBeUndefined();
+  });
+
   it('keeps the input id of a run that is over, and does not say it is still doing something', async () => {
     const over: Run = { ...run, state: 'error', error: 'cancelled' };
     await mount('', { run: over, failures: [] }, event(1, starting) + event(2, waiting));
@@ -198,7 +205,7 @@ describe('RunPage before the first trial', () => {
   });
 
   it('shows control and reordering characters in a report as visible escapes', async () => {
-    await mount('', { run, failures: [] }, event(1, { ...waiting, message: 'a\u202eb<b>c</b>' }));
+    await mount('', { run: untried, failures: [] }, event(1, { ...waiting, message: 'a\u202eb<b>c</b>' }));
     await waitFor(() => expect(valueOf('Now')).toContain('<b>c</b>'));
     expect(valueOf('Now')).not.toContain('\u202e');
   });

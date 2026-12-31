@@ -62,7 +62,8 @@ const INPUT_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 /** The activity with one more event. What it says about the run is kept apart from the lines, which are only the latest. */
 export function withEvent(a: RunActivity, e: SseEvent): RunActivity {
   const lines = [...a.lines, e].slice(-MAX_LOG_LINES);
-  if (e.event === 'started') return { ...a, lines, setUp: undefined };
+  // A run can be started again, by another worker and on another input: what the last attempt said no longer holds.
+  if (e.event === 'started') return { lines };
   const fields = e.event === 'progress' ? parseObject(e.data) : undefined;
   if (fields === undefined) return { ...a, lines };
   const { message, trials, input_id: id } = fields;

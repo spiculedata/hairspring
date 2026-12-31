@@ -255,7 +255,7 @@ The run page also shows the coverage chart (below), so opening a run page makes 
 page's event stream (`/api/runs/{id}/events`) stays open for as long as the page is, whichever tab is selected, so the
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
 tab is hidden. When the server ends the stream while the run is still going (it does after ten minutes) the page opens it again
-after the last event it read.
+after the last event it read, less often while nothing new comes, and stops when an event says that the run is over.
 
 ## Comparing two runs
 

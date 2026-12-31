@@ -461,7 +461,7 @@ fn run_loop(
             session.say(note.clone());
         }
     }
-    let text = "getting the virtual machine ready, which can take minutes";
+    let text = "getting the virtual machine ready (this takes minutes when it has to start from the beginning)";
     if let Some(end) = report_set_up(req, started, progress, text, Some(input.short())) {
         return end;
     }

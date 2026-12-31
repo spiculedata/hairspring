@@ -65,7 +65,7 @@ export function RunPage({ id }: { id: string }) {
         )}
         <dt>Progress</dt>
         <dd>{run.steps.toLocaleString()} steps, {run.trials} trials{duration ? `, ${duration}` : ''}</dd>
-        {live && activity.setUp !== undefined && (
+        {live && run.trials === 0 && activity.setUp !== undefined && (
           <>
             <dt>Now</dt>
             <dd><GuestText text={activity.setUp} max={SET_UP_CHARS} expandable={false} /></dd>

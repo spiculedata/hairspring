@@ -378,7 +378,7 @@ fn a_long_prepare_says_what_it_waits_for_and_a_stop_asked_for_meanwhile_ends_it(
         said[..3],
         [
             "building the machine's image from the program's files",
-            "getting the virtual machine ready, which can take minutes",
+            "getting the virtual machine ready (this takes minutes when it has to start from the beginning)",
             "waiting for the program to say `ready`: 0 s so far, up to 900 s"
         ]
     );

@@ -105,8 +105,9 @@ pub struct ProgressBody {
     steps: u64,
     trials: u64,
     message: Option<String>,
-    /// Checked by the service, which leaves out one that is not as expected. A worker that predates it sends none.
-    input_id: Option<String>,
+    /// Left out, here when it is not text and by the service when it is not as expected: it never fails the report. A
+    /// worker that predates it sends none.
+    input_id: Option<Value>,
 }
 
 pub async fn progress(
@@ -129,7 +130,11 @@ pub async fn progress(
                 steps: b.steps,
                 trials: b.trials,
                 message,
-                input_id: b.input_id,
+                input_id: b
+                    .input_id
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(String::from),
             },
         )
     })

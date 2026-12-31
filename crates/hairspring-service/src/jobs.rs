@@ -29,7 +29,8 @@ const MAX_TRACKED_RUNS: usize = 10_000;
 /// What was last stored of a run's progress.
 pub(crate) struct ProgressSeen {
     at: Instant,
-    /// Whether an input id was stored: the first is stored at once, any later one waits its turn like other reports.
+    /// Whether an input id was stored in this attempt: its first is stored at once, any later one waits its turn like
+    /// other reports.
     input_id: bool,
 }
 
@@ -136,6 +137,7 @@ impl Service {
                 }
                 Some(_) => {}
             }
+            self.expect_input_id(&job.run_id);
             let now = now_ms();
             self.store.mark_running(&job.run_id, now)?;
             self.store.add_event(
@@ -159,6 +161,15 @@ impl Service {
         Ok(self
             .store
             .heartbeat_job(job_id, worker_id, self.cfg.lease_secs, now_ms())?)
+    }
+
+    /// Lets the first input id of a new attempt be stored at once, as another worker may run another input. Nothing else of
+    /// the limit is lifted, and a job has few attempts, so a worker that keeps giving a run up gains no more than that.
+    fn expect_input_id(&self, run_id: &str) {
+        let mut seen = self.progress_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = seen.get_mut(run_id) {
+            entry.input_id = false;
+        }
     }
 
     fn should_store_progress_event(&self, run_id: &str, has_input_id: bool) -> bool {
@@ -498,6 +509,7 @@ impl Service {
         };
         self.store
             .finish_run_as_error(run_id, reason, &event, now)?;
+        self.forget_progress(run_id);
         Ok(())
     }
 

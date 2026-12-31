@@ -137,3 +137,46 @@ fn an_input_id_that_was_left_out_does_not_use_up_the_place_of_a_good_one() {
     assert_eq!(events.len(), 2, "{events:?}");
     assert_eq!(events[1]["input_id"], ID);
 }
+
+/// A run that a worker gives up as often as it may, after 50 reports with an id of its own at each attempt.
+#[test]
+fn each_attempt_has_its_own_input_id_stored_and_giving_up_does_not_lift_the_limit() {
+    let registry = Arc::new(default_registry());
+    let engine = Engine::new(registry.clone(), Config::from_registry(&registry));
+    let svc =
+        Service::new(Arc::new(SqliteStore::open_in_memory().unwrap())).with_config(ServiceConfig {
+            progress_event_interval: Duration::from_secs(600),
+            ..ServiceConfig::default()
+        });
+    let request = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: None,
+    };
+    let run = svc.start_run(&engine, &request).unwrap();
+    let (worker, _) = svc.register_remote_worker("remote", "{}").unwrap();
+    let mut attempts = 0;
+    while let Some(job) = svc.lease(&worker.id).unwrap() {
+        attempts += 1;
+        let report = |p: Progress| svc.report_job_progress(&job.job_id, &worker.id, &p);
+        report(says("building", None)).unwrap();
+        for n in 0..50 {
+            report(says("starting", Some(&format!("id-{attempts}-{n}")))).unwrap();
+        }
+        svc.fail(&job.job_id, &worker.id, "stopped").unwrap();
+    }
+    assert_eq!(attempts, hairspring_store::MAX_JOB_ATTEMPTS);
+    let progress: Vec<Value> = svc
+        .events(&run.id, 0, 1000)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "progress")
+        .map(|e| serde_json::from_str(&e.payload_json).unwrap())
+        .collect();
+    let ids: Vec<&str> = progress
+        .iter()
+        .filter_map(|p| p["input_id"].as_str())
+        .collect();
+    assert_eq!(ids, ["id-1-0", "id-2-0", "id-3-0"]);
+    assert_eq!(progress.len(), 4, "one report and the ids: {progress:?}");
+}
