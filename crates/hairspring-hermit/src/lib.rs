@@ -19,7 +19,6 @@ mod env;
 mod environment_probe;
 mod events;
 mod exec;
-mod head_tail;
 mod hermit_version;
 pub mod host;
 pub mod host_identity;
@@ -53,7 +52,7 @@ pub use backend::HermitBackend;
 pub use env::guest_env;
 pub use events::{EventsFault, GUEST_EVENTS_FILE};
 pub use exec::Trial;
-pub use head_tail::Omitted;
+pub use hairspring_engine::head_tail::Omitted;
 pub use hermit_version::probe as probe_hermit_version;
 pub use tally::TrialObserver;
 

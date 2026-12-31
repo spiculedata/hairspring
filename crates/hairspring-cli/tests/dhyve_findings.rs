@@ -219,6 +219,31 @@ fn ctrl_c_after_two_findings_leaves_both_bundles() {
 }
 
 #[test]
+fn what_each_seed_printed_is_stored_with_the_run() {
+    use hairspring_store::{SqliteStore, Store};
+    let rig = Rig::new("stored-output", &["user exit_odd"], 20);
+    std::fs::write(rig.root.join("fake/events"), "O seed {seed}\nE HS\n").unwrap();
+    let o = rig
+        .command(&[
+            "test", "t", "--sweep", "--seeds", "1..4", "--format", "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+    let run = store.list_runs(1).unwrap().remove(0);
+    for (seq, seed) in (1..4).enumerate() {
+        let row = store.get_trial(&run.id, seq as u64).unwrap().unwrap();
+        assert_eq!((row.seed, row.exit_code), (seed, Some(seed as i32 % 2)));
+        assert!(!row.rated, "a dhyve trial is in no rate");
+        let output = store.get_blob(&row.output_ref.unwrap()).unwrap().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(v["stdout"], format!("seed {seed}\n"));
+        assert_eq!(v["stderr"], "HS\n");
+    }
+}
+
+#[test]
 fn a_panic_in_a_later_trial_leaves_both_bundles() {
     let rig = Rig::new("panic", &["user exit_odd"], 3);
     // The panic comes before the fifth trial (seed 5): seeds 1 and 3 have been judged findings by then.
@@ -578,5 +603,36 @@ fn a_seed_that_hangs_beside_others_never_leaves_a_pass_when_the_time_of_the_run_
             let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
             assert!(listing.contains("inconclusive"), "{listing}");
         }
+    }
+}
+
+/// Nothing a guest prints may cost the run its rows, or a program could hide its own finding.
+#[test]
+fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
+    use hairspring_store::{RunState, SqliteStore, Store};
+    let event = |l: &str| format!("E HAIRSPRING_EVENT {l}\n");
+    let work = event(r#"{"v":1,"kind":"work","proc":"p1","ops":18446744073709551615}"#);
+    let line = event(
+        r#"{"v":1,"kind":"catalog","proc":"p1","id":"a.id","type":"always","must_hit":true,"loc":{"file":"a.c","line":18446744073709551615}}"#,
+    );
+    let text_of_a_finding = "O HAIRSPRING_VIOLATION: a\\xe2\\x80\\x8bb\n".to_string();
+    for (name, said) in [("work", work), ("line", line), ("text", text_of_a_finding)] {
+        let rig = Rig::new(&format!("cli-huge-{name}"), &["user exit_odd"], 20);
+        let console = [
+            event(r#"{"v":1,"kind":"hello","sdk":"c","sdk_version":"0.1.0","proc":"p1","catalog_hash":"x","signal_handlers":false}"#),
+            said,
+            event(r#"{"v":1,"kind":"end","proc":"p1","reason":"exit","status":0,"sites":0,"evals":0,"dropped":0,"threads":0}"#),
+        ]
+        .concat();
+        std::fs::write(rig.root.join("fake/events"), console).unwrap();
+        let out = rig
+            .command(&["test", "t", "--sweep", "--seeds", "1..4"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+        let run = store.list_runs(1).unwrap().remove(0);
+        assert_eq!((run.state, run.error), (RunState::Failed, None), "{name}");
+        assert_eq!(store.count_trials(&run.id).unwrap(), 3, "{name}");
     }
 }

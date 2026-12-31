@@ -8,20 +8,31 @@
 
 ### Added
 
+- A backend says whether every seed of a run starts from one state that is saved before the first of them: `shared_start` in the
+  capabilities of `GET /api/targets` and of the MCP `list_targets` tool, `true` for the dhyve backend (experimental, off by default). The
+  web UI's "Where the seeds start" goes by it, not by the backend's name, and is left out for a backend without it. See `docs/api.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
   and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
   answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
   page at a line. See `docs/web-ui.md` and `docs/api.md`.
+- Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
+  what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
+  rate. See "What is stored of a trial" in `docs/experimental-dhyve-backend.md`. A trial that kept nothing because its run had used its
+  allowance of 64 MiB is now marked as dropped, for the Hermit backend too. **Upgrade the server before its workers:** a server
+  older than this refuses the output record of such a worker when it has the new key `incomplete`, and all trials of that batch with it.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
-  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
-  backends it says that there is no tree. See `docs/web-ui.md`.
+  its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
+  See `docs/web-ui.md`.
 - dhyve backend (experimental, off by default): a machine whose guest began before the machine was set up is no longer saved. It is started again,
   three times at most, and then the run ends with an error that says so. See `docs/dhyve-internals.md`.
 - dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
   finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
   more. See `docs/dhyve-internals.md`.
+- Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
+  that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
+  by the support matrix; see `docs/experimental-bugs.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
@@ -92,6 +103,9 @@
 
 ### Changed
 
+- A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
+  nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
+  (experimental) now says that a target may have several processes.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the

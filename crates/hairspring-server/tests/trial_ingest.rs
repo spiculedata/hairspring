@@ -130,6 +130,7 @@ fn reports(n: u64) -> Vec<TrialReport> {
                 digest: rec.digest.encode(),
                 detail: None,
                 output: None,
+                kept_dropped: false,
             }
         })
         .collect()
@@ -285,6 +286,7 @@ fn text_from_the_program_never_appears_outside_the_guest_object_on_any_surface()
                 digest: rec.digest.encode(),
                 detail: None,
                 output: None,
+                kept_dropped: false,
             }
         })
         .collect();

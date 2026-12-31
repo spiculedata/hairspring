@@ -49,6 +49,8 @@ pub enum Command {
     Results(ResultsArgs),
     /// Show one stored run.
     Show(ShowArgs),
+    /// Experimental: the failures of a stored run, each way of failing shown once.
+    Bugs(BugsArgs),
     /// Search what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
     SearchOutput(SearchOutputArgs),
     /// Inspect or export stored bundles.
@@ -227,6 +229,18 @@ pub struct ShowArgs {
     pub json: bool,
 }
 
+#[derive(Args)]
+#[command(
+    after_help = "Failing trials are put together by the property that failed, or else by their reason without its numbers. One that only ended with an exit code or a signal is told apart by an error line that was in none of the passing outputs read. Not every trial keeps its output; the answer says how many were read. A group is not proof of one bug: two bugs can fail alike, and one bug can fail in two ways.\n\nExit codes:\n  0 shown, whether or not anything failed\n  2 error"
+)]
+pub struct BugsArgs {
+    /// A run id (run_...).
+    pub id: String,
+    /// Print one JSON document instead of text.
+    #[arg(long)]
+    pub json: bool,
+}
+
 /// The verdicts `search-output --verdict` can name: the same words as the `verdict` filter of the HTTP API.
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum VerdictArg {
@@ -246,7 +260,7 @@ pub enum StreamArg {
 
 #[derive(Args)]
 #[command(
-    after_help = "Only output that was kept can be searched. Most passing trials keep none, a long stream loses its middle or its beginning, and some backends keep no output at all; the summary says how many trials that leaves open. A trial counts as not having the text only when all of its output was read. Lines that start with `hermit:` are dropped before anything is kept, and leave no trace.\n\nLines are listed by trial in judging order, then standard output before standard error, then by line number. That is the order each stream was recorded in; there is no time order between the two streams, or between threads or processes that write to one. Control characters are shown as \\u{1B}, and TEXT can have them in that form.\n\nExit codes:\n  0 the text is in some trial's output, or everything asked for was read and none of it has the text. With --verdict, --seed or --stream that says nothing about the other trials or the other stream\n  2 error\n  3 no line has the text, but not everything could be read: nothing is concluded. A run that was cancelled or ended in an error always counts as not read in full"
+    after_help = "Only output that was kept can be searched. Most passing trials keep none, a long stream loses its middle or its beginning, and some backends keep no output at all; the summary says how many trials that leaves open. A trial counts as not having the text only when all of its output was read. Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no trace. What a program of the experimental dhyve backend printed before it said `ready` is in no trial's output.\n\nLines are listed by trial in judging order, then standard output before standard error, then by line number. That is the order each stream was recorded in; there is no time order between the two streams, or between threads or processes that write to one. Control characters are shown as \\u{1B}, and TEXT can have them in that form.\n\nExit codes:\n  0 the text is in some trial's output, or everything asked for was read and none of it has the text. With --verdict, --seed or --stream that says nothing about the other trials or the other stream\n  2 error\n  3 no line has the text, but not everything could be read: nothing is concluded. A run that was cancelled or ended in an error always counts as not read in full"
 )]
 pub struct SearchOutputArgs {
     /// A run id (run_...).

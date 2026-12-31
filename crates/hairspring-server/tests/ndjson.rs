@@ -145,6 +145,7 @@ fn seed_run(svc: &Service, engine: &Engine) -> String {
             digest: rec.digest.encode(),
             detail: None,
             output: None,
+            kept_dropped: false,
         });
     }
     svc.ingest_trials(&job.job_id, &worker, &reports).unwrap();

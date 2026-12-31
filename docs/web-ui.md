@@ -253,8 +253,8 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
-that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. Other backends do
-not start their seeds from a shared saved point, and the page says so and draws nothing.
+that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. The section is shown only
+when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
 is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run
@@ -282,7 +282,8 @@ is not a pattern. The search is part of the address, so a link to it can be shar
 - **Lines** shows each matching line with one line before and after it. Its link opens the trial's page at that line.
 
 Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
-[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped before anything is kept, and leave no trace. A long search is read in steps; when it stops before the end, the page says so
+[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
+trace. What a program of the experimental dhyve backend printed before it said `ready` is in no trial's output. A long search is read in steps; when it stops before the end, the page says so
 and **Search the rest** goes on.
 
 Lines are listed by trial, then standard output before standard error, then by line number. That is the order each stream

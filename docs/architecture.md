@@ -101,15 +101,16 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Identity:** `id`, a display name and a version (the version of the crate that implements it; the version and hash
   of an external program only where they are known without running anything, which is not the case for Hermit today).
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
-  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`. They describe the backend, not the host:
+  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
 - **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
 
-| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `max_parallelism` |
-|---|---|---|---|---|---|---|---|---|
-| `sim` | yes | no | yes | no | no | no | no | not stated |
-| `wasm` | yes | no | yes | no | no | no | no | not stated |
-| `hermit` | yes | yes | no | yes | no | no | yes | 64 |
+| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
+|---|---|---|---|---|---|---|---|---|---|
+| `sim` | yes | no | yes | no | no | no | no | no | not stated |
+| `wasm` | yes | no | yes | no | no | no | no | no | not stated |
+| `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
+| `dhyve` (experimental, off by default) | no | no | no | no | no | no | yes | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -252,7 +253,8 @@ Stored run mode).
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
   it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and
   digest. The simulation and WebAssembly backends have no guest events, so their rows carry the excluded digest, as a
-  process trial whose guest sent no events does.
+  process trial whose guest sent no events does. So do the rows of the experimental dhyve backend: its trials keep the
+  events in their detail, and are in no property rate (`trials_count_in_rates` in the engine).
 - **Confirmation.** A violating trial is confirmed by re-running its seed, as in search, but the sweep goes on. Only the
   first ten violations are confirmed (`MAX_CONFIRMED_VIOLATIONS`): a flaky target would otherwise spend its budget on
   reruns. A confirmation is held to the sweep's wall-clock budget and asks the progress callback first, so a cancel is
@@ -364,7 +366,7 @@ Stored run mode).
   `get_run`, once the run is over.
 - **Memory.** A sweep keeps a record per trial until it finishes, so its in-memory log is bounded
   (`HermitSettings::sweep_kept_bytes` and `sweep_digest_bytes`). Kept detail and output stop at 64 MiB: the later rows
-  stay and leave those parts out. Digests are never altered or left out of a row (they carry the property statistics, and
+  stay, leave those parts out and say so (`kept_dropped`, stored as `dropped_cap`). Digests are never altered or left out of a row (they carry the property statistics, and
   a catalog update must reach the server before a digest refers to it). Instead, a sweep whose digests reach 64 MiB, the
   server's own per-run allowance (`MAX_DIGEST_BYTES_PER_RUN`; a test keeps the two equal), ends after the batch in
   progress, so it holds at most one batch more. It then holds fewer rows than its budget without having run out of time,

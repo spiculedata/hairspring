@@ -157,6 +157,7 @@ impl Recorder {
             digest: rec.digest.encode(),
             detail: None,
             output: None,
+            kept_dropped: false,
         }
     }
 

@@ -17,7 +17,7 @@ pub const STREAMS: [&str; 2] = ["stdout", "stderr"];
 /// Most services read from a record. One with more is taken for one that lacks something.
 pub const MAX_SERVICES: usize = 32;
 /// The last line of each stream when output was lost before the host had it. Not a line of the program.
-pub const LOST_NOTE: &str = "[... some of this trial's output was lost, here or before ...]";
+pub const LOST_NOTE: &str = crate::kept_output::INCOMPLETE_NOTE;
 /// The longest end of a stream a worker keeps, in bytes, and how often it halves that to make a record fit. A longer
 /// stream loses its beginning, and the record does not say so; its length does.
 pub const KEPT_END_BYTES: usize = 64 * 1024;
@@ -153,6 +153,11 @@ impl Stream {
                 text: lines[i],
             })
             .collect()
+    }
+
+    /// Whether output was lost before the host had it, whatever else is missing. `gap` names only the most important reason.
+    pub fn lost_output(&self) -> bool {
+        self.lost
     }
 
     fn gap(&self) -> Option<Gap> {

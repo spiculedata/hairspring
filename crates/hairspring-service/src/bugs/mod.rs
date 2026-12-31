@@ -1,0 +1,79 @@
+//! A run's failures put together by what failed. Experimental.
+//!
+//! It reads the rows and the output a run has stored so far, so it works for every backend and while the run goes on, as far
+//! as rows are stored by then. It changes nothing: no verdict, no stored failure.
+//!
+//! What it can tell depends on what was kept. Most passing trials keep no output, and some backends keep none at all, so the
+//! answer always says how many outputs were read. A line called new is one that no passing trial **that was read** printed.
+mod output;
+mod view;
+mod watch;
+
+use crate::view::GUEST_NOTE;
+use crate::{Result, Service};
+use hairspring_store::RunState;
+use std::time::Duration;
+pub use view::{
+    BugGroup, BugLine, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS,
+};
+pub use watch::BugWatch;
+
+/// How much one answer may read, and for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BugLimits {
+    pub passing_bytes: u64,
+    pub failing_bytes: u64,
+    /// After this long no more trials are read, and the answer is about those that were.
+    pub time: Duration,
+}
+
+impl Default for BugLimits {
+    fn default() -> Self {
+        const EACH: u64 = 32 * 1024 * 1024;
+        BugLimits {
+            passing_bytes: EACH,
+            failing_bytes: EACH,
+            time: Duration::from_secs(10),
+        }
+    }
+}
+
+impl Service {
+    /// The failures a run has stored so far, by what failed. `None` for an unknown run.
+    pub fn run_bugs(&self, run_id: &str, limits: BugLimits) -> Result<Option<RunBugs>> {
+        let Some(run) = self.store.get_run(run_id)? else {
+            return Ok(None);
+        };
+        let mut watch = BugWatch::new(limits);
+        watch.follow(self, run_id)?;
+        // A search on a simulation, and a worker that sent no rows, leave a failure and no trial.
+        let failures_without_trials = match watch.trials() {
+            0 => self.store.list_failures(run_id)?.len() as u64,
+            _ => 0,
+        };
+        let finished = run.state.is_terminal();
+        let mut limits = watch.limits_reached();
+        if finished && run.ingest_incomplete {
+            limits.push("trials_not_sent");
+        }
+        let (ways, groups) = watch.groups();
+        let nothing_to_show = run.state == RunState::Failed && watch.failing().trials == 0;
+        Ok(Some(RunBugs {
+            run_id: run.id,
+            target: run.target,
+            state: run.state.as_str(),
+            finished,
+            trials: watch.trials(),
+            no_answer: watch.no_answer(),
+            failures_without_trials,
+            whole: limits.is_empty() && !nothing_to_show,
+            limits,
+            passing: watch.passing().clone(),
+            failing: watch.failing().clone(),
+            can_compare: watch.can_compare(),
+            ways,
+            groups,
+            guest_note: GUEST_NOTE,
+        }))
+    }
+}

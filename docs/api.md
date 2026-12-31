@@ -65,12 +65,13 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
 | `GET /api/runs/{id}/coverage` | `read` | cumulative coverage over trials |
+| `GET /api/runs/{id}/bugs` | `read` | experimental: the run's failures, [each way of failing once](experimental-bugs.md) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
 | `GET /api/failures/{id}` | `read` | one failure: its steps and bundle |
@@ -110,7 +111,7 @@ never refused. The rules are in [architecture.md](architecture.md#job-lifecycle)
 Role `read`. The targets this server's configuration and built-in registry define, in name order:
 
 ```json
-{"targets":[{"backend":"hermit","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":true,"fault_injection":false,"multi_process":true,"replay":true,"shrink":false,"snapshot_branch":false,"strict_verify":true},"description":"","kind":"process","name":"checkout"},{"backend":"sim","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":false,"fault_injection":false,"multi_process":false,"replay":true,"shrink":true,"snapshot_branch":false,"strict_verify":false},"description":"Lease-based lock service; a paused client writes after its lease expired (split brain)","kind":"sim","name":"lock-lease"}]}
+{"targets":[{"backend":"hermit","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":true,"fault_injection":false,"multi_process":true,"replay":true,"shared_start":false,"shrink":false,"snapshot_branch":false,"strict_verify":true},"description":"","kind":"process","name":"checkout"},{"backend":"sim","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":false,"fault_injection":false,"multi_process":false,"replay":true,"shared_start":false,"shrink":true,"snapshot_branch":false,"strict_verify":false},"description":"Lease-based lock service; a paused client writes after its lease expired (split brain)","kind":"sim","name":"lock-lease"}]}
 ```
 
 (Two of the targets, from a scratch server whose config defined only `checkout`.) `name`, `kind`, `description` and
@@ -119,8 +120,9 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `backend` is the id of the backend that runs the target: `sim`, `wasm`, or for a `process` target the `backend` key
   of its config, `hermit` when it names none.
 - `capabilities` says what that backend can do: `replay`, `confirm`, `shrink`, `strict_verify`, `snapshot_branch`,
-  `fault_injection`, `multi_process`, each `true` or `false`. A flag is `true` only if the backend has the feature;
+  `fault_injection`, `multi_process`, `shared_start`, each `true` or `false`. A flag is `true` only if the backend has the feature;
   `snapshot_branch` means it is exposed to callers, which is `false` for every backend today, `sim` and `wasm` included.
+  `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
@@ -243,7 +245,7 @@ been heard from for 24 hours is removed when the table is full. A real reply fro
 `run` token:
 
 ```json
-{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["embedded"]},"caps_json":"{\"backends\":[\"embedded\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
+{"queue":{"queued":0,"running":0},"workers":[{"capabilities":{"backends":["sim","wasm"]},"caps_json":"{\"backends\":[\"sim\",\"wasm\"]}","current_jobs":[],"id":"wrk_280cd2a30e1c3042","last_seen":1793907940991,"leased_jobs":0,"name":"embedded-0","registered_at":1793907915446,"state":"idle","trusted":true}]}
 ```
 
 and the shape of a worker that holds a job (a trimmed example, not a captured reply):
@@ -276,7 +278,9 @@ and the shape of a worker that holds a job (a trimmed example, not a captured re
 - `trusted` is the flag an administrator sets ([`POST /api/workers/{id}/trust`](#post-apiworkersidtrust)). Remote workers
   start untrusted; the server's own workers are trusted.
 - `capabilities` is what the worker sent when it registered, when that was valid JSON, and `null` otherwise. The
-  original text is `caps_json`. Capabilities are the worker's own statement and are not checked.
+  original text is `caps_json`. Capabilities are the worker's own statement and are not checked. `backends` names the
+  backends whose machine check (`hairspring doctor --backend ID`) found nothing missing when the worker started. Workers
+  of earlier versions sent `sim` (the server's own: `embedded`) whatever they could run.
 - `current_jobs` names up to three jobs the worker holds, oldest first: the run, the kind of job, when the lease ends
   and how many times the job has been leased. `leased_jobs` counts the live leases the server reads at once, which is at
   most 5000 in all, so a fleet holding more than that is undercounted.
@@ -385,7 +389,8 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
   it; `before_cut`, `after_cut` and `cut` say when there was more.
 
 **What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
-its beginning, and the `sim`, `wasm` and `dhyve` backends keep no output. Lines that start with `hermit:` are dropped from what a
+its beginning, and the `sim` and `wasm` backends keep no output. What a `dhyve` target (experimental) printed before it said
+`ready` is in no trial's output. Lines that start with `hermit:` are dropped from what a
 `process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
 was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is
@@ -410,7 +415,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
 only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
-`output_services`, and says `output_incomplete` when output was lost before it was recorded. Both are left out when they do not apply.
+`output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. Both are left out when they do not apply.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
 No time order between the two streams, or between threads or processes that share one, is recorded, so none is given.
