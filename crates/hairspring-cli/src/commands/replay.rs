@@ -97,6 +97,12 @@ pub fn run(
     if replay.reproduced {
         writeln!(out, "reproduced: the property is still violated")?;
         Ok(crate::EXIT_VIOLATION)
+    } else if let Some(how) = &replay.other_failure {
+        writeln!(
+            out,
+            "another failure: {how}. This is not the recorded failure, and it does not show the bug is fixed"
+        )?;
+        Ok(crate::EXIT_INCONCLUSIVE)
     } else if let Some(why) = &replay.inconclusive {
         writeln!(out, "inconclusive: {why}")?;
         Ok(crate::EXIT_INCONCLUSIVE)

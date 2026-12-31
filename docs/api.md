@@ -475,7 +475,7 @@ the recording; a replay that did not reproduce the failure then shows nothing ab
 recorded on another backend than the target's is not run: the answer is `200` with `"ran":false`,
 `"environment_changed":true`, `"reproduced":false` and no steps, and `warnings` says which backends are involved. `ran`
 is left out when the replay ran. `inconclusive` is there when the replay ran, did not reproduce the failure and shows nothing for another
-reason than the environment, and says which; only the experimental `dhyve` backend gives it, and a replay there takes minutes. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
+reason than the environment, and says which; only the experimental `dhyve` backend gives it, and a replay there takes minutes. `other_failure` is there when the target still fails but not as recorded, and says how (that backend only); `inconclusive` is then set too. The MCP `replay_bundle` tool returns the same fields. A replay refused because the
 loader changed is a `409` with `"code":"environment_mismatch"`. Only a few replays run at once, and one over the cap
 is refused with a 429 (below).
 The command-line form is `hairspring replay`, with its own exit codes, in the [quickstart](quickstart.md#replay-a-bundle).

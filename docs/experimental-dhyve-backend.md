@@ -445,7 +445,9 @@ hash and holds neither the program nor the save.
 | `fixed_control` | the target named with `--control`, from a prepare of its own, the seed as often as the reruns | it does not fail. This says only "does not fail at this seed": another program goes another way at a seed |
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
 
-The control must have the target's environment variables, memory, branch limit and save point; else it is not run.
+The control must have the target's environment variables, memory, branch limit and save point; else it is not run. The same program under
+another name is no control and is not run either. A control saved at `ready` that never took its seed is inconclusive. With
+`HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
 is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first.
@@ -460,13 +462,18 @@ is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect a
   same way, the check passes and says so, and `strict_verify` fails. If it does not fail, the result is inconclusive: "The new start is
   not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed."
 
+- *The seed fails, but with another kind, text or exit status:* this is neither the finding nor a fix. The result is inconclusive, names what
+  differs (`other_failure`) and exits with 3.
+- *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
+
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
 hang, a host error) shows nothing. The bundle gives the CPU model and the release, not which machine it was.
 
 **What the bundle holds for this,** since the version that can replay: `failure_kind`, `failure_sha256` (of the failure's text), `exit_code` or
 `signal`, `final_regs`, `final_mem`, `final_devices`, `final_branches`, `output_sha256`, `prepare_seed` and `trial_timeout_secs`. They are not part of
 the input id. A bundle of an earlier version can be replayed too. Its build differs, so it needs `--allow-environment-change`; any failure of
-the seed counts, and the answer says that the bundle does not hold how the failure ended.
+the seed counts, the reruns are compared with the first of them, and the answer says that the bundle does not hold how the failure ended. A
+bundle that has only some of these fields is damaged and is refused.
 
 ## Save the program once it is ready
 

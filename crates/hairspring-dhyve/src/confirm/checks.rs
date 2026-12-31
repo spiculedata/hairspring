@@ -1,8 +1,10 @@
 //! The four checks of one confirmation, each run once and in their order.
 use super::pace::{Pace, Stop};
 use super::start::{Seen, Start};
-use super::{machine_for, Case, Host, NotOpened, NEW_START_HIT, OLDER_BUNDLE};
-use crate::ending::{EndState, Ending};
+use super::{
+    machine_for, Case, Host, NotOpened, StartIs, NEW_START_HIT, OLDER_BUNDLE, START_NOT_KNOWN,
+};
+use crate::ending::{EndState, Ending, Miss};
 use crate::input_id::{InputId, UNKNOWN};
 use crate::run::input_now;
 use crate::session::Session;
@@ -14,6 +16,9 @@ const NOTE_CLEAN: &str = "the fixed build does not fail at this seed; another pr
 const FLAG_STILL_FAILS: &str = "control failed: the fixed build still fails at this seed";
 const NOTHING_TO_COMPARE: &str =
     "not every rerun and replay gave the recorded failure, so there are no ends to compare";
+const DID_NOT_FAIL: &str = "the seed did not fail";
+const SAME_PROGRAM: &str = "the control is the same program as the target, with the same input, so it is not a control; nothing was run for it";
+const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 const NO_FINAL_STATE: &str = "the log of a VM did not end with its final state";
 const MACHINE: &str =
     "the CPU model and the FreeBSD release are as recorded; the bundle does not say which machine it was";
@@ -24,11 +29,11 @@ enum Fresh<'c> {
     Failed(String),
     Made {
         start: Box<Start<'c>>,
-        recorded: bool,
+        is: StartIs,
     },
     /// It was used and its files are gone.
     Used {
-        recorded: bool,
+        is: StartIs,
     },
 }
 
@@ -48,7 +53,10 @@ struct Tally {
     passed: u32,
     failed: u32,
     inconclusive: u32,
+    /// Why the first run that was counted as failed was.
     mismatch: Option<String>,
+    /// How the seed failed when it failed in another way than it should have. Counted as inconclusive.
+    other_failure: Option<String>,
     no_answer: Option<String>,
     stopped: Option<Stop>,
 }
@@ -88,14 +96,22 @@ fn command_of(spec: &TargetSpec, seed: u64) -> String {
     }
 }
 
-/// Runs `seed` up to `n` times from `start`. `judge` says why an end is not the wanted one.
+/// What one end of the seed counts as.
+enum Judged {
+    Passed,
+    Failed(String),
+    OtherFailure(String),
+    NoAnswer(String),
+}
+
+/// Runs `seed` up to `n` times from `start`.
 fn run_seed(
     start: &mut Start,
     seed: u64,
     n: u32,
     called: &str,
     pace: &mut Pace,
-    mut judge: impl FnMut(Ending) -> Option<String>,
+    mut judge: impl FnMut(Ending) -> Judged,
 ) -> Tally {
     let mut tally = Tally::default();
     for i in 1..=n {
@@ -105,10 +121,18 @@ fn run_seed(
         }
         match start.run(seed) {
             Seen::Ended(end) => match judge(end) {
-                None => tally.passed += 1,
-                Some(why) => {
+                Judged::Passed => tally.passed += 1,
+                Judged::Failed(why) => {
                     tally.failed += 1;
                     tally.mismatch.get_or_insert(why);
+                }
+                Judged::OtherFailure(how) => {
+                    tally.inconclusive += 1;
+                    tally.other_failure.get_or_insert(how);
+                }
+                Judged::NoAnswer(why) => {
+                    tally.inconclusive += 1;
+                    tally.no_answer.get_or_insert(why);
                 }
             },
             Seen::NoAnswer(why) => {
@@ -166,19 +190,22 @@ impl<'c> Checks<'c> {
     }
 
     /// Makes the fresh start if there is none yet. `Ok(Err(..))`: it could not be made, which is not tried again.
-    fn fresh(&mut self, pace: &mut Pace) -> Result<Result<(&mut Start<'c>, bool), String>, Stop> {
+    fn fresh(
+        &mut self,
+        pace: &mut Pace,
+    ) -> Result<Result<(&mut Start<'c>, StartIs), String>, Stop> {
         if matches!(self.fresh, Fresh::NotYet) {
             let made = Start::fresh(&self.case.machine, self.case.prepare_seed, pace)?;
             self.fresh = match made {
                 Ok(start) => Fresh::Made {
-                    recorded: self.case.is_recorded_start(&start),
+                    is: self.case.start_is(&start),
                     start: Box::new(start),
                 },
                 Err(why) => Fresh::Failed(format!("no fresh start could be made: {why}")),
             };
         }
         Ok(match &mut self.fresh {
-            Fresh::Made { start, recorded } => Ok((start.as_mut(), *recorded)),
+            Fresh::Made { start, is } => Ok((start.as_mut(), *is)),
             Fresh::Failed(why) => Err(why.clone()),
             Fresh::NotYet | Fresh::Used { .. } => Err("there is no fresh start".to_string()),
         })
@@ -197,9 +224,12 @@ impl<'c> Checks<'c> {
         let mut own = own;
         let save = if own.is_some() { "recorded" } else { "fresh" };
         let mut ends = Vec::new();
-        let (tally, recorded) = {
-            let (start, recorded) = match own.as_mut() {
-                Some(start) => (start, true),
+        // An older bundle does not say how its run ended, so the runs are compared with the first of them.
+        let mut first = self.ends.first().cloned();
+        let compared_with_first = !case.recorded.says_how_it_ended();
+        let (tally, is) = {
+            let (start, is) = match own.as_mut() {
+                Some(start) => (start, StartIs::Recorded),
                 None => match self.fresh(pace)? {
                     Ok(found) => found,
                     Err(why) => return Ok(self.inconclusive(kind, started, why)),
@@ -211,22 +241,30 @@ impl<'c> Checks<'c> {
                 "replay"
             };
             let tally = run_seed(start, case.seed, n, called, pace, |end| {
-                match case.recorded.mismatch(&end) {
-                    Some(why) => Some(why.to_string()),
+                let missed = case.recorded.mismatch(&end).or_else(|| {
+                    let first = first.as_ref().filter(|_| compared_with_first)?;
+                    end.unlike(first)
+                });
+                if end.failed() {
+                    first.get_or_insert_with(|| end.clone());
+                }
+                match missed {
+                    Some(Miss::NoFailure) => Judged::Failed(DID_NOT_FAIL.to_string()),
+                    Some(Miss::Other(how)) => Judged::OtherFailure(how),
                     None => {
                         ends.push(end);
-                        None
+                        Judged::Passed
                     }
                 }
             });
-            (tally, recorded)
+            (tally, is)
         };
         let done = tally.passed + tally.failed + tally.inconclusive;
         if let (0, Some(stop)) = (done, tally.stopped) {
             return Err(stop);
         }
         self.ends.append(&mut ends);
-        let open = case.open_miss(recorded);
+        let open = case.open_miss(is);
         let status = if tally.failed > 0 && open.is_none() {
             CheckStatus::Fail
         } else if done < n || tally.failed + tally.inconclusive > 0 {
@@ -238,21 +276,26 @@ impl<'c> Checks<'c> {
             .result(kind, status, started)
             .with_counts(tally.passed, tally.failed, tally.inconclusive)
             .with_detail("save", save)
-            .with_detail("prepare", if recorded { "same" } else { "differs" });
+            .with_detail("prepare", is.text());
         if !case.recorded.says_how_it_ended() {
             result = result.with_detail("compared_with", OLDER_BUNDLE);
         }
-        if !recorded && tally.passed == n {
-            result = result.with_detail("note", NEW_START_HIT);
+        if let Some(note) = is.hit_note().filter(|_| tally.passed == n) {
+            result = result.with_detail("note", note);
         }
         if let Some(why) = tally.no_answer {
             result = result.with_detail("inconclusive", format!("the seed gave no answer: {why}"));
         }
-        if let Some(why) = tally.mismatch {
-            result = result.with_detail("mismatch", why);
+        if tally.mismatch.is_some() || tally.other_failure.is_some() {
             if let Some(open) = open {
                 result = result.with_detail("inconclusive", open);
             }
+        }
+        if let Some(why) = tally.mismatch {
+            result = result.with_detail("mismatch", why);
+        }
+        if let Some(how) = tally.other_failure {
+            result = result.with_detail("other_failure", how);
         }
         if let Some(stop) = tally.stopped {
             result = result.with_detail("stopped", stop.text());
@@ -268,8 +311,8 @@ impl<'c> Checks<'c> {
     pub(super) fn replay(&mut self, pace: &mut Pace) -> Result<CheckResult, Stop> {
         let result = self.finding_again(CheckKind::BundleReplay, 1, None, pace);
         // Its files are as large as the guest's memory, and nothing needs them any more.
-        if let Fresh::Made { recorded, .. } = self.fresh {
-            self.fresh = Fresh::Used { recorded };
+        if let Fresh::Made { is, .. } = self.fresh {
+            self.fresh = Fresh::Used { is };
         }
         result
     }
@@ -300,12 +343,21 @@ impl<'c> Checks<'c> {
             }
         };
         let input = input_now(&machine.session, machine.ready);
+        if input.id == self.case.input.id {
+            return Ok(named(self.inconclusive(kind, started, SAME_PROGRAM)));
+        }
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
             Ok(start) => start,
             Err(why) => return Ok(named(self.inconclusive(kind, started, why))),
         };
         let tally = run_seed(&mut start, seed, self.reruns, "control", pace, |end| {
-            end.failed().then(|| FLAG_STILL_FAILS.to_string())
+            if end.failed() {
+                Judged::Failed(FLAG_STILL_FAILS.to_string())
+            } else if machine.ready && end.seed_taken != Some(true) {
+                Judged::NoAnswer(SEED_NOT_TAKEN.to_string())
+            } else {
+                Judged::Passed
+            }
         });
         let done = tally.passed + tally.failed + tally.inconclusive;
         if let (0, Some(stop)) = (done, tally.stopped) {
@@ -350,17 +402,23 @@ impl<'c> Checks<'c> {
         if self.ends.len() as u64 != u64::from(self.reruns) + 1 {
             return Ok(self.inconclusive(kind, started, NOTHING_TO_COMPARE));
         }
-        let new_start = |this: &Checks| {
-            this.result(kind, CheckStatus::Fail, started)
-                .with_detail("prepare", "differs")
-                .with_detail("note", NEW_START_HIT)
+        let not_the_start = |this: &Checks, is: StartIs| match is {
+            StartIs::Recorded => None,
+            StartIs::Other => Some(
+                this.result(kind, CheckStatus::Fail, started)
+                    .with_counts(0, 1, 0)
+                    .with_detail("prepare", is.text())
+                    .with_detail("note", NEW_START_HIT),
+            ),
+            StartIs::NotKnown => Some(
+                this.inconclusive(kind, started, START_NOT_KNOWN)
+                    .with_detail("prepare", is.text()),
+            ),
         };
-        if let Fresh::Made {
-            recorded: false, ..
-        }
-        | Fresh::Used { recorded: false } = self.fresh
-        {
-            return Ok(new_start(self));
+        if let Fresh::Made { is, .. } | Fresh::Used { is } = self.fresh {
+            if let Some(result) = not_the_start(self, is) {
+                return Ok(result);
+            }
         }
         let mut second_start = false;
         if case.recorded.state.is_none() {
@@ -369,13 +427,18 @@ impl<'c> Checks<'c> {
                 Ok(start) => start,
                 Err(why) => return Ok(self.inconclusive(kind, started, why)),
             };
-            if !case.is_recorded_start(&start) {
-                return Ok(new_start(self));
+            if let Some(result) = not_the_start(self, case.start_is(&start)) {
+                return Ok(result);
             }
             let seen = start.run(case.seed);
             pace.ran("strict verify");
             match seen {
-                Seen::Ended(end) if case.recorded.mismatch(&end).is_none() => self.ends.push(end),
+                Seen::Ended(end)
+                    if case.recorded.mismatch(&end).is_none()
+                        && end.unlike(&self.ends[0]).is_none() =>
+                {
+                    self.ends.push(end)
+                }
                 _ => return Ok(self.inconclusive(kind, started, NOTHING_TO_COMPARE)),
             }
         }
@@ -394,10 +457,10 @@ impl<'c> Checks<'c> {
                 }
             }
         }
-        let status = match (differs.is_empty(), case.host.note()) {
-            (true, _) => CheckStatus::Pass,
-            (false, None) => CheckStatus::Fail,
-            (false, Some(_)) => CheckStatus::Inconclusive,
+        let (status, passed, failed) = match (differs.is_empty(), case.host.note()) {
+            (true, _) => (CheckStatus::Pass, 1, 0),
+            (false, None) => (CheckStatus::Fail, 0, 1),
+            (false, Some(_)) => (CheckStatus::Inconclusive, 0, 0),
         };
         let mut devices: Vec<&String> = case.recorded.devices.iter().collect();
         devices.extend(self.ends.iter().filter_map(|e| e.devices.as_ref()));
@@ -405,6 +468,7 @@ impl<'c> Checks<'c> {
         devices.dedup();
         let mut result = self
             .result(kind, status, started)
+            .with_counts(passed, failed, 0)
             .with_detail(
                 "compared",
                 format!(

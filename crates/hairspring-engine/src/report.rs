@@ -440,6 +440,10 @@ pub struct ReplayOutcome {
     /// environment: the seed gave no answer, say, or the backend could not make the recorded start again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inconclusive: Option<String>,
+    /// How the target failed when it failed, but not as recorded. Such a replay is not `reproduced`, and it does not show a
+    /// fix either; `inconclusive` is set with it, for a reader that does not know this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_failure: Option<String>,
 }
 
 fn ran_by_default() -> bool {
@@ -459,6 +463,7 @@ impl ReplayOutcome {
             environment_changed: false,
             ran: true,
             inconclusive: None,
+            other_failure: None,
         }
     }
 
@@ -472,6 +477,7 @@ impl ReplayOutcome {
             environment_changed: true,
             ran: false,
             inconclusive: None,
+            other_failure: None,
         }
     }
 
@@ -484,6 +490,16 @@ impl ReplayOutcome {
 
     pub fn with_warnings(self, warnings: Vec<String>) -> Self {
         ReplayOutcome { warnings, ..self }
+    }
+
+    /// The target failed, but not as recorded.
+    pub fn with_other_failure(self, how: impl Into<String>) -> Self {
+        let how = how.into();
+        ReplayOutcome {
+            inconclusive: self.inconclusive.or_else(|| Some(how.clone())),
+            other_failure: Some(how),
+            ..self
+        }
     }
 
     /// A miss that shows nothing, and why.

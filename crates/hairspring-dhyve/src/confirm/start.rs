@@ -47,9 +47,8 @@ impl<'m> Start<'m> {
         if let Some(why) = unusable_start(&machine.session, &prepared) {
             return Ok(Err(why));
         }
-        if let Some(stop) = pace.stop() {
-            return Err(stop);
-        }
+        // A stop asked for since the last word is heard before a seed starts.
+        pace.next("the virtual machine is ready")?;
         Ok(Ok(Start {
             machine,
             prepared,

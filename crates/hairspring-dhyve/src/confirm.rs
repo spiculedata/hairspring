@@ -14,7 +14,7 @@ mod compare;
 mod pace;
 mod start;
 
-use crate::ending::{Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
+use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
 use crate::run::{input_now, set_up_target, Machine, NotSetUp, MAX_TRIAL_SECS};
 use crate::session::Session;
@@ -33,7 +33,37 @@ use std::time::Duration;
 const NEW_START_HIT: &str =
     "The new start is not the recorded one, and the seed fails the same way from it.";
 const NEW_START_MISS: &str = "The new start is not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed.";
+const START_NOT_KNOWN: &str = "The bundle does not hold the hash of the saved start, so it is not known whether the new start is the recorded one.";
+const ONE_SESSION_NAME: &str = "HAIRSPRING_DHYVE_STAMP is set, and with a fixed session name only one start can be made, so the control could not have one of its own; nothing was run. Unset it to use a control";
 const OLDER_BUNDLE: &str = "the bundle is from an older build and does not hold how the failure ended, so any failure of the seed counts";
+
+/// How a start compares with the one the finding was found from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartIs {
+    Recorded,
+    Other,
+    /// The bundle does not say.
+    NotKnown,
+}
+
+impl StartIs {
+    fn text(self) -> &'static str {
+        match self {
+            StartIs::Recorded => "same",
+            StartIs::Other => "differs",
+            StartIs::NotKnown => "not known",
+        }
+    }
+
+    /// What to say when the seed failed from it as recorded.
+    fn hit_note(self) -> Option<&'static str> {
+        match self {
+            StartIs::Recorded => None,
+            StartIs::Other => Some(NEW_START_HIT),
+            StartIs::NotKnown => Some(START_NOT_KNOWN),
+        }
+    }
+}
 
 /// A finding, and its target made ready to run it again.
 pub(crate) struct Case<'a> {
@@ -84,6 +114,10 @@ impl<'a> Case<'a> {
         allow_environment_change: bool,
         pace: &mut Pace,
     ) -> Result<Case<'a>, NotOpened> {
+        if let Some(why) = damaged(bundle) {
+            let text = format!("{why}; nothing was run");
+            return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
+        }
         let machine = machine_for(session, spec, pace)?;
         let input = input_now(&machine.session, machine.ready);
         let host = host_of(bundle, &input, allow_environment_change).map_err(NotOpened::Refused)?;
@@ -114,18 +148,25 @@ impl<'a> Case<'a> {
         })
     }
 
-    /// Whether the memory of `start` is that of the save the finding was found from.
-    fn is_recorded_start(&self, start: &Start) -> bool {
-        self.bundle
-            .params
-            .get("checkpoint_sha256")
-            .and_then(|hashes| hashes.split(',').next())
-            .is_some_and(|memory| memory == start.memory())
+    /// Compares the memory of `start` with that of the save the finding was found from.
+    fn start_is(&self, start: &Start) -> StartIs {
+        let hashes = self.bundle.params.get("checkpoint_sha256");
+        match hashes.and_then(|hashes| hashes.split(',').next()) {
+            None | Some("") => StartIs::NotKnown,
+            Some(memory) if memory == start.memory() => StartIs::Recorded,
+            Some(_) => StartIs::Other,
+        }
     }
 
     /// Why a seed that does not fail from a start shows nothing, if it shows nothing.
-    fn open_miss(&self, recorded_start: bool) -> Option<String> {
-        let start = (!recorded_start).then(|| NEW_START_MISS.to_string());
+    fn open_miss(&self, start: StartIs) -> Option<String> {
+        let start = match start {
+            StartIs::Recorded => None,
+            StartIs::Other => Some(NEW_START_MISS.to_string()),
+            StartIs::NotKnown => Some(format!(
+                "{START_NOT_KNOWN} A seed that does not fail shows nothing then."
+            )),
+        };
         match (start, self.host.note()) {
             (Some(start), Some(host)) => Some(format!("{start} {host}")),
             (start, host) => start.or(host),
@@ -161,6 +202,9 @@ pub(crate) fn confirm(
         return Err(EngineError::InvalidRequest(
             "the control target runs on another backend, so it is not a control".to_string(),
         ));
+    }
+    if control.is_some() && session.host.session_stamp.is_some() {
+        return Err(EngineError::InvalidRequest(ONE_SESSION_NAME.to_string()));
     }
     let mut pace = Pace::new(Some(req.wall()), progress);
     let kinds = asked(control, req);
@@ -211,7 +255,7 @@ pub(crate) fn replay(
     let mut start = Start::fresh(&case.machine, case.prepare_seed, &mut pace)
         .map_err(cancelled)?
         .map_err(EngineError::Backend)?;
-    let recorded_start = case.is_recorded_start(&start);
+    let start_is = case.start_is(&start);
     let mut warnings: Vec<String> = Vec::new();
     warnings.extend(case.host.note());
     if !case.recorded.says_how_it_ended() {
@@ -222,17 +266,18 @@ pub(crate) fn replay(
             .with_inconclusive(format!("the seed gave no answer: {why}")),
         Seen::Ended(end) => match case.recorded.mismatch(&end) {
             None => {
-                if !recorded_start {
-                    warnings.push(NEW_START_HIT.to_string());
-                }
+                warnings.extend(start_is.hit_note().map(String::from));
                 ReplayOutcome::new(true, Vec::new())
             }
-            Some(why) => {
-                warnings.push(why.to_string());
+            Some(miss) => {
                 let missed = ReplayOutcome::new(false, Vec::new());
-                match case.open_miss(recorded_start) {
+                let missed = match case.open_miss(start_is) {
                     Some(open) => missed.with_inconclusive(open),
                     None => missed,
+                };
+                match miss {
+                    Miss::NoFailure => missed,
+                    Miss::Other(how) => missed.with_other_failure(how),
                 }
             }
         },

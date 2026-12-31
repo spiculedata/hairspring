@@ -605,3 +605,40 @@ fn ctrl_c_in_the_prepare_of_a_confirmation_ends_it_and_its_vm() {
     let left = std::fs::read_dir(rig.root.join("vmm")).unwrap().count();
     assert_eq!(left, 0, "no VM is left: {}", text(&o));
 }
+
+#[test]
+fn a_seed_that_fails_in_another_way_exits_3_and_is_not_said_to_be_fixed() {
+    let rig = Rig::new("other", &["user exit_odd"], 20);
+    let (bundle, _) = swept(&rig);
+    for command in ["replay", "confirm"] {
+        from_now(&rig, &["user", "user exit=4"]);
+        let o = rig
+            .command(&[command, &bundle.display().to_string()])
+            .output()
+            .unwrap();
+        let said = text(&o);
+        assert_eq!(o.status.code(), Some(3), "{said}");
+        assert!(said.contains("another failure: "), "{said}");
+        assert!(said.contains("in another way"), "{said}");
+        for wrong in ["NOT reproduced", "no longer fails", "not_reproducible"] {
+            assert!(!said.contains(wrong), "{said}");
+        }
+    }
+}
+
+/// The service refuses a failed check that counts no failure, and then nothing of the confirmation was stored.
+#[test]
+fn a_confirmation_whose_strict_verify_fails_is_stored() {
+    let rig = Rig::new("strict-fail", &["user exit_odd"], 20);
+    let (_, run_id) = swept(&rig);
+    std::fs::write(rig.root.join("fake/ctl"), "checkpoint=memory_differs\n").unwrap();
+    let o = rig
+        .command(&["confirm", &run_id, "--strict-verify"])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+    let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
+    assert!(shown.contains("confirmed"), "{shown}");
+}

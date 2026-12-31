@@ -4,6 +4,7 @@ mod common;
 use common::{quick, tiny_bounds, user_spec, Rig};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::environment::is_known_field;
+use hairspring_dhyve::vmname::Stamp;
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, Progress, ReplayOptions, RunRequest};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
@@ -131,12 +132,13 @@ fn without(bundle: &Bundle, names: &[&str]) -> Bundle {
 }
 
 /// What a bundle holds since it can be replayed.
-const NEW_FIELDS: [&str; 9] = [
+const NEW_FIELDS: [&str; 10] = [
     "failure_kind",
     "failure_sha256",
     "exit_code",
     "final_regs",
     "final_mem",
+    "final_devices",
     "final_branches",
     "output_sha256",
     "prepare_seed",
@@ -243,20 +245,42 @@ fn a_seed_that_no_longer_fails_from_the_same_start_is_a_miss() {
     assert!(said(of(&checks, CheckKind::BundleReplay)).contains("did not fail"));
 }
 
+/// A program that still fails is not fixed, and is not the finding either.
 #[test]
-fn another_failure_than_the_recorded_one_is_a_miss_and_says_so() {
+fn another_failure_than_the_recorded_one_has_an_answer_of_its_own() {
     let rig = known("cf-other");
     let spec = user_spec(&rig, 2);
     let bundle = found(&rig, &spec);
     rig.modes(&["user exit=4"]);
+    let out = replay(&rig, &spec, &bundle, false);
+    assert!(!out.reproduced && out.ran, "{out:?}");
+    let other = out.other_failure.as_deref().unwrap_or_default();
+    assert!(other.contains("failed in another way"), "{out:?}");
+    assert!(
+        out.inconclusive.is_some(),
+        "for a client that knows no other_failure"
+    );
+    rig.forget_calls();
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    for check in &checks {
+        assert_eq!(check.status, CheckStatus::Inconclusive, "{check:?}");
+        assert_eq!((check.counts.passed, check.counts.failed), (0, 0));
+        assert!(check.detail["other_failure"].contains("not the recorded one"));
+    }
+    assert_eq!(finding_status(&checks), FindingStatus::Candidate);
+}
+
+/// One rerun that does not fail at all is a miss, whatever the others did.
+#[test]
+fn a_miss_among_other_failures_is_still_a_miss() {
+    let rig = known("cf-other-and-miss");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, "user exit=4", CLEAN, "user exit=4"]);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     let rerun = of(&checks, CheckKind::SameSeedRerun);
-    assert_eq!(rerun.status, CheckStatus::Fail);
-    assert_eq!((rerun.counts.passed, rerun.counts.failed), (0, 3));
-    assert!(
-        rerun.detail["mismatch"].contains("not the recorded one"),
-        "{rerun:?}"
-    );
+    assert_eq!(rerun.status, CheckStatus::Fail, "{rerun:?}");
+    assert_eq!((rerun.counts.failed, rerun.counts.inconclusive), (1, 2));
 }
 
 #[test]
@@ -795,6 +819,21 @@ fn a_stop_in_a_prepare_ends_it_at_once_and_leaves_nothing_behind() {
     assert!(rig.vm_nodes().is_empty() && rig.left("kern").is_empty());
 }
 
+/// A prepare tells its caller something every few seconds, so a stop can come after the last word and before the first seed.
+#[test]
+fn a_stop_at_the_end_of_a_prepare_starts_no_seed() {
+    let rig = known("cf-stop-ready");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let mut stop_when_ready = |p: Progress| !p.message.contains("is ready");
+    let checks = backend(&rig)
+        .confirm(&spec, None, &bundle, &strict(), &mut stop_when_ready)
+        .unwrap();
+    assert!(checks.iter().all(|c| c.status == CheckStatus::Skipped));
+    assert_eq!(starts(&rig), 1, "the prepare and nothing more");
+    assert!(rig.vm_nodes().is_empty() && rig.left("kern").is_empty());
+}
+
 #[test]
 fn a_stop_leaves_the_rest_skipped_and_nothing_behind() {
     let rig = known("cf-stop");
@@ -891,4 +930,184 @@ fn a_kept_save_that_the_reruns_used_is_still_there_after_them() {
         of(&again, CheckKind::SameSeedRerun).detail["save"],
         "recorded"
     );
+}
+
+/// Each new field gone on its own: such a bundle is not an older one, and nothing says how its run ended.
+#[test]
+fn a_bundle_that_lacks_a_part_of_how_it_ended_is_damaged_and_refused() {
+    let rig = known("cf-damaged");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let mut damaged: Vec<(&str, Bundle)> = NEW_FIELDS
+        .iter()
+        .filter(|name| **name != "exit_code")
+        .map(|name| (*name, without(&bundle, &[name])))
+        .collect();
+    for (name, value) in [
+        ("prepare_seed", "x"),
+        ("trial_timeout_secs", ""),
+        ("failure_kind", "pass"),
+    ] {
+        let mut changed = bundle.clone();
+        changed.params.insert(name.into(), value.into());
+        damaged.push((name, changed));
+    }
+    for (name, bad) in damaged {
+        for e in [
+            try_replay(&backend(&rig), &spec, &bad, true).unwrap_err(),
+            confirm_on(&backend(&rig), &spec, None, &bad, strict()).unwrap_err(),
+        ] {
+            assert!(matches!(e, EngineError::InvalidRequest(_)), "{name}: {e}");
+            let text = e.to_string();
+            assert!(text.contains("damaged") && text.contains(name), "{text}");
+        }
+    }
+    assert_eq!(starts(&rig), 0);
+}
+
+#[test]
+fn the_reruns_of_an_older_bundle_are_compared_with_the_first_of_them() {
+    let rig = known("cf-older-differ");
+    let spec = user_spec(&rig, 2);
+    let old = without(&found(&rig, &spec), &NEW_FIELDS);
+    rig.modes(&[
+        CLEAN,
+        "user exit=3",
+        "user exit=4",
+        "user exit=5",
+        "user exit=6",
+    ]);
+    let checks = confirm(&rig, &spec, &old, ConfirmRequest::default());
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:?}");
+    assert_eq!((rerun.counts.passed, rerun.counts.inconclusive), (1, 2));
+    assert!(said(rerun).contains("first rerun"), "{rerun:?}");
+    let replayed = of(&checks, CheckKind::BundleReplay);
+    assert_eq!(replayed.status, CheckStatus::Inconclusive, "{replayed:?}");
+    assert_eq!(finding_status(&checks), FindingStatus::Candidate);
+}
+
+#[test]
+fn a_control_that_is_the_same_program_is_no_control_and_starts_nothing() {
+    let rig = known("cf-same-control");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let mut same = spec.clone();
+    same.name = "fixed".into();
+    let checks = confirm_on(&backend(&rig), &spec, Some(&same), &bundle, with_control()).unwrap();
+    let control = of(&checks, CheckKind::FixedControl);
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    assert!(said(control).contains("the same program"), "{control:?}");
+    assert_eq!((prepares(&rig), starts(&rig)), (1, 5));
+}
+
+#[test]
+fn a_control_with_a_fixed_session_name_is_refused_before_anything_starts() {
+    let rig = known("cf-stamp");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let mut host = rig.host.clone();
+    host.session_stamp = Some(Stamp::parse("20261201T0540Z").unwrap());
+    let b = DhyveBackend::with_settings(host, quick(), tiny_bounds()).with_build("build one");
+    let e = confirm_on(&b, &spec, Some(&fixed(&rig)), &bundle, with_control()).unwrap_err();
+    assert!(e.to_string().contains("HAIRSPRING_DHYVE_STAMP"), "{e}");
+    assert_eq!(starts(&rig), 0);
+}
+
+#[test]
+fn a_bundle_without_the_hash_of_its_save_is_not_said_to_have_another_start() {
+    let rig = known("cf-no-hash");
+    let spec = user_spec(&rig, 2);
+    let bundle = without(&found(&rig, &spec), &["checkpoint_sha256"]);
+    let checks = confirm(&rig, &spec, &bundle, strict());
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.status, CheckStatus::Pass, "{rerun:?}");
+    assert_eq!(rerun.detail["prepare"], "not known");
+    assert!(
+        !format!("{checks:?}").contains(NOT_THE_START),
+        "{checks:#?}"
+    );
+    let strict = of(&checks, CheckKind::StrictVerify);
+    assert_eq!(strict.status, CheckStatus::Inconclusive, "{strict:?}");
+    rig.modes(&[CLEAN]);
+    let out = replay(&rig, &spec, &bundle, false);
+    let why = out.inconclusive.as_deref().unwrap_or_default();
+    assert!(why.contains("not known"), "{out:?}");
+}
+
+/// The service takes no failed check that counts no failed run.
+#[test]
+fn a_strict_verify_that_fails_counts_one_failure() {
+    let rig = known("cf-strict-count");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    let count = |checks: &[CheckResult]| {
+        let c = of(checks, CheckKind::StrictVerify);
+        (c.status, c.counts.passed, c.counts.failed)
+    };
+    let checks = confirm(&rig, &spec, &bundle, strict());
+    assert_eq!(count(&checks), (CheckStatus::Pass, 1, 0));
+    ctl(&rig, &["checkpoint=memory_differs"]);
+    let checks = confirm(&rig, &spec, &bundle, strict());
+    assert_eq!(count(&checks), (CheckStatus::Fail, 0, 1));
+}
+
+#[test]
+fn what_a_bundle_says_of_its_host_is_cut_and_cleaned_before_it_is_shown() {
+    let rig = known("cf-long-host");
+    let spec = user_spec(&rig, 2);
+    let mut bundle = found(&rig, &spec);
+    let long = format!("\u{1b}[31m{}\n", "x".repeat(100_000));
+    bundle.params.insert("cpu_model".into(), long.clone());
+    bundle.params.insert("os_release".into(), long);
+    let refused = try_replay(&backend(&rig), &spec, &bundle, false).unwrap_err();
+    let warned = replay(&rig, &spec, &bundle, true).warnings.join(" ");
+    for text in [refused.to_string(), warned] {
+        assert!(text.contains("the CPU is"), "{text:.200}");
+        assert!(text.len() < 1_500, "{} bytes", text.len());
+        assert!(!text.contains(char::is_control), "{text:?}");
+    }
+}
+
+/// Saved at `ready`, a program that never opens the seed's file runs one way for every seed: that it does not fail says nothing.
+#[test]
+fn a_control_saved_at_ready_that_never_took_its_seed_shows_nothing() {
+    let rig = known("cf-ready-control");
+    std::fs::write(
+        rig.root.join("img/initrd"),
+        b"busybox HS_SEED_READ init HS_READY_FILE end",
+    )
+    .unwrap();
+    let at_ready = |mut spec: TargetSpec| {
+        if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
+            *checkpoint_at = Some(CheckpointAt::Ready);
+        }
+        spec
+    };
+    let (spec, control) = (at_ready(user_spec(&rig, 2)), at_ready(fixed(&rig)));
+    let bundle = found(&rig, &spec);
+    for (seed_line, status) in [
+        ("seed_read=0", CheckStatus::Inconclusive),
+        ("no_seed_read_line", CheckStatus::Inconclusive),
+        ("seed_read=1", CheckStatus::Pass),
+    ] {
+        rig.forget_calls();
+        let clean = format!("user {seed_line}");
+        rig.modes(&[FAILS, FAILS, FAILS, FAILS, FAILS, &clean]);
+        let checks = confirm_on(
+            &backend(&rig),
+            &spec,
+            Some(&control),
+            &bundle,
+            with_control(),
+        )
+        .unwrap();
+        let control = of(&checks, CheckKind::FixedControl);
+        assert_eq!(control.status, status, "{seed_line}: {control:?}");
+        assert_eq!(
+            said(control).contains("never picked up its seed"),
+            status != CheckStatus::Pass,
+            "{control:?}"
+        );
+    }
 }

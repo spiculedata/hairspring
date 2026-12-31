@@ -3,6 +3,7 @@ use crate::final_state::FinalState;
 use crate::judge::Judged;
 use crate::trial::TrialRun;
 use crate::trial_record::output_sha256;
+use crate::user_judge::seed_read;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_engine::verdict::Verdict;
@@ -10,6 +11,7 @@ use hairspring_engine::verdict::Verdict;
 pub(crate) const PREPARE_SEED: &str = "prepare_seed";
 pub(crate) const TRIAL_TIMEOUT: &str = "trial_timeout_secs";
 const KIND: &str = "failure_kind";
+const FAILURE_KINDS: [&str; 2] = ["violation", "deadlock"];
 const TEXT: &str = "failure_sha256";
 const EXIT_CODE: &str = "exit_code";
 const SIGNAL: &str = "signal";
@@ -54,6 +56,8 @@ pub(crate) struct Ending {
     /// `None` when the VM's log did not end with its final state, or there was no console.
     pub state: Option<EndState>,
     pub devices: Option<String>,
+    /// In ready mode, whether the program had the seed's file open when the seed was offered; see `ready_seed`.
+    pub seed_taken: Option<bool>,
 }
 
 impl Ending {
@@ -77,7 +81,27 @@ impl Ending {
                 .zip(output)
                 .map(|(state, output)| end_state(state, output)),
             devices: trial.final_state.as_ref().map(|s| s.devices.clone()),
+            seed_taken: trial
+                .serial
+                .as_ref()
+                .and_then(|serial| seed_read(serial, true)),
         })
+    }
+
+    /// Why this failure is not that of `first`, for a bundle that does not say how its own run ended.
+    pub(crate) fn unlike(&self, first: &Ending) -> Option<Miss> {
+        let what = if self.kind != first.kind {
+            "the kind of failure"
+        } else if self.text_sha256 != first.text_sha256 {
+            "the text of the failure"
+        } else if (self.exit_code, self.signal) != (first.exit_code, first.signal) {
+            "the program's exit status"
+        } else {
+            return None;
+        };
+        Some(Miss::Other(format!(
+            "the seed failed in another way: {what} is not that of the first rerun"
+        )))
     }
 
     pub(crate) fn failed(&self) -> bool {
@@ -125,6 +149,45 @@ pub(crate) struct Recorded {
     pub devices: Option<String>,
 }
 
+/// The fields that every bundle with any of them has, and those of the final state, of which a bundle has all or none.
+const ALWAYS: [&str; 4] = [KIND, TEXT, PREPARE_SEED, TRIAL_TIMEOUT];
+const STATE: [&str; 5] = [REGS, MEM, BRANCHES, OUTPUT, DEVICES];
+
+/// What is not whole in how `bundle` says its run ended, or `None`. A bundle of an older build has none of the fields and is whole;
+/// one that has some of them and not others was changed after it was written, and must not be taken for an older one.
+pub(crate) fn damaged(bundle: &Bundle) -> Option<String> {
+    let get = |name: &str| bundle.params.get(name).map(String::as_str);
+    let has = |name: &&str| get(name).is_some();
+    if !ALWAYS
+        .iter()
+        .chain(&STATE)
+        .chain(&[EXIT_CODE, SIGNAL])
+        .any(|n| has(n))
+    {
+        return None;
+    }
+    let mut wrong: Vec<&str> = ALWAYS.into_iter().filter(|n| !has(n)).collect();
+    // The devices are known without a console, and then they are alone.
+    if STATE[..4].iter().any(|n| has(n)) {
+        wrong.extend(STATE.into_iter().filter(|n| !has(n)));
+    }
+    let number = |name: &str| get(name).is_none_or(|v| v.parse::<u64>().is_ok());
+    wrong.extend(
+        [PREPARE_SEED, TRIAL_TIMEOUT]
+            .into_iter()
+            .filter(|n| !number(n)),
+    );
+    if get(KIND).is_some_and(|k| !FAILURE_KINDS.contains(&k)) {
+        wrong.push(KIND);
+    }
+    (!wrong.is_empty()).then(|| {
+        format!(
+            "the bundle is damaged: `{}` is not there or cannot be read, and the rest of how its run ended is",
+            wrong.join("`, `")
+        )
+    })
+}
+
 impl Recorded {
     pub(crate) fn of(bundle: &Bundle) -> Recorded {
         let get = |name: &str| bundle.params.get(name).cloned();
@@ -153,29 +216,34 @@ impl Recorded {
     }
 
     /// Why `ending` is not the recorded failure, or `None` when it is. What the bundle does not hold is not compared.
-    pub(crate) fn mismatch(&self, ending: &Ending) -> Option<&'static str> {
+    pub(crate) fn mismatch(&self, ending: &Ending) -> Option<Miss> {
         let Some(kind) = ending.kind else {
-            return Some("the seed did not fail");
+            return Some(Miss::NoFailure);
         };
         if !self.says_how_it_ended() {
             return None;
         }
-        if self.kind.as_deref() != Some(kind) {
-            return Some(
-                "the seed failed in another way: the kind of failure is not the recorded one",
-            );
-        }
-        if self.text_sha256.as_ref() != Some(&ending.text_sha256) {
-            return Some(
-                "the seed failed in another way: the text of the failure is not the recorded one",
-            );
-        }
         let number = |n: Option<i32>| n.map(|n| n.to_string());
-        if self.exit_code != number(ending.exit_code) || self.signal != number(ending.signal) {
-            return Some(
-                "the seed failed in another way: the program's exit status is not the recorded one",
-            );
-        }
-        None
+        let what = if self.kind.as_deref() != Some(kind) {
+            "the kind of failure"
+        } else if self.text_sha256.as_ref() != Some(&ending.text_sha256) {
+            "the text of the failure"
+        } else if self.exit_code != number(ending.exit_code) || self.signal != number(ending.signal)
+        {
+            "the program's exit status"
+        } else {
+            return None;
+        };
+        Some(Miss::Other(format!(
+            "the seed failed in another way: {what} is not the recorded one"
+        )))
     }
+}
+
+/// Why a run of the seed is not the finding again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Miss {
+    NoFailure,
+    /// It failed, but not as it should have: neither the finding nor a fix.
+    Other(String),
 }

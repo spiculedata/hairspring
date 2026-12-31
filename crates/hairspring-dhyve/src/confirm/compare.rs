@@ -10,6 +10,18 @@ const HOST_FACTS: [(&str, &str); 2] = [
     ("os_release", "the FreeBSD release"),
 ];
 
+const MAX_FACT_CHARS: usize = 80;
+
+/// A host's fact as it is shown: a bundle can say anything here.
+fn shown(fact: &str) -> String {
+    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    let mut text: String = fact.chars().map(clean).take(MAX_FACT_CHARS).collect();
+    if fact.chars().nth(MAX_FACT_CHARS).is_some() {
+        text.push_str("...");
+    }
+    text
+}
+
 /// How this host compares with the one the finding was recorded on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Host {
@@ -85,7 +97,11 @@ pub(super) fn host_of(bundle: &Bundle, now: &InputId, allow: bool) -> Result<Hos
         match (bundle.params.get(name), here) {
             (Some(then), Some(here)) if then != UNKNOWN && here != UNKNOWN => {
                 if then != here {
-                    changed.push(format!("{called} is `{here}` and was `{then}`"));
+                    changed.push(format!(
+                        "{called} is `{}` and was `{}`",
+                        shown(here),
+                        shown(then)
+                    ));
                 }
             }
             _ => not_known.push(name),

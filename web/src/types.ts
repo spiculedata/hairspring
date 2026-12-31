@@ -179,6 +179,8 @@ export interface ReplayResult {
   warnings?: string[];
   /** Why a replay that ran and did not reproduce the failure shows nothing. */
   inconclusive?: string;
+  /** How the target failed when it failed, but not as recorded: neither the finding nor a fix. */
+  other_failure?: string;
 }
 
 // ---- Results explorer (GET /api/runs/{id}/properties and /properties/{idx}) ----
