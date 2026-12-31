@@ -3,7 +3,7 @@ use crate::query::SCAN_CAP;
 use crate::{Result, Service};
 use hairspring_props::trial::failure_basis;
 use hairspring_props::TrialDigest;
-use hairspring_store::{TrialRecord, TrialStripRow};
+use hairspring_store::{TrialOutputRow, TrialRecord, TrialStripRow};
 
 /// Trial rows read from the store per call.
 const STORE_PAGE: u32 = 500;
@@ -107,6 +107,25 @@ impl Service {
                 Ok(self
                     .store
                     .list_trial_strip_rows(run_id, cursor, STORE_PAGE)?)
+            },
+            visit,
+        )
+    }
+
+    /// The same walk over what each trial kept: its verdict, its flags and where its output is, never the output.
+    pub(crate) fn scan_output_rows(
+        &self,
+        run_id: &str,
+        after: Option<u64>,
+        visit: impl FnMut(&TrialOutputRow) -> Result<Flow>,
+    ) -> Result<ScanEnd> {
+        scan_pages(
+            after,
+            |t: &TrialOutputRow| t.seq,
+            |cursor| {
+                Ok(self
+                    .store
+                    .list_trial_output_rows(run_id, cursor, STORE_PAGE)?)
             },
             visit,
         )

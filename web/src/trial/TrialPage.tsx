@@ -4,7 +4,7 @@ import { ErrorLine } from '../components/ErrorLine';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { Link } from '../components/Layout';
 import { useReportMissing } from '../PageStatus';
-import { runPath } from '../router';
+import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { trialApi } from './api';
 import { TrialActions } from './TrialActions';
@@ -18,6 +18,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const detail = useTrialDetail(runId, seq);
   const context = useRunContext(runId);
   const tails = useOutputTails(runId, seq, detail.data?.output_streams ?? []);
+  const target = outputLineFromSearch(useSearch());
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
 
@@ -35,6 +36,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         context={context}
         tails={tails}
         onDownload={onDownload}
+        target={target}
         actions={<TrialActions runId={runId} trial={detail.data.trial} context={context} />}
       />
       {downloadError !== undefined && <ErrorLine message={downloadError} />}

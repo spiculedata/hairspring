@@ -1,0 +1,108 @@
+import { useState, type FormEvent } from 'react';
+import { ErrorLine } from '../components/ErrorLine';
+import { Loading } from '../components/Notices';
+import { navigate, useSearch } from '../router';
+import { verdictFilterLabel } from '../wording';
+import { OutputHits } from './OutputHits';
+import { OutputSeeds } from './OutputSeeds';
+import { answerSentence, gapSentences, OUTPUT_INTRO } from './outputWording';
+import { MAX_TEXT_CHARS, outputSearchPath, queryFromSearch, STREAMS, VERDICTS, type OutputQuery } from './query';
+import { useOutputSearch } from './useOutputSearch';
+
+function SearchForm({ initial, onSearch }: { initial: OutputQuery; onSearch: (q: OutputQuery) => void }) {
+  const [draft, setDraft] = useState(initial);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (draft.text !== '') onSearch(draft);
+  };
+  return (
+    <form className="row filters" role="search" aria-label="Search the output of this run" onSubmit={submit}>
+      <label>
+        Text in a line
+        <input type="search" value={draft.text} maxLength={MAX_TEXT_CHARS} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+      </label>
+      <label>
+        Trials
+        <select value={draft.verdict ?? ''} onChange={(e) => setDraft({ ...draft, verdict: VERDICTS.find((v) => v === e.target.value) })}>
+          <option value="">All</option>
+          {VERDICTS.map((v) => (
+            <option key={v} value={v}>
+              {verdictFilterLabel(v)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Stream
+        <select value={draft.stream ?? ''} onChange={(e) => setDraft({ ...draft, stream: STREAMS.find((s) => s === e.target.value) })}>
+          <option value="">Both</option>
+          {STREAMS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="inline-check">
+        <input type="checkbox" checked={draft.ignoreCase} onChange={(e) => setDraft({ ...draft, ignoreCase: e.target.checked })} />
+        Ignore case
+      </label>
+      <button type="submit" disabled={draft.text === ''}>
+        Search
+      </button>
+    </form>
+  );
+}
+
+function Results({ runId, query, turn }: { runId: string; query: OutputQuery; turn: number }) {
+  const { seeds, hits, busy, error, more } = useOutputSearch(runId, query, turn);
+  return (
+    <>
+      <div role="status">
+        {seeds !== undefined && <p>{busy && seeds.cursor !== undefined ? `Searching… ${seeds.read.trials.toLocaleString()} trials so far.` : answerSentence(seeds)}</p>}
+      </div>
+      {seeds === undefined && busy && <Loading what="the kept output" />}
+      {error !== undefined && <ErrorLine message={error} />}
+      {seeds !== undefined && (
+        <>
+          <ul className="notes">
+            {gapSentences(seeds).map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+          {!busy && (seeds.cursor !== undefined || error !== undefined) && (
+            <p>
+              <button type="button" onClick={more}>
+                Search the rest
+              </button>
+            </p>
+          )}
+          <OutputSeeds runId={runId} seeds={seeds} />
+        </>
+      )}
+      {hits !== undefined && hits.hits.length > 0 && <OutputHits runId={runId} hits={hits} busy={busy} onMore={more} />}
+    </>
+  );
+}
+
+/**
+ * The Output tab of a run: a search of what its trials wrote. The search is in the address, so it can be shared, and
+ * Back leads to the one before. It needs only the run's id, so a page can put it wherever it likes.
+ */
+export function OutputSearchPanel({ runId }: { runId: string }) {
+  const search = useSearch();
+  const query = queryFromSearch(search);
+  const [turn, setTurn] = useState(0);
+  const onSearch = (q: OutputQuery) => {
+    navigate(outputSearchPath(runId, q));
+    setTurn((n) => n + 1);
+  };
+  return (
+    <section aria-labelledby="output-search-title">
+      <h2 id="output-search-title">Output</h2>
+      <p className="muted">{OUTPUT_INTRO}</p>
+      <SearchForm key={search} initial={query} onSearch={onSearch} />
+      {query.text !== '' && <Results runId={runId} query={query} turn={turn} />}
+    </section>
+  );
+}

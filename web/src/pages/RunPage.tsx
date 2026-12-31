@@ -10,6 +10,7 @@ import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
 import { PropertyOverviewPanel } from '../explorer/PropertyOverviewPanel';
 import { usePropertyOverview } from '../explorer/usePropertyOverview';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
+import { OutputSearchPanel } from '../output/OutputSearchPanel';
 import { TimeStamp } from '../components/TimeStamp';
 import { useReportMissing } from '../PageStatus';
 import { RunPanel } from '../runPanel/RunPanel';
@@ -121,6 +122,11 @@ export function RunPage({ id }: { id: string }) {
           <p>
             <Link to={seedsPath(run.id, {}) ?? '/'}>{BROWSE_SEEDS}</Link>
           </p>
+        )}
+        {tab === 'output' && (
+          <ErrorBoundary label="Output search">
+            <OutputSearchPanel runId={run.id} />
+          </ErrorBoundary>
         )}
         {tab === 'failures' && (
           <>

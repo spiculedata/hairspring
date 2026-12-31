@@ -53,6 +53,7 @@ export function useHash(): string {
 
 const MAX_SEED_DIGITS = 20;
 const MAX_SEQ_DIGITS = 19;
+const MAX_LINE_DIGITS = 9;
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isDigits = (s: string, max: number): boolean => s.length > 0 && s.length <= max && /^\d+$/.test(s);
@@ -78,6 +79,29 @@ export function seedPath(runId: string, seed: string): string | undefined {
 /** The failure page of a run's trial by its sequence number. */
 export function trialPath(runId: string, seq: number): string | undefined {
   return RUN_ID.test(runId) && Number.isSafeInteger(seq) && seq >= 0 ? `/runs/${runId}/trials/${seq}` : undefined;
+}
+
+const STREAM_NAMES = ['stdout', 'stderr'] as const;
+type OutputStream = (typeof STREAM_NAMES)[number];
+
+/** A line of a trial's kept output, by its number in its stream (from 1). */
+export interface OutputLine {
+  readonly stream: OutputStream;
+  readonly line: number;
+}
+
+/** The page of a trial, opened at a line of its output. */
+export function outputLinePath(runId: string, seq: number, stream: OutputStream, line: number): string | undefined {
+  const trial = trialPath(runId, seq);
+  return trial !== undefined && Number.isSafeInteger(line) && line > 0 ? `${trial}?stream=${stream}&line=${line}` : undefined;
+}
+
+/** The output line a trial page's query string names, or undefined if it does not name one. */
+export function outputLineFromSearch(search: string): OutputLine | undefined {
+  const p = new URLSearchParams(search);
+  const stream = STREAM_NAMES.find((s) => s === p.get('stream'));
+  const line = p.get('line') ?? '';
+  return stream !== undefined && isDigits(line, MAX_LINE_DIGITS) && Number(line) > 0 ? { stream, line: Number(line) } : undefined;
 }
 
 export const isRunId = (s: string): boolean => RUN_ID.test(s);

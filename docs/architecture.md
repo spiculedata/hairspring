@@ -930,6 +930,23 @@ program under test, so it is cut to one line of at most 500 characters (ending i
 under a `guest` object. An error names `q` and never repeats the text, including text that was not valid UTF-8 once
 unescaped.
 
+## Searching a run's output
+
+`GET /api/runs/{id}/output/search` and `/output/seeds` (role `read`) and `hairspring search-output` share
+`crates/hairspring-service/src/output_search/`. The answers are described in [api.md](api.md#searching-a-runs-output).
+
+- **Nothing new is stored.** A search reads the run's trial rows in pages by `seq` and opens the output blob of each row that has one,
+  whichever backend or store wrote it. There is no index, so its cost grows with the kept output of the run.
+- **Bounds.** A request reads at most 64 MiB of output and starts no further trial after 2 seconds, and returns a cursor
+  instead of reading on. The text is found with a plain substring search; there are no patterns, so no text can make a line
+  expensive. A page holds at most 200 lines (2000 trials) and about 256 KiB of guest text. The server runs at most 4
+  searches at once and refuses more with 429, so that they cannot take all blocking threads or store connections.
+- **Unread is not absent.** A row without output, with output that was cut, or that cannot be parsed is counted apart, and a trial is
+  `absent` only when all of its output was read. The Hermit backend records how much it left out of the middle of a stream, but not that it
+  dropped the beginning of one; that cut leaves a stream of a known length, so a stream of such a length counts as cut.
+- **Names.** Nothing from the request becomes a file name: the run id is checked like every other, and blobs are opened by the hash in the row.
+- **Order.** `seq`, stream, line number. A stored line has no time and no source, so none is given.
+
 ## Retention (`hairspring gc`)
 
 `hairspring gc` removes old runs and what only they refer to. It adds no table or column (it needed no schema
