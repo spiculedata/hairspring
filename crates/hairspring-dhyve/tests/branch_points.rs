@@ -960,7 +960,7 @@ fn a_command_without_a_usable_answer_is_an_error() {
     let (_, mut request) = parent(&rig, &spec);
     request.ask = asked(What::Copy("/a".into()));
     for (says, part) in [
-        ("F Zg==\n", "before there was an answer"),
+        ("F Zg==\n", "before there was a whole answer"),
         (
             "F Zg==\nHS_ASK_END 0 0 2 0 0\n",
             "1 bytes of the file arrived",
@@ -1027,15 +1027,35 @@ fn an_answer_is_not_used_when_the_save_changed_or_the_console_is_cut() {
     assert!(text.contains("changed while the command ran"), "{text}");
 
     // What is past the limit of the log could be a second end.
-    let more = "O more\n".repeat(tiny_bounds().uart_log_bytes as usize / 7 + 1);
-    put(&format!("{good}{more}"));
+    // One line, or the run log could reach its own limit first.
+    let more = "x".repeat(tiny_bounds().uart_log_bytes as usize);
+    put(&format!("{good}O {more}\n"));
     let out = run(&rig, &spec, ask(), 1);
     assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
     assert_eq!(out.status, RunStatus::Error);
     let text = out.error.unwrap();
-    assert!(text.contains("before there was an answer"), "{text}");
+    assert!(text.contains("before there was a whole answer"), "{text}");
     let asks = std::fs::read_to_string(rig.fake.join("asks.log")).unwrap();
     assert_eq!(asks.matches("hs-ask 1").count(), 2, "both machines ran");
+    nothing_left(&rig);
+}
+
+#[test]
+fn an_answer_of_a_machine_that_was_stopped_from_outside_is_not_used() {
+    let rig = rig("bp-ask-hang");
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    let spec = spec(&rig);
+    let (_, mut request) = parent(&rig, &spec);
+    request.ask = asked(What::Run(vec!["ls".into()]));
+    std::fs::write(rig.fake.join("ask_answer"), "HS_ASK_END 0 0 0 0 0\n").unwrap();
+    // The last word means something only to the machine with the request.
+    rig.modes(&["user timeline ask_hang"]);
+    let ask = RunRequest::new("demo", 0).with_branch(request);
+    let out = run(&rig, &spec, ask, 1);
+    assert!(out.saved_point.as_ref().is_none_or(|p| p.answer.is_none()));
+    assert_eq!(out.status, RunStatus::Error);
+    let text = out.error.unwrap();
+    assert!(text.contains("before there was a whole answer"), "{text}");
     nothing_left(&rig);
 }
 

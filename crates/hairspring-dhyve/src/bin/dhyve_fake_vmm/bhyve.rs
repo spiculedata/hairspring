@@ -251,7 +251,7 @@ impl Vm<'_> {
         let _ = std::io::stderr().write_all(&line);
     }
 
-    fn idle_until_destroyed(&self) -> i32 {
+    pub(super) fn idle_until_destroyed(&self) -> i32 {
         if self.has("ignore_destroy") {
             // A VM that does not go when it is destroyed. It ends by itself after a short while, so a test leaves nothing.
             sleep(IGNORE_DESTROY_FOR);

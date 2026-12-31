@@ -6,7 +6,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::frames::{self, frame_of};
 use crate::fwcfg::Inputs;
 use crate::ready_errors::{holds, image_holds};
-use crate::session::Session;
+use crate::session::{Ended, Session};
 use crate::user_judge::safe_chars;
 use hairspring_engine::ask::{Answer, AnswerLine, Ask, End, What};
 use std::path::Path;
@@ -17,7 +17,7 @@ const NOT_DONE: &[u8] = b"HS_ASK_FAIL ";
 const FILE_LINE: &[u8] = b"F ";
 const OLD_IMAGE: &str = "this guest image's launcher cannot run a command at a chosen moment. Build an image with this version's `guest/dhyve/build_image.sh --branch-points`, use that one, and run the trial again with it";
 const NO_ANSWER: &str =
-    "the machine ended, or its time or its branch limit ran out, before there was an answer";
+    "the machine ended, or its time, its branch limit or the room for its logs ran out, before there was a whole answer";
 const NOT_TAKEN: &str = "the program's launcher did not say that it saw the request";
 
 /// Refuses, before any VM starts, a guest image whose launcher does not know what a command is.
@@ -42,7 +42,9 @@ pub(crate) fn answer(reached: &Reached, inputs: Inputs, ask: &Ask) -> Result<Ans
     if trial.new_seeds != [seed.to_string()] {
         return Err(NoPoint::Because(NOT_TAKEN.into()));
     }
-    let serial = trial.serial.as_ref().filter(|s| !s.truncated);
+    // Of a machine that was stopped from outside, or a console that was cut, it is not known what else would have come.
+    let whole = matches!(trial.ended, Ended::Exited(_));
+    let serial = trial.serial.as_ref().filter(|s| whole && !s.truncated);
     let lines = serial.map_or(&[][..], |s| &s.lines);
     read(lines, ask).map_err(NoPoint::Because)
 }
@@ -243,7 +245,7 @@ mod tests {
     #[test]
     fn an_answer_that_cannot_be_right_is_an_error() {
         for (items, part) in [
-            (&["A text"][..], "before there was an answer"),
+            (&["A text"][..], "before there was a whole answer"),
             (
                 &["HS_ASK_END 0 0 1 0 0", "HS_ASK_FAIL exec 2"],
                 "more than once",

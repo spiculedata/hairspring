@@ -16,7 +16,7 @@
 //! `wrong_branch_line` and `two_branch_lines`.
 //!
 //! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
-//! `ask_answer` and ends.
+//! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed.
 use super::bhyve::{big_word_value, connect_line, fence_target, recv, send, write_regs, Vm};
 use super::scenario::Fake;
 use super::user;
@@ -248,6 +248,9 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
             let shown = String::from_utf8_lossy(&part[..part.len() - 1]).into_owned();
             vm.det(&format!("det_uart: TX \"{shown}\""));
         }
+    }
+    if vm.p.fwcfg.contains_key("ask") && vm.has("ask_hang") {
+        return vm.idle_until_destroyed();
     }
     let stopped = fence < end;
     clock.to(vm, if stopped { fence } else { end });
