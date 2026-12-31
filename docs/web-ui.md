@@ -237,8 +237,8 @@ keyboard, with a link to the glossary entry. The definitions are shortened from 
 ## Tabs on the run page
 
 A run page shows the run's facts, its Cancel button and the "what this run shows" panel at the top, and below them five
-tabs: **Properties** (the property table and the coverage chart), **Seeds and trials** (a link to the seed explorer),
-**Output** (a [search of what the trials wrote](#searching-a-runs-output)),
+tabs: **Properties** (the property table and the coverage chart), **Seeds and trials** (a link to the seed explorer,
+and what the seeds start from), **Output** (a [search of what the trials wrote](#searching-a-runs-output)),
 **Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
 arrive). The chosen tab is kept in the address as `?tab=seeds`, `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
 is the plain address `/runs/<run id>`, which also opens on it. An address with an unknown tab name opens Properties.
@@ -246,6 +246,15 @@ Following a tab adds a history entry, so Back returns to the tab before. With th
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
 keeps its own address, `/runs/<run id>/seeds`, with its filters. The selected tab is marked by a bold label and a thicker
 underline as well as by colour, and on a phone the tab row scrolls sideways instead of wrapping.
+
+**Where the seeds start**, on the Seeds and trials tab, draws the saved point of a run on the dhyve backend
+(experimental, not covered by the support matrix, no results published) and a line from it to each seed, with the seed's
+result in words, by a mark and by colour. Each seed links to its trial. A run of more than 40 trials has one line for
+each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
+the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
+infrastructure error may never have started. The results are stored when the run ends, so a run still going, and one
+that was cancelled or ended in an error, may have nothing to draw. There is one saved point in a run. Other backends do
+not start their seeds from a shared saved point, and the page says so and draws nothing.
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
 is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run

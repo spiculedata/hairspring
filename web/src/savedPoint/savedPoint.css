@@ -1,0 +1,27 @@
+/* The saved point and its seeds. Colour tokens only, so both themes work. A result is in the words and the mark, and the
+   line's style repeats it, so colour is never the only cue. The list itself is the text alternative. */
+.saved-point { margin: 1rem 0; --point-dot: .9rem; --point-reach: 2.5rem; --point-row: 1.9rem; }
+.point-graph { margin: .5rem 0; }
+.point-root { display: flex; gap: .6rem; align-items: baseline; margin: 0; }
+.point-dot { flex: none; width: var(--point-dot); height: var(--point-dot); border-radius: 50%; background: var(--accent); align-self: center; }
+.point-lines { list-style: none; margin: 0; padding: 0 0 0 calc(var(--point-dot) / 2 - 1px); }
+
+/* Each row draws its piece of the trunk, so the trunk ends at the last line. */
+.point-line { position: relative; display: flex; gap: .4rem; align-items: center; min-height: var(--point-row); padding-left: var(--point-reach); --point-colour: var(--neutral); }
+.point-line::before { content: ''; position: absolute; left: 0; top: 0; height: 100%; border-left: 2px solid var(--border-strong); }
+.point-line:last-child::before { height: 50%; }
+.point-line::after { content: ''; position: absolute; left: 2px; top: calc(50% - 1px); width: calc(var(--point-reach) - .5rem); border-top: 2px solid var(--point-colour); }
+.point-line-group::after { border-top-width: 6px; top: calc(50% - 3px); }
+.point-end, .point-result { color: var(--point-colour); }
+.point-end { flex: none; width: 1.1em; text-align: center; font-weight: 700; }
+.point-text { min-width: 0; overflow-wrap: anywhere; }
+
+.point-code-v { --point-colour: var(--fail); }
+.point-code-x, .point-code-i { --point-colour: var(--gap); }
+.point-code-p { --point-colour: var(--pass); }
+.point-code-x::after, .point-code-i::after, .point-code-u::after { border-top-style: dashed; }
+.point-code-none::after { border-top-style: dotted; }
+
+@media (max-width: 40rem) {
+  .saved-point { --point-reach: 1.5rem; }
+}

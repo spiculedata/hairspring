@@ -409,7 +409,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 **Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
-only program. No released backend stores such records yet. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
 `output_services`, and says `output_incomplete` when output was lost before it was recorded. Both are left out when they do not apply.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
