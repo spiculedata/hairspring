@@ -5,7 +5,7 @@
 //! does not exist, and otherwise writes the three checkpoint files; the `ctl` file can make it fail or write a file whose
 //! restored pointer cannot be decoded.
 use super::scenario::{environment_ok, Fake};
-use hairspring_dhyve::ckptmeta::synthetic;
+use hairspring_dhyve::ckptmeta::{synthetic, synthetic_with_area};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -111,7 +111,7 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
 /// restored VM's differ in memory bytes, in the pointer and in a `lineage` key of the meta, so that a second-generation
 /// checkpoint never hashes equal to the first; the words change one property each. Reading only: no run has taken such a
 /// checkpoint.
-fn files_for(restored: bool, mode: Option<&str>) -> (&'static [u8], String, Vec<u8>) {
+fn files_for(rip2: Option<u64>, mode: Option<&str>) -> (&'static [u8], String, Vec<u8>) {
     // `<word>_old_module` is that word and another module's `vmcx` size as well.
     let (mode, other_module) = match mode {
         Some(m) if m != "old_module" && m.ends_with("_old_module") => {
@@ -124,10 +124,10 @@ fn files_for(restored: bool, mode: Option<&str>) -> (&'static [u8], String, Vec<
         Some("undecodable") => return (MEMORY, "{}".to_string(), vec![0u8; 8]),
         Some("old_module") => return (MEMORY, plain_meta.replace("1155", "1139"), plain_kern),
         Some("same_as_c1") => return (MEMORY, plain_meta, plain_kern),
-        _ if !restored => return (MEMORY, plain_meta, plain_kern),
+        _ if rip2.is_none() => return (MEMORY, plain_meta, plain_kern),
         _ => {}
     }
-    let (meta, kern) = synthetic(FAKE_RIP2);
+    let (meta, kern) = synthetic(rip2.unwrap_or(FAKE_RIP));
     let mut doc: serde_json::Value = serde_json::from_str(&meta).unwrap_or_default();
     doc["lineage"] = serde_json::json!(2);
     let mut meta = doc.to_string();
@@ -164,11 +164,25 @@ fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
     if mode.as_deref() == Some("hang") {
         sleep(Duration::from_secs(20));
     }
-    let (memory, meta, kern) = files_for(restored, mode.as_deref());
+    // A restored VM is saved at another address; after a `fence_stop`, at the one its register file says.
+    let rip2 = restored.then(|| {
+        let said = fake.read("stop_rip");
+        said.lines()
+            .last()
+            .and_then(|l| l.parse().ok())
+            .unwrap_or(FAKE_RIP2)
+    });
+    let (memory, mut meta, mut kern) = files_for(rip2, mode.as_deref());
+    // `cpu_entry=long`: the other form of the CPU entry (see `ckptmeta`).
+    if fake.setting("cpu_entry") == Some("long".into()) {
+        (meta, kern) = synthetic_with_area(rip2.unwrap_or(FAKE_RIP));
+    }
+    let of_guest = super::timeline::memory_of(fake, vm);
+    let memory = of_guest.as_deref().unwrap_or(memory);
     let slow = mode.as_deref() == Some("slow");
     if mode.as_deref() == Some("partial") {
         // The memory file is written and the command then does not return, so a kill finds a partial checkpoint.
-        let _ = std::fs::write(target, files_for(restored, None).0);
+        let _ = std::fs::write(target, files_for(rip2, None).0);
         sleep(Duration::from_secs(20));
         return 1;
     }

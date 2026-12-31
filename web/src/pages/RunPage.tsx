@@ -15,6 +15,7 @@ import { useReportMissing } from '../PageStatus';
 import { RunPanel } from '../runPanel/RunPanel';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { formatDuration } from '../format';
+import { RunPointsPanel } from '../savedPoint/RunPointsPanel';
 import { seedsPath } from '../seeds/filters';
 import { BROWSE_SEEDS, noFailuresText } from '../wording';
 import { comparePath, navigate, runPath, useSearch } from '../router';
@@ -118,9 +119,14 @@ export function RunPage({ id }: { id: string }) {
           </>
         )}
         {tab === 'seeds' && (
-          <p>
-            <Link to={seedsPath(run.id, {}) ?? '/'}>{BROWSE_SEEDS}</Link>
-          </p>
+          <>
+            <p>
+              <Link to={seedsPath(run.id, {}) ?? '/'}>{BROWSE_SEEDS}</Link>
+            </p>
+            <ErrorBoundary label="Saved point">
+              <RunPointsPanel runId={run.id} backend={run.backend} live={live} />
+            </ErrorBoundary>
+          </>
         )}
         {tab === 'failures' && (
           <>

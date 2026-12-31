@@ -22,6 +22,7 @@ use crate::prepare::{Prepared, PREPARE_RUN};
 use crate::safe_open::open_regular;
 use crate::session::Session;
 use crate::vmname::{Stamp, VmName};
+use crate::wire::Kind;
 use hairspring_core::point::encoding::sha256_hex;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -373,6 +374,7 @@ fn parse_record(dir: &Path, text: &str) -> Option<Kept> {
             ],
             memory_seal: get("memory_seal")?,
             keys: RestoreKeys {
+                kind: Kind::Ready,
                 stop_seq: number("stop_seq")?,
                 branch_count: number("branch_count")?,
                 vtime_ns: number("vtime_ns")?,

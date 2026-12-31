@@ -92,6 +92,7 @@ fn rig(
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {
@@ -288,6 +289,7 @@ fn a_symlink_planted_where_the_private_directory_goes_is_not_followed() {
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {

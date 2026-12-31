@@ -108,8 +108,9 @@ impl Fake {
         })
     }
 
-    pub fn events(&self, seed: u64) -> Vec<String> {
-        self.read("events")
+    /// The lines of the scripted file `name`.
+    pub fn events_of(&self, name: &str, seed: u64) -> Vec<String> {
+        self.read(name)
             .lines()
             .map(|l| l.replace("{seed}", &seed.to_string()))
             .collect()

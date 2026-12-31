@@ -1,0 +1,111 @@
+import { useId, useRef, useState, type FormEvent } from 'react';
+import type { Access } from '../me';
+import { startErrorText } from '../startRun';
+import { buildStartBranch, type BranchErrors, type BranchField, type BranchFormInput, type StartBranchBody } from './branches';
+import * as w from './branchWording';
+
+const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1', count: '', seeds: '10' };
+
+interface Props {
+  readonly start: (body: StartBranchBody) => Promise<unknown>;
+  readonly access: Access;
+}
+
+/** Starts a branch. What it starts is shown in the list above it, so the page does not change. */
+export function StartBranchForm({ start, access }: Props) {
+  const id = useId();
+  const [input, setInput] = useState(EMPTY);
+  const [errors, setErrors] = useState<BranchErrors>({});
+  const [message, setMessage] = useState<string>();
+  const [pending, setPending] = useState(false);
+  // A second submit in the same tick does not see new state, so the guard is a ref.
+  const inFlight = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  const set = (change: Partial<BranchFormInput>) => setInput((was) => ({ ...was, ...change }));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (inFlight.current || !access.canStart) return;
+    const built = buildStartBranch(input);
+    setMessage(undefined);
+    setErrors(built.ok ? {} : built.errors);
+    if (!built.ok) {
+      const fields: readonly BranchField[] = ['trial', 'text', 'occurrence', 'count', 'seeds'];
+      const first = fields.find((f) => built.errors[f] !== undefined);
+      form.current?.querySelector<HTMLInputElement>(`input[name="${first}"]`)?.focus();
+      return;
+    }
+    inFlight.current = true;
+    setPending(true);
+    try {
+      await start(built.body);
+    } catch (err) {
+      setMessage(startErrorText(err));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+
+  const field = (name: BranchField, label: string, numeric = true) => (
+    <div className="field">
+      <label>
+        {label}
+        <input
+          name={name}
+          inputMode={numeric ? 'numeric' : undefined}
+          value={input[name]}
+          aria-invalid={errors[name] !== undefined}
+          aria-describedby={errors[name] === undefined ? undefined : `${id}-${name}`}
+          onChange={(e) => set({ [name]: e.target.value })}
+        />
+      </label>
+      {errors[name] !== undefined && (
+        <span id={`${id}-${name}`} className="error" role="alert">
+          {errors[name]}
+        </span>
+      )}
+    </div>
+  );
+  const choice = (by: BranchFormInput['by'], label: string) => (
+    <label className="choice">
+      <input type="radio" name={`${id}-by`} checked={input.by === by} onChange={() => set({ by })} />
+      {label}
+    </label>
+  );
+  return (
+    <form ref={form} className="card start-run" aria-label={w.FORM_LABEL} onSubmit={submit} noValidate>
+      {field('trial', w.TRIAL_LABEL)}
+      <fieldset>
+        <legend>{w.POINT_LEGEND}</legend>
+        {choice('line', w.BY_LINE)}
+        {choice('count', w.BY_COUNT)}
+      </fieldset>
+      {input.by === 'line' ? (
+        <>
+          {field('text', w.TEXT_LABEL, false)}
+          {field('occurrence', w.OCCURRENCE_LABEL)}
+        </>
+      ) : (
+        field('count', w.COUNT_LABEL)
+      )}
+      {field('seeds', w.SEEDS_LABEL)}
+      <p className="start-explain muted">{w.PROGRAM_SEED_NOTE}</p>
+      <div className="row">
+        <button type="submit" disabled={pending || !access.canStart} aria-describedby={access.note === undefined ? undefined : `${id}-access`}>
+          {pending ? w.STARTING : w.START}
+        </button>
+        {access.note !== undefined && (
+          <span id={`${id}-access`} className="muted" role="status">
+            {access.note}
+          </span>
+        )}
+      </div>
+      {message !== undefined && (
+        <p className="error" role="alert">
+          {message}
+        </p>
+      )}
+    </form>
+  );
+}

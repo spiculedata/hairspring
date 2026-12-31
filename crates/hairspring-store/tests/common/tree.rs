@@ -17,6 +17,7 @@ pub fn run_all_trees(make: &dyn Fn() -> Arc<dyn Store>) {
     branches_attach_only_below_finished_runs(&*make());
     a_run_cannot_be_a_root_and_a_branch(&*make());
     the_branch_cap_holds(&*make());
+    branches_at_a_branch_count_are_listed(&*make());
     tree_reads::run_all_reads(make);
     tree_attempts::run_all_attempts(make);
     super::tree_identity::run_all_identity(make);
@@ -423,6 +424,43 @@ fn a_tree_without_point_identity_reads_but_takes_no_branches(s: &dyn Store) {
         BranchOutcome::Rejected(TreeRejection::IdentityIncomplete)
     );
     assert_eq!(s.get_tree(&tree.id).unwrap().unwrap().run_count, 1);
+}
+
+/// A run whose points are branch counts has an identity scheme and a cut kind of its own.
+fn branches_at_a_branch_count_are_listed(s: &dyn Store) {
+    let text = hairspring_core::point::saved_run_identity("t", "ab12");
+    let saved = |s: &dyn Store| {
+        let run = new_run(s, "dhyve");
+        let id = RunIdentity {
+            scheme: hairspring_core::point::SAVED_RUN_SCHEME.into(),
+            ..identity(&run.id, &text, true)
+        };
+        assert_eq!(s.put_run_identity(&id).unwrap(), IdentityOutcome::Stored);
+        run
+    };
+    let run = saved(s);
+    ingest_verdicts(s, &run.id, &passes(1));
+    let tree = make_tree(s, &run, Some(sha256_hex(text.as_bytes())));
+    add(s, &tree.id, &root(&run.id, 0));
+    finish(s, &run.id);
+    assert_eq!(s.tree_branches(&tree.id, 10).unwrap(), vec![]);
+    let mut stored = vec![];
+    for i in 0..3u64 {
+        let b = saved(s);
+        let new = NewBranch {
+            cut_kind: CutKind::Branches,
+            cut_at: 395_000 + i,
+            ..branch_for(&tree.id, &b.id, 0, &format!("{i}").repeat(64))
+        };
+        let BranchOutcome::Added(rec) = s.add_tree_branch(&new, 9 + i as i64).unwrap() else {
+            panic!("branch not added")
+        };
+        assert_eq!((rec.cut_kind, rec.cut_at), (CutKind::Branches, 395_000 + i));
+        stored.push(rec);
+    }
+    assert_eq!(s.tree_branches(&tree.id, 10).unwrap(), stored);
+    assert_eq!(s.tree_branches(&tree.id, 2).unwrap(), stored[..2]);
+    assert_eq!(s.tree_branches("run_nope", 10).unwrap(), vec![]);
 }
 
 fn branches_are_checked_and_deduplicated(s: &dyn Store) {

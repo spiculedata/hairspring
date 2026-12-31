@@ -398,6 +398,10 @@ fn router(state: AppState) -> Router {
         .route("/api/runs", get(api::list_runs).post(api::create_run))
         .route("/api/runs/{id}", get(api::get_run))
         .route("/api/runs/{id}/cancel", post(api::cancel_run))
+        .route(
+            "/api/runs/{id}/points",
+            get(api::run_points).post(api::start_branch),
+        )
         .route("/api/runs/{id}/events", get(sse::events))
         .route("/api/runs/{id}/properties", get(read_api::properties))
         .route("/api/runs/{id}/properties/{idx}", get(read_api::property))

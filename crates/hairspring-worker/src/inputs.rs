@@ -107,6 +107,7 @@ mod tests {
             seed: 1,
             budget: None,
             mode: RunMode::Search,
+            branch: None,
         }
     }
 

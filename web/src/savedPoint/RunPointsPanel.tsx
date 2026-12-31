@@ -1,0 +1,67 @@
+import { LoadFailed } from '../components/Notices';
+import { startAccess } from '../me';
+import { useMe } from '../meStore';
+import { usePolling } from '../usePolling';
+import { BranchList, BranchPlace } from './BranchList';
+import { branchesApi, isGoingOn, type RunPoints } from './branches';
+import * as w from './branchWording';
+import { hasSharedPoint } from './pointModel';
+import { SavedPointPanel } from './SavedPointPanel';
+import { StartBranchForm } from './StartBranchForm';
+import './branches.css';
+
+const POLL_MS = 5000;
+
+/** Once nothing in the answer can change, there is nothing to ask for again. */
+const settled = (live: boolean, p: RunPoints): boolean => !live && !p.branches.some(isGoingOn);
+
+function Branches({ points, start }: { points: RunPoints; start: React.ComponentProps<typeof StartBranchForm>['start'] }) {
+  const access = startAccess(useMe());
+  return (
+    <section className="branches" aria-labelledby="branches-title">
+      <h2 id="branches-title">{w.BRANCHES_TITLE}</h2>
+      <p>{w.BRANCHES_LEAD}</p>
+      <BranchList branches={points.branches} total={points.branch_count} />
+      {points.available && (
+        <details>
+          <summary>{w.FORM_SUMMARY}</summary>
+          <StartBranchForm start={start} access={access} />
+        </details>
+      )}
+    </section>
+  );
+}
+
+function WithPoints({ runId, backend, live }: { runId: string; backend: string; live: boolean }) {
+  const { data, error, reload } = usePolling(() => branchesApi.points(runId), POLL_MS, (p) => settled(live, p));
+  const of = data?.branch_of ?? undefined;
+  // A target without branch points says nothing of them: a run of it looks as it always did.
+  const shown = data !== undefined && (data.available || data.branches.length > 0);
+  const root = of !== undefined ? w.branchRoot : shown && data.branches.length > 0 ? { caption: w.ROOT_WITH_BRANCHES } : undefined;
+  return (
+    <>
+      {of !== undefined && (
+        <p className="branch-of">
+          {'This run is a branch: '}
+          <BranchPlace branch={of} />
+        </p>
+      )}
+      <SavedPointPanel runId={runId} backend={backend} live={live} root={root} />
+      {error !== undefined && data !== undefined && <LoadFailed what="the run's branches" message={error} />}
+      {shown && (
+        <Branches
+          points={data}
+          start={async (body) => {
+            await branchesApi.start(runId, body);
+            reload();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The run page's saved points: the one its seeds start from and, for a target that has them, the points inside its trials. */
+export function RunPointsPanel(props: { runId: string; backend: string; live: boolean }) {
+  return hasSharedPoint(props.backend) ? <WithPoints key={`${props.runId}:${props.live}`} {...props} /> : <SavedPointPanel {...props} />;
+}
