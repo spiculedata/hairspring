@@ -230,7 +230,8 @@ fn a_test_that_could_not_be_started_is_an_error_and_not_a_finding() {
 fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
     let body = "O0 one\nE0 two\nHS_SVC_END 0 1\nHS_EXIT 4 0\n";
     let serial = parse(format!("HS_JOB 1 rc=0\n{body}").as_bytes(), false);
-    let params = shop().bundle_params(Some(&serial));
+    let judged = judged_at(body, false, LogEnd::Exit(4)).unwrap();
+    let params = shop().bundle_params(Some(&serial), &judged);
     let pairs: Vec<(&str, &str)> = params
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -248,7 +249,7 @@ fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
         .map(|i| format!("O0 {i} {}\n", "x".repeat(500)))
         .collect();
     let serial = parse(long.as_bytes(), false);
-    let params = shop().bundle_params(Some(&serial));
+    let params = shop().bundle_params(Some(&serial), &judged);
     let output = &params
         .iter()
         .find(|(k, _)| k == "service_output.db")
@@ -259,6 +260,37 @@ fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
         "{}",
         output.len()
     );
+}
+
+#[test]
+fn a_bundle_says_of_the_test_only_what_the_judge_believed() {
+    let both = "HS_SVC_END 0 1\nHS_EXIT 0 0\n";
+    let killed = "HS_SVC_END 0 1\nHS_EXIT 0 9\n";
+    for (body, is_over_time, end, says) in [
+        (both, false, LogEnd::Exit(0), "code 0"),
+        (killed, false, LogEnd::Exit(137), "signal 9"),
+        (both, false, LogEnd::Exit(1), "not known"),
+        (both, false, LogEnd::BranchLimit, "not known"),
+        (both, true, LogEnd::Unchecked, "not known"),
+        ("HS_SVC_END 0 1\n", true, LogEnd::Unchecked, "still running"),
+        (
+            "HS_SVC_END 0 1\n",
+            false,
+            LogEnd::BranchLimit,
+            "still running",
+        ),
+    ] {
+        let judged = judged_at(body, is_over_time, end).unwrap();
+        assert!(
+            matches!(judged.verdict, Verdict::Violation(_)),
+            "{judged:?}"
+        );
+        let serial = parse(format!("HS_JOB 1 rc=0\n{body}").as_bytes(), false);
+        let params = shop().bundle_params(Some(&serial), &judged);
+        let end_of = |key: &str| params.iter().find(|(k, _)| k == key).unwrap().1.as_str();
+        assert_eq!(end_of("service_end.check"), says, "{body} {end:?}");
+        assert_eq!(end_of("service_end.db"), "code 1");
+    }
 }
 
 fn verdict_of(console: &str) -> Option<Verdict> {

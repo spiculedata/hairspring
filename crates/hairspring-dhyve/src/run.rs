@@ -760,8 +760,9 @@ fn run_loop(
             }
             Verdict::Violation(message) | Verdict::Deadlock(message) => {
                 let project = session.project.as_ref();
-                let of_seed =
-                    project.map_or_else(Vec::new, |p| p.bundle_params(trial.serial.as_ref()));
+                let of_seed = project.map_or_else(Vec::new, |p| {
+                    p.bundle_params(trial.serial.as_ref(), &judged)
+                });
                 let failed = failure(
                     spec,
                     seed,

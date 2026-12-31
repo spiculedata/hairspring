@@ -287,8 +287,13 @@ impl Project {
         })
     }
 
-    /// For the bundle of a finding: how each service ended, and the end of what it printed in the trial.
-    pub(crate) fn bundle_params(&self, serial: Option<&Serial>) -> Vec<(String, String)> {
+    /// For the bundle of a finding: how each service ended, and the end of what it printed in the trial. The test's end is what
+    /// `judged` says: with an exit line that the judge did not believe, it is not known.
+    pub(crate) fn bundle_params(
+        &self,
+        serial: Option<&Serial>,
+        judged: &Judged,
+    ) -> Vec<(String, String)> {
         let Some(serial) = serial else {
             return Vec::new();
         };
@@ -296,13 +301,12 @@ impl Project {
         let mut params = Vec::new();
         for (n, service) in log.services.iter().enumerate() {
             let name = &self.names[n];
-            let end = match (n == self.test, service.end, serial.exit) {
-                (true, _, Some(exit)) => match exit.signal {
-                    Some(signal) => format!("signal {signal}"),
-                    None => code_text(exit.code.unwrap_or_default()),
-                },
-                (false, Some(code), _) => code_text(code),
-                _ => "still running".to_string(),
+            let end = match (n == self.test, judged.signal, judged.exit_code) {
+                (true, Some(signal), _) => format!("signal {signal}"),
+                (true, None, Some(code)) => code_text(code),
+                (true, None, None) if serial.exit.is_some() => "not known".to_string(),
+                (true, None, None) => "still running".to_string(),
+                (false, ..) => service.end.map_or("still running".to_string(), code_text),
             };
             params.push((format!("service_end.{name}"), end));
             let lines = service.output.iter().filter(|l| !l.is_empty());

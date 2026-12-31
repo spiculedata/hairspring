@@ -69,11 +69,11 @@ struct Read<'a> {
     ends: Option<Vec<(&'a str, End)>>,
 }
 
-fn read<'a>(serial: &Serial, framed: bool, project: Option<&'a Project>) -> Read<'a> {
-    if let Some(project) = project {
-        return read_services(serial, project);
+fn read<'a>(serial: &Serial, evidence: &Evidence<'a>) -> Read<'a> {
+    if let Some(project) = evidence.project {
+        return read_services(serial, evidence.judged, project);
     }
-    if !framed {
+    if !evidence.framed {
         return Read {
             props: props_of_lines(&serial.lines),
             main: Streams {
@@ -98,19 +98,22 @@ fn read<'a>(serial: &Serial, framed: bool, project: Option<&'a Project>) -> Read
     }
 }
 
-/// How each service ended, in the plan's order. A console with a part missing may lack an end, so then nothing is said.
+/// How each service ended, in the plan's order. A console with a part missing may lack an end, so then nothing is said. Nor is
+/// it when there is an exit line that the judge did not believe: the test's end is what `judged` says and nothing else.
 fn ends<'a>(
     serial: &Serial,
+    judged: &Judged,
     log: &ComposeLog,
     project: &'a Project,
 ) -> Option<Vec<(&'a str, End)>> {
-    if serial.truncated || log.malformed > 0 || log.has_stray || log.has_event_gap {
+    let is_whole = !serial.truncated && log.malformed == 0 && !log.has_stray && !log.has_event_gap;
+    let of_test = (judged.signal.map(End::Signal)).or(judged.exit_code.map(End::Code));
+    if !is_whole || !log.has_job || (serial.exit.is_some() && of_test.is_none()) {
         return None;
     }
     let end = |n: usize| {
         if n == project.test {
-            let exit = serial.exit?;
-            return exit.signal.map(End::Signal).or(exit.code.map(End::Code));
+            return of_test;
         }
         // One that others wait for had ended with 0 before the save, or there would be no save.
         let before_the_save = project.is_job[n].then_some(0);
@@ -127,7 +130,7 @@ fn ends<'a>(
     ends.iter().all(is_real).then_some(ends)
 }
 
-fn read_services<'a>(serial: &Serial, project: &'a Project) -> Read<'a> {
+fn read_services<'a>(serial: &Serial, judged: &Judged, project: &'a Project) -> Read<'a> {
     let log = ComposeLog::of_trial(&serial.lines, project.names.len());
     let streams = |service: &ServiceLog| Streams {
         stdout: stream(&service.stdout),
@@ -143,7 +146,7 @@ fn read_services<'a>(serial: &Serial, project: &'a Project) -> Read<'a> {
             .filter(|(n, _)| *n != project.test)
             .map(|(_, (name, service))| (name.as_str(), streams(service)))
             .collect(),
-        ends: ends(serial, &log, project),
+        ends: ends(serial, judged, &log, project),
     }
 }
 
@@ -194,7 +197,7 @@ impl Records {
         let Some(serial) = evidence.serial else {
             return bare;
         };
-        let read = read(serial, evidence.framed, evidence.project);
+        let read = read(serial, evidence);
         let counted = self.counted(
             TrialReport {
                 work_ops: read.props.total_work(),

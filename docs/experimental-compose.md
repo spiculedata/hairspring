@@ -245,7 +245,8 @@ the project.
 | A service wrote more output than is kept | no answer: make it print less. A failure it reported could be in the part that was lost |
 
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
-has its last lines (`service_output.NAME`). What packing left out or changed is repeated beside the finding, because it can be the reason for it.
+has its last lines (`service_output.NAME`). For the test it says `not known` when the
+trial did not end in the way that the test reported. What packing left out or changed is repeated beside the finding, because it can be the reason for it.
 
 The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
 The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.

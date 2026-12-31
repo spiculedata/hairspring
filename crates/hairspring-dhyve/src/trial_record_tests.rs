@@ -1,5 +1,6 @@
 //! What a trial's record keeps, with the rates switched off (as shipped) and on.
 use super::*;
+use crate::runlog::LogEnd;
 use crate::serial::parse;
 use hairspring_engine::kept_output::{INCOMPLETE_KEY, INCOMPLETE_NOTE, OUTPUT_STREAM_BYTES};
 use hairspring_engine::verdict::Verdict;
@@ -91,8 +92,14 @@ fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() 
     project.is_job[1] = true;
     let ends = |console: &str| {
         let serial = parse(console.as_bytes(), false);
+        let exit = serial.exit.unwrap();
+        let judged = Judged {
+            exit_code: exit.code,
+            signal: exit.signal,
+            ..judged(0)
+        };
         let evidence = Evidence {
-            judged: &judged(0),
+            judged: &judged,
             serial: Some(&serial),
             framed: false,
             project: Some(&project),
@@ -107,6 +114,97 @@ fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() 
     assert!(broken.is_null(), "an end may be missing: {broken}");
     let absurd = ends("HS_JOB 1 rc=0\nHS_SVC_END 0 256\nHS_EXIT 0 0\n");
     assert!(absurd.is_null(), "no program ends with that: {absurd}");
+}
+
+#[test]
+fn the_ends_never_say_more_than_the_judge_believed() {
+    let project = crate::compose_judge::tests::shop();
+    let test_ended = serde_json::json!([{"name": "check", "code": 3}]);
+    let web_ended = serde_json::json!([{"name": "web", "code": 1}]);
+    const START: &str = "HS_JOB 1 rc=0\nHS_SVC 2 check\n";
+    for (what, trial, is_over_time, end, says) in [
+        (
+            "an exit that is believed",
+            "HS_EXIT 3 0\n",
+            false,
+            LogEnd::Exit(3),
+            test_ended,
+        ),
+        (
+            "no time left and no exit",
+            "HS_SVC_END 1 1\n",
+            true,
+            LogEnd::Unchecked,
+            web_ended,
+        ),
+        (
+            "no time left",
+            "HS_EXIT 0 0\n",
+            true,
+            LogEnd::Unchecked,
+            Value::Null,
+        ),
+        (
+            "the VM ended in another way",
+            "HS_SVC_END 0 1\nHS_EXIT 0 0\n",
+            false,
+            LogEnd::Exit(1),
+            Value::Null,
+        ),
+        (
+            "two exits",
+            "HS_EXIT 0 0\nHS_EXIT 0 0\n",
+            false,
+            LogEnd::Exit(0),
+            Value::Null,
+        ),
+        (
+            "no branches left",
+            "HS_EXIT 0 0\n",
+            false,
+            LogEnd::BranchLimit,
+            Value::Null,
+        ),
+    ] {
+        let serial = parse(format!("{START}{trial}").as_bytes(), false);
+        let judged = project.judge_log(&serial, is_over_time, end, 30).unwrap();
+        let evidence = Evidence {
+            judged: &judged,
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        let row = Records::default().row(0, 7, ReportedVerdict::Violation, "", 5, &evidence);
+        assert_eq!(output(&row)["ends"], says, "{what}: {judged:?}");
+    }
+    for (what, console, is_cut) in [
+        (
+            "no job line",
+            "HS_SVC 2 check\nHS_EXIT 0 0\n".to_string(),
+            false,
+        ),
+        ("cut", format!("{START}HS_EXIT 0 0\n"), true),
+        (
+            "a gap in the events",
+            format!("{START}HS_EVENT 2 5 healthy 0 -\nHS_EXIT 0 0\n"),
+            false,
+        ),
+        (
+            "two codes for one end",
+            format!("{START}HS_SVC_END 0 1\nHS_EVENT 1 5 end 0 2\nHS_EXIT 0 0\n"),
+            false,
+        ),
+    ] {
+        let serial = parse(console.as_bytes(), is_cut);
+        let evidence = Evidence {
+            judged: &judged(0),
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        let row = Records::default().row(0, 7, PASS, "", 5, &evidence);
+        assert!(output(&row)["ends"].is_null(), "{what}");
+    }
 }
 
 fn output(row: &TrialReport) -> Value {
