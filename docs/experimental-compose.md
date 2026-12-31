@@ -221,6 +221,11 @@ available on this backend; to look at a finding again, run its seed again.
    ended with 0 if another service waits for it with `service_completed_successfully`, the machine is saved. This start happens once and is the same for every seed.
 3. For each seed the saved machine goes on, and the test starts with that seed.
 
+**A difference from Docker:** a service that ends with 0 before the save, while no other service waits for it with
+`service_completed_successfully`, stops the start, and no seed runs. Docker would go on without it. It may be a server that ended
+without a word, so it is not taken for one that has done its work. If it is meant to do one job and end, name it in the `depends_on`
+of the service that needs it, with that condition, and pack the project again.
+
 Nothing is kept from one seed to the next, in files or volumes. The services can't reach the internet, the host or anything else outside
 the project.
 

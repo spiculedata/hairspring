@@ -32,6 +32,16 @@ pub struct Manifest {
     pub test: String,
 }
 
+/// The hash becomes the name of a member, which messages show.
+fn sha256(value: &Value) -> Result<String, String> {
+    let is_digit = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    let hash = text(value)?;
+    match hash.len() == 64 && hash.bytes().all(is_digit) {
+        true => Ok(hash),
+        false => Err("its manifest has a hash that is none".into()),
+    }
+}
+
 /// The fields of `value`, which must be exactly `names`.
 fn fields<'a, const N: usize>(
     value: &'a Value,
@@ -75,11 +85,11 @@ impl Manifest {
         }
         Ok(Manifest {
             members: list(members, |value| {
-                let [name, size, sha256] = fields(value, ["name", "size", "sha256"])?;
+                let [name, size, hash] = fields(value, ["name", "size", "sha256"])?;
                 Ok(Member {
                     name: text(name)?,
                     size: size.as_u64().ok_or(UNKNOWN)?,
-                    sha256: text(sha256)?,
+                    sha256: sha256(hash)?,
                 })
             })?,
             notices: list(notices, text)?,

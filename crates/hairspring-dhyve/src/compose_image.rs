@@ -23,7 +23,7 @@ use hairspring_pack::cpio::read::{Head, What};
 use hairspring_pack::manifest::Manifest;
 use hairspring_pack::plan::Plan;
 use hairspring_pack::read::{read, Tree, Visit};
-use hairspring_pack::BIND_ENTRY;
+use hairspring_pack::{BIND_ENTRY, MAX_ALL_NAMES_BYTES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
@@ -102,6 +102,8 @@ struct Count {
     /// The image and the folder in it of each volume, by the first service that has the volume.
     volume_folders: BTreeSet<(usize, usize, Vec<u8>)>,
     kinds: [bool; 2],
+    /// Bytes of all names.
+    names: u64,
 }
 
 impl Visit for Count {
@@ -126,6 +128,15 @@ impl Visit for Count {
     fn entry(&mut self, tree: Tree, head: &Head, _: &mut dyn Read) -> Result<(), String> {
         let bytes = bytes_of(&head.what);
         self.tree.add(bytes);
+        self.names += head.name.len() as u64;
+        // The packer has the same limits. They are here so that no pack keeps a host busy for long.
+        let most = TreeLimits::for_memory(DHYVE_MAX_MEMORY_MIB).entries as u64;
+        if self.tree.entries > most || self.names > MAX_ALL_NAMES_BYTES {
+            return Err(format!(
+                "it has more than {most} files, or {} MiB of names, which is the most that the largest `memory_mib` holds",
+                MAX_ALL_NAMES_BYTES / MIB
+            ));
+        }
         match tree {
             Tree::Image(image) => {
                 let is_below = |(of, _, folder): &&(usize, usize, Vec<u8>)| {

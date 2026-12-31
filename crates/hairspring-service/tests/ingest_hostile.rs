@@ -272,11 +272,12 @@ fn a_kept_output_may_say_how_services_ended() {
     let job = lease(&svc, &engine, &local());
     let ends = [("db", End::Code(255)), ("check", End::Signal(9))];
     let most = [("db", End::Code(0)); MAX_ENDS];
+    let mut rec = Recorder::new();
     let reports: Vec<_> = [&ends[..], &most[..], &[]]
         .iter()
         .zip(1..)
         .map(|(ends, seq)| {
-            let mut report = one(seq);
+            let mut report = rec.pass(seq, &props("a.id", AssertKind::Always, 3, 0));
             report.output = Some(output_json_with_ends(Printed::default(), &[], Some(ends)));
             report
         })

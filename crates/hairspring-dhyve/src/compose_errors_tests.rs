@@ -117,3 +117,24 @@ fn a_start_that_took_too_long_names_the_services_that_were_waited_for() {
         "{full}"
     );
 }
+
+#[test]
+fn a_job_that_the_guest_says_it_waits_for_is_named() {
+    let log = log(&[
+        "HS_SVC 0 db",
+        "HS_SVC_CHECK 0 0",
+        "HS_SVC 1 web",
+        "HS_SVC_WAIT 1",
+        "HS_SVC_WAIT 1",
+    ]);
+    let mut project = shop();
+    project.has_check = vec![true, false, false]; // web is a job that another service waits for
+    let said = not_ready_in_time(300, &log, &project).to_string();
+    assert!(said.contains("Still waiting for: web"), "{said}");
+}
+
+#[test]
+fn a_one_shot_service_that_nobody_waits_for_is_told_what_to_do() {
+    let said = failed(&["HS_SVC_FAIL 0 ended 0", "HS_LAUNCH_FAIL service-ended 0"]);
+    assert!(said.contains("service_completed_successfully"), "{said}");
+}

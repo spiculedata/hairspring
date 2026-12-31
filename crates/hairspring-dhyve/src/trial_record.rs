@@ -104,7 +104,7 @@ fn ends<'a>(
     log: &ComposeLog,
     project: &'a Project,
 ) -> Option<Vec<(&'a str, End)>> {
-    if serial.truncated || log.malformed > 0 || log.has_stray {
+    if serial.truncated || log.malformed > 0 || log.has_stray || log.has_event_gap {
         return None;
     }
     let end = |n: usize| {

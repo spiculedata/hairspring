@@ -4,8 +4,8 @@ use hairspring_engine::config::DHYVE_MAX_MEMORY_MIB;
 
 const PAGE: u64 = 4096;
 const MIB: u64 = 1024 * 1024;
-/// The most that the names of all files may take in this command's own memory.
-const MAX_NAMES: u64 = 64 * MIB;
+/// They are in this command's own memory.
+const MAX_NAMES: u64 = hairspring_pack::MAX_ALL_NAMES_BYTES;
 
 /// What was counted: whole pages, because that is what the guest gives a file, and names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

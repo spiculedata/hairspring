@@ -239,3 +239,61 @@ fn the_hash_is_that_of_the_whole_file_and_nothing_follows_the_end() {
     pack.push(1);
     assert!(hash(&pack).unwrap_err().contains("after its end"));
 }
+
+struct Nothing;
+
+impl Visit for Nothing {
+    fn plan(&mut self, _: &Manifest, _: &Plan, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn entry(&mut self, _: Tree, _: &Head, _: &mut dyn Read) -> Result<(), String> {
+        Ok(())
+    }
+    fn file(&mut self, _: usize, _: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_error_has_no_control_characters_of_the_pack_and_is_short() {
+    const ESCAPES: &str = "\u{1b}]0;owned\u{7}\u{1b}[2J";
+    let mut p = parts();
+    p.manifest["members"][1]["sha256"] = ESCAPES.into();
+    p.manifest["members"][1]["name"] = image_member(ESCAPES).into();
+    for service in 0..2 {
+        p.manifest["services"][service]["member"] = image_member(ESCAPES).into();
+    }
+    let named = |name: &str| {
+        let plan = PLAN.replace("service 0 db service", &format!("service 0 {name} service"));
+        Plan::parse(&plan).unwrap_err()
+    };
+    for said in [
+        read(&p.pack()[..], &mut Nothing).unwrap_err(),
+        named("%1B%5D0%3Bowned%07%1B%5B2J"),
+        named(&"a".repeat(900_000)),
+    ] {
+        assert!(
+            !said.contains(char::is_control) && said.len() < 300,
+            "{}",
+            said.len()
+        );
+    }
+    assert!(named("%1B").starts_with("service 0: "));
+}
+
+#[test]
+fn what_no_service_uses_is_refused() {
+    let extra = archive(&[("unused", S_IFREG | 0o644, b"x")]);
+    let bind = archive(&[("data", S_IFREG | 0o644, b"x")]);
+    for (place, name, bytes) in [
+        (2, image_member(&sha256(&extra)), extra),
+        (3, bind_member(1), bind),
+        (4, file_member(1), b"x".to_vec()),
+    ] {
+        let mut p = parts();
+        p.members.insert(place, (name.clone(), bytes));
+        p.list();
+        let said = read(&p.pack()[..], &mut Nothing).unwrap_err();
+        assert!(said.contains("no service uses"), "{name}: {said}");
+    }
+}

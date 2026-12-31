@@ -41,6 +41,22 @@ fn sample() -> TestPack {
         .with_bind(vec![TestFile::file("data", b"one file")])
         .with_secret(b"s3cret")
         .change_service(0, volume)
+        .change_service(1, |web| {
+            let bind = |index: usize| hairspring_pack::plan::Mount {
+                index,
+                path: format!("/bind{index}"),
+                read_only: true,
+            };
+            web.image = 1;
+            web.binds = vec![bind(0), bind(1)];
+            web.files = vec![hairspring_pack::plan::File {
+                index: 0,
+                path: "/run/secrets/pw".into(),
+                mode: 0o444,
+                uid: 0,
+                gid: 0,
+            }];
+        })
 }
 
 fn build(name: &str, pack: &TestPack) -> (PathBuf, Vec<Entry>) {
@@ -194,5 +210,28 @@ fn a_pack_that_is_not_whole_or_changes_leaves_no_image() {
     );
     for bad in [dir.join("none"), dir.clone()] {
         assert!(check(&bad).is_err());
+    }
+}
+
+#[test]
+fn a_pack_with_very_many_images_or_files_is_refused_before_it_is_read_through() {
+    let mut many = TestPack::shop();
+    for n in 0..500 {
+        many = many.with_image(vec![TestFile::dir(&format!("d{n}"))]);
+    }
+    let files = (0..180_000).map(|n| TestFile::file(&format!("f{n}"), b""));
+    for (what, pack, says) in [
+        ("images", many, "that no service uses"),
+        (
+            "files",
+            TestPack::shop().with_image(files.collect()),
+            "more than 180000 files",
+        ),
+    ] {
+        let path = std::env::temp_dir().join(format!("hs-many-{what}-{}", std::process::id()));
+        std::fs::write(&path, pack.bytes()).unwrap();
+        let said = check(&path).err().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        assert!(said.contains(says), "{said}");
     }
 }

@@ -3,9 +3,10 @@
 //! before [`read`] has returned without an error.
 use crate::cpio::read::{Head, Reader as Archive};
 use crate::manifest::{self, Manifest, Member};
-use crate::plan::{self, Plan, Role, MAX_PLAN_BYTES};
+use crate::plan::{self, Plan, Role, Service, MAX_PLAN_BYTES};
 use crate::{bind_member, file_member, image_member, tar, BIND_ENTRY, MAX_SECRET_BYTES};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::io::Read;
 
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
@@ -130,6 +131,9 @@ fn compare(manifest: &Manifest, plan: &Plan, counts: [usize; 3]) -> Result<(), S
             && service.binds.iter().all(|b| b.index < binds)
             && service.files.iter().all(|f| f.index < files)
     };
+    let used = |indexes: fn(&Service) -> Vec<usize>| -> BTreeSet<usize> {
+        plan.services.iter().flat_map(indexes).collect()
+    };
     let is_said = |place: usize| {
         let (service, said) = (&plan.services[place], &manifest.services[place]);
         service.name == said.service
@@ -142,6 +146,14 @@ fn compare(manifest: &Manifest, plan: &Plan, counts: [usize; 3]) -> Result<(), S
         || !places.clone().all(is_said)
     {
         return Err("its plan and its manifest do not say the same".into());
+    }
+    let counts_used = [
+        used(|s| vec![s.image]).len(),
+        used(|s| s.binds.iter().map(|b| b.index).collect()).len(),
+        used(|s| s.files.iter().map(|f| f.index).collect()).len(),
+    ];
+    if counts_used != counts {
+        return Err("it has an image, folder or file that no service uses".into());
     }
     Ok(())
 }

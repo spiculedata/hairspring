@@ -161,6 +161,12 @@ impl Project {
         if log.has_stray {
             return Some(STRAY_TEXT.into());
         }
+        if !log.has_job || !log.services[self.test].started {
+            return Some("the console does not show that the test was started".into());
+        }
+        if log.has_event_gap {
+            return Some("the console lacks a line about the services, or has one twice".into());
+        }
         for (n, service) in log.services.iter().enumerate() {
             let props = props_of_lines(&service.output);
             if props.is_degraded() {

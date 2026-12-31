@@ -29,6 +29,9 @@ pub const MAX_NAME_BYTES: usize = 4000;
 /// The longest name of one file or folder. No Linux file system takes more.
 pub const MAX_COMPONENT_BYTES: usize = 255;
 
+/// The most that the names of all files in a pack may take.
+pub const MAX_ALL_NAMES_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The largest secret or config. Docker's own limit for one is half of it.
 pub const MAX_SECRET_BYTES: u64 = 1024 * 1024;
 

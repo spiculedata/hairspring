@@ -141,11 +141,13 @@ fn the_limits_hold_at_the_last_value_and_not_one_further() {
         };
         plan(vec![one]).to_text()
     };
+    let word = |bytes: usize| format!("A={}", "x".repeat(bytes - 2));
     assert!(with_env(vec!["A=".into(); MAX_WORDS - 1]).is_ok());
     assert!(with_env(vec!["A=".into(); MAX_WORDS]).is_err());
-    assert!(with_env(vec!["x".repeat(MAX_WORD_BYTES)]).is_ok());
-    assert!(with_env(vec!["x".repeat(MAX_WORD_BYTES + 1)]).is_err());
-    let said = with_env(vec![" ".repeat(MAX_WORD_BYTES); 6]).unwrap_err();
+    assert!(with_env(vec![word(MAX_WORD_BYTES)]).is_ok());
+    assert!(with_env(vec![word(MAX_WORD_BYTES + 1)]).is_err());
+    let spaces = format!("A={}", " ".repeat(MAX_WORD_BYTES - 2));
+    let said = with_env(vec![spaces; 6]).unwrap_err();
     assert!(said.contains("1024 KiB is the most"), "{said}");
 }
 
@@ -202,7 +204,7 @@ fn what_the_guest_would_refuse_is_refused_here() {
         ("256 is the most", |s, over| {
             s.hosts = vec![host("a", "::1"); 256 + usize::from(over)]
         }),
-        ("memory limit of 0", |s, over| {
+        ("1 to 999999999999999999 bytes", |s, over| {
             s.memory = Some(u64::from(!over))
         }),
         ("1 to 128", |s, over| {
@@ -265,7 +267,7 @@ fn a_plan_reads_back_as_it_was_written() {
     check.tmpfs = vec![tmpfs("/t", Some(9), None), tmpfs("/u", None, Some(0o1777))];
     check.tmpfs[1].read_only = true;
     (check.read_only, check.init) = (true, true);
-    check.memory = Some(u64::MAX);
+    check.memory = Some(MAX_LIMIT_BYTES);
     check.after = vec![(0, Until::Healthy)];
     let plan = plan(vec![db, check]);
     assert_eq!(Plan::parse(&plan.to_text().unwrap()), Ok(plan));

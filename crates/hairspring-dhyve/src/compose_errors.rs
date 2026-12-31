@@ -8,6 +8,8 @@ use crate::ready_errors::tail_of;
 use hairspring_engine::config::DHYVE_MAX_READY_TIMEOUT_SECS;
 
 const NO_SEED: &str = "No seed was run; this is not a finding.";
+/// What to do about a service that did its work and ended, when no other service says that it waits for that.
+const ONE_SHOT: &str = " If it is meant to do one job and end, name it in the `depends_on` of the service that needs it, with `condition: service_completed_successfully`, and pack the project again.";
 /// What the supervisor reports for a health check that took longer than it may.
 const CHECK_TOO_LONG: i32 = 124;
 /// And for one whose program could not be started.
@@ -98,8 +100,9 @@ fn of_service(
             )
         }
         "service-ended" => format!(
-            "Service {name} ended with {} before all services were ready. {NO_SEED}",
-            code_text(failure.number)
+            "Service {name} ended with {} before all services were ready. {NO_SEED}{}",
+            code_text(failure.number),
+            if failure.number == 0 { ONE_SHOT } else { "" }
         ),
         "oom-before-ready" => format!(
             "The guest ran out of memory before the services were ready, and service {name} lost a process. {NO_SEED} Raise `memory_mib`, or make the services use less."
@@ -146,17 +149,20 @@ pub(crate) fn start_failure(log: &ComposeLog, project: &Project) -> Option<Infra
     })
 }
 
-/// The text for a trial in which the guest could not go on after the save; None when it did.
+/// The text for a trial in which the guest could not go on after the save; None when it did. A service that failed is enough:
+/// the line after it can be lost.
 pub(crate) fn trial_failure(log: &ComposeLog, project: &Project) -> Option<String> {
-    let (stage, number) = log.launch_failure.as_ref()?;
-    Some(match &log.service_failure {
-        Some(failure) => format!(
+    if let Some(failure) = &log.service_failure {
+        return Some(format!(
             "service {} could not be started after the save: {}",
             project.names[failure.service],
             cause_text(failure)
-        ),
-        None => format!("the guest could not go on after the save (stage {stage}, error {number})"),
-    })
+        ));
+    }
+    let (stage, number) = log.launch_failure.as_ref()?;
+    Some(format!(
+        "the guest could not go on after the save (stage {stage}, error {number})"
+    ))
 }
 
 /// The services that were waited for, and the one of them to show the output of.
@@ -178,6 +184,12 @@ fn waited_for(log: &ComposeLog, project: &Project) -> (String, Option<usize>) {
                 None => "no health check has ended".into(),
             };
             waiting.push(format!("{name} ({check})"));
+            shown.get_or_insert(n);
+        } else if !project.has_check[n]
+            && service.end.is_none()
+            && (service.waited_for || project.is_job[n])
+        {
+            waiting.push(format!("{name} (has not ended yet)"));
             shown.get_or_insert(n);
         }
     }

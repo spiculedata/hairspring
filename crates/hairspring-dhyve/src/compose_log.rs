@@ -56,6 +56,10 @@ pub(crate) struct ServiceLog {
     pub check_output: Vec<Vec<u8>>,
     pub last_check: Option<i32>,
     pub end: Option<i32>,
+    /// The end that the next event about it has to tell of.
+    untold_end: Option<i32>,
+    /// The guest said that the start waits for it.
+    pub waited_for: bool,
     pub killed: Option<Killed>,
     pub cut: bool,
 }
@@ -89,6 +93,11 @@ pub(crate) struct ComposeLog {
     pub exits: usize,
     /// After the trial began there is a line that nothing in the guest is meant to write.
     pub has_stray: bool,
+    /// There is a job line, with which a trial begins.
+    pub has_job: bool,
+    /// The number of the last event, and whether one is missing, twice there, or tells of an end that has no line of its own.
+    last_event: u64,
+    pub has_event_gap: bool,
     /// Frames that could not be read back, and lines that began and never ended.
     pub malformed: u32,
 }
@@ -129,8 +138,11 @@ fn bytes_of(text: &str) -> Option<u64> {
     (bytes.to_string() == text).then_some(bytes)
 }
 
-/// `<service>`, or `<service>/<network>` for a link that was cut or healed.
-fn is_target(text: &str, services: usize) -> bool {
+/// `<service>`, or `<service>/<network>` for a link that was cut or healed; `-` when the time for faults begins or ends.
+fn is_target(kind: &str, text: &str, services: usize) -> bool {
+    if text == "-" {
+        return matches!(kind, "go" | "over");
+    }
     let (service, network) = text.split_once('/').unwrap_or((text, "0"));
     number_of(service, services).is_some() && number_of(network, MAX_NETWORKS).is_some()
 }
@@ -143,35 +155,33 @@ fn is_word(text: &str) -> bool {
 impl ComposeLog {
     /// The console of the start, up to the save.
     pub(crate) fn of_start(lines: &[Vec<u8>], services: usize) -> ComposeLog {
-        ComposeLog::read(lines, services)
+        ComposeLog::read(lines, services, None)
     }
 
-    /// The console of a trial: what comes after the save. A line the guest does not write counts from the job line on; what the
-    /// kernel says before that is not looked at.
+    /// The console of a trial: what comes after the save, which is at the last ready line before the first job line. A line
+    /// that the guest does not write counts from the job line on; what the kernel says before that is not looked at.
     pub(crate) fn of_trial(lines: &[Vec<u8>], services: usize) -> ComposeLog {
-        let saved = lines.iter().rposition(|l| l == READY);
-        let lines = &lines[saved.map_or(0, |at| at + 1)..];
-        let mut log = ComposeLog::read(lines, services);
         let job = lines.iter().position(|l| l.starts_with(JOB));
-        let mut scratch = log.clone();
-        log.has_stray = job.is_some_and(|job| {
-            let after = lines[job + 1..].iter();
-            after
-                .filter(|l| !l.is_empty() && frame_of(l, services).is_none())
-                .any(|l| scratch.own_line(l).is_none())
-        });
-        log
+        let saved = match job {
+            Some(job) => lines[..job].iter().rposition(|l| l == READY),
+            None => lines.iter().position(|l| l == READY),
+        };
+        let from = saved.map_or(0, |at| at + 1);
+        ComposeLog::read(&lines[from..], services, job.map(|job| job - from))
     }
 
-    fn read(lines: &[Vec<u8>], services: usize) -> ComposeLog {
+    /// `job` is the place of the job line.
+    fn read(lines: &[Vec<u8>], services: usize, job: Option<usize>) -> ComposeLog {
         let mut log = ComposeLog {
             services: vec![ServiceLog::default(); services],
+            has_job: job.is_some(),
             ..ComposeLog::default()
         };
         let mut begun: BTreeMap<(u8, usize), Vec<u8>> = BTreeMap::new();
-        for line in lines {
+        for (place, line) in lines.iter().enumerate() {
             let Some((letter, service, goes_on, text)) = frame_of(line, services) else {
-                let _ = log.own_line(line);
+                let is_known = line.is_empty() || log.own_line(line).is_some();
+                log.has_stray |= !is_known && job.is_some_and(|job| place > job);
                 continue;
             };
             let (bytes, is_valid) = unescape(text);
@@ -225,7 +235,11 @@ impl ComposeLog {
             ["HS_OOM"] => self.guest_short_of_memory = true,
             ["HS_SVC", n, _] => self.service(n)?.started = true,
             ["HS_SVC_CHECK", n, code] => self.service(n)?.last_check = Some(code_of(code)?),
-            ["HS_SVC_END", n, code] => self.service(n)?.end = Some(code_of(code)?),
+            ["HS_SVC_END", n, code] => {
+                let code = code_of(code)?;
+                let service = self.service(n)?;
+                (service.end, service.untold_end) = (Some(code), Some(code));
+            }
             ["HS_SVC_OOM", n, "guest"] => self.service(n)?.killed = Some(Killed::Guest),
             // The whole guest's want of memory decides, whatever else happened to the service, and then a kill with many files.
             ["HS_SVC_OOM", n, "limit", files, limit] => {
@@ -236,15 +250,17 @@ impl ComposeLog {
                 }
             }
             ["HS_SVC_WAIT", n] => {
-                self.service(n)?;
+                self.service(n)?.waited_for = true;
             }
             ["HS_CUT", n] => self.service(n)?.cut = true,
-            ["HS_EVENT", number, time, kind, n, _, ..] => {
-                let is_event = number.parse::<u64>().is_ok()
-                    && time.parse::<u64>().is_ok()
-                    && is_word(kind)
-                    && is_target(n, count);
-                return is_event.then_some(());
+            ["HS_EVENT", number, time, kind, n, detail, ..] => {
+                let number = number.parse::<u64>().ok()?;
+                let is_event =
+                    time.parse::<u64>().is_ok() && is_word(kind) && is_target(kind, n, count);
+                if !is_event {
+                    return None;
+                }
+                self.event(number, kind, n, detail);
             }
             ["HS_SVC_FAIL", n, what, number] if is_word(what) => {
                 let failure = ServiceFailure {
@@ -257,6 +273,16 @@ impl ComposeLog {
             _ => return None,
         }
         Some(())
+    }
+
+    /// The guest counts its events from 1, and writes the end of a service in a line of its own before the event.
+    fn event(&mut self, number: u64, kind: &str, n: &str, detail: &str) {
+        self.has_event_gap |= self.last_event.checked_add(1) != Some(number);
+        self.last_event = number;
+        if kind == "end" {
+            let told = self.service(n).and_then(|s| s.untold_end.take());
+            self.has_event_gap |= told.is_none() || told != code_of(detail);
+        }
     }
 
     /// The services that lost a process because the whole guest was short of memory; None when that did not happen.

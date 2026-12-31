@@ -112,19 +112,6 @@ fn a_service_that_others_wait_for_to_complete_may_end_with_0_and_with_nothing_el
 }
 
 #[test]
-fn a_service_that_ended_before_the_save_is_no_finding() {
-    let console =
-        "HS_SVC 0 db\nO0 migrated\nHS_SVC_END 0 0\nHS_READY\nHS_JOB 1 rc=0\nHS_EXIT 0 0\n";
-    let judged = shop().judge_log(
-        &parse(console.as_bytes(), false),
-        false,
-        LogEnd::Unchecked,
-        30,
-    );
-    assert_eq!(judged.unwrap().verdict, Verdict::Pass);
-}
-
-#[test]
 fn which_services_do_one_job_is_read_from_the_plan() {
     let text = "hs-plan 1\nservice 0 job service\nimage 0\narg a\ncwd /\nuser 0 0\nhostname job\n\
         service 1 web service\nimage 0\narg a\ncwd /\nuser 0 0\nhostname web\n\
@@ -272,4 +259,45 @@ fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
         "{}",
         output.len()
     );
+}
+
+fn verdict_of(console: &str) -> Option<Verdict> {
+    let serial = parse(console.as_bytes(), false);
+    let judged = shop().judge_log(&serial, false, LogEnd::Exit(0), 30);
+    judged.ok().map(|j| j.verdict)
+}
+
+#[test]
+fn a_console_that_says_otherwise_or_is_not_whole_is_never_a_pass() {
+    for (what, trial) in [
+        ("a second ready line after an end", "HS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\nHS_SVC_END 0 1\nHS_EVENT 1 5 end 0 1\nHS_READY\n"),
+        ("one after a broken rule", "HS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\nO1 HAIRSPRING_VIOLATION: x\nHS_READY\n"),
+        ("one after memory ran out", "HS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\nHS_OOM\nHS_READY\n"),
+        ("one after nothing", "HS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\nHS_READY\n"),
+        ("an end event without its line", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 2 6 end 0 1\n"),
+        ("a gap in the events", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 3 6 healthy 0 -\n"),
+        ("no first event", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 2 6 healthy 0 -\n"),
+        ("an event twice", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 1 5 start 2 -\n"),
+        ("a test that never started", "HS_JOB 1 rc=0\n"),
+        ("no job line", "HS_READY\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n"),
+        ("no job line and a stray one", "HS_READY\nHS_SVC 2 check\nkernel: BUG\n"),
+        ("a plan that the guest refused", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_LAUNCH_FAIL plan-value 7\n"),
+        ("a failed service without the line after it", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_SVC_FAIL 0 cable 5\n"),
+    ] {
+        let verdict = verdict_of(&format!("{trial}HS_EXIT 0 0\n"));
+        assert!(verdict.is_some() && verdict != Some(Verdict::Pass), "{what}: {verdict:?}");
+    }
+}
+
+#[test]
+fn an_honest_trial_is_a_pass() {
+    for trial in [
+        "HS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nO2 ok\n",
+        // What the guest writes when the time for faults begins and ends.
+        "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 2 6 go - -\nHS_EVENT 3 7 over - -\n",
+        "HS_SVC 0 db\nHS_SVC_END 0 0\nHS_SVC 1 web\nHS_READY\nHS_JOB 1 rc=0\nHS_SVC 2 check\n",
+    ] {
+        let verdict = verdict_of(&format!("{trial}HS_EXIT 0 0\n"));
+        assert_eq!(verdict, Some(Verdict::Pass), "{trial}");
+    }
 }

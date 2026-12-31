@@ -84,38 +84,117 @@ fn guest_sources() -> Option<PathBuf> {
     folder.join("hs_plan.c").exists().then_some(folder)
 }
 
+/// The guest's parser as a program, in a folder that goes away with it.
+struct Guest(PathBuf);
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Guest {
+    /// None when its sources are not here.
+    fn build(name: &str) -> Option<Guest> {
+        let Some(sources) = guest_sources() else {
+            eprintln!("SKIPPED the guest's half: guest/dhyve/src/hs_plan.c is not here ({GUEST_SOURCES} can name its folder)");
+            return None;
+        };
+        let work = std::env::temp_dir().join(format!("hs-guest-{name}-{}", std::process::id()));
+        std::fs::create_dir(&work).unwrap();
+        let guest = Guest(work);
+        let work = &guest.0;
+        std::fs::write(work.join("main.c"), MAIN).unwrap();
+        let built = Command::new("cc")
+            .arg("-I")
+            .arg(&sources)
+            .arg("-o")
+            .arg(work.join("parse"))
+            .arg(work.join("main.c"))
+            .arg(sources.join("hs_plan.c"))
+            .output()
+            .expect("a C compiler");
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{said}");
+        Some(guest)
+    }
+
+    /// Why it refuses `plan`; None when it takes it.
+    fn refusal(&self, plan: &str) -> Option<String> {
+        std::fs::write(self.0.join("plan.txt"), plan).unwrap();
+        let read = Command::new(self.0.join("parse"))
+            .arg(self.0.join("plan.txt"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&read.stdout).into_owned();
+        (!read.status.success()).then_some(said)
+    }
+}
+
 #[test]
 fn the_parser_of_the_guest_takes_every_line_that_a_pack_can_have() {
     // First that the text is what this crate writes, so that a line that changes here has to change in the text too.
     let plan = Plan::parse(EVERY_LINE).unwrap();
     assert_eq!(plan.to_text().unwrap(), EVERY_LINE);
-    let Some(sources) = guest_sources() else {
-        eprintln!("SKIPPED the guest's half: guest/dhyve/src/hs_plan.c is not here ({GUEST_SOURCES} can name its folder)");
-        return;
-    };
-    let work = std::env::temp_dir().join(format!("hs-guest-parser-{}", std::process::id()));
-    std::fs::create_dir(&work).unwrap();
-    std::fs::write(work.join("main.c"), MAIN).unwrap();
-    std::fs::write(work.join("plan.txt"), EVERY_LINE).unwrap();
-    let built = Command::new("cc")
-        .arg("-I")
-        .arg(&sources)
-        .arg("-o")
-        .arg(work.join("parse"))
-        .arg(work.join("main.c"))
-        .arg(sources.join("hs_plan.c"))
-        .output()
-        .expect("a C compiler");
-    let read = Command::new(work.join("parse"))
-        .arg(work.join("plan.txt"))
-        .output();
-    let _ = std::fs::remove_dir_all(&work);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let read = read.unwrap();
-    let said = String::from_utf8_lossy(&read.stdout);
-    assert!(read.status.success(), "the guest refuses it: {said}");
+    if let Some(guest) = Guest::build("every-line") {
+        assert_eq!(guest.refusal(EVERY_LINE), None);
+    }
+}
+
+/// A plan that only one of the two parsers takes is a run that fails after its machine has started.
+#[test]
+fn both_parsers_take_and_refuse_the_same() {
+    let long = format!("net 1 {}", "a".repeat(128));
+    let too_long = format!("net 1 {}", "a".repeat(129));
+    let changes = [
+        ("", "", true),
+        ("env A=1", "env A", false),
+        ("env A=1", "env %3D1", false),
+        ("env A=1", "env ", false),
+        ("network 0 default", "network 0 ", false),
+        ("network 0 default", "network 0 a%1B%5B2J", false),
+        ("network 0 default", "network 0 a%7F", false),
+        ("network 0 default", "network 0 %C3%A9", true),
+        ("0444", "100444", false),
+        ("0444", "7777", true),
+        ("0770", "40770", false),
+        ("tmpfs /run 1024", "tmpfs /run 0", false),
+        ("tmpfs /run 1024", "tmpfs /run 1000000000000000000", false),
+        ("tmpfs /run 1024", "tmpfs /run 999999999999999999", true),
+        ("1073741824", "1000000000000000000", false),
+        ("1073741824", "0", false),
+        ("after 2 started", "after 2 started\nafter 2 started", false),
+        (
+            "after 2 started",
+            "after 2 completed\nafter 2 started",
+            false,
+        ),
+        ("tmpfs /a - - rw", "tmpfs /a - - rw\ntmpfs /a - - rw", true),
+        ("user 999 70", "user 4294967295 70", false),
+        ("arg run", "arg %+F", false),
+        ("end\n", "end\nend\n", false),
+        ("arg run\n", "arg run\r\n", false),
+        ("net 1 db", "net 1 db,db", true),
+        ("net 1 db", "net 0 db", false),
+        ("net 1 db", &long, true),
+        ("groups 70,5", "groups 1,1,1", true),
+    ];
+    let guest = Guest::build("table");
+    let mut wrong = Vec::new();
+    for (from, to, is_taken) in changes {
+        assert!(EVERY_LINE.contains(from), "{from}");
+        let plan = EVERY_LINE.replacen(from, to, usize::from(!from.is_empty()));
+        let host = Plan::parse(&plan).err();
+        if host.is_none() != is_taken {
+            wrong.push(format!("the host, {to}: {host:?}"));
+        }
+        let Some(guest) = &guest else { continue };
+        let said = guest.refusal(&plan);
+        if said.is_none() != is_taken {
+            wrong.push(format!("the guest, {to}: {said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // The one place where the host is stricter: names of over 128 bytes.
+    assert!(Plan::parse(&EVERY_LINE.replacen("net 1 db", &too_long, 1)).is_err());
 }
