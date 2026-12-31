@@ -11,7 +11,6 @@ const trialsPhrase = (n: number): string => `${formatCount(n)} ${n === 1 ? 'tria
 export const SHOWS_HEADING = 'What this run shows';
 export const DOES_NOT_SHOW_HEADING = 'What it does not show';
 export const PANEL_LABEL = 'What this run shows and does not show';
-export const OUTCOME_LABEL = 'Outcome';
 
 // ---- Runs that make no result claim ----
 export const LIVE_SHOWS = 'The run has not finished, so nothing here is a result yet.';
@@ -40,19 +39,29 @@ export const NOT_CONFIRMED_NOT = 'That a failure is confirmed: no failure of thi
 export const NO_FAILURE_NOT = 'That the target cannot fail: only those trials were run.';
 
 // ---- Sweep ----
-export const sweepCounts = (trials: number, passes: number, violations: number): string =>
-  `${trialsPhrase(trials)} ran: ${formatCount(passes)} did not fail and ${formatCount(violations)} failed.`;
+/**
+ * How many trials failed, in one sentence. A trial without a clear result is neither a failure nor a pass, so it is counted
+ * apart. ("Rated" is not used here: in the product it is for trials that sent a property report that can be rated.)
+ */
+export function sweepCounts(trials: number, passes: number, violations: number): string {
+  const unclear = trials - passes - violations;
+  if (unclear > 0) {
+    if (violations === 0) return `None of the ${formatCount(passes)} ${passes === 1 ? 'trial' : 'trials'} with a clear result failed.`;
+    const held = passes > 0 ? `, ${formatCount(passes)} did not` : '';
+    return `${formatCount(violations)} of ${trialsPhrase(trials)} failed${held}, and ${formatCount(unclear)} had no clear result.`;
+  }
+  if (trials === 1) return violations === 1 ? 'The one trial failed.' : 'The one trial did not fail.';
+  if (violations === 0) return `None of the ${trialsPhrase(trials)} failed.`;
+  return violations === trials ? `All ${trialsPhrase(trials)} failed.` : `${formatCount(violations)} of ${trialsPhrase(trials)} failed.`;
+}
 export const sweepPartialCounts = (trials: number, violations: number): string =>
-  violations > 0 ? `${trialsPhrase(trials)} ran, ${formatCount(violations)} of them failed.` : trialsRan(trials);
-export const ratedFailed = (violations: number, rated: number): string =>
-  `${formatCount(violations)} of ${formatCount(rated)} rated ${rated === 1 ? 'trial' : 'trials'} failed.`;
+  violations === 0 ? trialsRan(trials) : violations === trials && trials > 1 ? `${trialsPhrase(trials)} ran, and all of them failed.` : `${trialsPhrase(trials)} ran, ${formatCount(violations)} of them failed.`;
 export const rateForTrialsRun = (rateText: string): string => `Rate for the trials run: ${rateText}`;
 export const severalRates = (n: number): string => `${formatCount(n)} properties failed; any rate is in the property table.`;
 export const SWEEP_OUTSIDE_NOT = 'How often it fails outside these trials: the rate is for the trials run.';
-export const sweepNoFailure = (rated: number): string => `Those ${formatCount(rated)} rated ${rated === 1 ? 'trial' : 'trials'} did not fail.`;
 export const SWEEP_NO_FAILURE_NOT = 'That the target cannot fail. A sweep with no failure says only that those trials did not fail.';
-export const sweepNothingRated = (trials: number): string => `${trialsPhrase(trials)} ran; none was rated.`;
-export const SWEEP_NOTHING_RATED_NOT = 'Whether the target fails: no trial was rated.';
+export const sweepNothingRated = (trials: number): string => `${trialsPhrase(trials)} ran; none had a clear result.`;
+export const SWEEP_NOTHING_RATED_NOT = 'Whether the target fails: no trial had a clear result.';
 export const SWEEP_PARTIAL_RATE_NOT =
   'A rate: the sweep stopped when something happened, so the figures are counts only and stopping then can bias them.';
 export const SWEEP_NO_SUMMARY_NOT = 'A sweep rate: the server gave no sweep summary for this run, so no rate is stated here.';

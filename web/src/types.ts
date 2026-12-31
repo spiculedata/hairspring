@@ -15,6 +15,8 @@ export interface Capabilities {
   snapshot_branch: boolean;
   fault_injection: boolean;
   multi_process: boolean;
+  /** Absent from a server too old to send it. */
+  shared_start?: boolean;
 }
 
 /** The guest machine's settings, with the defaults filled in. */

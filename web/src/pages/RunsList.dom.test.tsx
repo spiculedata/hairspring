@@ -142,7 +142,7 @@ describe('Runs page', () => {
   });
 
   it('refuses a target the server would refuse, with the reason, and sends no request for it', async () => {
-    const fetchMock = serve(() => json({ runs: [] }));
+    const fetchMock = serve(() => json({ runs: [run(1)] }));
     vi.stubGlobal('fetch', fetchMock);
     render(<Runs />);
     await waitFor(() => expect(runUrls(fetchMock)).toHaveLength(1));

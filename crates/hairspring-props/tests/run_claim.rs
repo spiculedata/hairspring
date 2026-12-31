@@ -103,7 +103,7 @@ fn a_run_with_nothing_rated_makes_no_claim() {
     let out = claim_lines(Some(&plain()), &counts(0, 0, 4), false);
     assert_eq!(
         out[1],
-        "no claim: no rated trials, so there is nothing to claim"
+        "no claim: no trial was rated for properties, so there is nothing to claim"
     );
 }
 

@@ -1,3 +1,4 @@
+import { useSharesStart } from '../abilities';
 import { LoadFailed } from '../components/Notices';
 import { startAccess } from '../me';
 import { useMe } from '../meStore';
@@ -5,7 +6,6 @@ import { usePolling } from '../usePolling';
 import { BranchList, BranchPlace } from './BranchList';
 import { branchesApi, isGoingOn, type RunPoints } from './branches';
 import * as w from './branchWording';
-import { hasSharedPoint } from './pointModel';
 import { SavedPointPanel, type PointRoot } from './SavedPointPanel';
 import { StartBranchForm } from './StartBranchForm';
 import './branches.css';
@@ -67,5 +67,5 @@ function WithPoints({ runId, backend, live }: { runId: string; backend: string; 
 
 /** The run page's saved points: the one its seeds start from and, for a target that has them, the points inside its trials. */
 export function RunPointsPanel(props: { runId: string; backend: string; live: boolean }) {
-  return hasSharedPoint(props.backend) ? <WithPoints key={`${props.runId}:${props.live}`} {...props} /> : <SavedPointPanel {...props} />;
+  return useSharesStart(props.backend) ? <WithPoints key={`${props.runId}:${props.live}`} {...props} /> : null;
 }

@@ -34,7 +34,7 @@ function PanelView({ panel, summary }: PanelViewProps) {
           <desc id={descId}>{`${label}, cumulative by trial number: ${summary}. The same figures are in the table.`}</desc>
           <line className="coverage-grid" x1="0" y1={VIEW.height} x2={VIEW.width} y2={VIEW.height} />
           <line className="coverage-grid" x1="0" y1="0" x2={VIEW.width} y2="0" />
-          <polyline className={`coverage-line coverage-line-${panel.key}`} fill="none" points={pointsAttr(panel)} />
+          <polyline className="coverage-line" fill="none" points={pointsAttr(panel)} />
         </svg>
       </div>
     </div>

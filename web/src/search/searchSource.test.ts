@@ -72,8 +72,8 @@ describe('search.css', () => {
     expect(css).not.toMatch(/(?<!min-|max-)width:\s*\d+(px|rem)/);
   });
 
-  it('takes the whole row under the brand on a phone, so it fits 320 px', () => {
-    expect(phone).toMatch(/\.search \{[^}]*flex-basis: 100%/);
+  it('takes the width left between the mark and the Menu button on a phone, so it fits 320 px', () => {
+    expect(phone).toMatch(/\.search \{[^}]*flex: 1 1 0/);
     expect(phone).toMatch(/\.search \{[^}]*max-width: none/);
   });
 

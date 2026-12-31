@@ -7,6 +7,10 @@ describe('Loading', () => {
     expect(renderToString(<Loading what="run" />)).toContain('Loading run…');
     expect(renderToString(<Loading what="failure" />)).toContain('Loading failure…');
   });
+  it('gives a page about one record a heading before the record is there', () => {
+    expect(renderToString(<Loading what="run" title="Run" />)).toContain('<h1>Run</h1>');
+    expect(renderToString(<Loading what="runs" />)).not.toContain('<h1');
+  });
 });
 
 describe('NotFound', () => {
@@ -30,6 +34,11 @@ describe('LoadFailed', () => {
     expect(html.match(/role="alert"/g)).toHaveLength(1);
     const alert = html.slice(html.indexOf('role="alert"'));
     for (const part of ['Could not load runs', 'HTTP 500', 'Reload the page to try again']) expect(alert).toContain(part);
+  });
+  it('ends the reason with one full stop before it says what to do', () => {
+    const text = (message: string) => renderToString(<LoadFailed what="runs" message={message} />).replace(/<[^>]*>/g, '');
+    expect(text('the store is locked')).toContain('the store is locked. This page');
+    expect(text('The store is locked.')).toContain('The store is locked. This page');
   });
   it('does not tell the reader to reload a page that tries again by itself', () => {
     const html = renderToString(<LoadFailed what="runs" message="HTTP 500" retries />);

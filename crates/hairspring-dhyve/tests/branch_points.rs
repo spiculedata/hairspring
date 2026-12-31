@@ -187,10 +187,8 @@ fn other_seeds_run_from_the_point_after_the_trial_was_repeated_and_checked() {
     );
     assert!(said.iter().any(|m| m.contains("repeating the trial")));
     let bundle = &out.failure.unwrap().bundle;
-    assert!(
-        bundle.contains("branch_of=run_a/1") || bundle.contains("run_a/1"),
-        "{bundle}"
-    );
+    let bundle = Bundle::decode(bundle).unwrap();
+    assert_eq!(bundle.params["branch_of"], "run_a/1");
     nothing_left(&rig);
 }
 
@@ -587,6 +585,86 @@ fn a_seed_the_launcher_did_not_take_is_an_error_of_that_seed_and_never_a_pass() 
             assert!(t.reason.contains(says), "{name}: {}", t.reason);
         }
         assert_eq!(out.trial_log.len(), 2, "{name}");
+    }
+}
+
+const WRONG_STOP: &str = "did not stop at the count it was told to";
+
+#[test]
+fn a_seed_from_the_point_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_more_from_the_point(
+) {
+    let rig = rig("bp-wrong-seed");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    let before = rig.trials().len();
+    // The prepare, the three runs of the check, then the seeds.
+    let good = "timeline exit_odd";
+    let mut starts = vec!["user timeline"];
+    starts.extend([good; 4]);
+    starts.extend(["timeline exit_odd wrong_stop", good]);
+    from_now(&rig, &starts);
+    let asked = RunRequest::new("demo", 200).with_branch(request);
+    let out = run(&rig, &spec, asked, 3);
+    use ReportedVerdict::{Pass, Violation};
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    assert_eq!(verdicts, [(200, Pass), (201, Violation), (202, Pass)]);
+    let trials = rig.trials()[before + 3..].to_vec();
+    let from: Vec<&str> = trials
+        .iter()
+        .map(|l| l.split(" name=").next().unwrap())
+        .collect();
+    assert_eq!(
+        from,
+        [
+            "seed=200 from=400000 look=1",
+            "seed=201 from=400000 look=1",
+            "seed=201 from=400000 look=1",
+            "seed=202 from=400000 look=1",
+        ]
+    );
+    let mut names: Vec<&str> = trials
+        .iter()
+        .map(|l| l.split(" name=").nth(1).unwrap())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 4, "each start has a name of its own");
+    nothing_left(&rig);
+}
+
+#[test]
+fn a_seed_from_the_point_whose_vm_did_so_twice_is_an_error_of_that_seed() {
+    let rig = rig("bp-wrong-twice");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    let bad = "timeline exit_odd wrong_stop";
+    let starts = ["user timeline", "timeline", "timeline", "timeline", bad];
+    from_now(&rig, &starts);
+    let asked = RunRequest::new("demo", 201).with_branch(request);
+    let out = run(&rig, &spec, asked, 1);
+    assert_eq!(out.trial_log.len(), 1);
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Infra);
+    assert!(out.trial_log[0].reason.contains(WRONG_STOP), "{out:?}");
+    assert!(out.failure.is_none());
+}
+
+#[test]
+fn nothing_runs_from_the_point_when_a_run_of_the_check_did_not_stop_where_it_was_told_to() {
+    // The repeat, and the run on from the save: each is otherwise as it should be.
+    for (name, good) in [("bp-wrong-repeat", 0), ("bp-wrong-control", 2)] {
+        let rig = rig(name);
+        let spec = spec(&rig);
+        let (_, request) = parent(&rig, &spec);
+        let mut starts = vec!["user timeline"];
+        starts.extend(vec!["timeline"; good]);
+        starts.push("timeline wrong_stop");
+        from_now(&rig, &starts);
+        let count = rig.start_words().len();
+        let asked = RunRequest::new("demo", 200).with_branch(request);
+        let text = error_of(&run(&rig, &spec, asked, 2));
+        assert!(text.contains(WRONG_STOP), "{name}: {text}");
+        assert_eq!(rig.start_words().len(), count + 2 + good, "{name}: no seed");
+        nothing_left(&rig);
     }
 }
 

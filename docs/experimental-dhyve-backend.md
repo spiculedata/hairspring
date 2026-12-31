@@ -21,8 +21,8 @@ been proven about any language or program on this backend.
 
 **What exists today:** a machine check (`hairspring doctor --backend dhyve`), and `hairspring test` (with `--sweep`) for a
 `process` target that has `backend = "dhyve"` and a `rootfs`. A finding can be replayed and confirmed (`hairspring replay`,
-`hairspring confirm`; see "Checking a finding again"). An earlier version of this code was run on one FreeBSD 15.2 machine;
-no results are published. **Not available:** workers, `hairspring test --sweep --confirm` and `hairspring gc`.
+`hairspring confirm`; see "Checking a finding again").
+**Not available:** workers, `hairspring test --sweep --confirm` and `hairspring gc`.
 
 The backend is off by default. A normal build and the Linux and macOS release binaries leave it out, and a default build
 answers `unknown backend` for this name. The FreeBSD release binary has the backend compiled in;
@@ -146,7 +146,7 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **No kernel module is loaded or unloaded by Hairspring.** An operator does that. The backend runs as an ordinary user and
   never uses `sudo`.
 
-Of the capability flags `replay`, `confirm`, `strict_verify` and `multi_process` are `true`; the others are `false`. Workers and
+Of the capability flags `replay`, `confirm`, `strict_verify`, `multi_process` and `shared_start` are `true`; the others are `false`. Workers and
 `hairspring gc` do not use this backend; other seeds can be run from a moment of a trial (see "Running other seeds from a chosen moment of a trial"). A sweep runs (`hairspring test --sweep`, below). A run is reached through
 `hairspring test`. Runs on this backend are never used to back a claim.
 
@@ -416,6 +416,9 @@ and its bundle are kept, and the checkpoint is removed:
   out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
   minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
 
+*"The machine did not stop at the count it was told to; this trial gives no answer."* A seed with this error is run once more by itself, if
+the run still has time; if it still gives no answer, the run says so and the seed counts neither as a pass nor as a failure (it is under `infra`).
+
 *A program that may be missing a library.* If the program exits 127 and everything it printed is one line in the shape of
 the dynamic loader's message (glibc's `NAME: error while loading shared libraries: LIB: ...`, or musl's `Error loading
 shared library LIB: ... (needed by ...)`), the seed is reported as an error, not a finding. The message says the program
@@ -433,7 +436,7 @@ still pass.
 
 ## Checking a finding again
 
-**Experimental, not covered by the support matrix, no results published.** An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published. Whatever a
+**Experimental, not covered by the support matrix, no results published.** Whatever a
 confirmation says, runs on this backend back no claim.
 
 ```
@@ -682,8 +685,9 @@ hand when no run is going on.
 
 - A guest image whose launcher takes a new seed: build it with `guest/dhyve/build_image.sh --branch-points`. The guest kit does not have it,
   and a run of such a target with another image is refused before a VM starts.
-- A VM module that keeps the machine's whole state when it is saved in the middle of a run. Without one the command stops with
-  "this machine's VM module is not one this version can use to save at a chosen moment". Ordinary runs work as before.
+- A VM module that this version can use to save at a chosen moment. The module in use today is not one: with it the command makes the machine
+  ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
+  and ordinary runs work with either.
 - The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
   its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
 
@@ -1016,7 +1020,8 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
   of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
   prepares again, and the new save takes the place of the old one. The core that is compared is the one of the prepare, also when
   several seeds run at once and the others run on other cores. All three files are read and checked first, and again before every seed,
-  as always. If any of this fails, the backend says why and prepares again.
+  as always. If any of this fails, the backend says why and prepares again. So it does once for a save made by a version of Hairspring that
+  did not check yet that the machine was set up before its guest began.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
 - **Space.** A save is about as big as the guest's memory. When there are more than N, the ones used longest ago are removed. A

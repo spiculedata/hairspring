@@ -29,6 +29,7 @@ pub mod sim_backend;
 pub mod sim_check;
 mod sim_sweep;
 pub mod sweep;
+pub mod triage;
 pub mod trial_log;
 pub mod verdict;
 

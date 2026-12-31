@@ -28,7 +28,7 @@ function Hit({ runId, hit }: { runId: string; hit: OutputHit }) {
   const place = `Seed ${hit.seed}, trial ${hit.seq}, ${hit.stream} line ${hit.line}`;
   const to = outputLinePath(runId, hit.seq, hit.stream, hit.line, hit.service);
   return (
-    <div>
+    <div className="output-hit">
       <p>
         {to === undefined ? place : <Link to={to}>{place}</Link>}{' '}
         {g.service !== undefined && (
@@ -82,7 +82,7 @@ export function OutputHits({ runId, hits, busy, onMore }: Props) {
       ))}
       {more && (
         <p>
-          <button type="button" aria-disabled={busy} aria-busy={busy} onClick={onMore}>
+          <button type="button" className="secondary" aria-disabled={busy} aria-busy={busy} onClick={onMore}>
             {busy ? 'Loading more lines…' : 'Load more lines'}
           </button>
         </p>

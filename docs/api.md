@@ -73,6 +73,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
 | `GET /api/runs/{id}/coverage` | `read` | cumulative coverage over trials |
+| `GET /api/runs/{id}/bugs` | `read` | experimental: the run's failures, [each way of failing once](experimental-bugs.md) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
 | `GET /api/failures/{id}` | `read` | one failure: its steps and bundle |
@@ -112,7 +113,7 @@ never refused. The rules are in [architecture.md](architecture.md#job-lifecycle)
 Role `read`. The targets this server's configuration and built-in registry define, in name order:
 
 ```json
-{"targets":[{"backend":"hermit","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":true,"fault_injection":false,"multi_process":true,"replay":true,"shrink":false,"snapshot_branch":false,"strict_verify":true},"description":"","kind":"process","name":"checkout"},{"backend":"sim","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":false,"fault_injection":false,"multi_process":false,"replay":true,"shrink":true,"snapshot_branch":false,"strict_verify":false},"description":"Lease-based lock service; a paused client writes after its lease expired (split brain)","kind":"sim","name":"lock-lease"}]}
+{"targets":[{"backend":"hermit","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":true,"fault_injection":false,"multi_process":true,"replay":true,"shared_start":false,"shrink":false,"snapshot_branch":false,"strict_verify":true},"description":"","kind":"process","name":"checkout"},{"backend":"sim","budget":{"max_steps":200000,"max_trials":200,"wall_secs":60},"capabilities":{"confirm":false,"fault_injection":false,"multi_process":false,"replay":true,"shared_start":false,"shrink":true,"snapshot_branch":false,"strict_verify":false},"description":"Lease-based lock service; a paused client writes after its lease expired (split brain)","kind":"sim","name":"lock-lease"}]}
 ```
 
 (Two of the targets, from a scratch server whose config defined only `checkout`.) `name`, `kind`, `description` and
@@ -121,8 +122,9 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `backend` is the id of the backend that runs the target: `sim`, `wasm`, or for a `process` target the `backend` key
   of its config, `hermit` when it names none.
 - `capabilities` says what that backend can do: `replay`, `confirm`, `shrink`, `strict_verify`, `snapshot_branch`,
-  `fault_injection`, `multi_process`, each `true` or `false`. A flag is `true` only if the backend has the feature;
+  `fault_injection`, `multi_process`, `shared_start`, each `true` or `false`. A flag is `true` only if the backend has the feature;
   `snapshot_branch` means it is exposed to callers, which is `false` for every backend today, `sim` and `wasm` included.
+  `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
 - `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's

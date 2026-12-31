@@ -234,6 +234,10 @@ impl Walk<'_> {
             let control = level.restore_stop_trial(&next, run, inputs, limit)?;
             run += 1;
             control_files.drop_memory();
+            // The run is not judged, only compared: a VM that did not stop where it was told to can have printed the same.
+            if let Some(e) = &control.wrong_stop {
+                return Err(e.clone().into());
+            }
             let after = Whole {
                 console: console_of(&level, &control.run)?,
                 timeline: timeline_of(&control.run)?,

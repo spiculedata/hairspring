@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { GuestText } from '../components/GuestText';
 import { navigate } from '../router';
 import { groupHits, hiddenCount, hitCount, scopeNote, type HitGroup, type HitRow } from './searchHits';
@@ -6,6 +6,9 @@ import { useSearchAvailable } from './useSearchAvailable';
 import { useSearchResults, type SearchView } from './useSearchResults';
 import { MAX_SEARCH_CHARS } from './searchText';
 import { BAD_CHARACTERS, matchCount, MORE_NOTE, NO_MATCHES, RESULTS_LABEL, SEARCH_LABEL, SEARCH_PLACEHOLDER, SEARCHING, SOME_HIDDEN, TOO_LONG, TOO_SHORT } from './searchWording';
+
+/** The shortcut as this reader's keyboard has it. */
+const SEARCH_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
 /** The text under the box for a view with no list of hits, and the line a screen reader hears for any view. */
 function noteOf(view: SearchView, groups: readonly HitGroup[], hidden: number): string | undefined {
@@ -61,6 +64,19 @@ export function SearchBox() {
   const base = useId();
   const { view } = useSearchResults(text, markAbsent);
 
+  const input = useRef<HTMLInputElement>(null);
+  // Command or Control with K moves to the box from anywhere. A key with a modifier cannot be typed into a field by mistake.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || input.current === null) return;
+      e.preventDefault();
+      input.current.focus();
+      input.current.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   if (availability !== 'available') return null;
 
   const results = view.status === 'done' ? view.results : view.status === 'busy' ? view.previous : undefined;
@@ -111,7 +127,9 @@ export function SearchBox() {
         {SEARCH_LABEL}
       </label>
       <input
+        ref={input}
         id={`${base}-input`}
+        aria-keyshortcuts="Meta+K Control+K"
         className="search-input"
         type="text"
         role="combobox"
@@ -133,6 +151,9 @@ export function SearchBox() {
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
       />
+      <kbd className="search-key" aria-hidden="true">
+        {SEARCH_KEY}
+      </kbd>
       <div className="sr-only" role="status" aria-live="polite">
         {announcement(view, groups, hidden)}
       </div>

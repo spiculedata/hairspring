@@ -106,7 +106,7 @@ fn a_rate_cell_never_renders_a_bare_percentage() {
 fn the_headline_never_says_no_violations_when_nothing_was_rated() {
     assert_eq!(
         headline(Some(0), 0, None),
-        "Nothing was rated: 0 rated trials"
+        "No property was rated: 0 trials sent a property report that can be rated"
     );
     assert_eq!(
         headline(Some(4790), 0, None),

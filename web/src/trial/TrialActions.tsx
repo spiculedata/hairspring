@@ -45,7 +45,7 @@ export function TrialActions({ runId, trial, context }: Props) {
   const link = (): string => new URL(trialPath(runId, trial.seq) ?? window.location.pathname, window.location.href).href;
   return (
     <div className="row trial-actions">
-      {failureHref !== undefined && <Link to={failureHref}>{LINK_TEXT}</Link>}
+      {failureHref !== undefined && <Link className="button" to={failureHref}>{LINK_TEXT}</Link>}
       <CopyButtons
         items={[
           { label: 'Copy link', text: link },

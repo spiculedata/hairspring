@@ -1,4 +1,5 @@
 pub mod branch;
+mod bugs;
 pub mod check;
 #[cfg(feature = "compose")]
 pub mod compose;
@@ -68,6 +69,7 @@ pub fn dispatch(
         Command::Gc(a) => gc::run(&ctx, &a, out, err),
         Command::Results(a) => inspect::results(&ctx, &a, out),
         Command::Show(a) => inspect::show(&ctx, &a, out),
+        Command::Bugs(a) => bugs::run(&ctx, &a, out),
         Command::SearchOutput(a) => search_output::run(&ctx, &a, out),
         Command::Bundle { command } => inspect::bundle(&ctx, &command, out),
         Command::Serve(a) => serve::run(&ctx, &a, out),
