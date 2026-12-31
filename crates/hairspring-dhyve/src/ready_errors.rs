@@ -187,23 +187,31 @@ pub(crate) fn waiting_text(elapsed_secs: u64, limit_secs: u64) -> String {
 
 /// Whether `bytes` hold both marks of an image that can run ready mode.
 pub(crate) fn has_ready_marks(bytes: &[u8]) -> bool {
-    let holds = |mark: &[u8]| bytes.windows(mark.len()).any(|w| w == mark);
-    holds(LAUNCHER_MARK) && holds(INIT_MARK)
+    holds(bytes, LAUNCHER_MARK) && holds(bytes, INIT_MARK)
 }
 
 /// Refuses, before any VM starts, a guest image that was built before ready mode: it would ignore the mode and start the
-/// program from the beginning in each trial. The images are plain archives, so the launcher's and `init`'s own text is in the
-/// file and is what is looked for, not a guess from the file's name or size.
+/// program from the beginning in each trial.
 pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
+    if image_holds(base, has_ready_marks)? {
+        return Ok(());
+    }
+    Err(InfraError::new(InfraKind::ReadyMode, OLD_IMAGE))
+}
+
+/// Whether the guest image holds what `wanted` looks for. The images are plain archives, so the launcher's and `init`'s own text
+/// is in the file and is what is looked for, not a guess from the file's name or size.
+pub(crate) fn image_holds(base: &Path, wanted: impl Fn(&[u8]) -> bool) -> Result<bool, InfraError> {
     let file = open_regular(base).map_err(|e| InfraError::io("read the guest image", &e))?;
     let mut bytes = Vec::new();
     file.take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| InfraError::io("read the guest image", &e))?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES || !has_ready_marks(&bytes) {
-        return Err(InfraError::new(InfraKind::ReadyMode, OLD_IMAGE));
-    }
-    Ok(())
+    Ok(bytes.len() as u64 <= MAX_IMAGE_BYTES && wanted(&bytes))
+}
+
+pub(crate) fn holds(bytes: &[u8], mark: &[u8]) -> bool {
+    bytes.windows(mark.len()).any(|w| w == mark)
 }
 
 #[cfg(test)]

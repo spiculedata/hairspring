@@ -13,7 +13,7 @@ use crate::gzip::{find_stream, gunzip, GzipWriter};
 use crate::rootwalk::{escape, Node, NodeKind, Tree};
 use crate::safe_open::open_regular;
 use crate::shape::{Load, TreeLimits};
-use crate::userdata::{UserFiles, READY_FILE_TEXT};
+use crate::userdata::{UserFiles, BRANCH_FILE_TEXT, READY_FILE_TEXT};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,6 +27,7 @@ const ARGV: &[u8] = b"hs/argv";
 const ENV: &[u8] = b"hs/env";
 const CWD: &[u8] = b"hs/cwd";
 const READY: &[u8] = b"hs/ready";
+const BRANCH: &[u8] = b"hs/branch";
 const TREE_TOTALS: &[u8] = b"hs/tree";
 const DIR_MODE: u32 = 0o755;
 const DATA_FILE_MODE: u32 = 0o644;
@@ -70,6 +71,10 @@ fn write_all<W: Write>(
     }
     if files.ready {
         w.entry(READY, S_IFREG | DATA_FILE_MODE, READY_FILE_TEXT)
+            .map_err(io)?;
+    }
+    if files.branch {
+        w.entry(BRANCH, S_IFREG | DATA_FILE_MODE, BRANCH_FILE_TEXT)
             .map_err(io)?;
     }
     // Before the tree, so an archive the kernel stops unpacking part way has no totals to match.

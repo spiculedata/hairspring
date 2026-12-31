@@ -17,7 +17,9 @@ use axum::Json;
 use hairspring_engine::config::Budget;
 use hairspring_engine::mode::RunMode;
 use hairspring_mcp::validate;
-use hairspring_service::{FailureListQuery, Role, RunListQuery, ServiceError, StartRun};
+use hairspring_service::{
+    FailureListQuery, Role, RunListQuery, ServiceError, StartBranch, StartRun,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -266,6 +268,48 @@ pub async fn get_run(
         .await?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(serde_json::to_value(detail).unwrap_or_default()))
+}
+
+/// The points and branches of a run (experimental): whether other seeds can be run from a moment of one of its trials, and
+/// the branches there are, newest first.
+pub async fn run_points(
+    State(s): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    ApiQuery(p): ApiQuery<Params>,
+) -> Result<Json<Value>, ApiError> {
+    caller.need(Role::Read)?;
+    if !validate::run_id(&id) {
+        return Err(ApiError::not_found());
+    }
+    let limit = limit(&p)?;
+    let points = blocking(move || s.svc.run_points(&s.engine, &id, limit))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(serde_json::to_value(points).unwrap_or_default()))
+}
+
+/// Starts a run of other seeds from a chosen moment of a trial of the run (experimental). It needs the role that starting any
+/// run needs.
+pub async fn start_branch(
+    State(s): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<StartBranch>,
+) -> Result<Response, ApiError> {
+    caller.need(Role::Run)?;
+    if !validate::run_id(&id) {
+        return Err(ApiError::not_found());
+    }
+    let who = caller.who();
+    let key = caller.key.clone();
+    let from = id.clone();
+    let run = blocking(move || s.svc.start_branch(&s.engine, &id, &body, &key)).await?;
+    eprintln!(
+        "hairspring-server: run {} created by {who} as a branch of {from}",
+        run.id
+    );
+    Ok((StatusCode::CREATED, Json(json!({ "run": run }))).into_response())
 }
 
 /// The body is not used, but it is read: see [`answer_after_body`].
