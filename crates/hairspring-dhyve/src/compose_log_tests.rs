@@ -44,8 +44,15 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
     let log = read("HS_SVC_END 1 137");
     assert_eq!((log.services[1].end, log.has_stray), (Some(137), false));
     assert_eq!(
-        read("HS_SVC_OOM 0 limit").services[0].killed,
+        read("HS_SVC_OOM 0 limit 10 100").services[0].killed,
         Some(Killed::Limit)
+    );
+    assert_eq!(
+        read("HS_SVC_OOM 0 limit 11 100").services[0].killed,
+        Some(Killed::Files {
+            files: 11,
+            limit: 100
+        })
     );
     assert_eq!(read("HS_SVC_OOM 0 guest").short_of_memory(), Some(vec![0]));
     assert_eq!(read("HS_OOM").short_of_memory(), Some(vec![]));
@@ -55,6 +62,9 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
         "HS_EVENT 1 123 start 1 -",
         "HS_EXIT 0 0",
         "HS_EVENT 2 5 cut 0 back end",
+        "HS_EVENT 2 5 cut 0/1 -",
+        "HS_EVENT 3 5 unhealthy 1 7",
+        "HS_SVC_WAIT 1",
         "",
     ] {
         assert!(!read(good).has_stray, "{good}");
@@ -66,6 +76,11 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
         "HS_SVC_END 1 0 0",
         "HS_SVC_END 1",
         "HS_SVC_OOM 1 other",
+        "HS_SVC_OOM 1 limit",
+        "HS_SVC_OOM 1 limit 1 -1",
+        "HS_SVC_WAIT 2",
+        "HS_EVENT 1 1 cut 0/x -",
+        "HS_EVENT 1 1 cut 2/0 -",
         "HS_CUT",
         "HS_EVENT x 1 a 0 -",
         "HS_JOB 1 rc=0",

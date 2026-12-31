@@ -231,7 +231,7 @@ the project.
 | The test ended with another status, or by a signal | finding, with its last line: `service check ended with code 1: "order 17 was paid twice"` |
 | Another service ended by itself, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
 | A service reported a failed property or printed a line that starts with `HAIRSPRING_VIOLATION` | finding, unless the seed's time ran out first |
-| A service met its own `mem_limit` | finding: `service db used all the memory it may have` |
+| A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
 | The whole guest ran out of memory | no answer: raise `memory_mib` |
 | The branches of `branch_limit` or the time were used up | no answer |
 | A service wrote more output than is kept | no answer: make it print less. A failure it reported could be in the part that was lost |

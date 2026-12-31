@@ -82,6 +82,22 @@ impl Project {
             .collect()
     }
 
+    /// A service that was killed at its own limit when files took a good part of it. They are in memory here, and on a disk
+    /// elsewhere, so what followed says nothing about the project.
+    fn full_of_files(&self, log: &ComposeLog) -> Option<String> {
+        let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+        log.services.iter().zip(&self.names).find_map(|(service, name)| {
+            let Some(Killed::Files { files, limit }) = service.killed else {
+                return None;
+            };
+            Some(format!(
+                "service {name} met its memory limit of {} MiB, of which files took {} MiB: files are in memory here. Raise its `mem_limit`",
+                mib(limit),
+                mib(files)
+            ))
+        })
+    }
+
     /// The services that did not last until the test was done.
     fn ends(&self, log: &ComposeLog) -> Vec<String> {
         let end = |(n, service): (usize, &ServiceLog)| {
@@ -190,6 +206,9 @@ impl Project {
                 false => format!(" (a process was killed in: {})", names.join(", ")),
             };
             let text = format!("the guest ran out of memory{of}; raise `memory_mib`");
+            return without_exit(Verdict::Inconclusive(text), true);
+        }
+        if let Some(text) = self.full_of_files(&log) {
             return without_exit(Verdict::Inconclusive(text), true);
         }
         let (reports, ends) = (self.reports(&log), self.ends(&log));

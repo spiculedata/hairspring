@@ -7,15 +7,18 @@
 //! HS_SVC <n> <name>                      it starts
 //! HS_SVC_CHECK <n> <code>                its health check ended with another code than the time before
 //! HS_SVC_END <n> <code>                  it ended by itself (128 and the signal when it was killed); never the test
-//! HS_SVC_OOM <n> guest|limit             a process of it was killed for want of memory: the guest's, or up to its own limit
+//! HS_SVC_OOM <n> guest                   a process of it was killed, because the whole guest was short of memory
+//! HS_SVC_OOM <n> limit <files> <limit>   a process of it was killed at the service's own limit, with the bytes of its files
+//! HS_SVC_WAIT <n>                        once a minute before the save: the start still waits for it
 //! HS_CUT <n>                             its output is cut from here on
-//! HS_EVENT <number> <time> <kind> <n> <detail>
+//! HS_EVENT <number> <time> <kind> <n, or n/network> <detail>
 //! HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed
 //! ```
 //!
 //! What a service prints is always in a frame, so none of it can be taken for a line of the supervisor.
 use crate::frames::unescape;
 use crate::user_judge::launch_failure_parts;
+use hairspring_pack::plan::MAX_NETWORKS;
 use std::collections::BTreeMap;
 
 const READY: &[u8] = b"HS_READY";
@@ -29,6 +32,18 @@ pub(crate) enum Killed {
     Guest,
     /// The service met a limit of its own.
     Limit,
+    /// It met its own limit, and files took so much of it that the same service might not meet it on a machine with a disk.
+    Files { files: u64, limit: u64 },
+}
+
+/// Files may take one part in this many of a service's limit before a kill at the limit says nothing about the service.
+const FILES_PART: u64 = 10;
+
+fn killed_at_limit(files: u64, limit: u64) -> Killed {
+    match files > limit / FILES_PART {
+        true => Killed::Files { files, limit },
+        false => Killed::Limit,
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +120,17 @@ fn number_of(text: &str, services: usize) -> Option<usize> {
 fn code_of(text: &str) -> Option<i32> {
     let code: i32 = text.parse().ok()?;
     (code >= 0 && code.to_string() == text).then_some(code)
+}
+
+fn bytes_of(text: &str) -> Option<u64> {
+    let bytes: u64 = text.parse().ok()?;
+    (bytes.to_string() == text).then_some(bytes)
+}
+
+/// `<service>`, or `<service>/<network>` for a link that was cut or healed.
+fn is_target(text: &str, services: usize) -> bool {
+    let (service, network) = text.split_once('/').unwrap_or((text, "0"));
+    number_of(service, services).is_some() && number_of(network, MAX_NETWORKS).is_some()
 }
 
 fn is_word(text: &str) -> bool {
@@ -196,16 +222,23 @@ impl ComposeLog {
             ["HS_SVC_CHECK", n, code] => self.service(n)?.last_check = Some(code_of(code)?),
             ["HS_SVC_END", n, code] => self.service(n)?.end = Some(code_of(code)?),
             ["HS_SVC_OOM", n, "guest"] => self.service(n)?.killed = Some(Killed::Guest),
-            // The whole guest's want of memory decides, whatever else happened to the service.
-            ["HS_SVC_OOM", n, "limit"] => {
-                self.service(n)?.killed.get_or_insert(Killed::Limit);
+            // The whole guest's want of memory decides, whatever else happened to the service, and then a kill with many files.
+            ["HS_SVC_OOM", n, "limit", files, limit] => {
+                let killed = killed_at_limit(bytes_of(files)?, bytes_of(limit)?);
+                let service = self.service(n)?;
+                if matches!(service.killed, None | Some(Killed::Limit)) {
+                    service.killed = Some(killed);
+                }
+            }
+            ["HS_SVC_WAIT", n] => {
+                self.service(n)?;
             }
             ["HS_CUT", n] => self.service(n)?.cut = true,
             ["HS_EVENT", number, time, kind, n, _, ..] => {
                 let is_event = number.parse::<u64>().is_ok()
                     && time.parse::<u64>().is_ok()
                     && is_word(kind)
-                    && number_of(n, count).is_some();
+                    && is_target(n, count);
                 return is_event.then_some(());
             }
             ["HS_SVC_FAIL", n, what, number] if is_word(what) => {

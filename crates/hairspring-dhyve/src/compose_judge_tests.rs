@@ -109,14 +109,38 @@ fn too_little_memory_in_the_guest_says_nothing_about_the_project() {
 #[test]
 fn a_service_that_met_its_own_limit_is_a_finding_that_says_so_once() {
     let said = finding(verdict(
-        "HS_SVC_OOM 0 limit\nHS_SVC_END 0 137\nHS_EXIT 0 0\n",
+        "HS_SVC_OOM 0 limit 10 100\nHS_SVC_END 0 137\nHS_EXIT 0 0\n",
     ));
     assert!(
         said.starts_with("service db used all the memory it may have"),
         "{said}"
     );
     assert!(!said.contains("while the test was running"), "{said}");
-    finding(verdict("HS_SVC_OOM 2 limit\nHS_EXIT 0 0\n"));
+    finding(verdict("HS_SVC_OOM 2 limit 0 100\nHS_EXIT 0 0\n"));
+}
+
+#[test]
+fn a_service_whose_files_took_a_part_of_its_limit_says_nothing_about_the_project() {
+    let mib = 1u64 << 20;
+    let end = "HS_SVC_END 0 137\nHS_EXIT 1 0\n";
+    let body = format!("HS_SVC_OOM 0 limit {} {}\n{end}", 30 * mib, 64 * mib);
+    let said = unclear(verdict(&body));
+    for part in [
+        "service db",
+        "limit of 64 MiB",
+        "files took 30 MiB",
+        "`mem_limit`",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // It stays so in whichever order two kills are told, and over the time too.
+    for two in [
+        format!("HS_SVC_OOM 0 limit 0 100\nHS_SVC_OOM 0 limit 11 100\n{end}"),
+        format!("HS_SVC_OOM 0 limit 11 100\nHS_SVC_OOM 0 limit 0 100\n{end}"),
+    ] {
+        unclear(verdict(&two));
+        unclear(judged_at(&two, true, LogEnd::Unchecked).unwrap().verdict);
+    }
 }
 
 #[test]

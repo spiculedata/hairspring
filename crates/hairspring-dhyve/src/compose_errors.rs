@@ -10,6 +10,8 @@ use hairspring_engine::config::DHYVE_MAX_READY_TIMEOUT_SECS;
 const NO_SEED: &str = "No seed was run; this is not a finding.";
 /// What the supervisor reports for a health check that took longer than it may.
 const CHECK_TOO_LONG: i32 = 124;
+/// And for one whose program could not be started.
+const CHECK_NOT_STARTED: i32 = 125;
 /// Numbers of Linux errors, as the guest reports them.
 const NOT_THERE: i32 = 2;
 const WRONG_FORMAT: i32 = 8;
@@ -44,6 +46,7 @@ fn with_output(text: String, log: &ComposeLog, project: &Project, service: usize
 fn check_text(code: i32) -> String {
     match code {
         CHECK_TOO_LONG => "Its health check took longer than it may.".into(),
+        CHECK_NOT_STARTED => "Its health check could not be started.".into(),
         code => format!("Its health check last ended with {code}."),
     }
 }
