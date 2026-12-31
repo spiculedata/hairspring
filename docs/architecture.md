@@ -249,6 +249,17 @@ Stored run mode).
   simulation target), run in the same batches of `parallelism`, judged in seed order, bounded by the trial budget, the
   wall-clock budget and, for simulations, the step budget. The progress callback is called after every batch and a
   cancel keeps the trials judged so far.
+- **Stored as judged.** A backend hands over each row once nothing can change it any more (on Hermit a violation is
+  first confirmed), and each failure that will be in its result (`hairspring_engine::judged`). A thread beside the run
+  stores them: a failing trial at once, passing trials together at most about 100 ms later (a remote worker sends them
+  about once a second). The run never waits for the store. It does share the computer
+  with it: on a busy laptop, with a third of the trials failing, 10,000 trials that did nothing took about 0.1 ms each longer with SQLite and
+  1.5 ms with PostgreSQL in a container; with trials of 20 ms there was no difference. When the run ends, only the rows not stored yet are added,
+  so a finished run holds the same rows whether or not anything was stored early. The store takes a row it has already as a repeat,
+  refuses rows and failures from a worker that does not hold the job's lease, and drops an earlier attempt's rows when a
+  later attempt stores its first. A failure an earlier attempt found stays, and one with the same bundle and message is not
+  stored twice. A run that is killed loses at most what was judged in the last moment. A remote worker sends the bundle
+  of a failure with the run's result, so for a remote run that is cancelled the failing trial is kept, with its seed and reason, and the bundle is not.
 - **Rows.** One row per trial: seed, verdict (`pass`, `violation`, `inconclusive` for a timeout, `cut` for a trial the
   run's own wall-clock or step budget cut short (its seed did not run; a trial killed that way decides nothing, whatever
   it had printed), `unusable`, `infra`), reason, exit status, behaviour hash, schedule fingerprint, counters and

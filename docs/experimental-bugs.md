@@ -89,4 +89,4 @@ shared first, each with the first trial and the place where it was printed. Trea
 - One answer reads for at most ten seconds, at most 32 MiB of output from passing trials and 32 MiB from failing ones. It shows the 50 groups with the
   most trials and counts them all. When it stopped at a limit it says which.
 
-The command can be used while a run goes on, but most backends store their trials only when the run ends, so there may be nothing to see until then.
+Trials are stored as they are judged, so the command can be used while a run goes on, and after a run that was cancelled or crashed.
