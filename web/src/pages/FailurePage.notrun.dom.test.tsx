@@ -36,6 +36,16 @@ describe('FailurePage replay that ran nothing', () => {
     expect(screen.getByText('the first step')).toBeTruthy();
   });
 
+  it('says that a replay that gave no answer shows nothing, and why', async () => {
+    vi.spyOn(api, 'failure').mockResolvedValue(failure);
+    vi.spyOn(api, 'replay').mockResolvedValue({ reproduced: false, steps: [], inconclusive: 'the seed gave no answer' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    render(<FailurePage id="f_abc" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    expect(await screen.findByText(/shows nothing either way: the seed gave no answer/)).toBeTruthy();
+    expect(screen.queryByText(/Did not fail on replay/)).toBeNull();
+  });
+
   it('still shows the replayed steps when the replay ran', async () => {
     vi.spyOn(api, 'failure').mockResolvedValue(failure);
     vi.spyOn(api, 'replay').mockResolvedValue({

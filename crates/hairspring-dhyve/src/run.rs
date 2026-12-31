@@ -1,9 +1,10 @@
 //! `run` for the trial shape: one prepare, then one restore for each seed, each judged by the engine's ladder. An
-//! infrastructure failure ends the run with an error and is never counted as a finding. Replay, bundles that can be
-//! replayed, branching and sweeps are not part of this stage.
+//! infrastructure failure ends the run with an error and is never counted as a finding. Replay and confirmation of a finding
+//! are in `confirm`.
 //!
 //! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
 //! is judged from the program's framed output. A target with none runs the program built into the guest image.
+use crate::ending::Ending;
 use crate::error::InfraError;
 use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
@@ -70,7 +71,7 @@ fn limit_used_by_start(shape: &VmShape, used: u64) -> Option<String> {
 }
 
 /// Removes a checkpoint directory when the run ends, on every path.
-struct RemoveOnDrop(std::path::PathBuf);
+pub(crate) struct RemoveOnDrop(pub(crate) std::path::PathBuf);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
@@ -237,7 +238,7 @@ fn keep_finding(req: &RunRequest, seed: u64, finding: &FailureReport) -> Result<
     }
 }
 
-fn judge_for(
+pub(crate) fn judge_for(
     user: bool,
     ready: bool,
     run: &TrialRun,
@@ -272,15 +273,30 @@ fn report_set_up(
     })
 }
 
-/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
-/// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
-pub(crate) fn run_trials(
+/// A target made ready for its VMs: its shape, its waits and, for a user's program, the image built from its files.
+pub(crate) struct Machine {
+    pub session: Session,
+    pub user: Option<UserRun>,
+    /// The program is saved once it says `ready`.
+    pub ready: bool,
+    pub timeout_secs: u64,
+}
+
+/// Why a target could not be made ready. No VM was started.
+pub(crate) enum NotSetUp {
+    /// Not a target this backend runs.
+    Kind(EngineError),
+    /// The caller asked to stop.
+    Stopped,
+    Failed(String),
+}
+
+/// Makes `spec` ready. `building` is called before the image is built, which can take a minute; `false` stops.
+pub(crate) fn set_up_target(
     session: &Session,
     spec: &TargetSpec,
-    req: &RunRequest,
-    budget: Budget,
-    progress: &mut dyn FnMut(Progress) -> bool,
-) -> Result<RunOutcome, EngineError> {
+    building: &mut dyn FnMut(&str) -> bool,
+) -> Result<Machine, NotSetUp> {
     // The target's `hang_is_violation` is not passed on: a trial with no exit report before its cap is inconclusive here,
     // because what a stop that left no exit report means has not been shown on a host.
     let TargetKind::Process {
@@ -294,23 +310,19 @@ pub(crate) fn run_trials(
         ..
     } = &spec.kind
     else {
-        return Err(EngineError::BackendUnavailable(
+        return Err(NotSetUp::Kind(EngineError::BackendUnavailable(
             spec.kind.name().to_string(),
-        ));
+        )));
     };
     let timeout_secs = trial_timeout_secs
         .unwrap_or(MAX_TRIAL_SECS)
         .min(MAX_TRIAL_SECS);
-    let started = Instant::now();
     // The shape is the target's, checked again here; every limit and wait that depends on the memory follows from it.
-    let shape = match VmShape::of_target(*memory_mib, *branch_limit) {
-        Ok(shape) => shape,
-        Err(e) => return Ok(Tally::default().errored(e, started)),
-    };
+    let shape = VmShape::of_target(*memory_mib, *branch_limit).map_err(NotSetUp::Failed)?;
     let ready = spec.kind.checkpoint_at() == CheckpointAt::Ready;
     if ready && rootfs.is_none() {
         let text = "`checkpoint_at = \"ready\"` needs `rootfs`, the program's own root filesystem";
-        return Ok(Tally::default().errored(text, started));
+        return Err(NotSetUp::Failed(text.to_string()));
     }
     // A program saved once it is ready has used branches by then that no trial repeats: the budget is counted from the save.
     let shape = if ready {
@@ -327,9 +339,8 @@ pub(crate) fn run_trials(
     };
     let user = match rootfs {
         Some(rootfs) => {
-            let text = "building the machine's image from the program's files";
-            if let Some(end) = report_set_up(req, started, progress, text, None) {
-                return Ok(end);
+            if !building("building the machine's image from the program's files") {
+                return Err(NotSetUp::Stopped);
             }
             let program = Program {
                 command,
@@ -338,22 +349,49 @@ pub(crate) fn run_trials(
                 rootfs,
                 ready,
             };
-            match set_up(session, &program) {
-                Ok(run) => Some(run),
-                Err(e) => return Ok(Tally::default().errored(e.to_string(), started)),
-            }
+            Some(set_up(session, &program).map_err(|e| NotSetUp::Failed(e.to_string()))?)
         }
         None => None,
     };
     let base = user.as_ref().map_or(session, |u| &u.session);
-    let session = base.with_trial_cap(Duration::from_secs(timeout_secs));
+    Ok(Machine {
+        session: base.with_trial_cap(Duration::from_secs(timeout_secs)),
+        user,
+        ready,
+        timeout_secs,
+    })
+}
+
+/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
+/// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
+pub(crate) fn run_trials(
+    session: &Session,
+    spec: &TargetSpec,
+    req: &RunRequest,
+    budget: Budget,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<RunOutcome, EngineError> {
+    let started = Instant::now();
+    let mut stopped = None;
+    let machine = set_up_target(session, spec, &mut |text| {
+        stopped = report_set_up(req, started, progress, text, None);
+        stopped.is_none()
+    });
+    let machine = match machine {
+        Ok(machine) => machine,
+        Err(NotSetUp::Kind(e)) => return Err(e),
+        Err(NotSetUp::Stopped) => {
+            return Ok(stopped.unwrap_or_else(|| RunOutcome::error(CANCELLED)))
+        }
+        Err(NotSetUp::Failed(text)) => return Ok(Tally::default().errored(text, started)),
+    };
     Ok(run_prepared(
-        &session,
+        &machine.session,
         spec,
         req,
         budget,
-        user.as_ref(),
-        timeout_secs,
+        machine.user.as_ref(),
+        machine.timeout_secs,
         started,
         progress,
     ))
@@ -401,7 +439,7 @@ const SAY_WAITING_EVERY_SECS: u64 = 30;
 
 /// The prepare of a run. A program that is saved once it says `ready` can take minutes to get there, so the run says now and
 /// then that it is waiting, and a stop asked for meanwhile ends the prepare. `Err(true)` is that stop.
-fn prepare_run(
+pub(crate) fn prepare_run(
     session: &Session,
     inputs: Inputs,
     progress: &mut dyn FnMut(Progress) -> bool,
@@ -438,12 +476,33 @@ fn prepare_run(
 }
 
 /// The input of the run, from the files as they are now.
-fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
+pub(crate) fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
     crate::input_id::compute_with(
         &session.host,
         &crate::input_id::gather_context(session),
         ready,
     )
+}
+
+/// Why no trial may be started from `prepared`, if none may.
+pub(crate) fn unusable_start(
+    session: &Session,
+    prepared: &crate::prepare::Prepared,
+) -> Option<String> {
+    if prepared.rdrand_warning != Some(false) {
+        let e = InfraError::new(
+            crate::error::InfraKind::RdrandUnsupported,
+            if prepared.rdrand_warning.is_some() {
+                "a program that uses it would differ between trials"
+            } else {
+                "the prepare's log could not be read"
+            },
+        );
+        return Some(e.to_string());
+    }
+    // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
+    // at once. Said here, before any trial, with what to do.
+    limit_used_by_start(&session.host.shape, prepared.record.keys.branch_count)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -482,15 +541,18 @@ fn run_loop(
         Err(e) => return tally.errored(e.to_string(), started),
     };
     let reused = found.is_some();
+    // What the prepare of the save was given, so that a replay can make the same one.
+    let prepare_seed = if store.is_some() {
+        crate::kept::PREPARE_SEED
+    } else {
+        req.seed
+    };
     let made = match found {
         Some((prepared, held)) => Ok((prepared, Some(held))),
         // A save that may be kept does not depend on the seeds this run was asked for.
-        None if store.is_some() => prepare_run(
-            session,
-            inputs.with_seed(crate::kept::PREPARE_SEED),
-            progress,
-        )
-        .map(|p| (p, None)),
+        None if store.is_some() => {
+            prepare_run(session, inputs.with_seed(prepare_seed), progress).map(|p| (p, None))
+        }
         None => prepare_run(session, inputs, progress).map(|p| (p, None)),
     };
     let (prepared, held) = match made {
@@ -508,21 +570,7 @@ fn run_loop(
     for line in notice_lines(prepared.image.as_ref()) {
         eprintln!("{line}");
     }
-    if prepared.rdrand_warning != Some(false) {
-        let e = InfraError::new(
-            crate::error::InfraKind::RdrandUnsupported,
-            if prepared.rdrand_warning.is_some() {
-                "a program that uses it would differ between trials"
-            } else {
-                "the prepare's log could not be read"
-            },
-        );
-        return tally.errored(e.to_string(), started);
-    }
-    // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
-    // at once. Said here, before any trial, with what to do.
-    if let Some(text) = limit_used_by_start(&session.host.shape, prepared.record.keys.branch_count)
-    {
+    if let Some(text) = unusable_start(session, &prepared) {
         return tally.errored(text, started);
     }
     // Held until the run ends, so that no other run removes the save meanwhile.
@@ -563,6 +611,8 @@ fn run_loop(
         "checkpoint_branch_count",
         prepared.record.keys.branch_count.to_string(),
     ));
+    params.push((crate::ending::PREPARE_SEED, prepare_seed.to_string()));
+    params.push((crate::ending::TRIAL_TIMEOUT, timeout_secs.to_string()));
     let wall = Duration::from_secs(budget.wall_secs);
     let trials_started = Instant::now();
     let sweep = req.mode.is_sweep();
@@ -677,6 +727,10 @@ fn run_loop(
                 }
             }
             Verdict::Violation(message) | Verdict::Deadlock(message) => {
+                let mut params = params.clone();
+                if let Some(end) = Ending::of(&judged, &trial, user.is_some()) {
+                    params.extend(end.params());
+                }
                 let failed = failure(spec, seed, message, &prepared.record.hashes, &params);
                 // The finding goes to the caller now, before another VM starts: an interrupt or a crash later cannot lose it.
                 let kept = keep_finding(req, seed, &failed);

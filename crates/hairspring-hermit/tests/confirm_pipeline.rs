@@ -269,7 +269,7 @@ fn a_confirmation_that_runs_out_of_time_skips_the_rest() {
     let bundle = rig.bundle();
     rig.set("sleep", "1");
     let req = ConfirmRequest {
-        wall_secs: 1,
+        wall_secs: Some(1),
         ..ConfirmRequest::default()
     };
     let checks = confirm(&rig, &bundle, req);

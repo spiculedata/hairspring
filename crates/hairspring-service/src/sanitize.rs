@@ -112,6 +112,9 @@ pub fn replay_steps(out: ReplayOutcome) -> ReplayOutcome {
         warnings,
         environment_changed: out.environment_changed,
         ran: out.ran,
+        inconclusive: out
+            .inconclusive
+            .map(|w| single_line(&w).chars().take(MAX_WARNING_CHARS).collect()),
     }
 }
 

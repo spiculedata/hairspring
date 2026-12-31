@@ -102,7 +102,9 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
   `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`. They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
-- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
+- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
+  states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
+  experimental dhyve backend states them.
 
 | Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `max_parallelism` |
 |---|---|---|---|---|---|---|---|---|

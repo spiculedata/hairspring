@@ -436,6 +436,10 @@ pub struct ReplayOutcome {
     /// Always true for a replay that executed the target; absent in older stored replays, which all ran.
     #[serde(default = "ran_by_default", skip_serializing_if = "is_true")]
     pub ran: bool,
+    /// Why a replay that ran and did not reproduce the failure shows nothing about the bug, when the reason is not the
+    /// environment: the seed gave no answer, say, or the backend could not make the recorded start again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inconclusive: Option<String>,
 }
 
 fn ran_by_default() -> bool {
@@ -454,6 +458,7 @@ impl ReplayOutcome {
             warnings: Vec::new(),
             environment_changed: false,
             ran: true,
+            inconclusive: None,
         }
     }
 
@@ -466,6 +471,7 @@ impl ReplayOutcome {
             warnings: vec![warning.into()],
             environment_changed: true,
             ran: false,
+            inconclusive: None,
         }
     }
 
@@ -478,6 +484,14 @@ impl ReplayOutcome {
 
     pub fn with_warnings(self, warnings: Vec<String>) -> Self {
         ReplayOutcome { warnings, ..self }
+    }
+
+    /// A miss that shows nothing, and why.
+    pub fn with_inconclusive(self, why: impl Into<String>) -> Self {
+        ReplayOutcome {
+            inconclusive: Some(why.into()),
+            ..self
+        }
     }
 }
 
