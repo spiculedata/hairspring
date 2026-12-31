@@ -34,10 +34,12 @@ dhyve = ["dep:hairspring-dhyve"]
 # For tests only: the dhyve backend with its stand-in VM programs, so the command line can be run against them anywhere.
 dhyve-fake = ["dhyve", "hairspring-dhyve/fake-vmm"]
 
-# Experimental and off by default: `hairspring compose check`, which reads a Docker Compose file and runs nothing in it.
+# Experimental and off by default: `hairspring compose check` and `hairspring compose pack`, which read a Docker Compose file,
+# pack it with its images, and run nothing in it.
 compose = ["dep:hairspring-compose"]
 
 [dev-dependencies]
+hairspring-pack = { path = "../hairspring-pack" }
 hairspring-props = { path = "../hairspring-props" }
 serde_json = "1.0.154"
 ureq = "3.4.2"

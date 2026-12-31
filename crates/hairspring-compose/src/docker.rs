@@ -4,7 +4,7 @@ use crate::runner::{self, Limits, Output, Stopped};
 use crate::trouble;
 use crate::written;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -198,23 +198,52 @@ fn named_variables(project: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// Which of `names` have a value for Docker. It says nothing about a secret whose variable is not set, so it is asked with
-/// a project of our own that has `${NAME+set}` for each. A list of all variables would not do: a value can have a line in
-/// it that looks like another variable.
+/// Which of `names` have a value for Docker.
 fn set_variables(
     request: &Request,
     names: BTreeSet<String>,
     limits: &Limits,
     stop: &AtomicBool,
 ) -> Result<BTreeSet<String>, String> {
+    let answers = ask(
+        request,
+        names,
+        |name| format!("${{{name}+set}}"),
+        limits,
+        stop,
+    )?;
+    let set = answers.into_iter().filter(|(_, answer)| answer == "set");
+    Ok(set.map(|(name, _)| name).collect())
+}
+
+/// The values of `names`. They are secrets: nothing may print them.
+pub(crate) fn values(
+    request: &Request,
+    names: BTreeSet<String>,
+    limits: &Limits,
+    stop: &AtomicBool,
+) -> Result<BTreeMap<String, String>, String> {
+    ask(request, names, |name| format!("${{{name}}}"), limits, stop)
+}
+
+/// What Docker makes of a text for each of `names`. It says nothing about a secret whose variable is not set, so it is asked
+/// with a project of our own that has the text for each. A list of all variables would not do: a value can have a line in
+/// it that looks like another variable.
+fn ask(
+    request: &Request,
+    names: BTreeSet<String>,
+    question: impl Fn(&str) -> String,
+    limits: &Limits,
+    stop: &AtomicBool,
+) -> Result<BTreeMap<String, String>, String> {
     let names: Vec<String> = names.into_iter().filter(|n| is_plain_name(n)).collect();
     if names.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
     let asked: serde_json::Map<String, Value> = names
         .iter()
         .enumerate()
-        .map(|(i, name)| (format!("v{i}"), format!("${{{name}+set}}").into()))
+        .map(|(i, name)| (format!("v{i}"), question(name).into()))
         .collect();
     let ours = json!({"name": "ask", "services": {"ask": {"image": "ask", "environment": asked}}});
     let on_stdin = Request {
@@ -226,13 +255,15 @@ fn set_variables(
     args[2] = "--file=-".into();
     let output = docker(args, Some(ours.to_string()), limits, stop)?;
     if !output.status.success() {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
-    let answer = read_project(&output.stdout)?;
-    let answer = &answer["services"]["ask"]["environment"];
-    let is_set = |i: usize| answer[format!("v{i}")] == "set";
-    let set = names.into_iter().enumerate().filter(|(i, _)| is_set(*i));
-    Ok(set.map(|(_, name)| name).collect())
+    let mut answer = read_project(&output.stdout)?;
+    let answer = &mut answer["services"]["ask"]["environment"];
+    let value = |(i, name)| match answer[format!("v{i}")].take() {
+        Value::String(text) => Some((name, text)),
+        _ => None,
+    };
+    Ok(names.into_iter().enumerate().filter_map(value).collect())
 }
 
 fn is_plain_name(name: &str) -> bool {
