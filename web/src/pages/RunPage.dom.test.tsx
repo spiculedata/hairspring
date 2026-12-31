@@ -32,9 +32,10 @@ const failure: FailureSummary = {
   created_at: 2,
 };
 
-function serve(detail: RunDetail) {
+function serve(detail: RunDetail, events?: string) {
   return vi.fn(async (url: string) => {
     const u = String(url);
+    if (u.includes('/events') && events !== undefined) return new Response(events);
     if (u.includes('/events')) return new Promise<Response>(() => undefined);
     if (u.includes('/properties')) return json(page());
     if (u.includes('/coverage')) return json({}, 404);
@@ -43,9 +44,9 @@ function serve(detail: RunDetail) {
   });
 }
 
-const mount = async (search: string, detail: RunDetail = { run, failures: [failure] }) => {
+const mount = async (search: string, detail: RunDetail = { run, failures: [failure] }, events?: string) => {
   window.history.replaceState({}, '', `/runs/run_1${search}`);
-  vi.stubGlobal('fetch', serve(detail));
+  vi.stubGlobal('fetch', serve(detail, events));
   const view = render(<RunPage id="run_1" />);
   await waitFor(() => expect(screen.queryByText(/Loading run/)).toBeNull());
   return view;
@@ -161,5 +162,51 @@ describe('RunPage tabs', () => {
     fireEvent.keyDown(tab(/^Properties/), { key: 'End' });
     expect(window.location.search).toBe('?tab=activity');
     expect(document.activeElement).toBe(tab(/^Activity/));
+  });
+});
+
+describe('RunPage before the first trial', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
+
+  const waiting = { message: 'waiting for the program: 30 s so far', steps: 0, trials: 0 };
+  const event = (id: number, data: object) => `id: ${id}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`;
+  const untried: Run = { ...run, steps: 0, trials: 0 };
+  const starting = { message: 'starting', steps: 0, trials: 0, input_id: 'ab8ad84e25a2' };
+  const valueOf = (term: string) => screen.queryByText(term, { selector: 'dt' })?.nextElementSibling?.textContent;
+
+  it('says what the run is doing and the id of its input, whichever tab is open', async () => {
+    await mount('', { run: untried, failures: [] }, event(1, starting) + event(2, waiting));
+    await waitFor(() => expect(valueOf('Now')).toBe(waiting.message));
+    expect(valueOf('Input id')).toBe('ab8ad84e25a2');
+  });
+
+  it('shows neither where the backend reports neither', async () => {
+    await mount('?tab=activity', { run, failures: [] }, event(1, { message: '3 of 9 trials run', steps: 3, trials: 3 }));
+    await waitFor(() => expect(screen.getByText('3 of 9 trials run')).toBeTruthy());
+    expect(valueOf('Now')).toBeUndefined();
+    expect(valueOf('Input id')).toBeUndefined();
+  });
+
+  it('does not say what it did before the first trial once the run counts one, though that report was not stored', async () => {
+    await mount('', { run: { ...run, trials: 3 }, failures: [] }, event(1, starting));
+    await waitFor(() => expect(valueOf('Input id')).toBe('ab8ad84e25a2'));
+    expect(valueOf('Now')).toBeUndefined();
+  });
+
+  it('keeps the input id of a run that is over, and does not say it is still doing something', async () => {
+    const over: Run = { ...run, state: 'error', error: 'cancelled' };
+    await mount('', { run: over, failures: [] }, event(1, starting) + event(2, waiting));
+    await waitFor(() => expect(valueOf('Input id')).toBe('ab8ad84e25a2'));
+    expect(valueOf('Now')).toBeUndefined();
+  });
+
+  it('shows control and reordering characters in a report as visible escapes', async () => {
+    await mount('', { run: untried, failures: [] }, event(1, { ...waiting, message: 'a\u202eb<b>c</b>' }));
+    await waitFor(() => expect(valueOf('Now')).toContain('<b>c</b>'));
+    expect(valueOf('Now')).not.toContain('\u202e');
   });
 });

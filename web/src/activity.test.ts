@@ -15,6 +15,10 @@ describe('describeEvent', () => {
     });
   });
 
+  it('labels the id of the input a run executes', () => {
+    expect(describeEvent(ev('progress', '{"input_id":"ab8ad84e25a2"}')).facts).toEqual([['Input id', 'ab8ad84e25a2']]);
+  });
+
   it('words a finished event in plain labels', () => {
     const d = describeEvent(ev('finished', '{"distinct_schedules":3,"inconclusive":0,"state":"failed","work":0}'));
     expect(d.title).toBe('Finished');

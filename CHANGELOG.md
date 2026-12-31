@@ -21,6 +21,10 @@
   `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password. It cannot
   pack or run the services yet. Not covered by the support matrix; see
   `docs/experimental-compose.md`.
+- A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
+  reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
+  run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
+  dhyve run that was cancelled now also stops before its image is built and before its machine starts.
 - The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
   memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
   `hairspring confirm` where the backend has neither, and says why.
@@ -47,6 +51,8 @@
   `max_trials` over HTTP or MCP, or from the web UI's form; for those, `show` said `PASSED` too. A script that starts such a sweep
   and waits for `passed` must expect `inconclusive` too. `hairspring gc` keeps inconclusive runs unless told otherwise, so it now
   keeps these. The exit codes of `hairspring test` are the same, and runs already stored keep their state.
+- A run's page no longer stops following the run's events after ten minutes, when the server ends each event stream, or after a
+  failed request for them; and the Activity tab no longer lists every event twice once the run ends.
 - Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
   was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
   `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at

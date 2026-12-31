@@ -56,6 +56,17 @@ pub fn public_text(text: &str) -> String {
     format!("{kept}{CUT_MARKER}")
 }
 
+/// The longest id of a run's input that is kept (see [`input_id`]).
+pub const MAX_INPUT_ID_CHARS: usize = 64;
+
+/// The id a backend gives the input of its run, if it is one short plain word: ASCII letters, digits and `-_.:`. Anything
+/// else is left out, not refused: what a run says about itself never ends it.
+pub fn input_id(text: &str) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':');
+    (!text.is_empty() && text.len() <= MAX_INPUT_ID_CHARS && text.chars().all(plain))
+        .then_some(text)
+}
+
 /// Multi-line text: newlines and tabs survive, other control characters become spaces.
 fn multi_line(text: &str) -> String {
     text.chars()

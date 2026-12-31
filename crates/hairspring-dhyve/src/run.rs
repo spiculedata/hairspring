@@ -250,6 +250,26 @@ fn judge_for(
     }
 }
 
+/// Reports a step of the set-up, before any trial. `Some` is the end of a run that was asked to stop.
+fn report_set_up(
+    req: &RunRequest,
+    started: Instant,
+    progress: &mut dyn FnMut(Progress) -> bool,
+    message: &str,
+    input_id: Option<&str>,
+) -> Option<RunOutcome> {
+    let keep_going = progress(Progress {
+        steps: 0,
+        trials: 0,
+        message: message.to_string(),
+        input_id: input_id.map(String::from),
+    });
+    (!keep_going).then(|| match req.mode.is_sweep() {
+        true => Tally::default().sweep_end(Vec::new(), started, Some(CANCELLED.to_string())),
+        false => RunOutcome::error(CANCELLED),
+    })
+}
+
 /// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
 /// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
 pub(crate) fn run_trials(
@@ -305,6 +325,10 @@ pub(crate) fn run_trials(
     };
     let user = match rootfs {
         Some(rootfs) => {
+            let text = "building the machine's image from the program's files";
+            if let Some(end) = report_set_up(req, started, progress, text, None) {
+                return Ok(end);
+            }
             let program = Program {
                 command,
                 env,
@@ -400,6 +424,7 @@ fn prepare_run(
             steps: 0,
             trials: 0,
             message: crate::ready_errors::waiting_text(elapsed.as_secs(), limit),
+            input_id: None,
         });
         cancelled.set(!keep_going);
         keep_going
@@ -440,6 +465,10 @@ fn run_loop(
         for note in &user.start_notes {
             session.say(note.clone());
         }
+    }
+    let text = "getting the virtual machine ready (this takes minutes when it has to start from the beginning)";
+    if let Some(end) = report_set_up(req, started, progress, text, Some(input.short())) {
+        return end;
     }
     if ready {
         session.say(READY_ONCE_NOTE.to_string());
@@ -546,6 +575,7 @@ fn run_loop(
             steps: tally.trials,
             trials: tally.trials,
             message: format!("trial {}", tally.trials + 1),
+            input_id: None,
         });
         if !keep_going {
             return if sweep {

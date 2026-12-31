@@ -85,6 +85,7 @@ pub(crate) fn run(
             steps: i + 1,
             trials: i + 1,
             message: format!("{} of {trials} seeds explored", i + 1),
+            input_id: None,
         });
         if !keep_going {
             return assemble_error(CANCELLED, end(rows, failure, started));

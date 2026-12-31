@@ -301,7 +301,10 @@ fn execute(
                     interrupted.set(true);
                     return false;
                 }
-                let body = json!({ "worker_id": worker_id, "worker_secret": secret, "steps": p.steps, "trials": p.trials, "message": p.message });
+                let mut body = json!({ "worker_id": worker_id, "worker_secret": secret, "steps": p.steps, "trials": p.trials, "message": p.message });
+                if let Some(id) = p.input_id {
+                    body["input_id"] = id.into();
+                }
                 // Best effort; the reply tells us if the run was cancelled meanwhile.
                 match api.post(&job_path("progress"), &body) {
                     Ok((_, text)) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v["continue"].as_bool()).unwrap_or(true),
