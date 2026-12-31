@@ -2,13 +2,15 @@ import type { ReactNode } from 'react';
 import { Link } from '../components/Layout';
 import { EMPTY_QUERY, outputSearchPath } from '../output/query';
 import type { OutputLine } from '../router';
-import { RAW_EVENTS_NOTE } from '../wording';
+import { OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
 import { AboutSection } from './AboutSection';
 import { rankedCaveats } from './caveats';
 import { failingProperties, laneRows } from './model';
 import { OutputViewer } from './OutputViewer';
 import type { TailState } from './OutputTail';
+import { outputPart } from './outputPart';
 import { HealthSection, ProcessesSection } from './ProcessesSection';
+import { ServicePicker } from './ServicePicker';
 import { ScheduleSection } from './ScheduleSection';
 import { ThreadLanes } from './ThreadLanes';
 import { TrialHeader, type RunContext } from './TrialHeader';
@@ -26,6 +28,9 @@ export interface TrialViewProps {
   onDownload: (stream: StreamName) => void;
   /** The output line the address names. */
   target?: OutputLine;
+  /** Whose output is shown, in a guest that runs several services; 0 is the test service. */
+  service?: number;
+  onService?: (service: number) => void;
   /** Shown under the header: links and copy buttons, which need the browser and are left out of a plain render. */
   actions?: ReactNode;
 }
@@ -36,7 +41,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, context, tails, onDownload, target, actions }: TrialViewProps) {
+export function TrialView({ detail, context, tails, onDownload, target, service = 0, onService, actions }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -48,7 +53,10 @@ export function TrialView({ detail, context, tails, onDownload, target, actions 
     noDetail: !hasDetail,
     truncated: kept?.truncated === true,
   });
-  const streams = STREAMS.filter((s) => detail.output_streams.includes(s) || tails[s] !== undefined || target?.stream === s);
+  const services = detail.output_services ?? [];
+  const part = outputPart(detail, service);
+  const line = (target?.service ?? 0) === service ? target : undefined;
+  const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || line?.stream === s);
   return (
     <>
       <TrialHeader runId={detail.run_id} trial={trial} context={context} />
@@ -66,8 +74,10 @@ export function TrialView({ detail, context, tails, onDownload, target, actions 
       <ScheduleSection trial={trial} schedule={detail.guest.schedule} />
       <section aria-labelledby="output-title">
         <h2 id="output-title" tabIndex={-1}>Output</h2>
+        {services.length > 0 && onService !== undefined && <ServicePicker services={services} service={service} onService={onService} />}
+        {part.output_incomplete === true && <p className="note">{OUTPUT_LOST}</p>}
         {streams.length > 0 ? (
-          <OutputViewer streams={streams} tails={tails} omittedBytes={detail.output_omitted_bytes} target={target} onDownload={onDownload} />
+          <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={line} onDownload={onDownload} />
         ) : (
           <p className="muted">No output was kept for this trial.</p>
         )}

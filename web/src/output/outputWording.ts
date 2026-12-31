@@ -6,7 +6,7 @@ import type { TextState, TrialGroup } from './types';
 export const OUTPUT_INTRO =
   "Searches what this run's trials wrote to standard output and standard error, as far as it was kept. Most passing trials keep no output, and a long stream loses part of it.";
 export const ORDER_NOTE =
-  'Lines are listed by trial, then standard output before standard error, then by line number. Each stream is in the order it was recorded; no time order between the two streams, or between threads or processes that share one, is recorded.';
+  'Lines are listed by trial, then standard output before standard error, then by line number. In a trial with several services the test service comes first. Each stream is in the order it was recorded; no time order between the two streams, between services, or between threads or processes that share a stream, is recorded.';
 export const NOT_FINISHED = 'The run has not finished, so more trials can follow. Search again to include them.';
 
 export const GROUPS: readonly TrialGroup[] = ['failed', 'passed', 'other'];
@@ -20,6 +20,7 @@ const WHY: Record<string, string> = {
   unreadable: 'stored output cannot be read',
   stream_missing: 'only one stream was kept',
   cut: 'part of the output was cut',
+  lost: 'part of the output was lost before it was recorded',
 };
 
 export const groupLabel = (g: TrialGroup): string => GROUP_LABELS[g];
@@ -35,7 +36,7 @@ export function gapSentences(s: SeedsSoFar): string[] {
   const gaps: ReadonlyArray<readonly [number, string]> = [
     [read.not_kept, 'kept no output'],
     [read.over_allowance, "had output that was dropped, because the run's allowance was used up"],
-    [read.searched_in_part, 'could be searched only in part, because some of the output was cut or not kept'],
+    [read.searched_in_part, 'could be searched only in part, because some of the output was cut, lost or not kept'],
     [read.unreadable, 'have stored output that cannot be read'],
     [notStored(run), 'ran but are not stored'],
   ];

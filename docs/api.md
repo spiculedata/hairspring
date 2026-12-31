@@ -66,7 +66,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/trials/{seq}` | `read` | one trial |
-| `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download |
+| `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
@@ -388,7 +388,8 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
 its beginning, and some backends (`sim`, `wasm` and `dhyve`) keep no output. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
 was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is
-`unknown`, with the reason in `why` (`not_kept`, `over_allowance`, `unreadable`, `stream_missing` or `cut`). A stream whose
+`unknown`, with the reason in `why` (`not_kept`, `over_allowance`, `unreadable`, `stream_missing`, `cut`, or `lost` when output was lost before it was recorded and nobody
+knows how much). A stream whose
 length is exactly one at which the recorder cuts is taken as cut, because that cut is not recorded. `run` has the run's
 `state`, whether it is `finished`, and `trials_run` beside `trials_stored`.
 
@@ -397,7 +398,13 @@ page ended before the last trial (`page`, `bytes`, `time` or `trials`) and is `n
 no hits and still have a `next_cursor`: the search is over only when `next_cursor` is `null`. A server runs at most 4 of these
 searches at once; one more is a `429` with `Retry-After: 2`.
 
-**Order.** By trial (`seq`), then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
+**Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
+line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
+`&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
+only program. No released backend stores such records yet. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+`output_services`, and says `output_incomplete` when output was lost before it was recorded. Both are left out when they do not apply.
+
+**Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
 No time order between the two streams, or between threads or processes that share one, is recorded, so none is given.
 
 A 400 names the parameter and never repeats the text. Both endpoints answer as [NDJSON](ndjson.md) too.

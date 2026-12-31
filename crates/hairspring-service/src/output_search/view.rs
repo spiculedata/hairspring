@@ -1,5 +1,5 @@
 //! What an output search answers. Text from the program under test is only ever under `guest`.
-use super::kept::Gap;
+use hairspring_engine::output_record::Gap;
 use serde::Serialize;
 
 /// What the run is, so that an answer about its stored trials is not read as one about all it ran.
@@ -32,7 +32,7 @@ impl OutputRead {
         self.trials += 1;
         *match gap {
             None => &mut self.searched,
-            Some(Gap::Cut | Gap::StreamMissing) => &mut self.searched_in_part,
+            Some(Gap::Cut | Gap::StreamMissing | Gap::Lost) => &mut self.searched_in_part,
             Some(Gap::NotKept) => &mut self.not_kept,
             Some(Gap::OverAllowance) => &mut self.over_allowance,
             Some(Gap::Unreadable) => &mut self.unreadable,
@@ -52,7 +52,7 @@ impl OutputRead {
     }
 }
 
-/// A line near a hit. A service name and a time can join it when a backend records them.
+/// A line near a hit. A time can join it when a backend records one.
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputContextLine {
     pub line: u64,
@@ -64,6 +64,9 @@ pub struct OutputContextLine {
 /// The matching line in three pieces. Control and reordering characters are spelled out, as in `\u{1B}`.
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputHitText {
+    /// The name of the service that printed the line, when it is not the program under test or the test service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     pub before: String,
     pub matched: String,
     pub after: String,
@@ -84,6 +87,10 @@ pub struct OutputHit {
     pub class: &'static str,
     /// `failed`, `passed` or `other`.
     pub group: &'static str,
+    /// The number of the service that printed it, from 1 in the record's order; its name is in `guest`. Left out for the
+    /// program under test, or the test service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<usize>,
     pub stream: &'static str,
     /// The line's number in the kept output of its stream, from 1.
     pub line: u64,
@@ -98,7 +105,8 @@ impl OutputHitText {
     /// How much text this is, to bound an answer.
     pub(super) fn bytes(&self) -> usize {
         let around = self.context_before.iter().chain(&self.context_after);
-        self.before.len()
+        self.service.as_ref().map_or(0, String::len)
+            + self.before.len()
             + self.matched.len()
             + self.after.len()
             + around.map(|c| c.text.len()).sum::<usize>()
@@ -117,9 +125,20 @@ pub struct OutputHitsPage {
     pub guest_note: &'static str,
 }
 
+/// The untrusted part of an [`OutputPlace`].
+#[derive(Debug, Clone, Serialize)]
+pub struct OutputPlaceText {
+    pub service: String,
+}
+
 /// Where a trial's output first has the text.
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputPlace {
+    /// As in an [`OutputHit`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guest: Option<OutputPlaceText>,
     pub stream: &'static str,
     pub line: u64,
     pub path: String,
@@ -135,7 +154,7 @@ pub struct OutputTrial {
     pub group: &'static str,
     /// `present`, `absent` (all of its output was read) or `unknown`.
     pub text: &'static str,
-    /// Why it is `unknown`: `not_kept`, `over_allowance`, `unreadable`, `stream_missing` or `cut`.
+    /// Why it is `unknown`: `not_kept`, `over_allowance`, `unreadable`, `stream_missing`, `cut` or `lost`.
     pub why: Option<&'static str>,
     /// Lines that have the text, in the output that was kept.
     pub lines: u64,

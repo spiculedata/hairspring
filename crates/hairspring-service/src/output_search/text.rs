@@ -126,16 +126,6 @@ pub(super) fn tail(text: &str, max: usize) -> Piece {
     }
 }
 
-/// The lines of a stream as the trial page numbers them: split at line feeds only, without the empty piece after a
-/// final one.
-pub(super) fn lines(text: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,13 +175,5 @@ mod tests {
             visible("a\u{1b}[31m\t\r\u{202e}\u{2028}<b>"),
             "a\\u{1B}[31m\\u{9}\\u{D}\\u{202E}\\u{2028}<b>"
         );
-    }
-
-    #[test]
-    fn a_final_line_feed_does_not_start_a_line() {
-        assert_eq!(lines("a\n\nb\n"), ["a", "", "b"]);
-        assert_eq!(lines("a"), ["a"]);
-        assert!(lines("").is_empty());
-        assert_eq!(lines("\n"), [""]);
     }
 }

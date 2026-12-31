@@ -9,6 +9,7 @@ use hairspring_service::{
     OutputHitsPage, OutputLimits, OutputQuery, OutputSeedsPage, Service, ServiceConfig,
     ServiceError, MAX_NEEDLE_CHARS,
 };
+use hairspring_store::{NewTrial, TrialBatch, TrialVerdict, MAX_KEPT_BYTES_PER_RUN};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -445,7 +446,7 @@ fn parameters_out_of_shape_are_refused_without_being_repeated() {
         (with(&|x| x.seed = Some("-1".into())), "`seed`"),
         (with(&|x| x.context = Some("6".into())), "`context`"),
         (with(&|x| x.context = Some("-1".into())), "`context`"),
-        (with(&|x| x.cursor = Some("1-2-3".into())), "`cursor`"),
+        (with(&|x| x.cursor = Some("1-66-3".into())), "`cursor`"),
         (with(&|x| x.cursor = Some("x".into())), "`cursor`"),
         (with(&|x| x.cursor = Some("1-0-1-0".into())), "`cursor`"),
     ];
@@ -476,4 +477,193 @@ fn a_run_that_is_still_going_says_so() {
     let page = hits(&svc, &job.run_id, &q("a"));
     assert!(!page.run.finished);
     assert_eq!(page.run.trials_stored, 0);
+}
+
+/// Puts one more trial straight into the store, past the checks on what a worker sends. The records of a guest with
+/// several services are read here before every version of those checks lets them in.
+fn store_past_the_checks(
+    trials: &[(ReportedVerdict, Option<Value>)],
+    record: &Value,
+) -> (Service, String, u64) {
+    let (svc, store, engine) = setup();
+    let seq = trials.len() as u64;
+    let job = lease_with_budget(&svc, &engine, &local(), seq + 1);
+    let mut recorder = Recorder::new();
+    let reports: Vec<TrialReport> = (0..=seq)
+        .map(|i| {
+            let p = props("b.x", AssertKind::Always, 1, 0);
+            let mut r = recorder.trial(10 + i, &p, Pass, false);
+            r.output = trials
+                .get(i as usize)
+                .and_then(|t| t.1.clone())
+                .map(|v| v.to_string());
+            r
+        })
+        .collect();
+    let (last, first) = reports.split_last().unwrap();
+    svc.ingest_trials(&job.job_id, &local(), first).unwrap();
+    let trial = NewTrial {
+        seq,
+        seed: last.seed,
+        verdict: TrialVerdict::Pass,
+        reason: String::new(),
+        exit_code: Some(0),
+        signal: None,
+        timed_out: false,
+        degraded: false,
+        perturbing: false,
+        report_missing: false,
+        rated: true,
+        claimable: true,
+        behaviour_hash: None,
+        schedule_fp: None,
+        syscalls: 0,
+        work_ops: 0,
+        elapsed_ms: 1,
+        max_idx: None,
+        digest: last.digest.clone(),
+        detail: None,
+        output: Some(record.to_string().into_bytes()),
+        on_digest_cap: None,
+    };
+    let batch = TrialBatch {
+        catalog: Vec::new(),
+        trials: vec![trial],
+        kept_bytes_cap: MAX_KEPT_BYTES_PER_RUN,
+        digest_bytes_cap: u64::MAX,
+    };
+    store
+        .ingest_trials(&job.job_id, &local(), true, &batch, 1)
+        .unwrap();
+    finish(&svc, &job, &local(), passed(seq + 1, Some(1)));
+    (svc, job.run_id, seq)
+}
+
+fn with_services() -> Value {
+    json!({
+        "stdout": "lost here\n", "stderr": "",
+        "services": [
+            { "name": "db", "stdout": "ready\n", "stderr": "a\nlost there\n" },
+            { "name": "web\u{1b}[31m", "stdout": "lost\nlost\n", "stderr": "" },
+        ],
+    })
+}
+
+#[test]
+fn the_streams_of_every_service_are_searched_and_each_line_says_which_it_is_from() {
+    let (svc, run, _) = store_past_the_checks(&[], &with_services());
+    let page = hits(&svc, &run, &q("lost"));
+    let said: Vec<_> = page
+        .hits
+        .iter()
+        .map(|h| (h.service, h.guest.service.as_deref(), h.stream, h.line))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (None, None, "stdout", 1),
+            (Some(1), Some("db"), "stderr", 2),
+            (Some(2), Some("web\\u{1B}[31m"), "stdout", 1),
+            (Some(2), Some("web\\u{1B}[31m"), "stdout", 2),
+        ]
+    );
+    assert_eq!(
+        page.hits[1].path,
+        format!("/runs/{run}/trials/0?stream=stderr&line=2&service=1")
+    );
+    let v = serde_json::to_value(&page).unwrap();
+    assert!(v["hits"][0].get("service").is_none(), "as without services");
+    assert!(v["hits"][0]["guest"].get("service").is_none());
+    assert_eq!((page.read.searched, page.next_cursor), (1, None));
+
+    let trial = &seeds(&svc, &run, &q("ready")).trials[0];
+    let first = trial.first.as_ref().unwrap();
+    assert_eq!((trial.text, first.service), ("present", Some(1)));
+    assert_eq!(first.guest.as_ref().unwrap().service, "db");
+}
+
+#[test]
+fn pages_of_one_line_go_through_the_services_once_and_in_order() {
+    let (svc, run, _) = store_past_the_checks(&[(Pass, out("lost\n", "lost\n"))], &with_services());
+    let mut query = q("lost");
+    let whole = hits(&svc, &run, &query);
+    query.limit = Some(1);
+    let mut said = Vec::new();
+    loop {
+        let page = hits(&svc, &run, &query);
+        said.extend(page.hits.iter().map(|h| h.path.clone()));
+        query.cursor = page.next_cursor;
+        if query.cursor.is_none() {
+            break;
+        }
+    }
+    let all: Vec<_> = whole.hits.iter().map(|h| h.path.clone()).collect();
+    assert_eq!((said.len(), &said), (6, &all));
+}
+
+#[test]
+fn output_lost_before_the_host_had_it_is_never_taken_for_absent() {
+    let note = "[... some of this trial's output was lost, here or before ...]\n";
+    let lost = json!({ "stdout": format!("a\n{note}"), "stderr": note, "incomplete": true });
+    let in_service = json!({
+        "stdout": "a\n", "stderr": "",
+        "services": [{ "name": "db", "stdout": note, "stderr": note, "incomplete": true }],
+    });
+    for record in [lost, in_service] {
+        let (svc, run, _) = store_past_the_checks(&[], &record);
+        // The words of the note itself are not the program's.
+        for text in ["zzz", "was lost"] {
+            let page = seeds(&svc, &run, &q(text));
+            let t = &page.trials[0];
+            assert_eq!((t.text, t.why, t.lines), ("unknown", Some("lost"), 0));
+            assert_eq!((page.read.searched, page.read.searched_in_part), (0, 1));
+            assert!(hits(&svc, &run, &q(text)).hits.is_empty());
+        }
+        assert_eq!(seeds(&svc, &run, &q("a")).trials[0].text, "present");
+    }
+}
+
+#[test]
+fn the_output_of_a_service_is_served_by_its_number() {
+    let (svc, run, seq) = store_past_the_checks(&[], &with_services());
+    let text = |service, stream| {
+        svc.trial_service_output(&run, seq, service, stream)
+            .unwrap()
+    };
+    assert_eq!(text(0, "stdout").as_deref(), Some("lost here\n"));
+    assert_eq!(text(1, "stderr").as_deref(), Some("a\nlost there\n"));
+    assert_eq!(text(2, "stderr").as_deref(), Some(""));
+    assert_eq!(text(3, "stdout"), None);
+    let d = svc.trial_detail(&run, seq).unwrap().unwrap();
+    let said: Vec<_> = d
+        .output_services
+        .iter()
+        .map(|s| (s.service, s.guest.name.as_str(), s.output_incomplete))
+        .collect();
+    assert_eq!(said, [(1, "db", false), (2, "web\u{1b}[31m", false)]);
+}
+
+#[test]
+fn a_trial_without_the_new_keys_is_answered_without_them() {
+    let (svc, run) = small(&[(Pass, out("a\n", ""))]);
+    let v = serde_json::to_value(svc.trial_detail(&run, 0).unwrap().unwrap()).unwrap();
+    assert!(v.get("output_services").is_none() && v.get("output_incomplete").is_none());
+    let place = serde_json::to_value(&seeds(&svc, &run, &q("a")).trials[0].first).unwrap();
+    assert_eq!(place.as_object().unwrap().len(), 3, "{place}");
+}
+
+#[test]
+fn the_note_where_a_stream_was_cut_is_not_something_the_program_said() {
+    let text = "a\n[... 5 bytes omitted ...]\nb\n[... 6 bytes omitted ...]\n";
+    let mut cut = out(text, "").unwrap();
+    cut["stdout_omitted_bytes"] = json!(5);
+    let (svc, run) = small(&[(Pass, Some(cut)), (Pass, out(text, ""))]);
+    let found = places(&hits(&svc, &run, &q("omitted")));
+    assert_eq!(
+        found,
+        [(0, "stdout", 4), (1, "stdout", 2), (1, "stdout", 4)]
+    );
+    let page = seeds(&svc, &run, &q("5 bytes"));
+    let said: Vec<_> = page.trials.iter().map(|t| (t.text, t.why)).collect();
+    assert_eq!(said, [("unknown", Some("cut")), ("present", None)]);
 }

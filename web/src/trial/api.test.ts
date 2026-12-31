@@ -8,6 +8,7 @@ describe('trial urls', () => {
     expect(trialUrl('run_0123', 16)).toBe('/api/runs/run_0123/trials/16');
     expect(trialBySeedUrl('run_0123', '18446744073709551615')).toBe('/api/runs/run_0123/trials?seed=18446744073709551615&limit=1');
     expect(outputUrl('run_0123', 16, 'stderr')).toBe('/api/runs/run_0123/trials/16/output/stderr');
+    expect(outputUrl('run_0123', 16, 'stderr', 2)).toBe('/api/runs/run_0123/trials/16/output/stderr?service=2');
   });
 
   it('asks for one violating trial of the run', () => {

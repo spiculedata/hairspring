@@ -9,7 +9,7 @@ import type { OutputTrial, TextState, TrialGroup } from './types';
 const MAX_LISTED = 200;
 
 function SeedLink({ runId, trial }: { runId: string; trial: OutputTrial }) {
-  const to = trial.first === null ? trialPath(runId, trial.seq) : outputLinePath(runId, trial.seq, trial.first.stream, trial.first.line);
+  const to = trial.first === null ? trialPath(runId, trial.seq) : outputLinePath(runId, trial.seq, trial.first.stream, trial.first.line, trial.first.service);
   const label = `Seed ${trial.seed}`;
   return (
     <li>

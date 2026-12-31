@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hitsPage, read, runFacts, seedsPage, trial } from './fixtures';
+import { hit, hitsPage, read, runFacts, seedsPage, trial } from './fixtures';
 import { addSeeds, readEverything, trialsWith } from './model';
 import { answerSentence, gapSentences, NOT_FINISHED, whyText } from './outputWording';
 import { outputApiUrl, outputSearchPath, queryFromSearch } from './query';
@@ -77,6 +77,7 @@ describe('what an answer says', () => {
   });
 
   it('does not pass over a reason it does not know', () => {
+    expect(whyText('lost')).toBe('part of the output was lost before it was recorded');
     expect(whyText('something_new')).toBe('not all of its output was read');
   });
 });
@@ -86,6 +87,8 @@ describe('the shape of an answer', () => {
     expect(isHitsPage(hitsPage())).toBe(true);
     expect(isSeedsPage(seedsPage())).toBe(true);
     expect(isHitsPage(seedsPage())).toBe(false);
+    expect(isHitsPage(hitsPage({ hits: [hit({ service: 1 }, { service: 'db' })] }))).toBe(true);
+    expect(isHitsPage({ ...hitsPage(), hits: [{ ...hit(), service: 'db' }] })).toBe(false);
     expect(isHitsPage({ ...hitsPage(), hits: [{ seq: 1 }] })).toBe(false);
     expect(isSeedsPage({ ...seedsPage(), trials: [{ ...trial(), text: 'maybe' }] })).toBe(false);
     expect(isSeedsPage({ ...seedsPage(), read: {} })).toBe(false);

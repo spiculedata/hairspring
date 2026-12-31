@@ -278,6 +278,9 @@ and **Search the rest** goes on.
 Lines are listed by trial, then standard output before standard error, then by line number. That is the order each stream
 was recorded in. No time order between the two streams, or between threads or processes that share one, is recorded.
 
+A trial whose guest ran several services says for each line which one printed it, and the trial's page has a **Service** list to
+choose whose output is shown.
+
 On a trial's page the line numbers count the kept lines of the stream from 1. An address with
 `?stream=stderr&line=120` opens that stream, marks the line and scrolls to it, and shows the lines around it when it is not
 in the end part that the page shows otherwise. The page says so when the kept output has no such line.

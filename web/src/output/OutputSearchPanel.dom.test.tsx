@@ -114,6 +114,21 @@ describe('OutputSearchPanel', () => {
     expect(container.innerHTML).not.toContain(CH.ESC);
   });
 
+  it('says which service a line is from and links to it, with a hostile name as text', async () => {
+    const name = `<b>db</b>${CH.ESC}`;
+    serve({
+      search: () => json(hitsPage({ hits: [hit({ service: 2 }, { service: name }), hit()] })),
+      seeds: () => json(seedsPage({ trials: [trial({ seq: 1, seed: '11', text: 'present', lines: 1, first: { service: 2, stream: 'stdout', line: 2 } })] })),
+    });
+    const { container } = mount('?tab=output&q=lost');
+    await screen.findByText('2 matching lines');
+    const links = screen.getAllByRole('link', { name: /stdout line 2/ }).map((a) => a.getAttribute('href'));
+    expect(links).toEqual(['/runs/run_1/trials/1?stream=stdout&line=2&service=2', '/runs/run_1/trials/1?stream=stdout&line=2']);
+    expect(screen.getByRole('link', { name: 'Seed 11' }).getAttribute('href')).toContain('service=2');
+    expect(container.textContent).toContain('service <b>db</b>\\u{1B}');
+    expect(container.querySelector('b')).toBeNull();
+  });
+
   it('drops an answer to a search the reader has left', async () => {
     let release: (r: Response) => void = () => undefined;
     const slow = new Promise<Response>((r) => {

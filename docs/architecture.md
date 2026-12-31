@@ -944,6 +944,10 @@ unescaped.
 - **Unread is not absent.** A row without output, with output that was cut, or that cannot be parsed is counted apart, and a trial is
   `absent` only when all of its output was read. The Hermit backend records how much it left out of the middle of a stream, but not that it
   dropped the beginning of one; that cut leaves a stream of a known length, so a stream of such a length counts as cut.
+- **One reader.** `hairspring_engine::output_record` reads a stored output record: the streams of the program or of each service, the lines
+  that are whole, and the gap, if any (`Gap`: not kept, over the allowance, unreadable, a stream missing, cut, or lost before the
+  host had it). The service's `output_reader.rs` fetches the record. New code that looks through kept output uses these two. The notes that a
+  recorder writes about missing output are not lines of the program and never match.
 - **Names.** Nothing from the request becomes a file name: the run id is checked like every other, and blobs are opened by the hash in the row.
 - **Order.** `seq`, stream, line number. A stored line has no time and no source, so none is given.
 

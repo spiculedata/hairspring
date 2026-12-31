@@ -1,9 +1,9 @@
 //! The parameters of an output search, checked, and the place in a run a page starts from.
 use super::text::Needle;
-use crate::output_view::STREAMS;
 use crate::query::{parse_bool, parse_seed, parse_verdict};
 use crate::{Result, ServiceError};
 use hairspring_core::environment::is_unsafe_display_char;
+use hairspring_engine::output_record::{MAX_SERVICES, STREAMS};
 use hairspring_store::{TrialOutputRow, TrialVerdict};
 
 /// Longest text to look for, in characters.
@@ -13,6 +13,8 @@ pub const DEFAULT_CONTEXT_LINES: usize = 1;
 pub const MAX_CONTEXT_LINES: usize = 5;
 /// Longest number in a cursor, in digits.
 const MAX_CURSOR_DIGITS: usize = 19;
+/// Streams a record can have: those of the test service and of each other service.
+const MAX_STREAMS: usize = STREAMS.len() * (1 + MAX_SERVICES);
 
 /// What to look for in a run's kept output, as a caller sent it.
 #[derive(Debug, Clone, Default)]
@@ -94,7 +96,7 @@ fn context(s: Option<&str>) -> Result<usize> {
 pub(super) enum Place {
     /// The whole of this trial.
     Trial(u64),
-    /// This trial up to a line (from 1; 0 is before the first) of a stream, by its position in [`STREAMS`].
+    /// This trial up to a line (from 1; 0 is before the first) of a stream, by its `Stream::position`.
     Line(u64, usize, u64),
 }
 
@@ -107,7 +109,7 @@ impl Place {
         let numbers: Option<Vec<u64>> = cursor.split('-').map(number).collect();
         match numbers.as_deref() {
             Some([seq]) => Ok(Some(Place::Trial(*seq))),
-            Some([seq, stream, line]) if *stream < STREAMS.len() as u64 => {
+            Some([seq, stream, line]) if *stream < MAX_STREAMS as u64 => {
                 Ok(Some(Place::Line(*seq, *stream as usize, *line)))
             }
             _ => Err(invalid("cursor")),
@@ -159,7 +161,12 @@ mod tests {
 
     #[test]
     fn a_cursor_reads_back_as_the_place_it_was_written_for() {
-        for place in [Place::Trial(0), Place::Trial(7), Place::Line(0, 1, 12)] {
+        for place in [
+            Place::Trial(0),
+            Place::Trial(7),
+            Place::Line(0, 1, 12),
+            Place::Line(3, 65, 1),
+        ] {
             assert_eq!(Place::parse(Some(&place.cursor())).unwrap(), Some(place));
         }
         for bad in [
@@ -167,7 +174,7 @@ mod tests {
             "-",
             "1-",
             "1-0",
-            "1-2-0",
+            "1-66-0",
             "+1",
             "1-0-1-1",
             "99999999999999999999",
