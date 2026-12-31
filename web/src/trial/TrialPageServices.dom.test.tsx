@@ -52,10 +52,10 @@ describe('the output of a trial with several services', () => {
     await screen.findAllByText('second of test');
     const pick = screen.getByLabelText('Service') as HTMLSelectElement;
     expect([...pick.options].map((o) => o.textContent)).toEqual(['Test service', 'db', 'web\\u{1B}']);
-    expect(screen.queryByText(/Some of this output was lost/)).toBeNull();
+    expect(screen.queryByText(/Some of this output was or may have been lost/)).toBeNull();
     fireEvent.change(pick, { target: { value: '1' } });
     await screen.findAllByText('second of 1');
-    expect(screen.getByText(/Some of this output was lost/)).toBeTruthy();
+    expect(screen.getByText(/Some of this output was or may have been lost/)).toBeTruthy();
     expect(outputs.at(-1)).toContain('service=1');
   });
 

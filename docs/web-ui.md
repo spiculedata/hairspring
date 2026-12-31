@@ -352,7 +352,8 @@ is not a pattern. The search is part of the address, so a link to it can be shar
 - **Lines** shows each matching line with one line before and after it. Its link opens the trial's page at that line.
 
 Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
-[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped before anything is kept, and leave no trace. A long search is read in steps; when it stops before the end, the page says so
+[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
+trace. What a program of the experimental dhyve backend printed before it said `ready` is in no trial's output. A long search is read in steps; when it stops before the end, the page says so
 and **Search the rest** goes on.
 
 Lines are listed by trial, then standard output before standard error, then by line number. That is the order each stream

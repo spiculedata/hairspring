@@ -122,8 +122,9 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false` until the feature is
-    /// there: seeds start from one saved state, but no caller can ask for a branch.
+    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false`.
+    /// `snapshot_branch` does too, although a run can be asked for from a point of a trial ([`Self::takes_branches`]): that is
+    /// experimental and set for each target (`branch_points`), and this flag would state it for the backend.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             replay: true,

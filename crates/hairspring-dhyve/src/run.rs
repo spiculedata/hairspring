@@ -196,13 +196,13 @@ fn bundle_params(
     params
 }
 
-/// What a finding of a branch says of where its seed started.
 /// Said when several seeds at once were asked for and the run is a branch.
 const BRANCH_ONE_AT_A_TIME: &str = "the seeds of a branch run one at a time";
 
 /// The bundle's name for the run and trial a branch starts from.
 pub(crate) const BRANCH_OF: &str = "branch_of";
 
+/// What a finding of a branch says of where its seed started.
 fn branch_params(receipt: &BranchReceipt) -> Vec<(&'static str, String)> {
     let steps: Vec<String> = receipt
         .steps

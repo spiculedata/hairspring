@@ -134,7 +134,7 @@ export type StreamName = 'stdout' | 'stderr';
 export interface OutputPart {
   output_streams: readonly StreamName[];
   output_omitted_bytes: { stdout: number; stderr: number };
-  /** Output was lost before it was recorded, nobody knows how much. */
+  /** Output was or may have been lost before it was recorded, nobody knows how much. */
   output_incomplete?: boolean;
 }
 
