@@ -25,11 +25,19 @@ pub(crate) struct JobPayload {
     /// Absent in jobs queued before sweeps existed, which are searches.
     #[serde(default)]
     pub mode: RunMode,
-    /// The caller named the seed range or the trial count (`hairspring test --seeds` or `--trials`), so a sweep that
-    /// ends before its last seed with no failure is inconclusive. Absent in older jobs, and from every caller but
-    /// the command line.
+    /// The caller named the seed range or the trial count (`hairspring test --seeds` or `--trials`, or `max_trials` over
+    /// HTTP or MCP), so a sweep that ends before its last seed with no failure is inconclusive. Absent in older jobs, and
+    /// then not named. It stays on the server: a remote worker is not told and need not know.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub range_named: bool,
+}
+
+impl JobPayload {
+    /// Whether this is a sweep over a named range. A search ends at its first failure, so the number of trials its
+    /// caller named is only a limit.
+    pub(crate) fn is_named_sweep(&self) -> bool {
+        self.mode.is_sweep() && self.range_named
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

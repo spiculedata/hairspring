@@ -17,7 +17,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_mcp::validate;
 use hairspring_service::{FailureListQuery, Role, RunListQuery, ServiceError, StartRun};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 
@@ -192,9 +192,38 @@ pub async fn search(
 pub struct CreateRun {
     target: String,
     seed: Option<u64>,
-    budget: Option<Budget>,
+    budget: Option<BudgetBody>,
     /// `search` (the default: stop at the first confirmed failure) or `sweep` (run the whole trial budget).
     mode: Option<RunMode>,
+}
+
+/// A budget as a caller sends it. A limit left out is the default one, as in [`Budget`], but that it was left out is
+/// kept: a sweep whose caller named `max_trials` is not a pass unless they all ran.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BudgetBody {
+    #[serde(default, deserialize_with = "given")]
+    max_steps: Option<u64>,
+    #[serde(default, deserialize_with = "given")]
+    max_trials: Option<u64>,
+    #[serde(default, deserialize_with = "given")]
+    wall_secs: Option<u64>,
+}
+
+/// A limit that is there must be a number: `null` is refused and does not read as left out.
+fn given<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(d).map(Some)
+}
+
+impl BudgetBody {
+    fn budget(&self) -> Budget {
+        let default = Budget::default();
+        Budget {
+            max_steps: self.max_steps.unwrap_or(default.max_steps),
+            max_trials: self.max_trials.unwrap_or(default.max_trials),
+            wall_secs: self.wall_secs.unwrap_or(default.wall_secs),
+        }
+    }
 }
 
 pub async fn create_run(
@@ -205,14 +234,16 @@ pub async fn create_run(
     caller.need(Role::Run)?;
     let who = caller.who();
     let run = blocking(move || {
-        s.svc.start_run_with_mode(
+        let trials_named = body.budget.as_ref().is_some_and(|b| b.max_trials.is_some());
+        s.svc.start_run_in(
             &s.engine,
             &StartRun {
                 target: body.target,
                 seed: body.seed,
-                budget: body.budget,
+                budget: body.budget.as_ref().map(BudgetBody::budget),
             },
             body.mode.unwrap_or_default(),
+            trials_named,
         )
     })
     .await?;

@@ -39,9 +39,10 @@ pub const ENV_PROGRAM: &str = "/usr/bin/env";
 /// The pinned absolute paths of the other programs the backend itself names.
 pub const CPUSET_PROGRAM: &str = "/usr/bin/cpuset";
 pub const KLDSTAT_PROGRAM: &str = "/sbin/kldstat";
-/// The host cores a VM may be pinned to.
+/// The host cores the VM program may be started on (`cpuset -l`). The thread of the guest's processor is not held there: `bhyve`
+/// binds it to host core 0 when it is given no `-p`, and the start gives none.
 pub const ALLOWED_CORES: [u32; 3] = [1, 2, 3];
-/// The core every VM is pinned to unless the settings say another.
+/// The core every VM program is started on unless the settings say another.
 pub const DEFAULT_CORE: u32 = 1;
 /// The device that lets an account create VMs, and the directory each VM leaves its socket in.
 pub const VMMCTL_DEVICE: &str = "/dev/vmmctl";
@@ -80,7 +81,7 @@ pub struct HostConfig {
     pub run_dir: PathBuf,
     /// The directory with an entry named for each VM that exists: a VM is gone when its name is not there.
     pub vmm_dir: PathBuf,
-    /// The host core every VM is pinned to; one of [`ALLOWED_CORES`].
+    /// The host core every VM program is started on; one of [`ALLOWED_CORES`]. The guest's processor runs on core 0 all the same.
     pub core: u32,
     /// The stamp of the session, when the settings give one. Run numbers then come from `r01` under it; with none, a
     /// stamp is taken from the counter for each prepare.

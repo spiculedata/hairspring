@@ -60,7 +60,7 @@ pub struct SeedCoverage {
     pub next_seed: Option<u64>,
     pub ended_because: EndedBecause,
     /// True when the caller named the range (`--seeds`, or `--trials`), so that a sweep that did not finish it is
-    /// inconclusive. Set by `hairspring test` only; false from the server.
+    /// inconclusive. Over HTTP and MCP, a sweep started with `max_trials` counts as named.
     #[serde(default)]
     pub range_named: bool,
 }

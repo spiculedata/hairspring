@@ -13,6 +13,9 @@
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
   one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
+- The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
+  page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
+  run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
 - The web UI's Targets page shows each target's backend, what that backend can do and, for a dhyve target (experimental), its
   memory, branch limit and save point; `GET /api/targets` has these in `dhyve`. A failure's page no longer offers Replay or
   `hairspring confirm` where the backend has neither, and says why.
@@ -32,6 +35,13 @@
 
 - `POST /api/runs` refuses an unknown field with a 400. Before, a `max_trials` put beside `budget` was ignored and the run used the
   target's own number.
+- A sweep whose caller said how many seeds to run, and which ends before its last seed with no failure, is now stored as
+  `inconclusive`. Before, it was stored as `passed`: `hairspring test` and `show` said `INCONCLUSIVE`, but `hairspring results` and
+  the API said `passed`, and the web UI showed "Finished" in its list and "Stopped early" on the run's page. The web UI now shows
+  "Inconclusive", and the run's page still says how many of the planned trials ran. The same now holds for a sweep started with
+  `max_trials` over HTTP or MCP, or from the web UI's form; for those, `show` said `PASSED` too. A script that starts such a sweep
+  and waits for `passed` must expect `inconclusive` too. `hairspring gc` keeps inconclusive runs unless told otherwise, so it now
+  keeps these. The exit codes of `hairspring test` are the same, and runs already stored keep their state.
 - Experimental, off by default: with `checkpoint_at = "ready"`, a dhyve program that took more than about five minutes to say `ready`
   was ended because the virtual machine's log was full, whatever `ready_timeout_secs` said. The log's limit now grows with
   `ready_timeout_secs`, so a run needs more free disk space while it waits (1.5 GiB for the log at the default 900 seconds, 6 GiB at

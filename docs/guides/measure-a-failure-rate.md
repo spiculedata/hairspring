@@ -47,6 +47,10 @@ properties first fail at different seeds, the sweep keeps a failure row and a bu
 To start a sweep over HTTP, send `"mode": "sweep"` to `POST /api/runs`. Over MCP, pass `mode` and `max_trials` to
 `start_run`. Without a mode, a run is a search, as before.
 
+If you send `max_trials` (inside `budget` over HTTP) and the sweep ends before its last seed with no failure, the run's state is
+`inconclusive`, not `passed`, just as `hairspring test` exits 3 for a range you named. If you leave it out, the state is `passed`
+for the seeds that ran. A sweep that finds a failure is `failed` either way.
+
 A finished run's `sweep` field holds the counts and the first failing seeds, which the server counts from the stored
 trials. You'll find it in `GET /api/runs/{id}` and in the MCP `get_run`. Some details:
 

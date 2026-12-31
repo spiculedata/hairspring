@@ -409,7 +409,7 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 | `target` | required: a target name |
 | `seed` | optional whole number; without it the server picks one |
 | `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial; see [Over HTTP and MCP](guides/measure-a-failure-rate.md#over-http-and-mcp)) |
-| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400. |
+| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400. A `max_trials` above 10,000 is held to 10,000, and that is then the number that counts: a sweep that runs all 10,000 has finished. A sweep sent with `max_trials` that ends before its last seed with no failure ends `inconclusive`, not `passed`; without `max_trials` it is `passed` for the seeds it ran. A search is not held to this |
 
 ```text
 $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \

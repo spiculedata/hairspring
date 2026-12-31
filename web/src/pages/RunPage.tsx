@@ -16,7 +16,7 @@ import { UpdatedAt } from '../components/UpdatedAt';
 import { formatDuration } from '../format';
 import { seedsPath } from '../seeds/filters';
 import { BROWSE_SEEDS, noFailuresText } from '../wording';
-import { navigate, runPath, useSearch } from '../router';
+import { comparePath, navigate, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { Tabs } from '../components/Tabs';
 import { RUN_TABS, runTabFromSearch, runTabSearch, type RunTabId } from './runTabs';
@@ -62,6 +62,7 @@ export function RunPage({ id }: { id: string }) {
           <TimeStamp ms={run.created_at} />
         </dd>
       </dl>
+      <p><Link to={comparePath(run.id)}>Compare with another run</Link></p>
       <UpdatedAt at={detail.updatedAt} />
       {run.error && <p className="error" role="alert">{run.error}</p>}
       {live && (

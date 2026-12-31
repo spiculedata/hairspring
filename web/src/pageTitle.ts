@@ -26,6 +26,8 @@ function heading(route: Route): string {
       return 'Workers';
     case 'glossary':
       return 'Glossary';
+    case 'compare':
+      return 'Compare two runs';
     case 'notfound':
       return 'No such page';
   }

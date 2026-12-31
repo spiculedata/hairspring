@@ -793,3 +793,83 @@ fn a_limit_outside_budget_is_refused_and_not_ignored() {
     assert_eq!(r.status, 400, "{}", r.body);
     assert!(r.body.contains("max_trials"), "{}", r.body);
 }
+
+/// A sweep of 10 trials or more, started with `budget`, that a remote worker reports as passed after 3: the client and
+/// the run as the API then shows it.
+fn sweep_cut_after_three(budget: Value) -> (RunningServer, Client, Value) {
+    let (srv, _) = boot(0);
+    let owner = client(srv.addr(), RUN);
+    let created = owner.post(
+        "/api/runs",
+        &json!({"target": "pubsub-atomic", "seed": 1, "mode": "sweep", "budget": budget}),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let run_id = created.json()["run"]["id"].as_str().unwrap().to_string();
+    let (worker, secret) = register(&owner, "remote");
+    let leased = owner
+        .post(
+            "/api/worker/lease",
+            &json!({"worker_id": worker, "worker_secret": secret}),
+        )
+        .json();
+    let l = Leased {
+        run_id: run_id.clone(),
+        job_id: leased["job_id"].as_str().expect("leased").to_string(),
+        worker,
+        secret,
+    };
+    assert_eq!(post_trials(&owner, &l, &reports(3)).status, 200);
+    let done = owner.post(
+        &format!("/api/worker/jobs/{}/complete", l.job_id),
+        &json!({"worker_id": l.worker, "worker_secret": l.secret,
+            "outcome": {"status": "passed", "steps_executed": 3, "trials": 3, "elapsed_ms": 1,
+                "failure": null, "error": null, "trials_reported": 3}}),
+    );
+    assert_eq!(done.status, 200, "{}", done.body);
+    let run = owner.get(&format!("/api/runs/{run_id}")).json()["run"].clone();
+    (srv, owner, run)
+}
+
+#[test]
+fn a_sweep_whose_caller_named_the_trials_is_inconclusive_everywhere_when_it_ends_early() {
+    let (_srv, owner, run) = sweep_cut_after_three(json!({"max_trials": 10}));
+    assert_eq!(run["state"], "inconclusive", "{run}");
+    let listed = |state: &str| {
+        owner.get(&format!("/api/runs?state={state}")).json()["runs"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((listed("inconclusive"), listed("passed")), (1, 0));
+}
+
+#[test]
+fn a_sweep_whose_caller_named_no_trials_passes_as_before_when_it_ends_early() {
+    let (_srv, _owner, run) = sweep_cut_after_three(json!({"wall_secs": 30}));
+    assert_eq!(run["state"], "passed", "{run}");
+}
+
+#[test]
+fn a_budget_is_still_checked_and_its_missing_limits_are_still_the_defaults() {
+    let (srv, _) = boot(0);
+    let owner = client(srv.addr(), RUN);
+    let start = |budget: Value| {
+        owner.post(
+            "/api/runs",
+            &json!({"target": "pubsub-atomic", "budget": budget}),
+        )
+    };
+    for bad in [
+        json!({"trials": 5}),
+        json!({"max_trials": null}),
+        json!({"max_trials": "5"}),
+    ] {
+        assert_eq!(start(bad.clone()).status, 400, "{bad}");
+    }
+    let run = start(json!({"max_trials": 5})).json();
+    let config: Value = serde_json::from_str(run["run"]["config_json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        config["budget"],
+        json!({"max_steps": 200_000, "max_trials": 5, "wall_secs": 60})
+    );
+}

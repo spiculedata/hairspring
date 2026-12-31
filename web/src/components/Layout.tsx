@@ -27,11 +27,11 @@ export function Link({ to, children, current }: { to: string; children: ReactNod
   );
 }
 
-/** Whether the navigation link `to` is the section the current path belongs to. Overview is the home address only. Runs covers the list, a run, its seeds and its trials; Failures covers the list and one failure's page, which is reached from it. */
+/** Whether the navigation link `to` is the section the current path belongs to. Overview is the home address only. Runs covers the list, a run, its seeds, its trials and two runs compared; Failures covers the list and one failure's page, which is reached from it. */
 export function isNavActive(to: string, path: string): boolean {
   const within = (base: string): boolean => path === base || path.startsWith(`${base}/`);
   if (to === '/') return path === '/';
-  return within(to);
+  return within(to) || (to === '/runs' && path === '/compare');
 }
 
 export function Layout({

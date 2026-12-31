@@ -687,3 +687,19 @@ fn replaying_a_bundle_from_another_backend_runs_nothing_and_says_the_environment
     assert_eq!(replay["reproduced"], json!(false));
     assert_eq!(replay["steps"], json!([]));
 }
+
+#[test]
+fn a_sweep_over_a_named_number_of_trials_that_ends_early_is_inconclusive() {
+    let s = server();
+    let state =
+        |args: Value| structured(&tool(&s, Role::Admin, "start_run", args))["run"]["state"].clone();
+    // Enough steps for one round of the simulation, so the first seed runs and the next ones do not.
+    let sweep =
+        json!({"target": "pubsub-atomic", "seed": 1, "mode": "sweep", "max_steps": 150_000});
+    let mut named = sweep.clone();
+    named["max_trials"] = json!(50);
+    assert_eq!(state(sweep), "passed", "no number was named");
+    assert_eq!(state(named.clone()), "inconclusive");
+    named["mode"] = json!("search");
+    assert_eq!(state(named), "passed", "the rule is for sweeps only");
+}
