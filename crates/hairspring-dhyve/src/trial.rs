@@ -297,6 +297,7 @@ impl Session {
             stop_on_failure: true,
             tick: None,
             stop_on_launch_failure: false,
+            set_up_first: None,
             grace_after_done: None,
         };
         let ended = running.guard.wait(&watch);

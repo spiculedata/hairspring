@@ -1,6 +1,7 @@
 //! The fake `bhyve`: connects to the control socket it is given and plays a VM's part, as scripted by the `modes` file.
 //!
-//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N` (make runs);
+//! Words a start can be given: `no_connect`, `drop_before_ready`, `no_ready`, `not_held`, `shutdown_exit=N`, `count=N`, `began_early` (the guest's first exit is logged before the connect line),
+//! `no_start_lines` (neither line is logged) (make runs);
 //! `stale_stop`, `other_line`, `no_skipped_lines`, `rip_mismatch`, `drop_after_resume`, `limit_open`, `limit_log`, `limit_exit4`, `exit_then_spin`, `exit_halt`, `exit_status_differs`, `limit_cut`, `halt_end`, `limit_noise`, `armed_off`, `stop_logged`,
 //! `wrong_stop` (after its guest's lines the VM says that it did not stop where it was told to, and ends by status 6), `wrong_stop_quiet` (the status
 //! alone), `vm_status=N` (the status of a VM whose guest made its exit call),
@@ -417,6 +418,18 @@ fn write_state_files(vm: &Vm) {
 
 fn make(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     vm.touch_uart();
+    // The order that real logs show: connected, then the guest's first exit. `began_early` is the other order, `no_start_lines` a log
+    // that shows neither.
+    let connected = connect_text(vm.option("dhyve.director.control"));
+    let exit = "VMEXIT reason=INOUT(0) rip=0x4dfee48".to_string();
+    if vm.has("began_early") {
+        vm.det(&exit);
+        sleep(Duration::from_millis(100));
+        vm.det(&connected);
+    } else if !vm.has("no_start_lines") {
+        vm.det(&connected);
+        vm.det(&exit);
+    }
     write_state_files(vm);
     if vm.has("rdrand_warning") {
         eprintln!("RDRAND exit not supported");

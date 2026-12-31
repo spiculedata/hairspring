@@ -57,6 +57,7 @@ pub mod session;
 pub mod shape;
 pub mod signal;
 mod spawn;
+mod start_order;
 mod startcheck;
 pub mod steps;
 pub mod trial;

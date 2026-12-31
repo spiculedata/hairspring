@@ -870,7 +870,8 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
   of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
   prepares again, and the new save takes the place of the old one. The core that is compared is the one of the prepare, also when
   several seeds run at once and the others run on other cores. All three files are read and checked first, and again before every seed,
-  as always. If any of this fails, the backend says why and prepares again.
+  as always. If any of this fails, the backend says why and prepares again. So it does once for a save made by a version of Hairspring that
+  did not check yet that the machine was set up before its guest began.
 - **The seed of the prepare is 0 while saves are kept,** so one save serves any seeds. Without the setting, the prepare is given
   the first seed of the command.
 - **Space.** A save is about as big as the guest's memory. When there are more than N, the ones used longest ago are removed. A

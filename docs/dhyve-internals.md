@@ -28,7 +28,7 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
   not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
   command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
-  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the machine did not stop at the count it was told to; the VM program did not exit; the input
+  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the machine did not stop at the count it was told to; the machine began before it was set up; the VM program did not exit; the input
   files were not as written; the checkpoint could not be made or read, or was not made by the expected module; a
   second prepare was refused; and, for several seeds at once, not enough free memory and another VM already on the host. A line the VM logged is never put in an error text.
 - **One VM at a time on a host,** unless several seeds at once are asked for (next point). A lock on a file in the state directory is held for the whole of a prepare and of each
@@ -78,6 +78,12 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   and the VM program ends by status 0. Or the branch limit was used up: the log ends as above, and the VM program ends by status 4
   or by a signal. If the VM ended by itself in any other way, the trial is an error of the host and gives no finding, whatever the program had printed. A
   program that could not be started keeps its own error.
+- **A start from power-on counts only when the machine was set up first.** Every prepare is one, whatever kind of program it is for. The VM's log must have
+  the line `director runtime connected`, for this start's own socket, before the first `VMEXIT` line. The VM writes that line once it has connected, near the end of its
+  set-up. A log with the other order, or with neither line, is no proof, and the start is refused with "the machine began before it was set up; this
+  start cannot be used". It is ended as soon as the log shows that, its save is removed, and the machine is started again under a new name, three
+  times at most. A session with `HAIRSPRING_DHYVE_STAMP`, and one that may prepare only once, makes one start. The log is read before it is cut, so its
+  beginning is always there. A restore isn't checked: its log begins with the exit that it was saved at.
 - **A machine that did not stop where it was told to** ends by status 6. Then nothing of the trial is used, and the error is "the machine did not
   stop at the count it was told to; this trial gives no answer". The status alone decides. The counts in brackets are added when the VM's log has them. The seed is run
   once more under a new VM name, after its group if it ran beside others, and only that counts. If it ends in the same way again, the seed is an error like any

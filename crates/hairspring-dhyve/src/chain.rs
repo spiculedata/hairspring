@@ -153,7 +153,7 @@ fn classify(
         // The shutdown was sent and the VM did not go: that is the VM's own end, not the cap.
         Ended::Cap if shut_down => return Some(ChainEnd::ShutdownFailed),
         Ended::Cap => return Some(ChainEnd::of_cap(saving)),
-        Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed => {}
+        Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed | Ended::BeganEarly => {}
     }
     if refused {
         return Some(ChainEnd::ThirdSave);
@@ -402,6 +402,7 @@ impl Session {
             stop_on_failure: true,
             tick: None,
             stop_on_launch_failure: false,
+            set_up_first: None,
             grace_after_done: Some(self.timings.helper_cap),
         };
         let ended = guard.wait(&watch);

@@ -8,11 +8,13 @@ use crate::director::{CloseWhy, ControlError, Director, DirectorSpec, Mode, Repo
 use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
 use crate::host::Timings;
+use crate::hostlock::HostLock;
 use crate::layout::{RunPaths, StateLayout};
 use crate::logs::{keep_tail, len_now, Breach};
 use crate::pins::verify;
 use crate::session::{Ended, Session, Watch};
 use crate::spawn::Spawner;
+use crate::start_order::{start_order, StartOrder, MAX_STARTS};
 use crate::vm_end::wrong_stop;
 use crate::vmargs::prepare_args;
 use crate::vmname::{Stamp, VmName};
@@ -158,12 +160,43 @@ impl Session {
         inputs: Inputs,
         tick: Option<&dyn Fn(Duration) -> bool>,
     ) -> Result<Prepared, InfraError> {
-        let started = Instant::now();
         // Before the lock, the stamp, the counter or any file: a refused run leaves nothing behind.
         self.check_access()?;
         self.count_prepare()?;
         verify(&self.host)?;
         let lock = self.lock()?;
+        // A session with one stamp has one name for a prepare, and one that may prepare once starts one machine.
+        let starts = if self.host.session_stamp.is_some() || self.prepares.is_some() {
+            1
+        } else {
+            MAX_STARTS
+        };
+        let mut start = 1;
+        loop {
+            let done = self.start_from_power_on(&lock, inputs, tick);
+            let is_early = matches!(&done, Err(e) if e.kind == InfraKind::BeganEarly);
+            // A run that was asked to stop meanwhile starts nothing more.
+            let is_wanted = || tick.is_none_or(|t| t(Duration::ZERO));
+            if !is_early || start >= starts || !is_wanted() {
+                return done;
+            }
+            self.say(format!(
+                "{}. It is started again ({} of {starts})",
+                InfraKind::BeganEarly.text(),
+                start + 1
+            ));
+            start += 1;
+        }
+    }
+
+    /// One start from power-on to the ready stop, under a stamp of its own.
+    fn start_from_power_on(
+        &self,
+        lock: &HostLock,
+        inputs: Inputs,
+        tick: Option<&dyn Fn(Duration) -> bool>,
+    ) -> Result<Prepared, InfraError> {
+        let started = Instant::now();
         let stamp = match &self.host.session_stamp {
             Some(stamp) => stamp.clone(),
             None => lock
@@ -205,7 +238,7 @@ impl Session {
                 stamp,
                 name,
                 run: run.clone(),
-                ckpt_dir,
+                ckpt_dir: ckpt_dir.clone(),
                 fwcfg,
                 inputs,
                 started,
@@ -217,6 +250,11 @@ impl Session {
         if done.is_err() && !self.keep_all {
             keep_tail(&run.run_log);
             keep_tail(&run.uart_log);
+        }
+        // A start that is made again leaves no save and no copy of the guest's memory, and nobody would remove them later.
+        if matches!(&done, Err(e) if e.kind == InfraKind::BeganEarly) && !self.keep_all {
+            remove_run_files(&ckpt_dir);
+            self.clean_run(&run, true);
         }
         done
     }
@@ -271,6 +309,7 @@ impl Session {
             every: self.timings.watch_every,
             stop_on_failure: true,
             stop_on_launch_failure: self.user_guest,
+            set_up_first: Some(&run.control_sock),
             tick,
             grace_after_done: Some(self.timings.helper_cap),
         };
@@ -278,6 +317,12 @@ impl Session {
         // As it stood when the wait ended: ending the VM takes a moment, and a `ready` said meanwhile came too late.
         let ready_in_time = guard.ready_seen();
         let (exit, report) = guard.finish()?;
+        // Read again now that the log is whole: a short start can end before the wait looks. The log is this start's own and is cut only
+        // after this, so its beginning is there. A VM that connected has written its line, unless the log cannot be read.
+        let order = start_order(&run.run_log, &run.control_sock);
+        if order == StartOrder::GuestFirst {
+            return Err(InfraError::bare(InfraKind::BeganEarly));
+        }
         if let Some(e) = wrong_stop(exit, &run.run_log) {
             return Err(e);
         }
@@ -286,6 +331,10 @@ impl Session {
         let end =
             end.map_err(|e| self.say_not_ready(e, ended, ready_in_time, started.elapsed(), run));
         end?;
+        // The start went well otherwise, but its log does not show that the machine was set up first.
+        if order != StartOrder::SetUpFirst {
+            return Err(InfraError::bare(InfraKind::BeganEarly));
+        }
         let ready = report
             .ready_event
             .ok_or_else(|| InfraError::bare(InfraKind::NoReady))?;
@@ -365,7 +414,7 @@ impl Session {
                 return Err(InfraError::bare(InfraKind::PrepareTimeout));
             }
             // The log's verdict, read next, says what the launcher could not do.
-            Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed => {}
+            Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed | Ended::BeganEarly => {}
         }
         match failure_of(report, exit) {
             Some(e) => Err(e),

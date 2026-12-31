@@ -17,6 +17,8 @@
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.
+- dhyve backend (experimental, off by default): a machine whose guest began before the machine was set up is no longer saved. It is started again,
+  three times at most, and then the run ends with an error that says so. See `docs/dhyve-internals.md`.
 - dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
   finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
   more. See `docs/dhyve-internals.md`.
