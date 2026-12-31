@@ -15,10 +15,6 @@ export const POINT_WAITING = 'No results are stored yet. This backend stores the
 export const POINT_NONE_STORED = 'This run holds no stored results, so there is nothing to draw. A run that was cancelled or ended in an error may have none.';
 export const POINT_SHOW = 'Show them';
 
-export function noTree(backend: string): string {
-  return `The ${backend} backend does not start its seeds from a shared saved point, so there is no tree to draw.`;
-}
-
 /** The result in words. This backend's trials are stored outside every rate, so one without a failure is not said to have held. */
 export const resultLabel = (code: StripCode): string => (code === 'e' ? 'no failure seen' : codeLabel(code));
 

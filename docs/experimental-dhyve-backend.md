@@ -145,7 +145,7 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **No kernel module is loaded or unloaded by Hairspring.** An operator does that. The backend runs as an ordinary user and
   never uses `sudo`.
 
-Every capability flag is `false`, including replay and confirm. Replay, branching, bundles that can be replayed, workers and
+Of the capability flags `multi_process` and `shared_start` are `true`; replay, confirm and all others are `false`. Replay, branching, bundles that can be replayed, workers and
 `hairspring gc` do not use this backend. A sweep runs (`hairspring test --sweep`, below). A run is reached through
 `hairspring test`. Runs on this backend are never used to back a claim.
 
