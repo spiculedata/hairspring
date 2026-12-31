@@ -93,7 +93,12 @@ fn same_confirmation(stored: &[CheckRecord], new: &NewConfirmation) -> bool {
             .all(|(i, (row, check))| row.same_as(check, i as u32))
 }
 
-pub(crate) fn add(c: &mut Client, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
+pub(crate) fn add(
+    c: &mut Client,
+    new: &NewConfirmation,
+    keep: &[String],
+    now: i64,
+) -> Result<ConfirmationOutcome> {
     validate(new)?;
     let mut tx = c.transaction()?;
     // Locks the failure, so a concurrent confirmation of it waits here and then sees this one.
@@ -115,20 +120,22 @@ pub(crate) fn add(c: &mut Client, new: &NewConfirmation, now: i64) -> Result<Con
             )))
         };
     }
-    let held: Vec<(String, u64, bool)> = tx
+    let held: Vec<Held> = tx
         .query(
-            "SELECT confirmation_id, COUNT(*), BOOL_OR(runner_trusted) FROM failure_checks WHERE failure_id=$1 \
+            "SELECT confirmation_id, COUNT(*), BOOL_OR(runner_trusted), \
+             BOOL_OR(status NOT IN ('inconclusive','skipped')) FROM failure_checks WHERE failure_id=$1 \
              GROUP BY confirmation_id ORDER BY MIN(created_at), MIN(seq)",
             &[&new.failure_id],
         )?
         .iter()
-        .map(|r| (
-                r.get::<_, String>(0),
-                r.get::<_, i64>(1) as u64,
-                r.get::<_, bool>(2),
-            ))
+        .map(|r| Held {
+            id: r.get(0),
+            checks: r.get::<_, i64>(1) as u64,
+            trusted: r.get(2),
+            has_answer: r.get(3),
+        })
         .collect();
-    for id in to_drop(&held, new.checks.len()) {
+    for id in to_drop(&held, keep, new.checks.len()) {
         tx.execute(
             "DELETE FROM failure_checks WHERE confirmation_id=$1",
             &[&id],

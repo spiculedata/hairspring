@@ -74,3 +74,30 @@ pub struct BackendInfo {
     pub capabilities: Capabilities,
     pub limits: BackendLimits,
 }
+
+/// What a service waits for in another one before it is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitUntil {
+    Started,
+    Healthy,
+    /// It ended with 0.
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitsFor {
+    pub service: String,
+    pub until: WaitUntil,
+}
+
+/// One service of a target that starts several. The names come from the target's file, so they are untrusted text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetService {
+    pub name: String,
+    /// The one that is the test; it starts when all others are ready.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
+    pub networks: Vec<String>,
+    pub after: Vec<WaitsFor>,
+}

@@ -2,6 +2,7 @@
 //! and 9, as a Rust range reads.
 use hairspring_engine::config::MAX_TRIALS_CAP;
 use std::str::FromStr;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeedRange {
@@ -48,9 +49,56 @@ impl FromStr for SeedRange {
     }
 }
 
+/// The longest `--for`.
+const MAX_FOR_SECS: u64 = 30 * 86_400;
+
+/// A length of time as a whole number with its unit: `90s`, `30m`, `8h`, `2d`.
+pub fn parse_time(text: &str) -> Result<Duration, String> {
+    let bad = || format!("`{text}` is not a time like 90s, 30m, 8h or 2d");
+    let unit = match text.chars().last() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        Some('d') => 86_400,
+        _ => return Err(bad()),
+    };
+    let digits = &text[..text.len() - 1];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let secs = digits.parse::<u64>().ok().and_then(|n| n.checked_mul(unit));
+    match secs {
+        Some(n) if (1..=MAX_FOR_SECS).contains(&n) => Ok(Duration::from_secs(n)),
+        _ => Err(format!("`{text}` is not between 1s and 30d")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_has_a_unit_and_a_limit() {
+        let secs = |t: &str| parse_time(t).map(|d| d.as_secs());
+        assert_eq!(
+            ["90s", "30m", "8h", "2d"].map(|t| secs(t).unwrap()),
+            [90, 1800, 28_800, 172_800]
+        );
+        for bad in [
+            "",
+            "8",
+            "h",
+            "0s",
+            "-1s",
+            "1.5h",
+            "31d",
+            "8 h",
+            "99999999999999999999d",
+            "5µ",
+        ] {
+            assert!(secs(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_range_names_the_seeds_from_its_start_up_to_but_not_including_its_end() {

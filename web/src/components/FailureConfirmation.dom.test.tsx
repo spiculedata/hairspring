@@ -71,6 +71,25 @@ describe('FailureConfirmation', () => {
     expect(cells).toEqual(['No', 'Yes', 'No']);
   });
 
+  it.each([
+    ['an earlier confirmation decides', 'conf_old', 'conf_new', true, true],
+    ['no confirmation ever gave an answer', 'conf_new', 'conf_new', true, false],
+    ['the newest confirmation gave an answer', 'conf_new', null, false, false],
+    ['the server is older and does not say', 'conf_new', undefined, false, false],
+  ])('says whether the latest confirmation changed nothing: %s', async (_name, source, latest, saysNoAnswer, saysKept) => {
+    const c = {
+      id: 'c1', confirmation_id: 'conf_new', ordinal: 1, kind: 'same_seed_rerun', status: 'inconclusive',
+      counts: { passed: 0, failed: 0, inconclusive: 3 }, artefacts: [], environment: {}, started_at: 1, finished_at: 2,
+      runner_trusted: true, created_at: 2, guest: { command: 'x', detail: {} },
+    } as unknown as CheckView;
+    const answer = body({ finding: 'confirmed', confirmation_id: source, latest_without_answer: latest, checks: [c] });
+    vi.stubGlobal('fetch', vi.fn(async () => json(answer)));
+    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(1));
+    expect(container.textContent?.includes('The latest confirmation changed nothing')).toBe(saysNoAnswer);
+    expect(container.textContent?.includes('The state above comes from an earlier confirmation.')).toBe(saysKept);
+  });
+
   it('shows a placeholder, not the text, when the failure id is not in the server format', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(body())));
     const { container } = render(<FailureConfirmation failureId="<b>x</b>" />);

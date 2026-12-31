@@ -160,10 +160,7 @@ impl SqliteStore {
             .is_some_and(|s| !s.is_terminal());
         if open {
             for f in result.failure.iter().chain(&result.more_failures) {
-                tx.execute(
-                    "INSERT INTO failures(id,run_id,target,message,original_len,shrunk_len,bundle_hash,steps_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    params![new_id("fail"), run_id, f.target, f.message, f.original_len as i64, f.shrunk_len as i64, f.bundle_hash, f.steps_json, now],
-                )?;
+                crate::sqlite_failures::insert_once(&tx, &run_id, f, now)?;
             }
             tx.execute(
                 "UPDATE runs SET state=?, steps=?, trials=?, error=?, finished_at=? WHERE id=?",

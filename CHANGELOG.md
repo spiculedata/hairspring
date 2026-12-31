@@ -21,7 +21,8 @@
   `--control` and `--strict-verify`). A replay prepares the machine from the beginning. A bundle now holds how its run ended, and one from
   an earlier version can be replayed too. A seed that fails in another way than recorded is
   neither: the command says so and exits with 3. A confirmation gets 1,800 seconds there and at most 7,200 (`--wall-secs`);
-  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. See "Checking a finding again" in
+  the limits of the other backends are unchanged, and `test --sweep --confirm` is still refused there. A control that is the same program with only another
+  `cwd` is not run. See "Checking a finding again" in
   `docs/experimental-dhyve-backend.md`.
 - Experimental, off by default: a run on the dhyve backend stores what each seed's program printed, its exit code or signal and
   what its SDK properties reported, for every trial that did not pass and some that did. Its trials are still in no property
@@ -48,6 +49,11 @@
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.
+- Experimental: `hairspring test TARGET --sweep --for 8h` goes on over new seeds until the time is spent and shows each new way of
+  failing when it is found; `--stop-after N` ends it after N of them. See `docs/experimental-bugs.md`.
+- Experimental: `hs-run` and `hs-choose` (`guest/commands`), two small static programs for x86-64 Linux. `hs-run` runs the test commands you already have in an
+  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed.
+  No results are published. See `docs/experimental-commands.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
@@ -78,6 +84,9 @@
   ids and their results are unchanged. The files go into the machine's image without compression; when
   `memory_mib` is too small for them, the error names one that would do. A finding can be
   replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
+- `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
+  what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
+  `docs/api.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -139,9 +148,28 @@
 
 ### Changed
 
+- A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
+  other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
+  Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,
+  and so does a seed that failed in another way than recorded: it takes a "not reproducible" failure back to candidate. It no longer lowers
+  a stronger finding.
+  The try is still stored and listed: the failure page, `hairspring confirm` and `hairspring show` say that the latest confirmation
+  changed nothing, and `GET /api/failures/{id}/checks` and the MCP tool `get_failure_checks` name it in the new field
+  `latest_without_answer`. Findings are worked out when they are read, so
+  a failure that an earlier version showed as candidate for this reason shows its earlier state again. When a failure holds the most
+  checks it can, confirmations without an answer are dropped first and the ones that its finding rests on last.
+- `hairspring confirm` takes its exit code from the checks of the confirmation it has just made, not from what earlier ones found. It
+  exits 3 when a check that was asked for gave no answer or did not run. Before, it exited 1 when the reruns and the replay repeated the
+  failure and `--strict-verify` or `--control` gave no answer, and 0 when one of the reruns and the replay missed and the other gave no answer.
+  A confirmation that ran out of time exited with the code of the earlier finding.
 - A worker says which backends its machine can run (`capabilities` in `GET /api/workers`): the ones whose machine check finds
   nothing missing. Before, a remote worker always said `sim` and the server's own said `embedded`. The dhyve backend
   (experimental) now says that a target may have several processes.
+- Trials, and the failures of a run on this machine, are stored as they are judged, on every backend, instead of when the run ends. A run that is
+  cancelled from the web page or the API, or that crashes, keeps what it had judged, and its trials can be read while it goes on. A finished
+  run holds the same rows as before. A run that is started again after a crash and then fails nothing is stored as failed if its first attempt had found a failure. The bundle of a failure found by a remote worker still arrives with the run's result.
+- A run that crashed after it had seen a failure, and passes when it is tried again, now ends as failed instead of passed. If only the failing
+  trial was stored, and no failure record, a new `failing_trial_dropped` event of the run names its seed, trial and reason.
 - Experimental, off by default: the dhyve guest image changed, and **seeds found with the earlier image do not carry over to it**
   (nor do the earlier image's results). Before the program starts, the launcher now turns scheduler autogroups off. Linux put
   each session in a group of its own, so a thread held back by a seed (demoted to `SCHED_IDLE`) still got about half the

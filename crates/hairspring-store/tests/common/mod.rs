@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub mod checks;
 pub mod explorer;
+mod kept_failures;
 pub mod leases;
 pub mod listing;
 pub mod output_rows;
@@ -63,6 +64,7 @@ pub fn run_all(make: &dyn Fn() -> Arc<dyn Store>) {
     concurrent_leases_never_duplicate(make());
     terminal_events::run_all_terminal_events(make);
     trials::run_all_trials(make);
+    kept_failures::run_all_kept_failures(make);
     explorer::run_all_explorer(make);
     output_rows::run_all_output_rows(make);
     tree::run_all_trees(make);

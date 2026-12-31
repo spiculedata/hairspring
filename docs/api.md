@@ -67,7 +67,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`); `refused` is true for a trial whose record broke a rule, of which only the number, seed, verdict and reason were kept |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | [one trial](#get-apirunsidtrialsseq); `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
@@ -132,8 +132,33 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
   `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
   names a path on the host.
+- `services` is there only for a target that starts several services in one machine (`kind = "compose"`, experimental): each with its
+  `name`, the `networks` it is on and the services it starts `after`, each of those with `until` (`started`, `healthy`, or `completed`: ended
+  with 0). The one with `"test":true` is the test, which starts when all others are ready. For the project in
+  [experimental-compose.md](experimental-compose.md):
+
+  ```json
+  "services":[{"after":[],"name":"db","networks":["default"]},{"after":[{"service":"db","until":"healthy"}],"name":"web","networks":["default"]},{"after":[{"service":"web","until":"healthy"}],"name":"check","networks":["default"],"test":true}]
+  ```
+
+  They come from the plan in the pack, read for each answer; the pack's other files are not read, so this is no check of the pack. No
+  image, command, variable or path is listed. `services` is left out when this server cannot tell: it has no backend for the target, or cannot
+  read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
 
 The MCP `list_targets` tool returns the same fields.
+
+## `GET /api/runs/{id}/trials/{seq}`
+
+Role `read`. One trial: its row in `trial`, and what was kept of the program in `guest`, which is untrusted text: `detail` (the property
+record) and `schedule` (the scheduler's summary), each `null` when none was kept. For a target that starts several services
+(experimental) `guest` can also hold `ends`, how services ended before the machine stopped:
+
+```json
+"ends":[{"code":0,"name":"migrate"},{"name":"db","signal":9}]
+```
+
+Each has a `name`, and a `code` or a `signal`. A service that is not listed had not ended, and an empty list says that of all of them. `ends` is left
+out when it is not known, or when the trial kept no output.
 
 ## `GET /api/me`
 
@@ -186,7 +211,7 @@ it.
 - **It runs on the server's own engine, never on a remote worker.** The server needs the failure's target in its own
   `hairspring.toml`, and only `process` and `compose` targets can be confirmed, so on a server that cannot run them (no Hermit, a
   host that is not Linux on x86-64) a confirmation is stored with every check `inconclusive` and says Hermit could not
-  be started, exactly as `hairspring confirm` does there; it does not hang. A confirmation whose every check is inconclusive (for example because Hermit could not be started) still counts as finished. A failure's finding is read from the newest finished confirmation, so such a confirmation replaces the finding from the one before it and can move a confirmed failure back to candidate. The earlier checks stay stored and listed.
+  be started, exactly as `hairspring confirm` does there; it does not hang. A failure's finding is read from the newest finished confirmation. One in which a check is `inconclusive` is passed over when its other checks show nothing against the finding so far and nothing beyond it: it is stored and listed, and the finding stays as it was. See [determinism.md](determinism.md) for each state.
 - **Its checks are trusted.** The server is the runner, as for its own workers, so what a confirmation stores can
   move a failure's state, and a claim, in either direction. Any `run` token can start one while the setting is on.
 - **At most one at a time per failure, and at most N at once.** A second request for a failure that already has
@@ -213,7 +238,10 @@ A real reply, for an accepted request:
 {"accepted":true}
 ```
 
-with status `202`. Read the result from `GET /api/failures/{id}/checks`.
+with status `202`. Read the result from `GET /api/failures/{id}/checks`. In that answer `finding` is the state,
+`confirmation_id` the confirmation it comes from, and `latest_without_answer` the id of the newest confirmation when it
+changed nothing because checks of it were inconclusive, else `null`. When it is set, the last try showed nothing new, whatever
+`finding` says.
 
 | Status | When | Message or note |
 |---|---|---|
@@ -554,6 +582,9 @@ most one of a run's reports every half second and drops the others. `input_id` i
 run executes, normally in one event of each attempt at the run: 1 to 64 ASCII letters, digits, `-`, `_`, `.` or `:`. The first of an attempt is stored
 even within the half second; one of another form, or that is not text, is left out and the rest of the event kept. Only the experimental dhyve backend gives one today.
 Nothing in a `progress` event has a part in the run's result.
+
+A `failing_trial_dropped` event says that an attempt at the run did not finish, had a failing trial, and lost its rows to a later attempt. `seed`, `trial` and `reason`
+are those of the first such trial; `reason` is text from the program under test, so don't trust it or show it as markup. If the later attempt fails nothing, the run still ends `failed`.
 
 A stream ends when its run ends, when the server stops, or after 10 minutes (ask again with `after` to carry on), and the server holds at most 64 open
 streams (16 per caller). For a `read` caller the `worker` key is removed from event payloads, as worker ids are left

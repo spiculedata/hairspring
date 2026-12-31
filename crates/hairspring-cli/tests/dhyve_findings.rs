@@ -4,6 +4,7 @@
 //! `HAIRSPRING_TEST_FAKE_VMM`.
 #![cfg(all(unix, feature = "dhyve-fake"))]
 use hairspring_core::bundle::Bundle;
+use hairspring_store::{SqliteStore, Store};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -219,7 +220,6 @@ fn ctrl_c_after_two_findings_leaves_both_bundles() {
 
 #[test]
 fn what_each_seed_printed_is_stored_with_the_run() {
-    use hairspring_store::{SqliteStore, Store};
     let rig = Rig::new("stored-output", &["user exit_odd"], 20);
     std::fs::write(rig.root.join("fake/events"), "O seed {seed}\nE HS\n").unwrap();
     let o = rig
@@ -261,7 +261,7 @@ fn a_panic_in_a_later_trial_leaves_both_bundles() {
     assert_eq!(said.matches("asked for by a test").count(), 1, "{said}");
     assert!(
         said.contains("not run again")
-            && said.contains("leave out the trials judged before the crash"),
+            && said.contains("the trials and findings judged before the crash are kept"),
         "{said}"
     );
     let files = rig.bundles();
@@ -620,6 +620,19 @@ fn swept(rig: &Rig) -> (PathBuf, String) {
     (rig.bundles().remove(0), run_id.to_string())
 }
 
+/// The module's file, the CPU and the release can be read, so the host is wholly known, and a miss is a miss.
+fn host_is_known(rig: &Rig) {
+    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
+    std::fs::write(
+        rig.root.join("fake/ctl"),
+        format!("kld_path={}\n", rig.root.join("vmm.ko").display()),
+    )
+    .unwrap();
+    for (name, value) in [("hw.model", "A CPU"), ("kern.osrelease", "15.2")] {
+        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
+    }
+}
+
 /// The next starts of the stand-in play `modes`, counted from the first.
 fn from_now(rig: &Rig, modes: &[&str]) {
     let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
@@ -652,16 +665,7 @@ fn a_replay_that_shows_nothing_exits_3_and_a_real_miss_exits_0() {
     assert_eq!(o.status.code(), Some(3), "{}", text(&o));
     assert!(text(&o).contains("inconclusive: "), "{}", text(&o));
     assert!(text(&o).contains("gave no answer"), "{}", text(&o));
-    // The module's file is known, so the host is wholly known, and a miss is a miss.
-    std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
-    std::fs::write(
-        rig.root.join("fake/ctl"),
-        format!("kld_path={}\n", rig.root.join("vmm.ko").display()),
-    )
-    .unwrap();
-    for (name, value) in [("hw.model", "A CPU"), ("kern.osrelease", "15.2")] {
-        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
-    }
+    host_is_known(&rig);
     from_now(&rig, &["user exit_odd"]);
     let _ = std::fs::remove_dir_all(rig.root.join(".hairspring"));
     let (bundle, _) = swept(&rig);
@@ -759,6 +763,47 @@ fn a_seed_that_fails_in_another_way_exits_3_and_is_not_said_to_be_fixed() {
     }
 }
 
+/// Also after a confirmation that found it: the finding stays, and the exit code is that of this try.
+#[test]
+fn a_seed_that_fails_in_another_way_after_it_was_confirmed_exits_3_and_leaves_the_finding() {
+    let rig = Rig::new("other-later", &["user exit_odd"], 20);
+    let (_, run_id) = swept(&rig);
+    let confirm = || rig.command(&["confirm", &run_id]).output().unwrap();
+    let first = confirm();
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first));
+    from_now(&rig, &["user", "user exit=4"]);
+    let o = confirm();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{said}");
+    assert!(said.contains("another failure: "), "{said}");
+    assert!(said.contains("this confirmation changed nothing"), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+}
+
+/// After one that did not fail at all, it is worth a look again: the finding goes to candidate. The exit code stays 3.
+#[test]
+fn a_seed_that_fails_in_another_way_after_it_was_not_reproducible_makes_it_a_candidate() {
+    let rig = Rig::new("other-after-miss", &["user exit_odd"], 20);
+    host_is_known(&rig);
+    let (_, run_id) = swept(&rig);
+    let confirm = || rig.command(&["confirm", &run_id]).output().unwrap();
+    from_now(&rig, &["user"]);
+    let first = confirm();
+    let said = text(&first);
+    assert_eq!(first.status.code(), Some(0), "{said}");
+    assert!(said.contains("finding: not_reproducible"), "{said}");
+    from_now(&rig, &["user", "user exit=4"]);
+    let o = confirm();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{said}");
+    assert!(said.contains("another failure: "), "{said}");
+    assert!(said.contains("finding: candidate"), "{said}");
+    assert!(!said.contains("changed nothing"), "{said}");
+    let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
+    assert!(shown.contains("candidate"), "{shown}");
+    assert!(!shown.contains("changed nothing"), "{shown}");
+}
+
 /// The service refuses a failed check that counts no failure, and then nothing of the confirmation was stored.
 #[test]
 fn a_confirmation_whose_strict_verify_fails_is_stored() {
@@ -810,7 +855,6 @@ fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
 /// Three seeds at once, what each of them printed, and a confirmation under the same setting.
 #[test]
 fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
-    use hairspring_store::{SqliteStore, Store};
     let rig = Rig::new("three-confirm", &["user exit_odd"], 20);
     with_memory(&rig);
     std::fs::write(rig.root.join("fake/events"), "O a needle\n").unwrap();
@@ -833,4 +877,198 @@ fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
     let said = text(&confirmed);
     assert_eq!(confirmed.status.code(), Some(1), "{said}");
     assert!(said.contains("finding: verified"), "{said}");
+}
+
+/// The newest run of the store.
+fn newest_run(rig: &Rig) -> Option<hairspring_store::RunRecord> {
+    let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).ok()?;
+    store.list_runs(1).ok()?.pop()
+}
+
+#[test]
+fn a_finding_of_a_run_for_a_set_time_is_confirmed_by_its_run_id() {
+    let rig = Rig::new("for-confirm", &["user exit_odd"], 20);
+    let o = rig
+        .command(&[
+            "test",
+            "t",
+            "--sweep",
+            "--for",
+            "10m",
+            "--stop-after",
+            "1",
+            "--seed",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("enough different ways of failing"), "{said}");
+    let run = newest_run(&rig).unwrap();
+    let o = rig
+        .command(&["confirm", &run.id, "--strict-verify"])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
+    let shown = text(&rig.command(&["show", &run.id]).output().unwrap());
+    assert!(shown.contains("verified"), "{shown}");
+}
+
+/// The finding was stored while the run went on. Its command is killed before the run ends.
+#[test]
+fn a_finding_stored_by_a_run_that_was_killed_can_be_confirmed() {
+    let rig = Rig::new("killed-confirm", &MODES, 20);
+    let mut cli = rig.spawn(
+        &["test", "t", "--sweep", "--for", "10m", "--seed", "1"],
+        &[],
+    );
+    let until = Instant::now() + PATIENCE;
+    let stored = loop {
+        let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db"));
+        let bundle = store.ok().and_then(|s| {
+            let run = s.list_runs(1).ok()?.pop()?;
+            let failure = s.list_failures(&run.id).ok()?.into_iter().next()?;
+            s.get_blob(&failure.bundle_hash).ok()?
+        });
+        if let Some(b) = bundle {
+            break b;
+        }
+        assert!(Instant::now() < until, "no finding was stored");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Its file is there too, although the run goes on.
+    wait_for_bundles(&rig, 1);
+    assert!(cli.try_wait().unwrap().is_none(), "the run has ended");
+    cli.kill().unwrap();
+    cli.wait().unwrap();
+    let stored = Bundle::decode(&String::from_utf8(stored).unwrap()).unwrap();
+    let on_disk = Bundle::decode(&std::fs::read_to_string(&rig.bundles()[0]).unwrap()).unwrap();
+    assert_eq!(stored, on_disk, "both have all that a replay needs");
+    from_now(&rig, &["user exit_odd"]);
+    let o = rig
+        .command(&["confirm", &rig.bundles()[0].display().to_string()])
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: confirmed"), "{said}");
+}
+
+/// A rig whose trials can be branched from, and its first run: seeds 101 to 103, all passing.
+fn with_a_run_to_branch_from(name: &str) -> (Rig, String) {
+    let rig = Rig::new(name, &["user timeline"], 60);
+    let image = b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH end";
+    std::fs::write(rig.root.join("img/initrd"), image).unwrap();
+    std::fs::write(rig.root.join("fake/ctl"), "cpu_entry=long\n").unwrap();
+    let program = "200 O started {seed}\n4000 O half way {seed}\n20000 exit\n";
+    std::fs::write(rig.root.join("fake/timeline"), program).unwrap();
+    let config = rig.root.join("hairspring.toml");
+    let text_of = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text_of + "branch_points = true\n").unwrap();
+    let o = rig
+        .command(&["test", "t", "--sweep", "--seeds", "101..104"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let run = store_of(&rig).list_runs(1).unwrap().remove(0);
+    (rig, run.id)
+}
+
+fn store_of(rig: &Rig) -> SqliteStore {
+    SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap()
+}
+
+/// The seeds of the guests that were started, in order.
+fn started(rig: &Rig) -> Vec<String> {
+    let log = std::fs::read_to_string(rig.root.join("fake/trials.log")).unwrap_or_default();
+    log.lines()
+        .map(|l| l.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_branch_checks_its_start_first_and_stores_each_trial_once_while_it_runs() {
+    let (rig, parent) = with_a_run_to_branch_from("branch-kept");
+    let before = started(&rig).len();
+    let hold = rig.root.join("fake/hold");
+    std::fs::write(&hold, "").unwrap();
+    // The repeated trial has an even seed, so it passes again as it did.
+    from_now(&rig, &["user timeline exit_odd hold_seed=203"]);
+    let args = [
+        "branch",
+        &parent,
+        "--trial",
+        "1",
+        "--at",
+        "5000",
+        "--seeds",
+        "4",
+        "--first-seed",
+        "200",
+    ];
+    let mut cli = rig.spawn(&args, &[]);
+    let store = store_of(&rig);
+    let rows = |run: &str| -> Vec<(u64, u64)> {
+        let all = store.list_trials(run, None, 100).unwrap();
+        all.iter().map(|t| (t.seq, t.seed)).collect()
+    };
+    let until = Instant::now() + PATIENCE;
+    let run = loop {
+        let newest = store.list_runs(1).unwrap().remove(0);
+        if newest.id != parent && !rows(&newest.id).is_empty() {
+            break newest;
+        }
+        assert!(
+            cli.try_wait().unwrap().is_none(),
+            "nothing was stored before the end"
+        );
+        assert!(Instant::now() < until, "no trial was stored");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Seed 203 is held, so the run still goes on. What is stored now came after the start was checked: the trial, its stop
+    // and its second half.
+    assert!(cli.try_wait().unwrap().is_none(), "the run has ended");
+    assert_eq!(
+        started(&rig)[before..before + 4],
+        ["seed=102", "seed=102", "seed=102", "seed=200"]
+    );
+    std::fs::remove_file(&hold).unwrap();
+    let o = cli.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert_eq!(rows(&run.id), [(0, 200), (1, 201), (2, 202), (3, 203)]);
+    let findings = store.list_failures(&run.id).unwrap();
+    assert_eq!(findings.len(), 2, "seeds 201 and 203: {findings:?}");
+    assert_eq!(started(&rig)[before..].len(), 7);
+    assert_eq!(rows(&parent), [(0, 101), (1, 102), (2, 103)]);
+}
+
+#[test]
+fn a_branch_whose_start_is_not_the_same_again_stores_no_trial() {
+    let (rig, parent) = with_a_run_to_branch_from("branch-refused");
+    let before = started(&rig).len();
+    from_now(&rig, &["user timeline first_drift_mem"]);
+    let args = [
+        "branch",
+        &parent,
+        "--trial",
+        "1",
+        "--at",
+        "5000",
+        "--seeds",
+        "4",
+        "--first-seed",
+        "200",
+    ];
+    let o = rig.command(&args).output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let store = store_of(&rig);
+    let run = store.list_runs(1).unwrap().remove(0);
+    assert_ne!(run.id, parent);
+    assert!(store.list_trials(&run.id, None, 100).unwrap().is_empty());
+    assert!(store.list_failures(&run.id).unwrap().is_empty());
+    let guests = &started(&rig)[before..];
+    assert!(guests.iter().all(|s| s == "seed=102"), "{guests:?}");
 }

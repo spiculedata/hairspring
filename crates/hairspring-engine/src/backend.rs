@@ -1,10 +1,14 @@
-use crate::backend_info::{BackendInfo, BackendLimits, BackendVersion, Capabilities};
+use crate::backend_info::{
+    BackendInfo, BackendLimits, BackendVersion, Capabilities, TargetService,
+};
 use crate::branch::BranchRequest;
 use crate::config::{Budget, TargetKind, TargetSpec};
 use crate::confirm::{CheckResult, ConfirmRequest};
+use crate::judged::JudgedSink;
 use crate::mode::RunMode;
 use crate::probe::ProbeReport;
 use crate::report::{DoctorReport, FailureReport, ReplayOutcome, RunOutcome};
+use crate::trial_log::TrialReport;
 use crate::EngineError;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::IdentityDraft;
@@ -60,6 +64,8 @@ pub struct RunRequest {
     /// Off by default. A backend that can hand findings over as it judges them (dhyve does; the others return them only
     /// when the run ends) calls it for each one.
     pub finding_sink: Option<FindingSink>,
+    /// Told of every trial and finding as it is judged, by every backend that stores trial rows (see [`crate::judged`]).
+    pub judged_sink: Option<JudgedSink>,
     /// Set for a run that starts its seeds at a chosen moment of an earlier trial (see [`crate::branch`]).
     pub branch: Option<BranchRequest>,
 }
@@ -72,6 +78,7 @@ impl RunRequest {
             budget: None,
             mode: RunMode::Search,
             finding_sink: None,
+            judged_sink: None,
             branch: None,
         }
     }
@@ -94,6 +101,24 @@ impl RunRequest {
         RunRequest {
             finding_sink: Some(sink),
             ..self
+        }
+    }
+    pub fn with_judged_sink(self, sink: JudgedSink) -> Self {
+        RunRequest {
+            judged_sink: Some(sink),
+            ..self
+        }
+    }
+    /// Hands over a judged trial, whose row must be final, when somebody asked for it.
+    pub fn judged_trial(&self, row: &TrialReport) {
+        if let Some(sink) = &self.judged_sink {
+            sink.trial(row);
+        }
+    }
+    /// Hands over a finding that will be in the outcome, when somebody asked for it.
+    pub fn judged_finding(&self, finding: &FailureReport) {
+        if let Some(sink) = &self.judged_sink {
+            sink.finding(finding);
         }
     }
 }
@@ -141,6 +166,11 @@ pub trait Backend: Send + Sync {
         }
     }
     fn supports(&self, kind: &TargetKind) -> bool;
+    /// The services that a run of `spec` starts, for a target of several, in the order of its file. `None` when the backend
+    /// knows of none (the default), or cannot read them here. Asked for each listing, so it only reads, and not much.
+    fn services(&self, _spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        None
+    }
     /// Whether a run that crashed (panicked) is started again, as a failed job is. A backend whose runs are slow to set up
     /// says no: the run then ends as an error at once.
     fn retries_after_crash(&self) -> bool {

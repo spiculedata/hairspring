@@ -1,9 +1,11 @@
-use super::confirm_text::{exit_code, write_confirmation, CheckLine};
+use super::confirm_text::{
+    exit_code, write_checks, write_confirmation, write_no_answer, CheckLine,
+};
 use crate::cli::ConfirmArgs;
 use crate::ctx::{CmdResult, Ctx};
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::confirm::{
-    environment_pinned, finding_status, CheckResult, ConfirmRequest, RAN_KEY,
+    answer_of, environment_pinned, finding_status, CheckResult, ConfirmRequest, RAN_KEY,
 };
 use hairspring_hermit::interrupt;
 use hairspring_service::{
@@ -49,15 +51,20 @@ fn line_of_view(c: &CheckView) -> CheckLine {
     }
 }
 
-/// The checks of the confirmation the finding is derived from, which is the one just stored unless that one did not
-/// finish (its wall budget ran out): then the finding comes from an earlier one, and those are its lines.
-fn source_confirmation(checks: &FailureChecks) -> Vec<CheckLine> {
+/// The checks of one stored confirmation.
+fn lines_of(checks: &FailureChecks, confirmation_id: Option<&String>) -> Vec<CheckLine> {
     checks
         .checks
         .iter()
-        .filter(|c| Some(&c.confirmation_id) == checks.confirmation_id.as_ref())
+        .filter(|c| Some(&c.confirmation_id) == confirmation_id)
         .map(line_of_view)
         .collect()
+}
+
+/// The checks of the confirmation the finding is derived from, which is the one just stored unless that one did not
+/// finish (its wall budget ran out) or changed nothing: then the finding comes from an earlier one, and those are its lines.
+fn source_confirmation(checks: &FailureChecks) -> Vec<CheckLine> {
+    lines_of(checks, checks.confirmation_id.as_ref())
 }
 
 /// Whether the newest stored confirmation is not the one the finding comes from.
@@ -79,15 +86,6 @@ fn newest_ran_nothing(checks: &FailureChecks) -> bool {
         .iter()
         .filter(|c| c.confirmation_id == last.confirmation_id)
         .all(|c| c.guest.detail.get(RAN_KEY).is_some_and(|v| v == "false"))
-}
-
-/// The exit code for a stored failure's checks: 3 when the newest confirmation ran nothing, else the finding's.
-fn stored_exit(checks: &FailureChecks) -> i32 {
-    if newest_ran_nothing(checks) {
-        crate::EXIT_INCONCLUSIVE
-    } else {
-        exit_code(&checks.finding)
-    }
 }
 
 /// Confirms one stored failure and returns what its checks now say.
@@ -168,6 +166,19 @@ pub(super) fn write_stored(out: &mut dyn Write, checks: &FailureChecks) -> CmdRe
             out,
             "nothing was run: the bundle was recorded on another backend than the target's, so this confirmation shows nothing about the bug; {tail}"
         )?;
+    } else if newest_is_set_aside(checks) && checks.latest_without_answer.is_some() {
+        writeln!(
+            out,
+            "this confirmation changed nothing: some or all of its checks were inconclusive"
+        )?;
+        write_checks(
+            out,
+            &lines_of(checks, checks.latest_without_answer.as_ref()),
+        )?;
+        writeln!(
+            out,
+            "the finding stays as it was and comes from these earlier checks:"
+        )?;
     } else if newest_is_set_aside(checks) {
         writeln!(
             out,
@@ -180,7 +191,9 @@ pub(super) fn write_stored(out: &mut dyn Write, checks: &FailureChecks) -> CmdRe
         &checks.finding,
         checks.environment_pinned,
     )?;
-    Ok(stored_exit(checks))
+    let answer = checks.answer_of_newest();
+    write_no_answer(out, answer, &checks.finding)?;
+    Ok(exit_code(answer))
 }
 
 fn bundle_text(ctx: &Ctx, input: &str) -> CmdResult<String> {
@@ -224,6 +237,7 @@ fn confirm_bundle(
         return write_interrupted(err, false);
     }
     let finding = finding_status(&checks).as_str();
+    let answer = answer_of(&checks);
     if json {
         let value = serde_json::json!({ "finding": finding, "stored": false, "checks": checks });
         writeln!(out, "{value}")?;
@@ -236,8 +250,9 @@ fn confirm_bundle(
         )?;
         let lines: Vec<CheckLine> = checks.iter().map(line_of_result).collect();
         write_confirmation(out, &lines, finding, environment_pinned(&checks))?;
+        write_no_answer(out, answer, finding)?;
     }
-    Ok(exit_code(finding))
+    Ok(exit_code(answer))
 }
 
 /// What Ctrl-C leaves behind, said on stdout where the rest of the confirmation is.
@@ -276,7 +291,7 @@ pub fn run(
         }
         if args.json {
             writeln!(out, "{}", serde_json::to_string(&checks)?)?;
-            return Ok(stored_exit(&checks));
+            return Ok(exit_code(checks.answer_of_newest()));
         }
         return write_stored(out, &checks);
     }
@@ -315,7 +330,10 @@ pub fn run(
                     .map(|(id, words)| serde_json::json!({ "failure_id": id, "refused": words })),
             );
             writeln!(out, "{}", serde_json::to_string(&entries)?)?;
-            return Ok(all.iter().map(stored_exit).fold(refused_code, i32::max));
+            return Ok(all
+                .iter()
+                .map(|checks| exit_code(checks.answer_of_newest()))
+                .fold(refused_code, i32::max));
         }
         let mut code = refused_code;
         for checks in &all {
@@ -359,7 +377,9 @@ mod tests {
     }
 
     fn after_a_confirmed_finding(second: CheckView) -> FailureChecks {
+        let no_answer = second.status == "inconclusive";
         FailureChecks {
+            latest_without_answer: no_answer.then(|| second.confirmation_id.clone()),
             failure_id: "fail_1".into(),
             finding: "confirmed".into(),
             confirmation_id: Some("c1".into()),
@@ -375,13 +395,78 @@ mod tests {
     #[test]
     fn a_confirmation_that_ran_nothing_exits_3_whatever_the_finding_stays_at() {
         let checks = after_a_confirmed_finding(view("c2", "bundle_replay", "inconclusive", false));
-        assert_eq!(stored_exit(&checks), crate::EXIT_INCONCLUSIVE);
+        assert_eq!(
+            exit_code(checks.answer_of_newest()),
+            crate::EXIT_INCONCLUSIVE
+        );
     }
 
     #[test]
-    fn a_confirmation_that_ran_keeps_the_exit_code_of_its_finding() {
-        let checks = after_a_confirmed_finding(view("c2", "bundle_replay", "pass", true));
-        assert_eq!(stored_exit(&checks), crate::EXIT_VIOLATION);
+    fn a_confirmation_without_an_answer_exits_3_and_shows_its_own_checks_before_the_earlier_ones() {
+        for finding in ["confirmed", "not_reproducible", "control_failed"] {
+            let mut second = view("c2", "strict_verify", "inconclusive", true);
+            let why = ("inconclusive".to_string(), "no machine".to_string());
+            second.guest.detail = BTreeMap::from([why]);
+            let mut checks = after_a_confirmed_finding(second);
+            checks.finding = finding.into();
+            let mut out = Vec::new();
+            let code = write_stored(&mut out, &checks).unwrap();
+            let said = String::from_utf8(out).unwrap();
+            assert_eq!(code, crate::EXIT_INCONCLUSIVE, "{said}");
+            let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}: {said}"));
+            assert!(at("changed nothing") < at("no machine"), "{said}");
+            assert!(at("no machine") < at("stays as it was"), "{said}");
+            assert!(at("stays as it was") < at("same_seed_rerun"), "{said}");
+            assert!(said.contains(&format!("finding: {finding}")), "{said}");
+            assert!(!said.contains("did not finish"), "{said}");
+        }
+    }
+
+    /// The same checks give the same exit code, first or after any finding.
+    #[test]
+    fn the_exit_code_comes_from_the_newest_confirmations_own_checks() {
+        let kinds = ["same_seed_rerun", "bundle_replay", "strict_verify"];
+        for (statuses, code) in [
+            (&["pass", "pass"][..], crate::EXIT_VIOLATION),
+            (&["pass", "pass", "pass"], crate::EXIT_VIOLATION),
+            (&["pass", "pass", "fail"], crate::EXIT_VIOLATION),
+            (&["fail", "fail"], crate::EXIT_OK),
+            (&["pass"], crate::EXIT_INCONCLUSIVE),
+            (&["pass", "pass", "inconclusive"], crate::EXIT_INCONCLUSIVE),
+            (&["pass", "pass", "skipped"], crate::EXIT_INCONCLUSIVE),
+            (&["fail", "inconclusive"], crate::EXIT_INCONCLUSIVE),
+        ] {
+            let own = kinds.iter().zip(statuses);
+            let own: Vec<CheckView> = own.map(|(k, s)| view("c2", k, s, true)).collect();
+            for finding in ["candidate", "confirmed", "not_reproducible"] {
+                let mut checks = after_a_confirmed_finding(own[0].clone());
+                checks.checks.extend(own[1..].iter().cloned());
+                checks.finding = finding.into();
+                let mut out = Vec::new();
+                assert_eq!(write_stored(&mut out, &checks).unwrap(), code, "{own:?}");
+                checks.checks.drain(..2);
+                checks.confirmation_id = Some("c2".into());
+                assert_eq!(write_stored(&mut out, &checks).unwrap(), code, "{own:?}");
+            }
+        }
+    }
+
+    /// A miss beside a run that failed otherwise is no fix, so it is not the 0 of a miss.
+    #[test]
+    fn a_miss_beside_another_failure_exits_3() {
+        let mut other = view("c2", "bundle_replay", "fail", true);
+        let how = ("other_failure".to_string(), "exit 4".to_string());
+        other.guest.detail = BTreeMap::from([how]);
+        let mut checks = after_a_confirmed_finding(other);
+        checks.finding = "candidate".into();
+        checks.confirmation_id = Some("c2".into());
+        let mut out = Vec::new();
+        assert_eq!(
+            write_stored(&mut out, &checks).unwrap(),
+            crate::EXIT_INCONCLUSIVE
+        );
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("another failure"), "{said}");
     }
 
     #[test]

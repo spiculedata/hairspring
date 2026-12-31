@@ -21,6 +21,8 @@ mod pg_downgrade;
 #[cfg(feature = "postgres")]
 mod pg_explorer;
 #[cfg(feature = "postgres")]
+mod pg_failures;
+#[cfg(feature = "postgres")]
 mod pg_lineage;
 #[cfg(feature = "postgres")]
 mod pg_listing;
@@ -49,6 +51,7 @@ mod sqlite;
 mod sqlite_checks;
 mod sqlite_downgrade;
 mod sqlite_explorer;
+mod sqlite_failures;
 mod sqlite_index_check;
 mod sqlite_jobs;
 mod sqlite_lineage;
@@ -186,6 +189,16 @@ pub trait Store: Send + Sync {
 
     // failures and blobs
     fn add_failure(&self, new: &NewFailure, now: i64) -> Result<FailureRecord>;
+    /// Stores a failure of a run that is still going on, for the worker that holds its job. The run it is stored under is the
+    /// job's, whatever `new.run_id` says. Handing the same one over again changes nothing, and [`Store::finish_job`] does not
+    /// store it a second time.
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome>;
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>>;
     fn list_failures(&self, run_id: &str) -> Result<Vec<FailureRecord>>;
     fn list_recent_failures(&self, limit: u32) -> Result<Vec<FailureRecord>>;
@@ -209,7 +222,17 @@ pub trait Store: Send + Sync {
     /// is `NotFound`; more checks than [`MAX_CHECKS_PER_CONFIRMATION`], or than [`MAX_CHECKS_PER_FAILURE`] held for the
     /// failure, or a column over [`MAX_CHECK_TEXT_BYTES`], is `LimitExceeded`. The store keeps what it is given: the
     /// service checks what a runner reports before calling this.
-    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome>;
+    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
+        self.add_confirmation_keeping(new, &[], now)
+    }
+    /// [`Store::add_confirmation`], where the confirmations named in `keep` are dropped only after every other one when
+    /// room must be made: the ones that a finding rests on, which the store cannot tell.
+    fn add_confirmation_keeping(
+        &self,
+        new: &NewConfirmation,
+        keep: &[String],
+        now: i64,
+    ) -> Result<ConfirmationOutcome>;
     /// The checks held for a failure, oldest confirmation first and in each confirmation's order.
     fn list_failure_checks(&self, failure_id: &str) -> Result<Vec<CheckRecord>>;
     /// The checks of every failure in `failure_ids` at once, one query per [`CHECK_READ_BATCH`] ids. Each distinct id

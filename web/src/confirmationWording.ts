@@ -63,6 +63,8 @@ export const UNTRUSTED_COUNTED_NOTE = 'Some checks counted here came from runner
 export const TABLE_CAPTION = 'Stored checks for this failure';
 export const OTHER_CONFIRMATION_NOTE =
   'The finding is worked out from one confirmation. Checks from other confirmations are listed but do not count towards it.';
+export const NO_ANSWER_TEXT = 'The latest confirmation changed nothing: some or all of its checks were inconclusive.';
+export const NO_ANSWER_KEEPS_TEXT = 'The state above comes from an earlier confirmation.';
 export const ENVIRONMENT_DIFFERS_NOTE = 'inconclusive: environment differs from the recording; this does not show the bug is fixed';
 export const ENV_DIFFERS = 'Environment differs from the recording';
 export const ENV_MATCHES = 'Environment matches the recording';

@@ -412,8 +412,8 @@ and its bundle are kept, and the checkpoint is removed:
   reported as failed (exit 1). A pass or any other verdict between them starts the count again. A sweep that ends this way
   prints counts and no summary line of its own; they cover the trials judged, not the seeds asked for.
 - The wall budget ends it between trials, and the summary says how many seeds were run.
-- A crash of Hairspring (a panic) is different: the trials judged before it are not stored, so the counts leave them
-  out, and the run is stored as an error that says so. Bundles already written stay on disk. Because a prepare takes
+- A crash of Hairspring (a panic) keeps the trials and findings judged before it, and the run is stored as an error that
+  says so, with their counts. Because a prepare takes
   minutes, a crashed dhyve sweep is not run again (the other backends run a crashed job again, up to three times).
 
 *"The machine did not stop at the count it was told to; this trial gives no answer."* A seed with this error is run once more by itself, if
@@ -455,7 +455,8 @@ hash and holds neither the program nor the save.
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
 
 The control must have the target's environment variables, memory, branch limit, save point and `branch_points`; else it is not run. The same program under
-another name is no control and is not run either. A control saved at `ready` that never took its seed is inconclusive. With
+another name, or with only another `cwd`, is no control and is not run either; a fixed program may have another `cwd`. If only `cwd` decides which
+build runs, name the build by its full path in `command`. A control saved at `ready` that never took its seed is inconclusive. With
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
@@ -474,6 +475,8 @@ and the files of a save that was being written are removed.
 
 - *The seed fails, but with another kind, text or exit status:* this is neither the finding nor a fix. The result is inconclusive, names what
   differs (`other_failure`) and exits with 3. That holds for a confirmation too, even when other runs of the seed did not fail.
+  A finished confirmation that saw this takes a `not_reproducible` finding back to `candidate`, because the seed still fails. It does not
+  lower a stronger finding.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
@@ -483,7 +486,7 @@ hang, a host error) shows nothing.
 A replay says so in a warning, and a confirmation in the check's record: `second_go` says why, and `second_goes` how many of its runs had one.
 Both starts have the same branch limit, and the time of both counts in the time of the confirmation. If the second ends in the same way, the
 run gives no answer. There is no second one when that time is used up, after Ctrl-C, or with `HAIRSPRING_DHYVE_STAMP` set. Without an answer you can simply run the
-command again; until you do, a confirmed finding may be shown as a candidate.
+command again; an earlier finding stays as it was.
 
 The bundle gives the CPU model and the release, not which machine it was.
 

@@ -375,6 +375,16 @@ impl Store for SqliteStore {
         Ok(conn.query_row("SELECT * FROM failures WHERE id=?", [&id], failure_from_row)?)
     }
 
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome> {
+        crate::sqlite_failures::keep(&mut self.conn(), job_id, worker_id, new, now)
+    }
+
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>> {
         self.read(|c| {
             Ok(
@@ -673,8 +683,13 @@ impl Store for SqliteStore {
         })
     }
 
-    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
-        checks::add(&mut self.conn(), new, now)
+    fn add_confirmation_keeping(
+        &self,
+        new: &NewConfirmation,
+        keep: &[String],
+        now: i64,
+    ) -> Result<ConfirmationOutcome> {
+        checks::add(&mut self.conn(), new, keep, now)
     }
 
     fn list_failure_checks(&self, failure_id: &str) -> Result<Vec<CheckRecord>> {

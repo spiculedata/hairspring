@@ -142,6 +142,20 @@ pub struct TestArgs {
     /// The seeds a sweep runs, as FIRST..END with END left out (for example 100..200 is 100 trials).
     #[arg(long, requires = "sweep", conflicts_with_all = ["seed", "trials"])]
     pub seeds: Option<SeedRange>,
+    /// Experimental: go on over new seeds until this much time is spent, for example 90s, 30m, 8h or 2d (at most 30d). Each
+    /// new way of failing is shown as it is found. Runs of up to 10000 seeds follow each other, each stored on its own.
+    /// One target; the seeds go on from --seed.
+    #[arg(
+        long = "for",
+        value_name = "TIME",
+        requires = "sweep",
+        value_parser = crate::seed_range::parse_time,
+        conflicts_with_all = ["seeds", "trials", "budget_secs", "confirm", "format"]
+    )]
+    pub run_for: Option<std::time::Duration>,
+    /// Experimental: with --for, stop as soon as this many different ways of failing were found.
+    #[arg(long, requires = "run_for", value_parser = clap::value_parser!(u64).range(1..))]
+    pub stop_after: Option<u64>,
     /// After the sweep, run the confirmation pipeline on every failure row it stored (the defaults of `hairspring
     /// confirm`) and print the results. Needs --sweep and text output; the exit status stays the sweep's. Command line
     /// only: servers and workers do not do this.
@@ -205,7 +219,7 @@ pub struct ReplayArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Checks, in order: same-seed reruns (default 3, on Hermit each compared on behaviour hash, schedule fingerprint and failing property; on the experimental dhyve backend on the failure's text and exit status), a replay of the bundle with its environment check, then a fixed-version control (--control) and Hermit's strict determinism verify (--strict-verify) when asked for. Every check is recorded; for a run or failure id the results are stored and `hairspring show` summarises them.\n\nFinding: candidate -> rerun_repeated (reruns repeat it) -> confirmed (and the replay does) -> verified (and the strict verify agrees), or not_reproducible, or control_failed (the fixed build still fails at the seed).\n\nExit codes:\n  1 confirmed or verified: the failure repeats\n  0 not_reproducible: it did not repeat on the environment it was recorded in\n  2 error, including a request over the limits\n  3 inconclusive: rerun_repeated (reruns only), the seed failed but not as recorded (experimental dhyve backend), a check could not run or the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed; none of these shows the bug is fixed"
+    after_help = "Checks, in order: same-seed reruns (default 3, on Hermit each compared on behaviour hash, schedule fingerprint and failing property; on the experimental dhyve backend on the failure's text and exit status), a replay of the bundle with its environment check, then a fixed-version control (--control) and Hermit's strict determinism verify (--strict-verify) when asked for. Every check is recorded; for a run or failure id the results are stored and `hairspring show` summarises them.\n\nFinding: candidate -> rerun_repeated (reruns repeat it) -> confirmed (and the replay does) -> verified (and the strict verify agrees), or not_reproducible, or control_failed (the fixed build still fails at the seed).\n\nExit codes, from the checks of this confirmation alone:\n  1 confirmed or verified: the failure repeats\n  0 not_reproducible: it did not repeat on the environment it was recorded in\n  2 error, including a request over the limits\n  3 inconclusive: rerun_repeated (reruns only), the seed failed but not as recorded (experimental dhyve backend), a check that was asked for gave no answer or did not run (an earlier finding then stays unless another check says something new) or the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed; none of these shows the bug is fixed"
 )]
 pub struct ConfirmArgs {
     /// A run id (run_...) or failure id (fail_...) whose results are stored, or a bundle file, `-` for stdin or a stored

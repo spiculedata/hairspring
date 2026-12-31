@@ -376,6 +376,16 @@ impl Store for PgStore {
         Ok(failure_from_row(&row))
     }
 
+    fn keep_failure(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        new: &NewFailure,
+        now: i64,
+    ) -> Result<KeepOutcome> {
+        crate::pg_failures::keep(&mut *self.client()?, job_id, worker_id, new, now)
+    }
+
     fn get_failure(&self, id: &str) -> Result<Option<FailureRecord>> {
         Ok(self
             .client()?
@@ -532,10 +542,7 @@ impl Store for PgStore {
             .is_some_and(|s| !s.is_terminal());
         if open {
             for f in result.failure.iter().chain(&result.more_failures) {
-                tx.execute(
-                    "INSERT INTO failures(id,run_id,target,message,original_len,shrunk_len,bundle_hash,steps_json,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-                    &[&new_id("fail"), &run_id, &f.target, &f.message, &(f.original_len as i64), &(f.shrunk_len as i64), &f.bundle_hash, &f.steps_json, &now],
-                )?;
+                crate::pg_failures::insert_once(&mut tx, &run_id, f, now)?;
             }
             tx.execute(
                 "UPDATE runs SET state=$1, steps=$2, trials=$3, error=$4, finished_at=$5 WHERE id=$6",
@@ -720,8 +727,13 @@ impl Store for PgStore {
         trials::run_contributors(&mut *self.client()?, run_id)
     }
 
-    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
-        checks::add(&mut *self.client()?, new, now)
+    fn add_confirmation_keeping(
+        &self,
+        new: &NewConfirmation,
+        keep: &[String],
+        now: i64,
+    ) -> Result<ConfirmationOutcome> {
+        checks::add(&mut *self.client()?, new, keep, now)
     }
 
     fn list_failure_checks(&self, failure_id: &str) -> Result<Vec<CheckRecord>> {
