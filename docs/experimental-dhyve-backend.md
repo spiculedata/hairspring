@@ -454,7 +454,7 @@ hash and holds neither the program nor the save.
 | `fixed_control` | the target named with `--control`, from a prepare of its own, the seed as often as the reruns | it does not fail. This says only "does not fail at this seed": another program goes another way at a seed |
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
 
-The control must have the target's environment variables, memory, branch limit and save point; else it is not run. The same program under
+The control must have the target's environment variables, memory, branch limit, save point and `branch_points`; else it is not run. The same program under
 another name is no control and is not run either. A control saved at `ready` that never took its seed is inconclusive. With
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
