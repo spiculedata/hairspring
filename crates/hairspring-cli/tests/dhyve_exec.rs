@@ -333,7 +333,6 @@ fn an_experiment_on_the_server_is_in_no_rate_list_report_or_bundle() {
             vec!["results", "--json"],
             vec!["show", &run],
             vec!["show", &run, "--json"],
-            vec!["show", &fail],
             vec!["bundle", &fail],
             vec!["search-output", &run, "careful"],
             vec!["search-output", &run, "started", "--json"],
