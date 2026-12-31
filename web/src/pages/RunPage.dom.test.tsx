@@ -141,6 +141,15 @@ describe('RunPage tabs', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Activity' })).toBeNull();
   });
 
+  it('says on the Seeds tab what the seeds start from, and only there', async () => {
+    await mount('?tab=seeds');
+    expect(screen.getByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeTruthy();
+    expect(screen.getByText(/The sim backend does not start its seeds from a shared saved point/)).toBeTruthy();
+    cleanup();
+    await mount('');
+    expect(screen.queryByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeNull();
+  });
+
   it('counts the failures in the Failures tab', async () => {
     await mount('');
     expect(screen.getByRole('tab', { name: 'Failures 1' })).toBeTruthy();
