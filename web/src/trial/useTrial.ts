@@ -35,10 +35,26 @@ export function useRunContext(runId: string): RunContext | undefined {
   return context;
 }
 
+/** The name of the run's target, for the way back to the run. A failed lookup leaves it out: the page is complete without. */
+export function useRunTarget(runId: string): string | undefined {
+  const [target, setTarget] = useState<string>();
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .run(runId)
+      .then((d) => {
+        if (!ctl.signal.aborted) setTarget(d.run.target);
+      })
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, [runId]);
+  return target;
+}
+
 type Tails = Partial<Record<StreamName, TailState>>;
 
 /** Loads each kept stream of a trial once, keeping a failure of one stream from hiding the other. */
-export function useOutputTails(runId: string, seq: number, streams: readonly StreamName[]): Tails {
+export function useOutputTails(runId: string, seq: number, streams: readonly StreamName[], service = 0): Tails {
   const [tails, setTails] = useState<Tails>({});
   const key = streams.join(',');
   useEffect(() => {
@@ -46,7 +62,7 @@ export function useOutputTails(runId: string, seq: number, streams: readonly Str
     setTails(Object.fromEntries(streams.map((s) => [s, { status: 'loading' } as TailState])));
     for (const stream of streams) {
       trialApi
-        .output(runId, seq, stream, ctl.signal)
+        .output(runId, seq, stream, service, ctl.signal)
         .then((text) => {
           if (!ctl.signal.aborted) setTails((prev) => ({ ...prev, [stream]: { status: 'ready', text } }));
         })
@@ -58,17 +74,17 @@ export function useOutputTails(runId: string, seq: number, streams: readonly Str
     }
     return () => ctl.abort();
     // `key` stands in for `streams`, which is a new array on every render.
-  }, [runId, seq, key]);
+  }, [runId, seq, service, key]);
   return tails;
 }
 
 /** Saves a stream's whole kept tail as a text file. The file name is built from the run, sequence and stream only. */
-export async function downloadOutput(runId: string, seq: number, stream: StreamName): Promise<void> {
-  const text = await trialApi.output(runId, seq, stream);
+export async function downloadOutput(runId: string, seq: number, stream: StreamName, service = 0): Promise<void> {
+  const text = await trialApi.output(runId, seq, stream, service);
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${runId}-${seq}-${stream}.txt`;
+  a.download = `${runId}-${seq}-${service === 0 ? '' : `service${service}-`}${stream}.txt`;
   a.click();
   // Revoking at once can cancel the download in some browsers.
   setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);

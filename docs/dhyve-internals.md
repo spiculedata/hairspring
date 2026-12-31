@@ -28,14 +28,25 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
   not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
   command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
-  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the VM program did not exit; the input
-  files were not as written; the checkpoint could not be made or read, or was not made by the expected module; and a
-  second prepare was refused. A line the VM logged is never put in an error text.
-- **One VM at a time on a host.** A lock on a file in the state directory is held for the whole of a prepare and of each
+  serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the machine did not stop at the count it was told to; the machine began before it was set up; the VM program did not exit; the input
+  files were not as written; the checkpoint could not be made or read, or was not made by the expected module; a
+  second prepare was refused; and, for several seeds at once, not enough free memory and another VM already on the host. A line the VM logged is never put in an error text.
+- **One VM at a time on a host,** unless several seeds at once are asked for (next point). A lock on a file in the state directory is held for the whole of a prepare and of each
   trial. A second run waits, and is then told that another run holds the host. Every VM name has the fixed form
   `vmvx_<stamp>_XB_rNN`. The stamp is the one in the settings, or else one taken from a counter file under the lock, so
   that no name is used twice. The prepare is `r01`, and the restores are `r02` and on.
-- **The checkpoint is checked before every restore.** Its three files are read whole each time and compared with what they
+- **Up to three VMs at once, only when asked for** (`HAIRSPRING_DHYVE_SEEDS_AT_ONCE`, experimental; `group.rs`). The lock is then
+  held for a whole group: it is taken before the save is checked, and let go after every VM has gone and the save has been checked a second
+  time. Under it, a VM of this backend that is already in `/dev/vmm` is an error. The VMs start one after another, each as a trial
+  alone does, with a session of its own that differs only in its core, so the start check allows exactly that core. Results leave
+  `restore_group` after the second check, and `run.rs` counts them in the order of their seeds with the code that counts one trial
+  (`Count::one`). A trial cut off by its time limit in a group is run again alone, under a stamp of its own, unless the run is ending
+  or its time budget is used; then its seed is counted as inconclusive, with that reason in its row, because it used the whole limit of
+  a trial. A `cut` row would say that it did not run, and the run could pass. A panic in one
+  member removes the folders of the whole group once every VM has gone. The first reason
+  that ends a sweep is the one it reports. `resume_limit` and `connect_wait` are clock times too: a VM that passes one is an
+  error of the host, in a group as alone, and is not run again.
+- **The checkpoint is checked before every restore,** or before and after a group of them. Its three files are read whole each time and compared with what they
   were after the prepare; a trial whose checkpoint changed is an error of the host, never a pass. The two small files are
   compared by SHA-256. The memory file is compared by a *seal*: SHA-256 over every page that is not all zeros, with its place
   and the file's length, taken on up to four threads. Any change to the content or the length changes the seal. It is used only
@@ -57,16 +68,31 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
 - **The branch limit.** A limit of 4,000,000,000 branches applies to every trial. When a program uses it up, the VM ends by
   itself, and its log ends with the fence exit (`VMEXIT reason=DET_FENCE(29)`) and the three final state hashes. The VM then
   cannot tell its director, because the host has closed that connection, so it either writes `director event write failed`
-  to its standard error (which shares the log) and ends by status 4, or dies by SIGPIPE; the source does not say which, the
-  status is not recorded, and nothing here depends on it. Only that whole end, read from a log that is complete and was armed
+  to its standard error (which shares the log) and ends by status 4, or dies by SIGPIPE; the source does not say which,
+  and either is accepted. Only that whole end, read from a log that is complete and was armed
   at that limit, is judged as a trial that used its instruction budget, which is inconclusive and not an error. It
   overrides an exit report in the console log, since a program can write one itself. A log that is cut short, that ends after
   a different exit (a guest halt, a destroyed VM), or that says more after the hashes is an error of the host (the VM ended
-  without reporting an exit status); a finding in the program's output still counts first.
+  without reporting an exit status), whatever the program's output says.
+- **Only a normal end is judged.** Two ends of a trial's VM are normal. The guest made its exit call: the log ends as in the next point,
+  and the VM program ends by status 0. Or the branch limit was used up: the log ends as above, and the VM program ends by status 4
+  or by a signal. If the VM ended by itself in any other way, the trial is an error of the host and gives no finding, whatever the program had printed. A
+  program that could not be started keeps its own error.
+- **A start from power-on counts only when the machine was set up first.** Every prepare is one, whatever kind of program it is for. The VM's log must have
+  the line `director runtime connected`, for this start's own socket, before the first `VMEXIT` line. The VM writes that line once it has connected, near the end of its
+  set-up. A log with the other order, or with neither line, is no proof, and the start is refused with "the machine began before it was set up; this
+  start cannot be used". It is ended as soon as the log shows that, its save is removed, and the machine is started again under a new name, three
+  times at most. A session with `HAIRSPRING_DHYVE_STAMP`, and one that may prepare only once, makes one start. The log is read before it is cut, so its
+  beginning is always there. A restore isn't checked: its log begins with the exit that it was saved at.
+- **A machine that did not stop where it was told to** ends by status 6. Then nothing of the trial is used, and the error is "the machine did not
+  stop at the count it was told to; this trial gives no answer". The status alone decides. The counts in brackets are added when the VM's log has them. The seed is run
+  once more under a new VM name, after its group if it ran beside others, and only that counts. If it ends in the same way again, the seed is an error like any
+  other of the host. There is no second trial with `HAIRSPRING_DHYVE_STAMP`, after the run's time budget is used, or when the run was told to
+  stop. A prepare, and a chained or crash-point slice, that ends by status 6 gives the same error and is not repeated.
 - **A pass needs an end that agrees with the exit report.** When a guest exits in the normal way, the
   log ends with the guest's exit call (`VMEXIT reason=VMCALL(26)`, `VMCALL_EXIT: code=<n>`) and the three hashes, and `n` is
   the reported code (128 plus the signal for a signal). An exit report on any other end, or with another status, is not
-  believed and is an error of the host, unless the output holds a finding (the message is "the program's exit report does not match how the VM ended"; with no report
+  believed and is an error of the host (the message is "the program's exit report does not match how the VM ended"; with no report
   at all it stays "the VM ended without reporting an exit status"). This check does not stop a program that writes a forged
   exit report and also makes the guest's exit call itself with the same status: that is judged as a pass. In the dhyve
   source the kernel module's exit handling for that call (`vmx.c`) and the VM program's handler (`vmcall.c`) read no

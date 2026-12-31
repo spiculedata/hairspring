@@ -2,7 +2,7 @@
 //!
 //! A trial that was not judged a clean, rated pass is never shown as a pass. A `pass` verdict whose trial was degraded,
 //! left out of the statistics or reported nothing is `Excluded`, and the strip gives it a code of its own.
-use hairspring_store::{TrialRecord, TrialStripRow, TrialVerdict};
+use hairspring_store::{TrialOutputRow, TrialRecord, TrialStripRow, TrialVerdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrialClass {
@@ -34,6 +34,23 @@ impl TrialClass {
     /// The class of a trial read for the strip: the same rule as [`TrialClass::of`] over the same fields.
     pub fn of_strip(t: &TrialStripRow) -> TrialClass {
         TrialClass::from_parts(t.verdict, t.rated, t.degraded, t.report_missing)
+    }
+
+    /// The class of a trial read for a search of its output: again the same rule over the same fields.
+    pub fn of_output(t: &TrialOutputRow) -> TrialClass {
+        TrialClass::from_parts(t.verdict, t.rated, t.degraded, t.report_missing)
+    }
+
+    /// Which side of "passed or failed" the class is on, or `other` for a trial that is neither.
+    pub fn group(self) -> &'static str {
+        match self {
+            TrialClass::Violation => "failed",
+            TrialClass::Pass => "passed",
+            TrialClass::Inconclusive
+            | TrialClass::Unusable
+            | TrialClass::Infra
+            | TrialClass::Excluded => "other",
+        }
     }
 
     fn from_parts(

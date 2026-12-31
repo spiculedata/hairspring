@@ -3,7 +3,7 @@
 use crate::exec::Trial;
 use crate::trace::{behaviour_hash, Verdict};
 use hairspring_engine::kept_output::{keeps_detail, MAX_OUTPUT_JSON_BYTES};
-use hairspring_engine::trial_log::{one_line, TrialReport, MAX_REASON_CHARS};
+use hairspring_engine::trial_log::{counter, one_line, TrialReport, MAX_REASON_CHARS};
 use hairspring_props::record::TrialRecord;
 use hairspring_props::{CatalogUpdate, DigestFlags, TrialDigest, TrialProps};
 
@@ -128,12 +128,13 @@ pub fn build(
         behaviour_hash: Some(behaviour_hash(trial)),
         schedule_fp: trial.schedule.as_ref().map(|s| s.fingerprint.clone()),
         syscalls: trial.schedule.as_ref().map_or(0, |s| s.syscalls),
-        work_ops: props.map_or(0, TrialProps::total_work),
+        work_ops: counter(props.map_or(0, TrialProps::total_work)),
         elapsed_ms: trial.elapsed_ms,
         catalog,
         digest: digest.encode(),
         detail,
         output: keep.then(|| output_json(trial)),
+        kept_dropped: false,
     }
 }
 

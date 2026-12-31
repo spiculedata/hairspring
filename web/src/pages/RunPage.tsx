@@ -1,112 +1,95 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { ActivityLog } from '../components/ActivityLog';
-import { GuestText } from '../components/GuestText';
-import { Link } from '../components/Layout';
-import { StatusBadge } from '../components/StatusBadge';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { Link } from '../components/Layout';
+import { Loading, LoadFailed, NotFound } from '../components/Notices';
+import { Tabs } from '../components/Tabs';
 import { CoveragePanel } from '../coverage/CoveragePanel';
 import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
 import { PropertyOverviewPanel } from '../explorer/PropertyOverviewPanel';
 import { usePropertyOverview } from '../explorer/usePropertyOverview';
-import { Loading, LoadFailed, NotFound } from '../components/Notices';
-import { TimeStamp } from '../components/TimeStamp';
+import { OutputSearchPanel } from '../output/OutputSearchPanel';
 import { useReportMissing } from '../PageStatus';
+import { navigate, useSearch } from '../router';
 import { RunPanel } from '../runPanel/RunPanel';
-import { UpdatedAt } from '../components/UpdatedAt';
-import { formatDuration } from '../format';
 import { SavedPointPanel } from '../savedPoint/SavedPointPanel';
-import { seedsPath } from '../seeds/filters';
-import { BROWSE_SEEDS, noFailuresText } from '../wording';
-import { comparePath, navigate, runPath, useSearch } from '../router';
+import { SeedExplorer } from '../seeds/SeedExplorer';
+import { Trace } from '../seeds/Trace';
+import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
-import { Tabs } from '../components/Tabs';
-import { RUN_TABS, runTabFromSearch, runTabSearch, type RunTabId } from './runTabs';
+import { noFailuresText } from '../wording';
+import { RunHeader, RunNextSteps } from './RunHeader';
+import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
 
-const SET_UP_CHARS = 400;
 const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
+const FAILED_CODE = 'v';
 
-export function RunPage({ id }: { id: string }) {
+/**
+ * One run. What it is, how it stands and what to do next stay above the tabs; the tabs are the ways to look into it.
+ * `seeds` is set when the address is the seed explorer's own (`/runs/<id>/seeds`), which is the Seeds tab.
+ */
+export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) {
   const detail = usePolling(() => api.run(id), 1000, (d) => TERMINAL.has(d.run.state));
   const [cancelMsg, setCancelMsg] = useState<string>();
   const run = detail.data?.run;
   const live = run === undefined || !TERMINAL.has(run.state);
   const properties = usePropertyOverview(id, live);
   const activity = useRunActivity(id, live);
-  const tab = runTabFromSearch(useSearch());
+  const strip = useStrip(id, live);
+  const search = useSearch();
   useReportMissing(detail.notFound);
 
   if (detail.notFound) return <NotFound what="run" />;
   if (detail.error && !run) return <LoadFailed what="this run" message={detail.error} network={detail.networkError} />;
-  if (!run) return <Loading what="run" />;
+  if (!run) return <Loading what="run" title="Run" />;
 
   const failures = detail.data?.failures ?? [];
-  const duration = run.started_at && run.finished_at ? formatDuration(run.finished_at - run.started_at) : undefined;
+  const first = firstRunTab({ failed: run.state === 'failed', page: properties.page });
+  const tab = seeds ? 'seeds' : runTabFromSearch(search, first);
+  // Which tab comes first is known once the properties have loaded. Until then nothing is shown that would jump away.
+  const undecided = run.state === 'failed' && !seeds && namedRunTab(search) === undefined && properties.page === undefined && properties.error === undefined;
+  const firstFailingSeed = detail.data?.properties?.first_failing_seed;
+  const firstFailing = strip.strip.codes.indexOf(FAILED_CODE);
+  const cancel = async () => {
+    try {
+      const r = await api.cancel(run.id);
+      setCancelMsg(r.cancelled ? 'Cancelled' : 'Already finished');
+      detail.reload();
+    } catch (e) {
+      setCancelMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
   return (
     <>
-      <p>
-        <Link to="/runs">← Runs</Link>
-      </p>
-      <h1>
-        {run.target} <StatusBadge kind="run" state={run.state} trials={run.trials} completion={properties.page?.header.completion} />
-      </h1>
-      <dl className="facts">
-        <dt>Run</dt>
-        <dd><code>{run.id}</code></dd>
-        <dt>Seed</dt>
-        <dd><code>{run.seed}</code></dd>
-        <dt>Backend</dt>
-        <dd>{run.backend}</dd>
-        {activity.inputId !== undefined && (
-          <>
-            <dt>Input id</dt>
-            <dd><code>{activity.inputId}</code></dd>
-          </>
-        )}
-        <dt>Progress</dt>
-        <dd>{run.steps.toLocaleString()} steps, {run.trials} trials{duration ? `, ${duration}` : ''}</dd>
-        {live && run.trials === 0 && activity.setUp !== undefined && (
-          <>
-            <dt>Now</dt>
-            <dd><GuestText text={activity.setUp} max={SET_UP_CHARS} expandable={false} /></dd>
-          </>
-        )}
-        <dt>Created</dt>
-        <dd>
-          <TimeStamp ms={run.created_at} />
-        </dd>
-      </dl>
-      <p><Link to={comparePath(run.id)}>Compare with another run</Link></p>
-      <UpdatedAt at={detail.updatedAt} />
+      <RunHeader
+        run={run}
+        completion={properties.page?.header.completion}
+        inputId={activity.inputId}
+        setUp={live && run.trials === 0 ? activity.setUp : undefined}
+        updatedAt={detail.updatedAt}
+      />
       {run.error && <p className="error" role="alert">{run.error}</p>}
-      {live && (
-        <button
-          onClick={async () => {
-            try {
-              const r = await api.cancel(run.id);
-              setCancelMsg(r.cancelled ? 'Cancelled' : 'Already finished');
-              detail.reload();
-            } catch (e) {
-              setCancelMsg(e instanceof Error ? e.message : String(e));
-            }
-          }}
-        >
-          Cancel run
-        </button>
+      {tab !== 'seeds' && (
+        <ErrorBoundary label="Trials at a glance" onRetry={strip.reload}>
+          <Trace runId={run.id} model={strip} />
+        </ErrorBoundary>
       )}
-      {cancelMsg && <span className="muted"> {cancelMsg}</span>}
+      <RunNextSteps run={run} failures={failures} firstFailing={firstFailing < 0 ? undefined : firstFailing} onCancel={live ? cancel : undefined} />
+      {cancelMsg && <p className="muted" role="status">{cancelMsg}</p>}
       {detail.data && (
         <ErrorBoundary label="What this run shows" onRetry={detail.reload}>
           <RunPanel detail={detail.data} page={properties.page} />
         </ErrorBoundary>
       )}
-      <Tabs
+      {undecided ? <Loading what="what this run recorded" /> : <Tabs
         label="Run sections"
         idPrefix="run"
-        tabs={RUN_TABS.map((t) => (t.id === 'failures' ? { ...t, count: failures.length } : t))}
+        tabs={runTabsFrom(first).map((t) => (t.id === 'failures' ? { ...t, count: failures.length } : t))}
         selected={tab}
-        onSelect={(next: string) => navigate(`${runPath(run.id)}${runTabSearch(next as RunTabId)}`)}
+        // The open tab may have put more into the address, such as the filters of the seeds: pressing it again keeps that.
+        onSelect={(next: string) => next !== tab && navigate(runTabPath(run.id, next as RunTabId, first))}
       >
         {tab === 'properties' && (
           <>
@@ -120,19 +103,22 @@ export function RunPage({ id }: { id: string }) {
         )}
         {tab === 'seeds' && (
           <>
-            <p>
-              <Link to={seedsPath(run.id, {}) ?? '/'}>{BROWSE_SEEDS}</Link>
-            </p>
+            <SeedExplorer key={search} runId={run.id} live={live} firstFailingSeed={firstFailingSeed} strip={strip} />
             <ErrorBoundary label="Saved point">
               <SavedPointPanel runId={run.id} backend={run.backend} live={live} />
             </ErrorBoundary>
           </>
         )}
+        {tab === 'output' && (
+          <ErrorBoundary label="Output search">
+            <OutputSearchPanel runId={run.id} />
+          </ErrorBoundary>
+        )}
         {tab === 'failures' && (
           <>
             <h2>Failures</h2>
             {failures.length === 0 && <p className="muted">{noFailuresText({ live, headline: properties.page?.headline })}</p>}
-            <FirstFailingSeed runId={run.id} seed={detail.data?.properties?.first_failing_seed} />
+            <FirstFailingSeed runId={run.id} seed={firstFailingSeed} />
             <ul>
               {failures.map((f) => (
                 <li key={f.id}>
@@ -148,7 +134,7 @@ export function RunPage({ id }: { id: string }) {
             <ActivityLog lines={activity.lines} />
           </section>
         )}
-      </Tabs>
+      </Tabs>}
     </>
   );
 }

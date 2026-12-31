@@ -152,7 +152,7 @@ describe('stylesheet use of the tokens', () => {
   });
 
   it('no longer uses the old busy token for a state; running is the live colour and caution is the gap colour', () => {
-    for (const file of ['styles.css', 'explorer/explorer.css', 'seeds/seeds.css', 'trial/trial.css', 'seeds/StripCanvas.tsx']) {
+    for (const file of ['styles.css', 'explorer/explorer.css', 'seeds/seeds.css', 'trial/trial.css', 'seeds/StripCanvas.tsx', 'seeds/drawStrip.ts']) {
       expect(readSource(file), file).not.toContain('--busy');
     }
     expect(rules).toMatch(/\.badge-busy \{[^}]*var\(--live\)/);
@@ -212,8 +212,10 @@ describe('every stylesheet and the canvas code use the tokens', () => {
   });
 
   it('writes no colour literal in the seed strip canvas code', () => {
-    expect(readSource('seeds/StripCanvas.tsx')).not.toMatch(LITERAL);
-    expect(readSource('seeds/StripCanvas.tsx')).not.toMatch(NAMED_IN_CODE);
+    for (const file of ['seeds/StripCanvas.tsx', 'seeds/drawStrip.ts']) {
+      expect(readSource(file), file).not.toMatch(LITERAL);
+      expect(readSource(file), file).not.toMatch(NAMED_IN_CODE);
+    }
   });
 
   it('catches a named colour in a stylesheet or in canvas code (the check itself)', () => {

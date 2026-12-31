@@ -101,15 +101,18 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Identity:** `id`, a display name and a version (the version of the crate that implements it; the version and hash
   of an external program only where they are known without running anything, which is not the case for Hermit today).
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
-  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`. They describe the backend, not the host:
+  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
   a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
-- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`.
+- **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
+  states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
+  experimental dhyve backend states them.
 
-| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `max_parallelism` |
-|---|---|---|---|---|---|---|---|---|
-| `sim` | yes | no | yes | no | no | no | no | not stated |
-| `wasm` | yes | no | yes | no | no | no | no | not stated |
-| `hermit` | yes | yes | no | yes | no | no | yes | 64 |
+| Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
+|---|---|---|---|---|---|---|---|---|---|
+| `sim` | yes | no | yes | no | no | no | no | no | not stated |
+| `wasm` | yes | no | yes | no | no | no | no | no | not stated |
+| `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
+| `dhyve` (experimental, off by default) | yes | yes | no | yes | no | no | yes | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -288,7 +291,8 @@ Stored run mode).
   ended by itself or by the trial's own limit (`trial_timeout_secs`, its own fuel, or a whole simulation round of
   steps). A trial cut short by what was left of the run's budget, in wall-clock time or in steps, is stored with the
   verdict `cut`, written by the code that cuts it (Hermit, WebAssembly and simulation sweeps; the VM backend does not
-  shorten a trial, so it has none). `cut` counts with the inconclusive trials in every count, so the counts still add up,
+  shorten a trial, so it has none; a seed that ran out of time beside others and was not run again alone used the whole limit of a trial,
+  and is inconclusive). `cut` counts with the inconclusive trials in every count, so the counts still add up,
   and the seed is not run. A trial killed by the run's limit decides nothing, whatever it had printed (docs/guest-protocol.md): no violation and no bundle come from it. A simulation that found its violation before its step budget ended was not killed, and stays a violation. A sweep in which every trial was cut ran no seed: with a named range it is inconclusive (exit 3), with none it is the existing error that nothing was rated (exit 2); a simulation sweep under 100,000 steps ends the same way, because a round needs that many. A coverage line for seeds with a hole in them (one cut, later ones run) names the lowest seed not run and no range. `next_seed` is the lowest seed
   that did not run: with trials running side by side, seeds after it may already have run, and they run again if the
   sweep goes on from `next_seed`. A backend that cannot tell must record the trial as cut. The server reads the verdicts
@@ -364,7 +368,7 @@ Stored run mode).
   `get_run`, once the run is over.
 - **Memory.** A sweep keeps a record per trial until it finishes, so its in-memory log is bounded
   (`HermitSettings::sweep_kept_bytes` and `sweep_digest_bytes`). Kept detail and output stop at 64 MiB: the later rows
-  stay and leave those parts out. Digests are never altered or left out of a row (they carry the property statistics, and
+  stay, leave those parts out and say so (`kept_dropped`, stored as `dropped_cap`). Digests are never altered or left out of a row (they carry the property statistics, and
   a catalog update must reach the server before a digest refers to it). Instead, a sweep whose digests reach 64 MiB, the
   server's own per-run allowance (`MAX_DIGEST_BYTES_PER_RUN`; a test keeps the two equal), ends after the batch in
   progress, so it holds at most one batch more. It then holds fewer rows than its budget without having run out of time,
@@ -931,6 +935,28 @@ The answer never contains guest output, kept output, bundle text or a failure me
 program under test, so it is cut to one line of at most 500 characters (ending in `...` when it was cut) and sits
 under a `guest` object. An error names `q` and never repeats the text, including text that was not valid UTF-8 once
 unescaped.
+
+## Searching a run's output
+
+`GET /api/runs/{id}/output/search` and `/output/seeds` (role `read`) and `hairspring search-output` share
+`crates/hairspring-service/src/output_search/`. The answers are described in [api.md](api.md#searching-a-runs-output).
+
+- **Nothing new is stored.** A search reads the run's trial rows in pages by `seq` and opens the output blob of each row that has one,
+  whichever backend or store wrote it. There is no index, so its cost grows with the kept output of the run.
+- **Bounds.** A request reads at most 64 MiB of output and starts no further trial after 2 seconds, and returns a cursor
+  instead of reading on. The text is found with a plain substring search; there are no patterns, so no text can make a line
+  expensive. A page holds at most 200 lines (2000 trials) and about 256 KiB of guest text. The server runs at most 4
+  searches at once, 2 for one caller, and refuses more with 429, so that they cannot take all blocking threads or store connections.
+- **Unread is not absent.** A row without output, with output that was cut, or that cannot be parsed is counted apart, and a trial is
+  `absent` only when all of its output was read. Whether an answer speaks for all that was asked is decided in one place,
+  `OutputRun::unread`; a run that was cancelled or ended in an error never does. The page and the command print what it says. The Hermit backend records how much it left out of the middle of a stream, but not that it
+  dropped the beginning of one; that cut leaves a stream of a known length, so a stream of such a length counts as cut.
+- **One reader.** `hairspring_engine::output_record` reads a stored output record: the streams of the program or of each service, the lines
+  that are whole, and the gap, if any (`Gap`: not kept, over the allowance, unreadable, a stream missing, cut, or lost before the
+  host had it). The service's `output_reader.rs` fetches the record. New code that looks through kept output uses these two. The notes that a
+  recorder writes about missing output are not lines of the program and never match.
+- **Names.** Nothing from the request becomes a file name: the run id is checked like every other, and blobs are opened by the hash in the row.
+- **Order.** `seq`, stream, line number. A stored line has no time and no source, so none is given.
 
 ## Retention (`hairspring gc`)
 

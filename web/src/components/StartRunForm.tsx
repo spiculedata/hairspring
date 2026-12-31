@@ -22,6 +22,8 @@ import { plural } from '../wording';
 
 interface Props {
   readonly targets: readonly Target[];
+  /** The target chosen when the form opens; a name that is not in the list is ignored. */
+  readonly initialTarget?: string;
   readonly start: (body: StartRunBody) => Promise<{ run: Pick<Run, 'id'> }>;
   /** Called with the path of the new run's page. */
   readonly onStarted: (path: string) => void;
@@ -67,8 +69,8 @@ function FieldError({ id, message }: { id: string; message: string | undefined }
 }
 
 /** The start-run form: target, search or sweep, an optional seed and time limit and, for a sweep, the number of trials. */
-export function StartRunForm({ targets, start, onStarted, access = { canStart: true } }: Props) {
-  const [targetName, setTargetName] = useState('');
+export function StartRunForm({ targets, initialTarget = '', start, onStarted, access = { canStart: true } }: Props) {
+  const [targetName, setTargetName] = useState(initialTarget);
   const [mode, setMode] = useState<RunMode>('search');
   const [seedText, setSeedText] = useState('');
   const [trialsText, setTrialsText] = useState('');

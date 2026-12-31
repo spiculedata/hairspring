@@ -76,6 +76,9 @@ pub struct NewTrial {
     pub detail: Option<Vec<u8>>,
     /// Kept output tails (JSON), stored in the blob table.
     pub output: Option<Vec<u8>>,
+    /// The worker had detail or output and dropped them, the run's allowance being used up: stored as
+    /// [`KeptState::DroppedCap`]. Not looked at when there is detail or output.
+    pub kept_dropped: bool,
     /// What to store instead of this trial when its digest would pass the run's digest allowance: the same trial
     /// (same sequence number and seed) with a smaller digest. The store keeps it in place of the original and counts
     /// the substitution. A batch whose digest does not fit and offers none is refused whole.
@@ -178,6 +181,22 @@ pub struct TrialStripRow {
     pub rated: bool,
     pub degraded: bool,
     pub report_missing: bool,
+}
+
+/// The part of a trial a search of its kept output needs: what decides its class, and where its output is. No digest, no
+/// text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrialOutputRow {
+    pub seq: u64,
+    /// The scheduling seed, as a bit pattern like the stored column.
+    pub seed: u64,
+    pub verdict: TrialVerdict,
+    pub rated: bool,
+    pub degraded: bool,
+    pub report_missing: bool,
+    pub kept: KeptState,
+    /// The blob that holds the kept output; `None` when the trial kept none.
+    pub output_ref: Option<String>,
 }
 
 /// What an ingest request did.

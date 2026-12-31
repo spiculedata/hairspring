@@ -18,7 +18,6 @@ type Over = Omit<Partial<SeedExplorerViewProps>, 'strip' | 'trials'> & {
 function props({ strip, trials, ...over }: Over = {}): SeedExplorerViewProps {
   return {
     runId: 'run_0123',
-    target: 'wal-reset',
     context: {
       stoppedAtFirstFailure: false,
       completionLabel: 'complete',
@@ -59,7 +58,6 @@ describe('SeedExplorerView', () => {
     expect(html).toContain('role="slider"');
     expect(html).toContain('class="seed-filters"');
     expect(html).toContain('<table class="seeds"');
-    expect(textOf(html)).toContain('wal-reset');
   });
 
   it('links the lowest failing seed to its failure page', () => {
@@ -148,7 +146,6 @@ describe.each(CORPUS)('XSS corpus: %s', (_name, hostile) => {
     const matches = [row({ idx: 1, guest: { id: hostile, msg: hostile, loc: { file: hostile, line: 1, func: hostile } } })];
     const html = render({
       filters: { fails: 1, verdict: 'violation' },
-      target: hostile,
       firstFailingSeed: hostile,
       trials: { rows, cursor: '9', loaded: true, loadingMore: false, error: hostile },
       strip: { strip: stripOf('pv'), loading: false, error: hostile },

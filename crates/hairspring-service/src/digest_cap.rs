@@ -7,12 +7,9 @@
 //!
 //! The marker is text the worker cannot send: a reason that starts with it is refused at ingest, so a stored reason
 //! that starts with it was written here.
+pub use hairspring_engine::trial_log::DIGEST_CAPPED_REASON;
 use hairspring_props::{DigestFlags, TrialDigest};
 use hairspring_store::{NewTrial, MAX_TRIAL_REASON_CHARS};
-
-/// The start of the reason of a trial whose digest was replaced because the run's digest allowance was used up.
-pub const DIGEST_CAPPED_REASON: &str =
-    "digest not stored: the run's digest allowance is used up. Worker's reason: ";
 
 /// Whether a stored reason is the one [`stand_in`] writes.
 pub(crate) fn is_capped_reason(reason: &str) -> bool {
@@ -77,6 +74,7 @@ mod tests {
             detail: Some(b"{}".to_vec()),
             output: None,
             on_digest_cap: None,
+            kept_dropped: false,
         }
     }
 

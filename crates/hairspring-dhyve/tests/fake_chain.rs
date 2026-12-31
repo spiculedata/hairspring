@@ -467,3 +467,14 @@ fn a_slice_given_another_job_than_the_prepares_starts_nothing() {
     assert_eq!(jobs.len(), 2, "{jobs:?}");
     assert!(jobs.iter().all(|l| l.ends_with("job=2")), "{jobs:?}");
 }
+
+#[test]
+fn a_slice_whose_vm_did_not_stop_where_it_was_told_to_has_a_row_of_its_own() {
+    let (_rig, session, prepared) = ready("c-wrong-stop", &["chain_stop shutdown_exit=6"]);
+    let err = session.chain_slice(&prepared, INPUTS).unwrap_err();
+    assert_eq!(err.end, ChainEnd::WrongStop);
+    assert_eq!(
+        err.to_string(),
+        "the machine did not stop at the count it was told to; this trial gives no answer"
+    );
+}

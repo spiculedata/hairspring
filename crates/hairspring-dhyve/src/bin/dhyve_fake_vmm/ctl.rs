@@ -25,6 +25,8 @@ const MEMORY: &[u8] = b"fake memory";
 /// content unless a word changes its size.
 const MEMORY_C2: &[u8] = b"fake mem.c2";
 const MEMORY_C2_LONGER: &[u8] = b"fake memory c2, longer";
+/// The memory of a prepare that came out another way (`checkpoint=memory_differs`), and as long as `MEMORY`.
+const MEMORY_DIFFERS: &[u8] = b"fake mEmory";
 const MEMSIZE: &str = "268435456";
 const MEMSIZE_OTHER: &str = "134217728";
 
@@ -95,6 +97,11 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
                 return 1;
             }
         }
+        // The `destroy-fails` file: the end of the name of a VM that no destroy removes.
+        let kept = fake.read("destroy-fails");
+        if !kept.trim().is_empty() && vm.ends_with(kept.trim()) {
+            return 1;
+        }
         return if fake.setting("destroy") == Some("fail".into()) || !fake.unregister(vm) {
             1
         } else {
@@ -121,6 +128,7 @@ fn files_for(restored: bool, mode: Option<&str>) -> (&'static [u8], String, Vec<
     };
     let (plain_meta, plain_kern) = synthetic(FAKE_RIP);
     match mode {
+        Some("memory_differs") if !restored => return (MEMORY_DIFFERS, plain_meta, plain_kern),
         Some("undecodable") => return (MEMORY, "{}".to_string(), vec![0u8; 8]),
         Some("old_module") => return (MEMORY, plain_meta.replace("1155", "1139"), plain_kern),
         Some("same_as_c1") => return (MEMORY, plain_meta, plain_kern),

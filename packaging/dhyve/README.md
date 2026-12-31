@@ -417,7 +417,7 @@ FAILED  lost-update (dhyve)
   sweep: 50 trials: 42 pass, 8 violation, 0 inconclusive, 0 unusable, 0 infra
   failing seeds: 1003, 1018, 1026, 1034, 1036, 1039, 1042, 1048
   hits: ... (a count of failing seeds out of the rated trials, with an interval)
-  bundle written: .hairspring/bundles/lost-update-XXXXXXXX.hairspring  (run again with: hairspring test lost-update --sweep --seeds 1003..1004)
+  bundle written: .hairspring/bundles/lost-update-XXXXXXXX.hairspring  (replay with `hairspring replay .hairspring/bundles/lost-update-XXXXXXXX.hairspring`)
 ```
 
 The bundle shown is the lowest failing seed's, and a `bundle written` line follows for each failing seed. If no seed failed,
@@ -428,16 +428,17 @@ on an error or a refusal before anything started, and 3 when the run gave no ans
 budget ran out before the range was done: `INCONCLUSIVE`). A pass shows that these seeds gave no failure; it does not show that
 the program is correct, and a failure says nothing about how often the backend finds bugs.
 
-**The bundle is a record, not something you replay.** `bundle:` and `bundle written` name a file that records what the run
-was made from (the seed, the build, the target and the input parts). `hairspring replay` does not run a dhyve bundle. To repeat a
-failure, run the seed again (step 14).
+**The bundle records what the run was made from** (the seed, the build, the target and the input parts) and how it ended. It does not hold the
+program. `hairspring replay BUNDLE` prepares the machine from the beginning and runs the seed again, and `hairspring confirm` does more.
+An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published.
+See "Checking a finding again" in [the reference](../../docs/experimental-dhyve-backend.md#checking-a-finding-again).
 
 If no seed failed, widen the range, for example `--seeds 1001..1201 --budget-secs 800`. If the run is refused, read the reason
 first; see "If a run is refused" in [the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused).
 
 **14. Repeat a failing seed, and see why it failed. (ordinary user)** Use a seed from **your own** `failing seeds:` line in
 `~/hs/try/step13.txt`, because the numbers in the sample above belong to another run. Take the lowest one (in one run it
-was 1005; yours will differ), or copy the command at the end of its `bundle written` line, after `run again with:`. A single seed
+was 1005; yours will differ). A single seed
 `N` is written `N..N+1`. It prepares again, so it takes the 2 to 3 minutes of one seed:
 
 <!-- repeat-seed:begin -->
@@ -455,7 +456,7 @@ It should fail again (`FAILED  lost-update (dhyve)`, `exit code 1`, the bundle t
 build and settings: do not carry a seed to another image or build.
 
 **Check that the failure is the planted race, and not a mistake in your set-up.** `hairspring test` says only `exit code 1`,
-because this backend stores none of the program's output on the server. A finding keeps the guest's console log, though, in the
+but the program's output is stored with the run, for the web UI and the API. A finding also keeps the guest's console log, in the
 state folder, and the program's own text is in it. Only if step 14 said `FAILED`, the newest one is the seed you just ran. If it
 said `PASSED`, its log is gone and this shows an older run:
 
@@ -587,7 +588,7 @@ signal is a failure too. A program that hangs is inconclusive, and that isn't a 
   guest image, kernel, program and Hairspring build.
 - `INCONCLUSIVE` (exit status 3) means some seeds gave no answer: a hang, an output that could not be used, a host error, or
   the budget ran out.
-- A **bundle** is a record of what the run was made from. Here you can't replay it, and `hairspring replay` doesn't run it.
+- A **bundle** is a record of what the run was made from and how it ended. It names the program's files by hash and doesn't hold them.
 
 ## Removing everything
 
@@ -642,7 +643,7 @@ and credit: [THIRD-PARTY.md](THIRD-PARTY.md); the patch itself: [patches/README.
 - **Guest image**: the guest's kernel and initial RAM disk (step 10). **Guest kit**: an archive of the guest's own programs and an example program.
 - **Seed**: a number that picks the random choices of one run. **Sweep**: one command that runs many seeds.
 - **Prepare**: before the first trial, the run boots the guest, stops it and takes a checkpoint; each `hairspring test` command does this again.
-- **Bundle**: here, a record of what a failing run was made from. It is not something you can replay (see step 13).
+- **Bundle**: a record of what a failing run was made from and how it ended (see step 13).
 - **Inconclusive, unusable, infra** (in a sweep summary): a hang or a run out of time; output that could not be used; an error in the host.
 
 ## If something goes wrong

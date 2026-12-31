@@ -371,7 +371,7 @@ fn check_dhyve(name: &str, raw: &RawTarget, scheduler: &SchedulerSpec) -> Result
         return refuse("the `dhyve` backend needs the first item of `command` to be an absolute path in the guest");
     }
     if raw.parallelism.is_some_and(|n| n > 1) {
-        return refuse("the `dhyve` backend runs one trial at a time, so `parallelism` must be 1");
+        return refuse("`parallelism` is not used by the `dhyve` backend, so it must be 1");
     }
     let hermit_only = !raw.hermit_args.is_empty()
         || !scheduler.is_default()

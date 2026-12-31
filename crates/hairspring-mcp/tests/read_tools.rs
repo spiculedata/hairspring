@@ -95,6 +95,7 @@ fn stored_run(svc: &Service, engine: &Engine, ids_each: usize) -> String {
             digest: rec.digest.encode(),
             detail: keeps.then(|| String::from_utf8(KeptRecord::encode(&trial).unwrap()).unwrap()),
             output: keeps.then(|| json!({ "stdout": HOSTILE, "stderr": "" }).to_string()),
+            kept_dropped: false,
         });
     }
     svc.ingest_trials(&job.job_id, &worker, &batch).unwrap();

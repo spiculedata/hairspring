@@ -25,9 +25,10 @@ const POLL_MS = 3000;
  * once and does the work in the background; this checks its status until it is no longer running, then asks the page to
  * load the stored checks. It never says a failure is confirmed: the ladder says that, from what the server stored.
  */
-export function ConfirmRun({ failureId, onFinished }: { failureId: string; onFinished: () => void }) {
+export function ConfirmRun({ failureId, wallSecs, onFinished }: { failureId: string; wallSecs?: number; onFinished: () => void }) {
   const limits = confirmAccess(useMe());
-  return limits === undefined ? null : <ConfirmRunPanel failureId={failureId} limits={limits} onFinished={onFinished} />;
+  if (limits === undefined) return null;
+  return <ConfirmRunPanel failureId={failureId} limits={{ ...limits, wall_secs: wallSecs ?? limits.wall_secs }} onFinished={onFinished} />;
 }
 
 type Phase = 'idle' | 'asking' | 'starting';
@@ -104,13 +105,13 @@ function ConfirmRunPanel({ failureId, limits, onFinished }: { failureId: string;
             <button type="button" onClick={start} disabled={phase === 'starting'}>
               {phase === 'starting' ? STARTING_CONFIRMATION : START_CONFIRMATION}
             </button>
-            <button type="button" onClick={dismiss} disabled={phase === 'starting'}>
+            <button type="button" className="secondary" onClick={dismiss} disabled={phase === 'starting'}>
               {NOT_NOW}
             </button>
           </div>
         </div>
       ) : (
-        <button type="button" ref={runButton} onClick={() => setPhase('asking')} disabled={running}>
+        <button type="button" className="secondary" ref={runButton} onClick={() => setPhase('asking')} disabled={running}>
           {RUN_CONFIRMATION}
         </button>
       )}

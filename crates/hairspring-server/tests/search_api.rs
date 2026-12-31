@@ -99,6 +99,7 @@ fn trial(seq: u64, seed: u64) -> NewTrial {
         detail: None,
         output: Some(format!("{{\"stdout\":\"{SECRET_OUTPUT}\",\"stderr\":\"\"}}").into_bytes()),
         on_digest_cap: None,
+        kept_dropped: false,
     }
 }
 

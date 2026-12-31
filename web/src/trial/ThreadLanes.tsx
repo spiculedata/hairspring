@@ -102,7 +102,7 @@ export function ThreadLanes({ rows }: { rows: readonly LaneRow[] }) {
       </div>
       {ordered.length > shown && (
         <p>
-          <button type="button" onClick={() => setShown((n) => n + LANES_PER_PAGE)}>
+          <button type="button" className="secondary" onClick={() => setShown((n) => n + LANES_PER_PAGE)}>
             Show more threads ({formatCount(shown)} of {formatCount(ordered.length)} shown)
           </button>
         </p>

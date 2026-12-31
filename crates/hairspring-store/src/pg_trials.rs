@@ -227,7 +227,11 @@ fn keep(tx: &mut Transaction, t: &NewTrial, used: i64, cap: u64) -> Result<Kept>
         (t.detail.as_ref().map_or(0, Vec::len) + t.output.as_ref().map_or(0, Vec::len)) as i64;
     if t.detail.is_none() && t.output.is_none() {
         return Ok(Kept {
-            state: KeptState::NotKept,
+            state: if t.kept_dropped {
+                KeptState::DroppedCap
+            } else {
+                KeptState::NotKept
+            },
             detail_ref: None,
             output_ref: None,
             bytes: 0,
@@ -493,7 +497,7 @@ pub(crate) fn get_trial(c: &mut Client, run_id: &str, seq: u64) -> Result<Option
 }
 
 /// `after` is exclusive; `None` starts from the first row.
-fn after_bound(after: Option<u64>) -> i64 {
+pub(crate) fn after_bound(after: Option<u64>) -> i64 {
     after.map_or(-1, to_db)
 }
 

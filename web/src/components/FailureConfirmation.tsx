@@ -1,5 +1,6 @@
 import { api } from '../api';
-import { NO_CHECKS_HINT, NO_CHECKS_TEXT, noChecksCommand } from '../confirmationWording';
+import { LADDER_HEADING, NO_CHECKS_HINT, NO_CHECKS_HINT_SLOW, NO_CHECKS_TEXT, noChecksCommand } from '../confirmationWording';
+import { Term } from '../glossary/Term';
 import { usePolling } from '../usePolling';
 import { CheckTable } from './CheckTable';
 import { ConfirmationLadder } from './ConfirmationLadder';
@@ -14,9 +15,9 @@ const POLL_MS = 30_000;
  * `GET /api/failures/{id}/checks` only. It reads and shows; it starts nothing itself (`ConfirmRun` does, for a caller the
  * server allows). A failed load names what was loading and
  * why, and is never shown as "no checks". `refusal` says why this failure's backend has no checks to run; the command and
- * the button are then left out.
+ * the button are then left out. `wallSecs` is the backend's own time limit, when it states one.
  */
-export function FailureConfirmation({ failureId, refusal }: { failureId: string; refusal?: string }) {
+export function FailureConfirmation({ failureId, refusal, wallSecs }: { failureId: string; refusal?: string; wallSecs?: number }) {
   const checks = usePolling(() => api.failureChecks(failureId), POLL_MS);
   const data = checks.data;
   if (data === undefined) {
@@ -26,22 +27,27 @@ export function FailureConfirmation({ failureId, refusal }: { failureId: string;
       <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />
     );
   }
+  // With no checks to run and none stored, there is nothing to climb: the reason stands alone, and no ladder is drawn.
+  if (refusal !== undefined && data.checks.length === 0) {
+    return (
+      <section aria-labelledby="confirmation-heading">
+        <Term term="confirmation" heading={{ id: 'confirmation-heading' }}>
+          {LADDER_HEADING}
+        </Term>
+        <p>{refusal}</p>
+      </section>
+    );
+  }
   return (
     <>
       {checks.error !== undefined && <LoadFailed what="the confirmation checks" message={checks.error} network={checks.networkError} retries={!checks.notFound} />}
       <ConfirmationLadder finding={data.finding} environmentPinned={data.environment_pinned} />
-      {refusal === undefined && <ConfirmRun failureId={failureId} onFinished={checks.reload} />}
+      {refusal === undefined && <ConfirmRun failureId={failureId} wallSecs={wallSecs} onFinished={checks.reload} />}
       {data.checks.length === 0 ? (
         <>
           <p>{NO_CHECKS_TEXT}</p>
-          {refusal === undefined ? (
-            <>
-              <p className="muted">{NO_CHECKS_HINT}</p>
-              <pre className="state">{noChecksCommand(failureId)}</pre>
-            </>
-          ) : (
-            <p className="muted">{refusal}</p>
-          )}
+          <p className="muted">{wallSecs === undefined ? NO_CHECKS_HINT : NO_CHECKS_HINT_SLOW}</p>
+          <pre className="state">{noChecksCommand(failureId)}</pre>
         </>
       ) : (
         <CheckTable checks={data.checks} confirmationId={data.confirmation_id} />

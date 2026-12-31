@@ -2,8 +2,14 @@ import { useEffect, useState } from 'react';
 
 const NAV_EVENT = 'hairspring:navigate';
 
+/** The page an address is on. A run and its seeds are one page with tabs. */
+const pageOf = (pathname: string): string => pathname.replace(/^(\/runs\/[^/]+)\/seeds$/, '$1');
+
+/** Follows a link in the page. Another page starts at its top; another tab of the same one stays where the reader is. */
 export function navigate(path: string): void {
+  const before = pageOf(window.location.pathname);
   if (window.location.pathname + window.location.search !== path) window.history.pushState({}, '', path);
+  if (pageOf(window.location.pathname) !== before) window.scrollTo?.(0, 0);
   window.dispatchEvent(new Event(NAV_EVENT));
 }
 
@@ -53,6 +59,7 @@ export function useHash(): string {
 
 const MAX_SEED_DIGITS = 20;
 const MAX_SEQ_DIGITS = 19;
+const MAX_LINE_DIGITS = 9;
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isDigits = (s: string, max: number): boolean => s.length > 0 && s.length <= max && /^\d+$/.test(s);
@@ -80,6 +87,40 @@ export function trialPath(runId: string, seq: number): string | undefined {
   return RUN_ID.test(runId) && Number.isSafeInteger(seq) && seq >= 0 ? `/runs/${runId}/trials/${seq}` : undefined;
 }
 
+const STREAM_NAMES = ['stdout', 'stderr'] as const;
+type OutputStream = (typeof STREAM_NAMES)[number];
+
+/** A line of a trial's kept output, by its number in its stream (from 1). */
+export interface OutputLine {
+  readonly stream: OutputStream;
+  readonly line: number;
+  /** The number of the service that printed it, in a guest that runs several; left out for the test service. */
+  readonly service?: number;
+}
+
+/** The most services a trial's record can name, as in the server. */
+const MAX_SERVICES = 32;
+const isServiceNumber = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= MAX_SERVICES;
+
+/** The page of a trial, opened at a line of its output. */
+export function outputLinePath(runId: string, seq: number, stream: OutputStream, line: number, service?: number): string | undefined {
+  const trial = trialPath(runId, seq);
+  const isPlace = Number.isSafeInteger(line) && line > 0 && (service === undefined || isServiceNumber(service));
+  if (trial === undefined || !isPlace) return undefined;
+  return `${trial}?stream=${stream}&line=${line}${service === undefined ? '' : `&service=${service}`}`;
+}
+
+/** The output line a trial page's query string names, or undefined if it does not name one. */
+export function outputLineFromSearch(search: string): OutputLine | undefined {
+  const p = new URLSearchParams(search);
+  const stream = STREAM_NAMES.find((s) => s === p.get('stream'));
+  const line = p.get('line') ?? '';
+  if (stream === undefined || !isDigits(line, MAX_LINE_DIGITS) || Number(line) === 0) return undefined;
+  const service = p.get('service');
+  if (service === null) return { stream, line: Number(line) };
+  return isDigits(service, MAX_LINE_DIGITS) && isServiceNumber(Number(service)) ? { stream, line: Number(line), service: Number(service) } : undefined;
+}
+
 export const isRunId = (s: string): boolean => RUN_ID.test(s);
 
 /** The page that puts two runs side by side. A run that is missing or not a valid id is left out, and the page asks for it. */
@@ -91,9 +132,18 @@ export function comparePath(a?: string, b?: string): string {
   return text === '' ? '/compare' : `/compare?${text}`;
 }
 
+/** The page with the form that starts a run. */
+export const START_PATH = '/start';
+
+/** The start page with a target already chosen. The name is only ever text for the form to look up in the server's list. */
+export function startPath(target?: string): string {
+  return target === undefined || target === '' ? START_PATH : `${START_PATH}?${new URLSearchParams({ target }).toString()}`;
+}
+
 export type Route =
   | { name: 'overview' }
   | { name: 'runs' }
+  | { name: 'start' }
   | { name: 'run'; id: string }
   | { name: 'seeds'; id: string }
   | { name: 'trial'; id: string; seq: string }
@@ -110,6 +160,7 @@ export function matchRoute(path: string): Route {
   const parts = path.split('/').filter(Boolean);
   if (parts.length === 0) return { name: 'overview' };
   if (parts.length === 1 && parts[0] === 'runs') return { name: 'runs' };
+  if (parts.length === 1 && parts[0] === 'start') return { name: 'start' };
   if (parts.length === 2 && parts[0] === 'runs') return { name: 'run', id: parts[1] };
   if (parts.length === 3 && parts[0] === 'runs' && parts[2] === 'seeds' && RUN_ID.test(parts[1])) return { name: 'seeds', id: parts[1] };
   if (parts.length === 4 && parts[0] === 'runs' && !RUN_ID.test(parts[1])) return { name: 'notfound' };

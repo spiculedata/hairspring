@@ -137,6 +137,28 @@ fn a_damaged_save_is_never_used_and_is_replaced() {
 }
 
 #[test]
+fn a_save_from_before_starts_were_checked_is_made_anew_once_and_then_used() {
+    let rig = keeping("ks-unchecked", 2);
+    let spec = user_spec(&rig, 2);
+    passed(&rig, &spec, 100);
+    // As the version before wrote it: whole, with a checksum that is right.
+    let path = kept(&rig)[0].join("record");
+    let record = std::fs::read_to_string(&path).unwrap();
+    let (body, _) = record.trim_end().rsplit_once('\n').unwrap();
+    let old = format!("{body}\n").replace("kept v2", "kept v1");
+    let sum = hairspring_core::point::encoding::sha256_hex(old.as_bytes());
+    std::fs::write(&path, format!("{old}{sum}\n")).unwrap();
+    let notices = passed(&rig, &spec, 100);
+    let why = "was not used: it was made before the start of a save was checked; preparing again";
+    let said = notices.iter().filter(|l| l.contains(why)).count();
+    assert_eq!(said, 1, "{notices:?}");
+    assert_eq!(prepares(&rig), 2);
+    let notices = passed(&rig, &spec, 100);
+    assert_eq!(prepares(&rig), 2, "the new save is used: {notices:?}");
+    assert_eq!(kept(&rig).len(), 1);
+}
+
+#[test]
 fn no_more_than_the_number_asked_for_are_kept_and_the_one_used_longest_ago_goes() {
     let rig = keeping("ks-limit", 1);
     let spec = user_spec(&rig, 2);
@@ -243,13 +265,28 @@ fn a_kept_save_outlives_a_run_that_was_cancelled() {
     assert_eq!(prepares(&rig), 1);
 }
 
+/// The built image of the run in progress.
+fn image_of(rig: &Rig) -> std::path::PathBuf {
+    let dir = rig.host.state_dir.join("images");
+    let mut found = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    found.next().unwrap()
+}
+
 #[test]
 fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
-    let rig = keeping("ks-swap", 2);
+    a_file_that_changes_during_the_prepare("ks-swap", |rig| rig.host.kernel.clone());
+}
+
+#[test]
+fn an_image_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
+    a_file_that_changes_during_the_prepare("ks-swap-image", image_of);
+}
+
+fn a_file_that_changes_during_the_prepare(name: &str, file: fn(&Rig) -> std::path::PathBuf) {
+    let rig = keeping(name, 2);
     rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
     let spec = user_spec(&rig, 2);
     let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
-    let kernel = rig.host.kernel.clone();
     let out = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             let until = Instant::now() + Duration::from_secs(20);
@@ -261,7 +298,7 @@ fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had(
                 assert!(Instant::now() < until, "the run never named its input");
                 std::thread::yield_now();
             }
-            std::fs::write(&kernel, b"another kernel").unwrap();
+            std::fs::write(file(&rig), b"another file").unwrap();
         });
         let out = backend
             .run(

@@ -43,9 +43,19 @@ describe('FailurePage and what the backend can do', () => {
     vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true }))]);
     render(<FailurePage id="f_abc" />);
     expect(await screen.findByText(/dhyve backend has no confirmation checks/)).toBeTruthy();
+    expect(document.querySelector('.ladder')).toBeNull();
+    expect(document.body.textContent).not.toContain('Not reached');
     expect(document.body.textContent).not.toContain('It needs Hermit');
     expect(document.body.textContent).not.toContain('hairspring confirm');
     expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy();
+  });
+
+  it('says a slow confirmation takes minutes, and does not name Hermit, where the backend states its own limit', async () => {
+    vi.spyOn(api, 'targets').mockResolvedValue([{ ...target(can({ replay: true, confirm: true })), confirm_wall_secs: 1800 }]);
+    render(<FailurePage id="f_abc" />);
+    expect(await screen.findByText(/It takes minutes/)).toBeTruthy();
+    expect(document.body.textContent).toContain('hairspring confirm');
+    expect(document.body.textContent).not.toContain('It needs Hermit');
   });
 
   it.each([

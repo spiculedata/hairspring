@@ -1,5 +1,5 @@
+import { Crumbs } from '../components/Crumbs';
 import { GuestText } from '../components/GuestText';
-import { Link } from '../components/Layout';
 import { TierChips } from '../components/TierChips';
 import { runPath } from '../router';
 import { trialTitle } from '../wording';
@@ -20,12 +20,10 @@ function exitText(t: TrialRow): string {
 }
 
 /** The title, label chips and how the trial ended. The caveats that apply are in the ranked caveat and About sections. */
-export function TrialHeader({ runId, trial, context }: { runId: string; trial: TrialRow; context: RunContext | undefined }) {
+export function TrialHeader({ runId, target, trial, context }: { runId: string; target?: string; trial: TrialRow; context: RunContext | undefined }) {
   return (
     <header className="trial-header">
-      <p>
-        <Link to={runPath(runId)}>← Run</Link>
-      </p>
+      <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: target ?? 'Run', to: runPath(runId) }, { label: `Trial ${trial.seq}` }]} />
       <h1>{trialTitle(trial.verdict, trial.seed)}</h1>
       <TierChips chips={[]} caveats={[]} unverified={!trial.worker_trusted} />
       {trial.guest.reason !== '' && (

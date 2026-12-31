@@ -7,8 +7,14 @@
 .guide-command code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .overview-list { list-style: none; margin: .5rem 0; padding: 0; }
 .overview-list li { padding: .5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.overview-row { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto; gap: .25rem 1.25rem; align-items: baseline; }
+.overview-row > :last-child { text-align: right; }
 .overview-detail { margin-top: .25rem; font-size: .9rem; }
 .overview-list .time-relative { display: inline; margin-left: .5rem; }
 @media (max-width: 40rem) {
   .overview-list .time-relative { display: block; margin-left: 0; }
+  .overview-list time { display: none; }
+  .overview-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .overview-row > .record { grid-row: 1 / span 2; }
+  .overview-message { grid-column: 1 / -1; grid-row: 3; }
 }

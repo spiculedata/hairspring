@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FindingStatus, RateCellData, RunCompletion, SweepSummary } from '../types';
+import { sweepCounts } from './runPanelWording';
 import { runPanelModel, type RunPanelInput } from './runPanelModel';
 
 const complete: RunCompletion = { kind: 'complete' };
@@ -61,14 +62,13 @@ describe('a sweep', () => {
   const base = { trials: 100 } as const;
   it('with failures gives the rate for the trials run with the server interval, and no other rate', () => {
     const m = runPanelModel(input({ ...base, state: 'failed', sweep: sweepSummary(), failureCount: 1, failedRates: [rateCell] }));
-    expect(m.shows).toContain('100 trials ran: 97 did not fail and 3 failed.');
-    expect(m.shows).toContain('3 of 100 rated trials failed.');
+    expect(m.shows).toContain('3 of 100 trials failed.');
     expect(m.shows).toContain('Rate for the trials run: 3/100 · 3.00% · [1.03%–8.51%]');
     expect(m.doesNotShow).toContain('How often it fails outside these trials: the rate is for the trials run.');
   });
   it('with failures but no rate cell loaded states the counts and no rate', () => {
     const m = runPanelModel(input({ ...base, state: 'failed', sweep: sweepSummary(), failureCount: 1 }));
-    expect(m.shows).toContain('3 of 100 rated trials failed.');
+    expect(m.shows).toContain('3 of 100 trials failed.');
     expect(all(m)).not.toMatch(/Rate for the trials run/);
   });
   it('with several failed properties points to the table instead of choosing one rate', () => {
@@ -78,7 +78,7 @@ describe('a sweep', () => {
   });
   it('with no failure says only that those trials did not fail', () => {
     const m = runPanelModel(input({ ...base, sweep: sweepSummary({ passes: 100, violations: 0, first_failing_seeds: [] }) }));
-    expect(m.shows).toContain('Those 100 rated trials did not fail.');
+    expect(m.shows).toContain('None of the 100 trials failed.');
     expect(m.doesNotShow).toContain('That the target cannot fail. A sweep with no failure says only that those trials did not fail.');
   });
   it('lists timeouts, unusable trials and host failures apart from every rate', () => {
@@ -115,7 +115,7 @@ describe('a sweep as the real server reports it (run mode "search", with a sweep
   });
   it('with none failing says only that those trials did not fail', () => {
     const m = runPanelModel(input({ trials: 100, sweep: sweepSummary({ passes: 100, violations: 0, first_failing_seeds: [] }) }));
-    expect(m.shows).toContain('Those 100 rated trials did not fail.');
+    expect(m.shows).toContain('None of the 100 trials failed.');
   });
   it('that errored gives counts only', () => {
     const m = runPanelModel(input({ state: 'error', trials: 100, completion: { kind: 'aborted' }, sweep: sweepSummary(), sweepPartial: true }));
@@ -221,5 +221,18 @@ describe('no case reads as a pass', () => {
     if (!mayDescribeNoFailure) expect(m.shows.join('\n')).not.toMatch(NONE_FAILED);
     expect(m.shows.length).toBeGreaterThan(0);
     expect(m.doesNotShow.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [20, 0, 20, 'All 20 trials failed.'],
+    [20, 20, 0, 'None of the 20 trials failed.'],
+    [600, 597, 3, '3 of 600 trials failed.'],
+    [600, 593, 3, '3 of 600 trials failed, 593 did not, and 4 had no clear result.'],
+    [20, 0, 18, '18 of 20 trials failed, and 2 had no clear result.'],
+    [20, 18, 0, 'None of the 18 trials with a clear result failed.'],
+    [1, 0, 1, 'The one trial failed.'],
+    [1, 1, 0, 'The one trial did not fail.'],
+  ])('says in one sentence how many of %i trials failed (%i held, %i failed)', (trials, passes, violations, said) => {
+    expect(sweepCounts(trials, passes, violations)).toBe(said);
   });
 });

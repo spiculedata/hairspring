@@ -1,6 +1,7 @@
 //! Service layer: the single place that turns "start a run / lease a job /
 //! record an outcome / replay a bundle" into store and engine calls. The CLI,
 //! the REST server, remote workers and the MCP server all go through it.
+mod bugs;
 mod claim_view;
 pub mod claims;
 mod command_keys;
@@ -18,6 +19,8 @@ mod ingest;
 mod jobs;
 mod list_pages;
 pub mod ndjson;
+mod output_reader;
+mod output_search;
 mod output_view;
 mod properties;
 mod property_query;
@@ -37,6 +40,10 @@ mod types;
 pub mod view;
 mod workers_view;
 
+pub use bugs::{
+    BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
+    MAX_GROUP_SIGNS,
+};
 pub use claim_view::ClaimView;
 pub use completion::{completion_of, RunCompletion};
 pub use confirm::ConfirmationReceipt;
@@ -46,6 +53,12 @@ pub use error::ServiceError;
 pub use list_pages::{
     FailureListQuery, FailurePage, FailureScope, RunListQuery, RunPage, DEFAULT_LIST_PAGE,
     MAX_LIST_OFFSET, MAX_LIST_PAGE, STATUS_SCAN_CAP,
+};
+pub use output_search::{
+    OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputLimits, OutputPlace,
+    OutputPlaceText, OutputQuery, OutputRead, OutputRun, OutputSeedsPage, OutputTrial,
+    DEFAULT_CONTEXT_LINES, DEFAULT_OUTPUT_HITS, DEFAULT_OUTPUT_TRIALS, MAX_CONTEXT_LINES,
+    MAX_NEEDLE_CHARS, MAX_OUTPUT_HITS, MAX_OUTPUT_TRIALS,
 };
 pub use query::{
     PropertyQuery, SeedQuery, StripQuery, TrialQuery, DEFAULT_PAGE, MAX_PAGE, MAX_PREFIX_BYTES,
@@ -111,6 +124,8 @@ pub struct ServiceConfig {
     /// empty stand-in and the run finishes marked incomplete; the worker's batch is not refused. The default is a
     /// proposal ([`hairspring_store::MAX_DIGEST_BYTES_PER_RUN`]), not a measured figure.
     pub digest_bytes_per_run: u64,
+    /// How much one request that searches kept output may read, and for how long.
+    pub output_search: OutputLimits,
 }
 
 impl Default for ServiceConfig {
@@ -122,6 +137,7 @@ impl Default for ServiceConfig {
             progress_event_interval: Duration::from_millis(500),
             kept_bytes_per_run: hairspring_store::MAX_KEPT_BYTES_PER_RUN,
             digest_bytes_per_run: hairspring_store::MAX_DIGEST_BYTES_PER_RUN,
+            output_search: OutputLimits::default(),
         }
     }
 }
@@ -191,13 +207,17 @@ impl Service {
             .config()
             .targets
             .values()
-            .map(|t| TargetInfo {
+            .map(|t| (t, engine.backend_info(t)))
+            .map(|(t, info)| TargetInfo {
                 name: t.name.clone(),
                 kind: t.kind.name().to_string(),
                 description: t.description.clone(),
                 budget: t.budget,
                 backend: t.kind.backend_id().to_string(),
-                capabilities: engine.backend_info(t).map(|info| info.capabilities),
+                confirm_wall_secs: info
+                    .as_ref()
+                    .and_then(|info| info.limits.default_confirm_seconds),
+                capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
             })
             .collect()

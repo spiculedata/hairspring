@@ -1,3 +1,4 @@
+mod bugs;
 pub mod check;
 #[cfg(feature = "compose")]
 pub mod compose;
@@ -11,6 +12,8 @@ pub mod init;
 pub mod inspect;
 pub mod json_out;
 pub mod replay;
+pub mod search_output;
+mod search_output_text;
 pub mod serve;
 mod sweep_note;
 pub mod test;
@@ -58,12 +61,14 @@ pub fn dispatch(
         Command::Targets => inspect::targets(&ctx, out),
         Command::Check(a) => check::run(&ctx, &a, out, err),
         Command::Test(a) => test::run(&ctx, &a, out, err),
-        Command::Replay(a) => replay::run(&ctx, &a, out),
+        Command::Replay(a) => replay::run(&ctx, &a, out, err),
         Command::Confirm(a) => confirm::run(&ctx, &a, out, err),
         Command::Doctor(a) => doctor::run(&ctx, &a, out),
         Command::Gc(a) => gc::run(&ctx, &a, out, err),
         Command::Results(a) => inspect::results(&ctx, &a, out),
         Command::Show(a) => inspect::show(&ctx, &a, out),
+        Command::Bugs(a) => bugs::run(&ctx, &a, out),
+        Command::SearchOutput(a) => search_output::run(&ctx, &a, out),
         Command::Bundle { command } => inspect::bundle(&ctx, &command, out),
         Command::Serve(a) => serve::run(&ctx, &a, out),
         Command::Worker(a) => worker::run(&ctx, &a, out),

@@ -29,7 +29,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-const VERSION: &str = "hairspring-dhyve-kept v1";
+/// The first line of a record. From `v2` on it says that the start of the save was checked (see `start_order`).
+const VERSION: &str = "hairspring-dhyve-kept v2";
+const UNCHECKED_VERSION: &str = "hairspring-dhyve-kept v1";
 const RECORD: &str = "record";
 const IN_USE: &str = "in-use";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
@@ -342,6 +344,9 @@ fn read_record(dir: &Path) -> Result<Kept, String> {
     open_regular(&dir.join(RECORD))
         .and_then(|f| f.take(MAX_RECORD_BYTES).read_to_string(&mut text))
         .map_err(|e| format!("its record could not be read ({})", e.kind()))?;
+    if text.lines().next() == Some(UNCHECKED_VERSION) {
+        return Err("it was made before the start of a save was checked".to_string());
+    }
     parse_record(dir, &text).ok_or_else(|| "its record is damaged".to_string())
 }
 

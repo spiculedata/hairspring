@@ -21,6 +21,10 @@ pub struct Capabilities {
     pub fault_injection: bool,
     /// The target may be a tree of processes rather than one.
     pub multi_process: bool,
+    /// Every trial of a run starts from one state of the machine that is saved before the first of them. Callers cannot
+    /// choose that state; `snapshot_branch` is for when they can.
+    #[serde(default)]
+    pub shared_start: bool,
 }
 
 /// Bounds the backend states for what a caller may ask for. `None` means the backend states no bound.
@@ -30,6 +34,13 @@ pub struct BackendLimits {
     pub max_parallelism: Option<u32>,
     /// Longest one trial may run, in seconds.
     pub max_trial_seconds: Option<u64>,
+    /// Wall-clock budget of one confirmation when the caller names none, in seconds, for a backend whose confirmation takes
+    /// longer than most. `None` (and then not sent) means [`crate::confirm::DEFAULT_WALL_SECS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_confirm_seconds: Option<u64>,
+    /// The most a caller may ask for. `None` (and then not sent) means [`crate::confirm::MAX_WALL_SECS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_confirm_seconds: Option<u64>,
 }
 
 /// Which build of the backend this is. The binary fields are filled only when they are known without running

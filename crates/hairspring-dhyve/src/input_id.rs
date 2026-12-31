@@ -72,6 +72,9 @@ pub struct Context {
     pub build: String,
     pub cpu_model: Option<String>,
     pub os_release: Option<String>,
+    /// SHA-256 of the guest image, when it was read back from its file a moment ago; `None` reads it here. An image can be more
+    /// than a gigabyte.
+    pub image_sha256: Option<String>,
 }
 
 fn file_part(path: &Path) -> String {
@@ -205,7 +208,13 @@ pub(crate) fn compute_all(
     more: Vec<(&'static str, String)>,
 ) -> InputId {
     let mut parts: Vec<(&'static str, String)> = vec![
-        ("image_sha256", file_part(&host.initrd)),
+        (
+            "image_sha256",
+            context
+                .image_sha256
+                .clone()
+                .unwrap_or_else(|| file_part(&host.initrd)),
+        ),
         ("kernel_sha256", file_part(&host.kernel)),
         ("bhyve_sha256", file_part(&host.bhyve)),
         ("bhyvectl_sha256", file_part(&host.bhyvectl)),
@@ -284,6 +293,7 @@ pub(crate) fn gather_context(session: &Session) -> Context {
         build: session.build.clone(),
         cpu_model: spawner.sysctl_line("hw.model"),
         os_release: spawner.sysctl_line("kern.osrelease"),
+        image_sha256: None,
     }
 }
 
@@ -320,8 +330,28 @@ fn id_of(parts: &[(&'static str, String)]) -> String {
     sha256_hex(text.as_bytes())
 }
 
+/// The parts of the id that belong to the host and to Hairspring. Every other part is the program or the machine it is given.
+pub(crate) const HOST_PARTS: [&str; 5] = [
+    "bhyve_sha256",
+    "bhyvectl_sha256",
+    "lib_manifest_sha256",
+    "vmm_module_sha256",
+    "hairspring_build",
+];
+
 /// What changed between two sets of parts, in words, for a line a user is shown. Empty when nothing did.
 pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static str> {
+    changed_parts(before, now)
+        .into_iter()
+        .map(|(_, words)| words)
+        .collect()
+}
+
+/// [`what_changed`], with the name of each part.
+pub(crate) fn changed_parts(
+    before: &[(String, String)],
+    now: &InputId,
+) -> Vec<(&'static str, &'static str)> {
     let differs = |name: &str| {
         let old = before.iter().find(|(n, _)| n == name).map(|(_, v)| v);
         let new = now.parts.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
@@ -332,6 +362,11 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
         (
             "image_sha256",
             "the program's files or their permissions, its command or environment, or the guest image changed",
+        ),
+        ("pack_sha256", "the Compose project's pack changed"),
+        (
+            "compose_image_sha256",
+            "the guest image for Compose projects changed",
         ),
         ("kernel_sha256", "the guest kernel changed"),
         ("bhyve_sha256", "bhyve changed"),
@@ -353,7 +388,7 @@ pub fn what_changed(before: &[(String, String)], now: &InputId) -> Vec<&'static 
         ("hairspring_build", "the build of Hairspring changed"),
     ] {
         if differs(name) {
-            said.push(words);
+            said.push((name, words));
         }
     }
     said
@@ -396,6 +431,7 @@ mod tests {
             build: "abc1234 2026-12-28".into(),
             cpu_model: Some("Some CPU".into()),
             os_release: Some("15.0-RELEASE".into()),
+            image_sha256: None,
         }
     }
 
@@ -420,6 +456,19 @@ mod tests {
         assert!(bundle_checkpoint_at(&odd)
             .unwrap_err()
             .contains("does not know"));
+    }
+
+    #[test]
+    fn an_image_hash_from_a_moment_ago_gives_the_id_that_reading_the_image_gives() {
+        let (host, _dir) = host("image-hash");
+        let read = compute(&host, &context());
+        let given = |sha: String| Context {
+            image_sha256: Some(sha),
+            ..context()
+        };
+        let sha = sha256_file(&host.initrd).unwrap();
+        assert_eq!(compute(&host, &given(sha)), read);
+        assert_ne!(compute(&host, &given("another".into())).id, read.id);
     }
 
     #[test]

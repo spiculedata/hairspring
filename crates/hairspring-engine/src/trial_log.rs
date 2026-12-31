@@ -2,6 +2,7 @@
 //!
 //! The wire form is JSON. Seeds travel as decimal strings (a scheduling seed can exceed 2^53, which JSON consumers
 //! cannot represent as a number), and the binary digest as lowercase hex.
+use hairspring_props::valid::is_invisible;
 use hairspring_props::{CatalogUpdate, DigestFlags, TrialDigest};
 use serde::{Deserialize, Serialize};
 
@@ -61,19 +62,58 @@ pub struct TrialReport {
     pub detail: Option<String>,
     /// Kept output tails (JSON), as text.
     pub output: Option<String>,
+    /// The trial had detail or output to keep, and the worker dropped them because the run had used its allowance. An older
+    /// server ignores the key and takes the trial for one that kept none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_dropped: bool,
+}
+
+/// The largest counter a record may carry: the store's integers are signed. A larger one is refused with its whole batch, so
+/// a number that comes from the guest goes through [`counter`] first.
+pub const MAX_COUNTER: u64 = i64::MAX as u64;
+
+/// `n`, or [`MAX_COUNTER`] when it is larger.
+pub fn counter(n: u64) -> u64 {
+    n.min(MAX_COUNTER)
 }
 
 /// Longest reason kept for a trial, in characters.
 pub const MAX_REASON_CHARS: usize = 500;
 
-/// One line of at most [`MAX_REASON_CHARS`] characters: control characters become spaces, runs of spaces collapse.
-pub fn one_line(text: &str) -> String {
+/// The start of the reason a server writes for a trial whose digest it did not store. A server refuses a worker's reason
+/// that starts with it, and the whole batch with it.
+pub const DIGEST_CAPPED_REASON: &str =
+    "digest not stored: the run's digest allowance is used up. Worker's reason: ";
+
+/// Put before a text that starts with [`DIGEST_CAPPED_REASON`], so that it is not taken for the server's.
+const NOT_THE_SERVER: &str = "reported: ";
+
+/// The text with each control and invisible character as a space, runs of spaces collapsed, and [`NOT_THE_SERVER`] in
+/// front if it starts with the server's own words. The text may be the guest's, and a server refuses a reason with such a
+/// character or start, and the whole batch with it.
+fn spaced(text: &str) -> String {
     let spaced: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || is_invisible(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.chars().take(MAX_REASON_CHARS).collect()
+    // Without the space that the words end in: the text is trimmed here, and a note put after it later adds the space.
+    if collapsed.starts_with(DIGEST_CAPPED_REASON.trim_end()) {
+        return format!("{NOT_THE_SERVER}{collapsed}");
+    }
+    collapsed
+}
+
+/// One line of at most [`MAX_REASON_CHARS`] characters: control and invisible characters become spaces, runs of spaces
+/// collapse.
+pub fn one_line(text: &str) -> String {
+    spaced(text).chars().take(MAX_REASON_CHARS).collect()
 }
 
 /// Ends a text that [`one_line_marked`] cut, so a reader can tell it is not the whole text.
@@ -82,11 +122,7 @@ pub const CUT_MARK: &str = "...";
 /// [`one_line`], except that a text over [`MAX_REASON_CHARS`] is cut on a character boundary and ends in [`CUT_MARK`],
 /// within the limit, instead of just stopping.
 pub fn one_line_marked(text: &str) -> String {
-    let spaced: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = spaced(text);
     if collapsed.chars().count() <= MAX_REASON_CHARS {
         return collapsed;
     }
@@ -137,6 +173,7 @@ impl TrialReport {
             digest: digest.encode(),
             detail: None,
             output: None,
+            kept_dropped: false,
         }
     }
 }
@@ -229,6 +266,7 @@ mod tests {
             digest: vec![0, 1, 0xab, 0xff],
             detail: Some("{}".to_string()),
             output: None,
+            kept_dropped: false,
         }
     }
 
@@ -274,6 +312,16 @@ mod tests {
     #[test]
     fn a_reason_is_one_line_and_bounded() {
         assert_eq!(one_line("a\n\tb   c"), "a b c");
+        for f in [one_line, one_line_marked] {
+            assert_eq!(
+                f("a\u{200b}b\u{202e}c\u{7}"),
+                "a b c",
+                "a server refuses these"
+            );
+            let forged = format!("{DIGEST_CAPPED_REASON}x");
+            assert_eq!(f(&forged), format!("reported: {forged}"));
+            assert_eq!(f(&f(&forged)), f(&forged));
+        }
         assert_eq!(one_line(&"x".repeat(900)).chars().count(), MAX_REASON_CHARS);
     }
 

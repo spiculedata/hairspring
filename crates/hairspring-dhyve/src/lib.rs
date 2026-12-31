@@ -3,7 +3,7 @@
 //! `probe()` says whether this machine could run it, by reading facts (`gather`) and judging them (`assess`). The run
 //! path is the smallest test shape: one prepare (a cold boot to a stop, a checkpoint, a shutdown) and then one restore
 //! for each trial. It never loads or unloads a kernel module, and it only ever starts the pinned VM programs, through
-//! the argument lists in [`commands`]. Every capability is `false` and the determinism class is [`DETERMINISM_CLASS`].
+//! the argument lists in [`commands`]. The determinism class is [`DETERMINISM_CLASS`].
 //!
 //! The modules below the backend are public so that the session driver and the tests against the fake can use them;
 //! they are not a stable interface.
@@ -24,15 +24,19 @@ mod compose_judge;
 mod compose_log;
 #[cfg(feature = "driver")]
 pub mod compose_tool;
+mod confirm;
 pub mod director;
 pub mod driver;
 pub mod driver_chain;
 pub mod driver_crash;
+mod ending;
 pub mod error;
 mod facts;
+pub mod final_state;
 pub mod frames;
 pub mod fwcfg;
 mod gather;
+mod group;
 pub mod gzip;
 pub mod host;
 pub mod hostlock;
@@ -62,6 +66,7 @@ pub mod session;
 pub mod shape;
 pub mod signal;
 mod spawn;
+mod start_order;
 mod startcheck;
 pub mod steps;
 #[cfg(any(test, feature = "fake-vmm"))]
@@ -71,6 +76,7 @@ mod trial_record;
 pub mod user_judge;
 mod user_run;
 pub mod userdata;
+mod vm_end;
 pub mod vmargs;
 pub mod vmname;
 pub mod wire;

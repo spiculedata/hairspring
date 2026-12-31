@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react';
-import { RAW_EVENTS_NOTE } from '../wording';
+import { Link } from '../components/Layout';
+import { EMPTY_QUERY, outputSearchPath } from '../output/query';
+import type { OutputLine } from '../router';
+import { OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
 import { AboutSection } from './AboutSection';
 import { rankedCaveats } from './caveats';
 import { failingProperties, laneRows } from './model';
 import { OutputViewer } from './OutputViewer';
 import type { TailState } from './OutputTail';
+import { outputPart } from './outputPart';
 import { HealthSection, ProcessesSection } from './ProcessesSection';
+import { ServicePicker } from './ServicePicker';
 import { ScheduleSection } from './ScheduleSection';
 import { ThreadLanes } from './ThreadLanes';
 import { TrialHeader, type RunContext } from './TrialHeader';
@@ -18,9 +23,16 @@ export type { RunContext };
 
 export interface TrialViewProps {
   detail: TrialDetailResponse;
+  /** The target of the run, for the way back to it; left out until it has loaded. */
+  target?: string;
   context: RunContext | undefined;
   tails: Partial<Record<StreamName, TailState>>;
   onDownload: (stream: StreamName) => void;
+  /** The output line the address names. */
+  line?: OutputLine;
+  /** Whose output is shown, in a guest that runs several services; 0 is the test service. */
+  service?: number;
+  onService?: (service: number) => void;
   /** Shown under the header: links and copy buttons, which need the browser and are left out of a plain render. */
   actions?: ReactNode;
 }
@@ -31,7 +43,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, context, tails, onDownload, actions }: TrialViewProps) {
+export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -43,10 +55,13 @@ export function TrialView({ detail, context, tails, onDownload, actions }: Trial
     noDetail: !hasDetail,
     truncated: kept?.truncated === true,
   });
-  const streams = STREAMS.filter((s) => detail.output_streams.includes(s) || tails[s] !== undefined);
+  const services = detail.output_services ?? [];
+  const part = outputPart(detail, service);
+  const shownLine = (line?.service ?? 0) === service ? line : undefined;
+  const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || shownLine?.stream === s);
   return (
     <>
-      <TrialHeader runId={detail.run_id} trial={trial} context={context} />
+      <TrialHeader runId={detail.run_id} target={target} trial={trial} context={context} />
       {actions}
       {lead !== undefined && <p className="note caveat">{lead}</p>}
       <TrialNav items={navItems(hasDetail)} />
@@ -61,11 +76,20 @@ export function TrialView({ detail, context, tails, onDownload, actions }: Trial
       <ScheduleSection trial={trial} schedule={detail.guest.schedule} />
       <section aria-labelledby="output-title">
         <h2 id="output-title" tabIndex={-1}>Output</h2>
+        {services.length > 0 && onService !== undefined && <ServicePicker services={services} service={service} onService={onService} />}
+        {part.output_incomplete === true && <p className="note">{OUTPUT_LOST}</p>}
         {streams.length > 0 ? (
-          <OutputViewer streams={streams} tails={tails} omittedBytes={detail.output_omitted_bytes} onDownload={onDownload} />
+          <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={shownLine} onDownload={onDownload} />
         ) : (
-          <p className="muted">No output was kept for this trial.</p>
+          <p className="muted">
+            {trial.kept === 'dropped_cap'
+              ? 'The output of this trial was dropped: its run had used its allowance for kept output.'
+              : 'No output was kept for this trial.'}
+          </p>
         )}
+        <p>
+          <Link to={outputSearchPath(detail.run_id, EMPTY_QUERY)}>Search the output of all trials</Link>
+        </p>
         <p className="muted">{RAW_EVENTS_NOTE}</p>
       </section>
       <AboutSection caveats={rest} />

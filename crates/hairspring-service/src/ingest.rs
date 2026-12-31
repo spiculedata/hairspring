@@ -13,7 +13,7 @@ use hairspring_engine::kept_output::{
     ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
     MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
 };
-use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
+use hairspring_engine::trial_log::{ReportedVerdict, TrialReport, MAX_COUNTER};
 use hairspring_props::limits::MAX_IDS_PER_RUN;
 use hairspring_props::record::{TrialRecord, MAX_DETAIL_BYTES};
 use hairspring_props::trial::failure_basis;
@@ -21,7 +21,8 @@ use hairspring_props::valid::is_plain_text;
 use hairspring_props::{CatalogRow, CatalogUpdate, RunCatalog, TrialDigest};
 use hairspring_store::{
     CatalogRowRecord, IngestOutcome, Job, NewTrial, RunRecord, TrialBatch, TrialVerdict,
-    MAX_BATCH_BYTES, MAX_KEPT_OUTPUT_BYTES, MAX_TRIALS_PER_BATCH, MAX_TRIAL_REASON_CHARS,
+    MAX_BATCH_BYTES, MAX_CATALOG_ROWS, MAX_KEPT_OUTPUT_BYTES, MAX_TRIALS_PER_BATCH,
+    MAX_TRIAL_REASON_CHARS,
 };
 
 /// Longest behaviour hash or schedule fingerprint a worker may send, in characters.
@@ -236,7 +237,7 @@ fn check_report(
     }
     hash_field(&r.behaviour_hash, "behaviour hash").map_err(|e| label(&e.to_string()))?;
     fingerprint_field(&r.schedule_fp).map_err(|e| label(&e.to_string()))?;
-    let limit = i64::MAX as u64;
+    let limit = MAX_COUNTER;
     if r.syscalls > limit || r.work_ops > limit || r.elapsed_ms > limit {
         return Err(label("a counter is out of range"));
     }
@@ -288,6 +289,7 @@ fn check_report(
         digest: r.digest.clone(),
         detail: r.detail.as_ref().map(|d| d.clone().into_bytes()),
         output: r.output.as_ref().map(|o| o.clone().into_bytes()),
+        kept_dropped: r.kept_dropped,
         on_digest_cap: None,
     };
     let rows = r.catalog.iter().map(row_record).collect();
@@ -300,18 +302,22 @@ fn size_of(r: &TrialReport) -> usize {
         + r.output.as_ref().map_or(0, String::len)
 }
 
-/// Splits records into batches the store will take: at most [`MAX_TRIALS_PER_BATCH`] records and about
-/// [`MAX_BATCH_BYTES`] bytes each.
+/// Splits records into batches the store will take: at most [`MAX_TRIALS_PER_BATCH`] records, [`MAX_CATALOG_ROWS`] catalog
+/// rows and about [`MAX_BATCH_BYTES`] bytes each.
 pub(crate) fn batches(reports: &[TrialReport]) -> Vec<&[TrialReport]> {
     let mut out = Vec::new();
-    let (mut start, mut bytes) = (0, 0);
+    let (mut start, mut bytes, mut rows) = (0, 0, 0);
     for (i, r) in reports.iter().enumerate() {
         let size = size_of(r);
-        if i > start && (i - start >= MAX_TRIALS_PER_BATCH || bytes + size > MAX_BATCH_BYTES) {
+        let full = i - start >= MAX_TRIALS_PER_BATCH
+            || bytes + size > MAX_BATCH_BYTES
+            || rows + r.catalog.len() > MAX_CATALOG_ROWS;
+        if i > start && full {
             out.push(&reports[start..i]);
-            (start, bytes) = (i, 0);
+            (start, bytes, rows) = (i, 0, 0);
         }
         bytes += size;
+        rows += r.catalog.len();
     }
     if start < reports.len() {
         out.push(&reports[start..]);
@@ -504,4 +510,55 @@ pub(crate) fn stored_row(r: &CatalogRowRecord) -> Option<CatalogRow> {
         }),
         decided: r.decided,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hairspring_props::AssertKind;
+
+    fn report(seq: u64, rows: u32) -> TrialReport {
+        TrialReport {
+            seq,
+            seed: seq,
+            verdict: ReportedVerdict::Pass,
+            reason: String::new(),
+            exit_code: Some(0),
+            signal: None,
+            behaviour_hash: None,
+            schedule_fp: None,
+            syscalls: 0,
+            work_ops: 0,
+            elapsed_ms: 0,
+            catalog: (0..rows)
+                .map(|idx| CatalogUpdate {
+                    idx,
+                    row: CatalogRow {
+                        id: format!("id{idx}"),
+                        kind: AssertKind::Always,
+                        msg: String::new(),
+                        loc: None,
+                        decided: seq > 0,
+                    },
+                })
+                .collect(),
+            digest: vec![1, 0, 0, 0],
+            detail: None,
+            output: None,
+            kept_dropped: false,
+        }
+    }
+
+    /// An id can have a row from a trial that did not decide it and one from a trial that did.
+    #[test]
+    fn a_batch_holds_no_more_catalog_rows_than_the_store_takes() {
+        let half = MAX_CATALOG_ROWS as u32 / 2;
+        let sizes = |rows: [u32; 3]| -> Vec<usize> {
+            let reports: Vec<_> = (0..).zip(rows).map(|(i, r)| report(i, r)).collect();
+            batches(&reports).iter().map(|b| b.len()).collect()
+        };
+        assert_eq!(sizes([half, half, 0]), [3]);
+        assert_eq!(sizes([half, half + 1, 0]), [1, 2]);
+        assert_eq!(sizes([half + 1, half, half]), [1, 2]);
+    }
 }

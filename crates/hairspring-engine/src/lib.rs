@@ -20,6 +20,7 @@ pub mod hermit_args;
 pub mod kept_output;
 pub mod mode;
 pub mod no_answer;
+pub mod output_record;
 pub mod probe;
 pub mod report;
 pub mod scheduler;
@@ -27,6 +28,7 @@ pub mod sim_backend;
 pub mod sim_check;
 mod sim_sweep;
 pub mod sweep;
+pub mod triage;
 pub mod trial_log;
 pub mod verdict;
 

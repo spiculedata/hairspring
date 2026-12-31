@@ -102,7 +102,7 @@ describe('OverviewPage', () => {
         ]),
       );
       expect(container.querySelector('table')).toBeNull();
-      expect(container.querySelector('a[href="/runs"]')).not.toBeNull();
+      expect(container.querySelector('a[href="/start"]')).not.toBeNull();
     });
 
     it('makes no health claim, and no pass-looking badge', async () => {
@@ -156,11 +156,12 @@ describe('OverviewPage', () => {
       expect(attention?.textContent).not.toContain('None of the latest');
     });
 
-    it('lists recent runs with a status badge each, newest first, and links to all runs', async () => {
+    it('lists the other recent runs, not those above, with a status badge each, newest first, and links to all runs', async () => {
       const { container } = await mount(store);
       const recent = container.querySelector('section[aria-labelledby="overview-recent"]');
+      expect(recent?.querySelector('h2')?.textContent).toBe('Other recent runs');
       const rows = [...(recent?.querySelectorAll('tbody tr') ?? [])];
-      expect(rows.map((r) => r.querySelector('a')?.getAttribute('href'))).toEqual(['/runs/run_new', '/runs/run_bad', '/runs/run_ok']);
+      expect(rows.map((r) => r.querySelector('a')?.getAttribute('href'))).toEqual(['/runs/run_new', '/runs/run_ok']);
       for (const r of rows) expect(r.querySelector('.badge')).not.toBeNull();
       expect(recent?.querySelector('a[href="/runs"]')).not.toBeNull();
     });

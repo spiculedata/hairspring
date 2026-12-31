@@ -1,0 +1,81 @@
+import type { ReactNode } from 'react';
+import { Crumbs } from '../components/Crumbs';
+import { GuestText } from '../components/GuestText';
+import { Link } from '../components/Layout';
+import { StatusBadge } from '../components/StatusBadge';
+import { TimeStamp } from '../components/TimeStamp';
+import { UpdatedAt } from '../components/UpdatedAt';
+import { formatDuration } from '../format';
+import { comparePath, failurePath, startPath, trialPath } from '../router';
+import type { FailureSummary, Run, RunCompletion } from '../types';
+
+const SET_UP_CHARS = 400;
+
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{term}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+interface HeaderProps {
+  readonly run: Run;
+  readonly completion: RunCompletion | undefined;
+  readonly inputId: string | undefined;
+  /** What the run is doing before its first trial; shown until then. */
+  readonly setUp: string | undefined;
+  readonly updatedAt: number | undefined;
+}
+
+/** Which run this is and how it stands: the trail, the title with its state, and one row of facts. The same on every tab. */
+export function RunHeader({ run, completion, inputId, setUp, updatedAt }: HeaderProps) {
+  const duration = run.started_at && run.finished_at ? `, ${formatDuration(run.finished_at - run.started_at)}` : '';
+  return (
+    <>
+      <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: run.target }]} />
+      <h1>
+        <span>{run.target}</span> <StatusBadge kind="run" state={run.state} trials={run.trials} completion={completion} />
+      </h1>
+      <dl className="facts facts-row">
+        <Fact term="Run"><code>{run.id}</code></Fact>
+        <Fact term="Seed"><code>{run.seed}</code></Fact>
+        <Fact term="Backend">{run.backend}</Fact>
+        {inputId !== undefined && <Fact term="Input id"><code>{inputId}</code></Fact>}
+        <Fact term="Progress">{`${run.steps.toLocaleString()} steps, ${run.trials} trials${duration}`}</Fact>
+        {setUp !== undefined && <Fact term="Now"><GuestText text={setUp} max={SET_UP_CHARS} expandable={false} /></Fact>}
+        <Fact term="Created"><TimeStamp ms={run.created_at} /></Fact>
+      </dl>
+      <UpdatedAt at={updatedAt} />
+    </>
+  );
+}
+
+interface ActionsProps {
+  readonly run: Run;
+  readonly failures: readonly FailureSummary[];
+  /** The sequence number of the first failing trial in judging order, when the run has stored one. */
+  readonly firstFailing: number | undefined;
+  /** Cancels the run; given only while it can be cancelled. */
+  readonly onCancel: (() => void) | undefined;
+}
+
+/** What to do next with a run. The filled button is the failure, if there is one: its steps and its replay are there. */
+export function RunNextSteps({ run, failures, firstFailing, onCancel }: ActionsProps) {
+  const failure = failures[0] === undefined ? undefined : failurePath(failures[0].id);
+  const trial = firstFailing === undefined ? undefined : trialPath(run.id, firstFailing);
+  return (
+    <div className="actions">
+      {failure !== undefined && <Link className="button" to={failure}>Open the failure</Link>}
+      {trial !== undefined && (
+        <Link className={failure === undefined ? 'button' : 'button secondary'} to={trial}>
+          Open the first failing trial
+        </Link>
+      )}
+      {onCancel !== undefined && <button type="button" className="secondary" onClick={onCancel}>Cancel run</button>}
+      <Link to={comparePath(run.id)}>Compare with another run</Link>
+      <Link to={startPath(run.target)}>Run this target again</Link>
+    </div>
+  );
+}

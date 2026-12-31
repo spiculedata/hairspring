@@ -13,12 +13,12 @@ describe('text order reads as separate words', () => {
     expect(t).toContain('17:54:47 UTC 1m ago');
   });
 
-  it('keeps the target name apart from the time in the overview lists', () => {
+  it('keeps the target name, the id and what follows apart in the overview lists', () => {
     const run = { id: 'run_1', target: 'lock-lease', state: 'failed', trials: 0, created_at: THEN, error: null } as unknown as Run;
     const failure = { id: 'f1', run_id: 'run_1', target: 'pubsub-bug', message: 'm', created_at: THEN } as unknown as FailureSummary;
     const runs = text(renderToStaticMarkup(<AttentionRuns runs={[run]} />));
     const failures = text(renderToStaticMarkup(<AttentionFailures failures={[failure]} limit={5} />));
-    expect(runs).toMatch(/lock-lease\s+\d/);
-    expect(failures).toMatch(/pubsub-bug\s+\d/);
+    expect(runs).toMatch(/lock-lease\s+run_1\s+Failed\s+\d/);
+    expect(failures).toMatch(/pubsub-bug\s+f1\s+m\s+\d/);
   });
 });

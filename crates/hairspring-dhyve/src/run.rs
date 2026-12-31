@@ -1,16 +1,17 @@
 //! `run` for the trial shape: one prepare, then one restore for each seed, each judged by the engine's ladder. An
-//! infrastructure failure ends the run with an error and is never counted as a finding. Replay, bundles that can be
-//! replayed, branching and sweeps are not part of this stage.
+//! infrastructure failure ends the run with an error and is never counted as a finding. Replay and confirmation of a finding
+//! are in `confirm`.
 //!
 //! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
 //! is judged from the program's framed output. A target with none runs the program built into the guest image.
 use crate::compose_judge::Project;
+use crate::ending::Ending;
 use crate::error::InfraError;
 use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::ready_seed::SeedTally;
-use crate::session::Session;
+use crate::session::{Ended, Session};
 use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
 use crate::trial_record::{with_properties, Evidence, Records};
@@ -71,7 +72,7 @@ fn limit_used_by_start(shape: &VmShape, used: u64) -> Option<String> {
 }
 
 /// Removes a checkpoint directory when the run ends, on every path.
-struct RemoveOnDrop(std::path::PathBuf);
+pub(crate) struct RemoveOnDrop(pub(crate) std::path::PathBuf);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
@@ -242,7 +243,7 @@ fn keep_finding(req: &RunRequest, seed: u64, finding: &FailureReport) -> Result<
     }
 }
 
-fn judge_for(
+pub(crate) fn judge_for(
     project: Option<&Project>,
     user: bool,
     ready: bool,
@@ -281,7 +282,7 @@ fn report_set_up(
 }
 
 /// Builds the guest image of a target that brings files of its own; None for one whose program is in the guest image.
-fn set_up_target(
+fn build_image(
     session: &Session,
     kind: &TargetKind,
     ready: bool,
@@ -328,15 +329,30 @@ fn notices_beside(notices: &[String]) -> Vec<String> {
     texts
 }
 
-/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
-/// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
-pub(crate) fn run_trials(
+/// A target made ready for its VMs: its shape, its waits and, for a user's program, the image built from its files.
+pub(crate) struct Machine {
+    pub session: Session,
+    pub user: Option<UserRun>,
+    /// The program is saved once it says `ready`.
+    pub ready: bool,
+    pub timeout_secs: u64,
+}
+
+/// Why a target could not be made ready. No VM was started.
+pub(crate) enum NotSetUp {
+    /// Not a target this backend runs.
+    Kind(EngineError),
+    /// The caller asked to stop.
+    Stopped,
+    Failed(String),
+}
+
+/// Makes `spec` ready. `building` is called before the image is built, which can take a minute; `false` stops.
+pub(crate) fn set_up_target(
     session: &Session,
     spec: &TargetSpec,
-    req: &RunRequest,
-    budget: Budget,
-    progress: &mut dyn FnMut(Progress) -> bool,
-) -> Result<RunOutcome, EngineError> {
+    building: &mut dyn FnMut(&str) -> bool,
+) -> Result<Machine, NotSetUp> {
     // The target's `hang_is_violation` is not passed on: a trial with no exit report before its cap is inconclusive here,
     // because what a stop that left no exit report means has not been shown on a host.
     let (TargetKind::Process {
@@ -352,24 +368,20 @@ pub(crate) fn run_trials(
         ..
     }) = &spec.kind
     else {
-        return Err(EngineError::BackendUnavailable(
+        return Err(NotSetUp::Kind(EngineError::BackendUnavailable(
             spec.kind.name().to_string(),
-        ));
+        )));
     };
     let timeout_secs = trial_timeout_secs
         .unwrap_or(MAX_TRIAL_SECS)
         .min(MAX_TRIAL_SECS);
-    let started = Instant::now();
     // The shape is the target's, checked again here; every limit and wait that depends on the memory follows from it.
-    let shape = match VmShape::of_target(*memory_mib, *branch_limit) {
-        Ok(shape) => shape,
-        Err(e) => return Ok(Tally::default().errored(e, started)),
-    };
+    let shape = VmShape::of_target(*memory_mib, *branch_limit).map_err(NotSetUp::Failed)?;
     let ready = spec.kind.checkpoint_at() == CheckpointAt::Ready;
     let has_no_files = matches!(&spec.kind, TargetKind::Process { rootfs: None, .. });
     if ready && has_no_files {
         let text = "`checkpoint_at = \"ready\"` needs `rootfs`, the program's own root filesystem";
-        return Ok(Tally::default().errored(text, started));
+        return Err(NotSetUp::Failed(text.to_string()));
     }
     // A program saved once it is ready has used branches by then that no trial repeats: the budget is counted from the save.
     let shape = if ready {
@@ -389,23 +401,51 @@ pub(crate) fn run_trials(
             TargetKind::Compose { .. } => "building the machine's image from the project's pack",
             _ => "building the machine's image from the program's files",
         };
-        if let Some(end) = report_set_up(req, started, progress, text, None) {
-            return Ok(end);
+        if !building(text) {
+            return Err(NotSetUp::Stopped);
         }
     }
-    let user = match set_up_target(session, &spec.kind, ready) {
-        Ok(user) => user,
-        Err(e) => return Ok(Tally::default().errored(e.to_string(), started)),
-    };
+    let user =
+        build_image(session, &spec.kind, ready).map_err(|e| NotSetUp::Failed(e.to_string()))?;
     let base = user.as_ref().map_or(session, |u| &u.session);
-    let session = base.with_trial_cap(Duration::from_secs(timeout_secs));
+    Ok(Machine {
+        session: base.with_trial_cap(Duration::from_secs(timeout_secs)),
+        user,
+        ready,
+        timeout_secs,
+    })
+}
+
+/// Runs `budget.max_trials` trials, or until the wall budget or (in search mode) the first finding. The wall clock starts
+/// when the prepare has finished: a prepare takes minutes, and a budget of a minute is for the trials.
+pub(crate) fn run_trials(
+    session: &Session,
+    spec: &TargetSpec,
+    req: &RunRequest,
+    budget: Budget,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<RunOutcome, EngineError> {
+    let started = Instant::now();
+    let mut stopped = None;
+    let machine = set_up_target(session, spec, &mut |text| {
+        stopped = report_set_up(req, started, progress, text, None);
+        stopped.is_none()
+    });
+    let machine = match machine {
+        Ok(machine) => machine,
+        Err(NotSetUp::Kind(e)) => return Err(e),
+        Err(NotSetUp::Stopped) => {
+            return Ok(stopped.unwrap_or_else(|| RunOutcome::error(CANCELLED)))
+        }
+        Err(NotSetUp::Failed(text)) => return Ok(Tally::default().errored(text, started)),
+    };
     Ok(run_prepared(
-        &session,
+        &machine.session,
         spec,
         req,
         budget,
-        user.as_ref(),
-        timeout_secs,
+        machine.user.as_ref(),
+        machine.timeout_secs,
         started,
         progress,
     ))
@@ -460,7 +500,7 @@ const SAY_WAITING_EVERY_SECS: u64 = 30;
 
 /// The prepare of a run. A program that is saved once it says `ready` can take minutes to get there, so the run says now and
 /// then that it is waiting, and a stop asked for meanwhile ends the prepare. `Err(true)` is that stop.
-fn prepare_run(
+pub(crate) fn prepare_run(
     session: &Session,
     inputs: Inputs,
     progress: &mut dyn FnMut(Progress) -> bool,
@@ -500,20 +540,79 @@ fn prepare_run(
         .map_err(|e| (e, cancelled.get()))
 }
 
+/// The prepare of a confirmation or a replay: as [`prepare_run`], but a program that is saved at its start can be stopped in its
+/// prepare too. `Err(true)` is that stop.
+pub(crate) fn prepare_stoppable(
+    session: &Session,
+    inputs: Inputs,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<crate::prepare::Prepared, (InfraError, bool)> {
+    if session.ready_timeout_secs().is_some() {
+        return prepare_run(session, inputs, progress);
+    }
+    let cancelled = std::cell::Cell::new(false);
+    let sink = std::cell::RefCell::new(progress);
+    let tick = |elapsed: Duration| {
+        let keep_going = (*sink.borrow_mut())(Progress {
+            steps: 0,
+            trials: 0,
+            message: format!(
+                "getting the virtual machine ready: {} s so far",
+                elapsed.as_secs()
+            ),
+            input_id: None,
+        });
+        cancelled.set(!keep_going);
+        keep_going
+    };
+    session
+        .prepare_ticking(inputs, Some(&tick))
+        .map_err(|e| (e, cancelled.get()))
+}
+
 /// The input of the run, from the files as they are now.
-fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
+pub(crate) fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
+    input_with(session, ready, None)
+}
+
+/// As [`input_now`], with the hash of the image when the set-up has just read it back.
+fn input_with(
+    session: &Session,
+    ready: bool,
+    image_sha256: Option<String>,
+) -> crate::input_id::InputId {
+    let context = crate::input_id::Context {
+        image_sha256,
+        ..crate::input_id::gather_context(session)
+    };
     let more = session.project.as_ref().map_or_else(Vec::new, |project| {
         vec![
             ("pack_sha256", project.pack_sha256.clone()),
             ("compose_image_sha256", project.base_sha256.clone()),
         ]
     });
-    crate::input_id::compute_all(
-        &session.host,
-        &crate::input_id::gather_context(session),
-        ready,
-        more,
-    )
+    crate::input_id::compute_all(&session.host, &context, ready, more)
+}
+
+/// Why no trial may be started from `prepared`, if none may.
+pub(crate) fn unusable_start(
+    session: &Session,
+    prepared: &crate::prepare::Prepared,
+) -> Option<String> {
+    if prepared.rdrand_warning != Some(false) {
+        let e = InfraError::new(
+            crate::error::InfraKind::RdrandUnsupported,
+            if prepared.rdrand_warning.is_some() {
+                "a program that uses it would differ between trials"
+            } else {
+                "the prepare's log could not be read"
+            },
+        );
+        return Some(e.to_string());
+    }
+    // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
+    // at once. Said here, before any trial, with what to do.
+    limit_used_by_start(&session.host.shape, prepared.record.keys.branch_count)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -528,16 +627,19 @@ fn run_loop(
     progress: &mut dyn FnMut(Progress) -> bool,
     seeds: &mut SeedTally,
 ) -> RunOutcome {
-    let mut tally = Tally::default();
+    let tally = Tally::default();
     let inputs = Inputs::new(req.seed, GUEST_JOB);
     let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
-    let input = input_now(session, ready);
+    let input = input_with(session, ready, user.and_then(UserRun::image_sha256));
     session.say(input.start_line());
     if let Some(user) = user {
         for note in &user.start_notes {
             session.say(note.clone());
         }
+    }
+    if let Err(e) = session.start_several() {
+        return tally.errored(e.to_string(), started);
     }
     let text = "getting the virtual machine ready (this takes minutes when it has to start from the beginning)";
     if let Some(end) = report_set_up(req, started, progress, text, Some(input.short())) {
@@ -556,15 +658,18 @@ fn run_loop(
         Err(e) => return tally.errored(e.to_string(), started),
     };
     let reused = found.is_some();
+    // What the prepare of the save was given, so that a replay can make the same one.
+    let prepare_seed = if store.is_some() {
+        crate::kept::PREPARE_SEED
+    } else {
+        req.seed
+    };
     let made = match found {
         Some((prepared, held)) => Ok((prepared, Some(held))),
         // A save that may be kept does not depend on the seeds this run was asked for.
-        None if store.is_some() => prepare_run(
-            session,
-            inputs.with_seed(crate::kept::PREPARE_SEED),
-            progress,
-        )
-        .map(|p| (p, None)),
+        None if store.is_some() => {
+            prepare_run(session, inputs.with_seed(prepare_seed), progress).map(|p| (p, None))
+        }
         None => prepare_run(session, inputs, progress).map(|p| (p, None)),
     };
     let (prepared, held) = match made {
@@ -582,25 +687,11 @@ fn run_loop(
     for line in notice_lines(prepared.image.as_ref()) {
         eprintln!("{line}");
     }
-    if prepared.rdrand_warning != Some(false) {
-        let e = InfraError::new(
-            crate::error::InfraKind::RdrandUnsupported,
-            if prepared.rdrand_warning.is_some() {
-                "a program that uses it would differ between trials"
-            } else {
-                "the prepare's log could not be read"
-            },
-        );
-        return tally.errored(e.to_string(), started);
-    }
-    // The fence is an absolute branch count, so a limit the guest had already passed on its way to its ready stop ends every trial
-    // at once. Said here, before any trial, with what to do.
-    if let Some(text) = limit_used_by_start(&session.host.shape, prepared.record.keys.branch_count)
-    {
+    if let Some(text) = unusable_start(session, &prepared) {
         return tally.errored(text, started);
     }
     // Held until the run ends, so that no other run removes the save meanwhile.
-    let (prepared, mut held) = match &store {
+    let (prepared, held) = match &store {
         Some(store) if !reused => {
             match store.keep(session, &prepared, &input_now(session, ready)) {
                 Ok(Some((kept, held))) => (kept, Some(held)),
@@ -637,61 +728,331 @@ fn run_loop(
         "checkpoint_branch_count",
         prepared.record.keys.branch_count.to_string(),
     ));
-    let wall = Duration::from_secs(budget.wall_secs);
-    let trials_started = Instant::now();
-    let sweep = req.mode.is_sweep();
-    // A sweep goes on after a finding: the first failing seed is the failure, the next ones (up to the summary's limit) are
-    // `more_failures`, each with a bundle of its own.
-    let mut failures: Vec<FailureReport> = Vec::new();
-    let mut streak = InfraStreak::default();
-    for ordinal in 0..budget.max_trials {
-        if trials_started.elapsed() >= wall {
+    params.push((crate::ending::PREPARE_SEED, prepare_seed.to_string()));
+    params.push((crate::ending::TRIAL_TIMEOUT, timeout_secs.to_string()));
+    let mut count = Count {
+        session,
+        spec,
+        req,
+        user: user.is_some(),
+        ready,
+        timeout_secs,
+        started,
+        checkpoint: &prepared.record.hashes,
+        params,
+        tally,
+        failures: Vec::new(),
+        streak: InfraStreak::default(),
+        seeds,
+        held,
+        trials_started: Instant::now(),
+        wall: Duration::from_secs(budget.wall_secs),
+    };
+    let at_once = u64::from(session.seeds_at_once());
+    let mut ordinal = 0;
+    while ordinal < budget.max_trials {
+        if count.time_is_used() {
             break;
         }
-        let keep_going = progress(Progress {
-            steps: tally.trials,
-            trials: tally.trials,
-            message: format!("trial {}", tally.trials + 1),
-            input_id: None,
-        });
-        if !keep_going {
-            return if sweep {
-                tally.sweep_end(failures, started, Some(CANCELLED.to_string()))
-            } else {
-                RunOutcome::error(CANCELLED)
-            };
+        if !count.next_trial(progress) {
+            return count.end(Some(CANCELLED.to_string()));
         }
-        let seed = req.seed.wrapping_add(ordinal);
+        let seeds: Vec<u64> = (ordinal..budget.max_trials.min(ordinal.saturating_add(at_once)))
+            .map(|o| req.seed.wrapping_add(o))
+            .collect();
         #[cfg(feature = "fake-vmm")]
-        fake_panic_before(ordinal);
+        (ordinal..ordinal + seeds.len() as u64).for_each(fake_panic_before);
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
-        let trial_started = Instant::now();
+        ordinal += seeds.len() as u64;
+        if let [seed] = seeds[..] {
+            let mut began = Instant::now();
+            let inputs = inputs.with_seed(seed);
+            let mut trial = if at_once > 1 {
+                session.restore_alone(&prepared, ordinal32, inputs)
+            } else {
+                session.restore_trial(&prepared, ordinal32, inputs)
+            };
+            let mut cancelled = false;
+            if let Some(why) = wrong_stop_of(&trial) {
+                if count.may_go_again(progress, &mut cancelled) {
+                    began = Instant::now();
+                    trial = count.once_more(&prepared, seed, inputs, trial, &why);
+                }
+            }
+            let stop = count.one(seed, trial, began, None);
+            match stop.or_else(|| cancelled.then(|| Stop::Sweep(CANCELLED.to_string()))) {
+                Some(Stop::Now(outcome)) => return *outcome,
+                Some(Stop::Sweep(text)) => return count.end(Some(text)),
+                None => continue,
+            }
+        }
+        match count_group(&mut count, &prepared, ordinal32, inputs, &seeds, progress) {
+            Some(Stop::Now(outcome)) => return *outcome,
+            Some(Stop::Sweep(text)) => return count.end(Some(text)),
+            None => {}
+        }
+    }
+    count.end(None)
+}
+
+/// Why no trial is started after this one.
+enum Stop {
+    /// The run is over, with this outcome.
+    Now(Box<RunOutcome>),
+    /// The sweep ends with this error text, and keeps what was counted.
+    Sweep(String),
+}
+
+/// The trials that ran at once and are not counted yet. The files of those that never are go with it.
+struct Uncounted<'a> {
+    session: &'a Session,
+    runs: std::collections::VecDeque<Result<TrialRun, InfraError>>,
+}
+
+impl Drop for Uncounted<'_> {
+    fn drop(&mut self) {
+        for trial in self.runs.iter().flatten() {
+            self.session.clean_trial(trial, false);
+        }
+    }
+}
+
+/// Runs `seeds` at once and counts them in their order, as if they had run one after another. A search ends at the first finding or
+/// error, and what the later seeds gave is dropped, because one at a time would not have run them. A sweep counts every seed it has
+/// started, whatever ends it. So does a run that was asked to stop.
+///
+/// A seed that ran out of time beside others and was not run again alone has no answer: it ran for as long as a trial may, and that may
+/// be the hang that is looked for. It is counted as inconclusive, so that the run is no pass, and the run names it.
+fn count_group(
+    count: &mut Count,
+    prepared: &crate::prepare::Prepared,
+    first: u32,
+    inputs: Inputs,
+    seeds: &[u64],
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Option<Stop> {
+    let session = count.session;
+    let group_began = Instant::now();
+    let all: Vec<Inputs> = seeds.iter().map(|s| inputs.with_seed(*s)).collect();
+    let mut left = Uncounted {
+        session,
+        runs: session.restore_group(prepared, first, &all).into(),
+    };
+    let group_took = group_began.elapsed();
+    let mut stop: Option<Stop> = None;
+    let mut cancelled = false;
+    for (at, seed) in seeds.iter().enumerate() {
+        let Some(mut run) = left.runs.pop_front() else {
+            break;
+        };
+        if at > 0 && !count.next_trial(progress) {
+            cancelled = true;
+        }
+        let mut began = Instant::now();
+        let before = |took| began.checked_sub(took).unwrap_or(began);
+        let mut no_second_go = None;
+        match &run {
+            Ok(trial) if trial.ended == Ended::Cap && trial.wrong_stop.is_none() => {
+                // Its time ran while it shared the host with others, so alone it may well end in time.
+                let why = if cancelled || stop.is_some() {
+                    Some("the run ended")
+                } else if count.time_is_used() {
+                    Some("the run's time was used up")
+                } else if !count.say_next(progress, ", again alone") {
+                    cancelled = true;
+                    Some("the run ended")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    let text = format!(
+                        "it ran out of time beside other seeds, and {why} before it could run again alone"
+                    );
+                    session.say(format!("seed {seed} has no answer: {text}"));
+                    began = before(trial.elapsed);
+                    no_second_go = Some(text);
+                } else {
+                    session.clean_trial(trial, false);
+                    session.say(format!(
+                        "seed {seed} ran out of time beside other seeds; it is run again alone, and only that counts"
+                    ));
+                    run = session.restore_again(prepared, inputs.with_seed(*seed));
+                }
+            }
+            Ok(trial) => began = before(trial.elapsed),
+            // An error does not say how long its seed took. It is no more than the group did.
+            Err(_) => began = before(group_took),
+        }
+        if let Some(why) = wrong_stop_of(&run) {
+            if !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled) {
+                began = Instant::now();
+                run = count.once_more(prepared, *seed, inputs, run, &why);
+            }
+        }
+        match count.one(*seed, run, began, no_second_go) {
+            Some(Stop::Now(outcome)) => return Some(Stop::Now(outcome)),
+            // The first reason is the one that would have ended the sweep.
+            Some(why) => stop = stop.or(Some(why)),
+            None => {}
+        }
+    }
+    let was_cancelled = || Stop::Sweep(CANCELLED.to_string());
+    stop.or_else(|| cancelled.then(was_cancelled))
+}
+
+/// Why nothing of `trial` may be used, when its VM did not stop where it was told to.
+fn wrong_stop_of(trial: &Result<TrialRun, InfraError>) -> Option<InfraError> {
+    trial.as_ref().ok()?.wrong_stop.clone()
+}
+
+/// The judgement of a trial that ran out of time beside others and was not run again alone, for `why`. What its own judgement says of
+/// the time-out is kept, because that names a violation marker the program had printed.
+fn ran_out_beside_others(why: String, judged: Result<Judged, InfraError>) -> Judged {
+    let reason = match judged {
+        Ok(Judged {
+            verdict: Verdict::Hang(own),
+            ..
+        }) => format!("{why}; {own}"),
+        _ => why,
+    };
+    Judged {
+        verdict: Verdict::Hang(reason),
+        exit_code: None,
+        signal: None,
+        started: true,
+    }
+}
+
+/// What a run has counted so far, and what it needs to count one more trial.
+struct Count<'a> {
+    session: &'a Session,
+    spec: &'a TargetSpec,
+    req: &'a RunRequest,
+    user: bool,
+    ready: bool,
+    timeout_secs: u64,
+    started: Instant,
+    checkpoint: &'a [String; 3],
+    params: Vec<(&'static str, String)>,
+    tally: Tally,
+    /// A sweep goes on after a finding: the first failing seed is the failure, the next ones (up to the summary's limit) are
+    /// `more_failures`, each with a bundle of its own.
+    failures: Vec<FailureReport>,
+    streak: InfraStreak,
+    seeds: &'a mut SeedTally,
+    held: Option<crate::kept::InUse<'a>>,
+    trials_started: Instant,
+    wall: Duration,
+}
+
+impl Count<'_> {
+    /// Whether the time budget for the trials is used, so that no VM is to be started.
+    fn time_is_used(&self) -> bool {
+        self.trials_started.elapsed() >= self.wall
+    }
+
+    /// Says that the next trial is about to be counted; false when the run was asked to stop.
+    fn next_trial(&self, progress: &mut dyn FnMut(Progress) -> bool) -> bool {
+        self.say_next(progress, "")
+    }
+
+    fn say_next(&self, progress: &mut dyn FnMut(Progress) -> bool, how: &str) -> bool {
+        progress(Progress {
+            steps: self.tally.trials,
+            trials: self.tally.trials,
+            message: format!("trial {}{how}", self.tally.trials + 1),
+            input_id: None,
+        })
+    }
+
+    /// Whether a seed whose VM did not stop where it was told to gets its second trial now. A session whose stamp is given has no
+    /// name for one. `cancelled` is set when the run was asked to stop.
+    fn may_go_again(
+        &self,
+        progress: &mut dyn FnMut(Progress) -> bool,
+        cancelled: &mut bool,
+    ) -> bool {
+        if self.session.host.session_stamp.is_some() || self.time_is_used() {
+            return false;
+        }
+        *cancelled = !self.say_next(progress, ", once more");
+        !*cancelled
+    }
+
+    /// The second and last trial of such a seed; `first` gave no answer, for `why`, and only its logs are kept.
+    fn once_more(
+        &self,
+        prepared: &crate::prepare::Prepared,
+        seed: u64,
+        inputs: Inputs,
+        first: Result<TrialRun, InfraError>,
+        why: &InfraError,
+    ) -> Result<TrialRun, InfraError> {
+        if let Ok(first) = &first {
+            self.session.clean_trial(first, true);
+        }
+        self.session.say(format!(
+            "seed {seed}: {why}. It is run once more, and only that counts"
+        ));
+        self.session.restore_again(prepared, inputs.with_seed(seed))
+    }
+
+    /// The end of the run after its last trial, or for `why`.
+    fn end(self, why: Option<String>) -> RunOutcome {
+        if self.req.mode.is_sweep() {
+            return self.tally.sweep_end(self.failures, self.started, why);
+        }
+        match why {
+            Some(text) => RunOutcome::error(text),
+            None => self.tally.finish(self.started),
+        }
+    }
+
+    fn errored(&self, text: String) -> Option<Stop> {
+        Some(Stop::Now(Box::new(self.tally.errored(text, self.started))))
+    }
+
+    /// Judges and counts the trial of `seed`, which began at `began`. `Some` when no trial is to be started after it.
+    /// `no_second_go` says why a trial that ran out of time beside others was not run again alone: it is inconclusive, whatever its
+    /// output says.
+    fn one(
+        &mut self,
+        seed: u64,
+        trial: Result<TrialRun, InfraError>,
+        began: Instant,
+        no_second_go: Option<String>,
+    ) -> Option<Stop> {
+        let sweep = self.req.mode.is_sweep();
         // An error here is about the host (it is busy, or a VM would not end) and is not held against a kept save.
-        let trial = match session.restore_trial(&prepared, ordinal32, inputs.with_seed(seed)) {
+        let trial = match trial {
             Ok(t) => t,
             Err(e) if sweep => {
                 // The seed was started: it is counted as an error of that seed, so the counts add up to the seeds started.
                 let text = e.to_string();
-                tally.log.push(TrialReport::without_events(
-                    tally.trials,
+                self.tally.log.push(TrialReport::without_events(
+                    self.tally.trials,
                     seed,
                     ReportedVerdict::Infra,
                     &text,
-                    trial_started.elapsed().as_millis() as u64,
+                    began.elapsed().as_millis() as u64,
                 ));
-                tally.trials += 1;
-                return tally.sweep_end(failures, started, Some(text));
+                self.tally.trials += 1;
+                return Some(Stop::Sweep(text));
             }
-            Err(e) => return tally.errored(e.to_string(), started),
+            Err(e) => return self.errored(e.to_string()),
         };
         let judged = judge_for(
-            session.project.as_deref(),
-            user.is_some(),
-            ready,
+            self.session.project.as_deref(),
+            self.user,
+            self.ready,
             &trial,
-            timeout_secs,
+            self.timeout_secs,
         );
-        if let Some(held) = &mut held {
+        let judged = match no_second_go {
+            Some(why) => Ok(ran_out_beside_others(why, judged)),
+            None => judged,
+        };
+        if let Some(held) = &mut self.held {
             match &judged {
                 Ok(j) if !j.started => held.failed(),
                 Ok(j) => match j.verdict {
@@ -712,7 +1073,7 @@ fn run_loop(
                 ..
             })
         );
-        session.clean_trial(&trial, !passed);
+        self.session.clean_trial(&trial, !passed);
         let judged = match judged {
             Ok(j) => j,
             // In a sweep a trial the judge could not use (no exit report, say) is an error of that seed, counted apart.
@@ -722,81 +1083,75 @@ fn run_loop(
                 signal: None,
                 started: false,
             },
-            Err(e) => return tally.errored(e.to_string(), started),
+            Err(e) => return self.errored(e.to_string()),
         };
         // The guest starts the test of a Compose project with the seed, so there is nothing that it could fail to pick up.
-        if ready && session.project.is_none() {
-            seeds.add(&judged, trial.serial.as_ref());
+        if self.ready && self.session.project.is_none() {
+            self.seeds.add(&judged, trial.serial.as_ref());
         }
         let (kind, reason) = reported(&judged.verdict);
-        let elapsed_ms = trial_started.elapsed().as_millis() as u64;
         let evidence = Evidence {
             judged: &judged,
             serial: trial.serial.as_ref(),
-            framed: user.is_some(),
-            project: session.project.as_deref(),
+            framed: self.user,
+            project: self.session.project.as_deref(),
         };
-        tally.log.push(
-            tally
-                .records
-                .row(tally.trials, seed, kind, &reason, elapsed_ms, &evidence),
+        let row = self.tally.records.row(
+            self.tally.trials,
+            seed,
+            kind,
+            &reason,
+            began.elapsed().as_millis() as u64,
+            &evidence,
         );
-        tally.trials += 1;
-        let streak_ends = streak.ends_sweep(kind);
+        self.tally.log.push(row);
+        self.tally.trials += 1;
+        let streak_ends = self.streak.ends_sweep(kind);
         match &judged.verdict {
-            Verdict::Hang(_) | Verdict::Inconclusive(_) => tally.inconclusive += 1,
-            Verdict::Infra(text) if !sweep => return tally.errored(text.clone(), started),
+            Verdict::Hang(_) | Verdict::Inconclusive(_) => self.tally.inconclusive += 1,
+            Verdict::Infra(text) if !sweep => return self.errored(text.clone()),
             // In a sweep a host error in one seed is counted as an error and shown apart; three in a row end the sweep.
             Verdict::Infra(text) => {
                 if streak_ends {
-                    return tally.sweep_end(
-                        failures,
-                        started,
-                        Some(format!(
-                            "{MAX_INFRA_IN_A_ROW} trials in a row failed in the host; the last: {text}"
-                        )),
-                    );
+                    return Some(Stop::Sweep(format!(
+                        "{MAX_INFRA_IN_A_ROW} trials in a row failed in the host; the last: {text}"
+                    )));
                 }
             }
             Verdict::Violation(message) | Verdict::Deadlock(message) => {
-                let project = session.project.as_ref();
+                let project = self.session.project.as_deref();
+                let mut params = self.params.clone();
+                if let Some(end) = Ending::of(&judged, &trial, self.user, project) {
+                    params.extend(end.params());
+                }
                 let of_seed = project.map_or_else(Vec::new, |p| {
                     p.bundle_params(trial.serial.as_ref(), &judged)
                 });
-                let failed = failure(
-                    spec,
-                    seed,
-                    message,
-                    &prepared.record.hashes,
-                    &params,
-                    of_seed,
-                );
+                let failed = failure(self.spec, seed, message, self.checkpoint, &params, of_seed);
                 // The finding goes to the caller now, before another VM starts: an interrupt or a crash later cannot lose it.
-                let kept = keep_finding(req, seed, &failed);
+                let kept = keep_finding(self.req, seed, &failed);
                 if !sweep {
-                    let elapsed = started.elapsed().as_millis() as u64;
-                    let outcome = RunOutcome::failed(tally.trials, tally.trials, elapsed, failed)
-                        .with_inconclusive(tally.inconclusive)
-                        .with_trial_log(tally.log);
-                    return RunOutcome {
+                    let elapsed = self.started.elapsed().as_millis() as u64;
+                    let trials = self.tally.trials;
+                    let outcome = RunOutcome::failed(trials, trials, elapsed, failed)
+                        .with_inconclusive(self.tally.inconclusive)
+                        .with_trial_log(std::mem::take(&mut self.tally.log));
+                    return Some(Stop::Now(Box::new(RunOutcome {
                         error: kept.err(),
                         ..outcome
-                    };
+                    })));
                 }
-                if failures.len() < MAX_FIRST_FAILING_SEEDS {
-                    failures.push(failed);
+                if self.failures.len() < MAX_FIRST_FAILING_SEEDS {
+                    self.failures.push(failed);
                 }
                 if let Err(text) = kept {
-                    return tally.sweep_end(failures, started, Some(text));
+                    return Some(Stop::Sweep(text));
                 }
             }
             Verdict::Pass => {}
         }
+        None
     }
-    if sweep {
-        return tally.sweep_end(failures, started, None);
-    }
-    tally.finish(started)
 }
 
 #[cfg(test)]

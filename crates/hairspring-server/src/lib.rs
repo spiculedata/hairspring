@@ -3,6 +3,7 @@ mod api;
 mod auth;
 #[cfg(test)]
 mod body_order_tests;
+mod bugs_api;
 mod client_addr;
 mod confirm_api;
 mod conn;
@@ -10,6 +11,7 @@ mod error;
 mod limits;
 mod ndjson;
 mod organisation;
+mod output_api;
 mod ratelimit;
 mod read_api;
 mod sse;
@@ -194,6 +196,8 @@ pub struct AppState {
     pub replays: ReplaySlots,
     /// Confirmations started from the API: the cap, and which failures have one running.
     pub confirms: Confirmations,
+    /// Searches of kept output running now.
+    pub output_searches: Arc<output_api::SearchSlots>,
     /// Time allowed for reading a request body.
     pub body_read_timeout: Duration,
     /// The checked organisation name, if one is configured.
@@ -209,6 +213,21 @@ pub(crate) fn client_ip(
     headers: &axum::http::HeaderMap,
 ) -> IpAddr {
     state.trusted_proxies.client_ip(peer.ip(), headers)
+}
+
+/// Who a request is from, for limits on what one caller has open. Keyed like the rate limit: the token, or the client
+/// address when there are no tokens.
+pub(crate) fn caller_key(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+    caller: &auth::Caller,
+) -> String {
+    if state.auth.is_open() {
+        ratelimit::anonymous_key(client_ip(state, peer, headers))
+    } else {
+        caller.key.clone()
+    }
 }
 
 /// Handle to a running server. Dropping it shuts the server down.
@@ -407,8 +426,11 @@ fn router(state: AppState) -> Router {
             "/api/runs/{id}/trials/{seq}/output/{stream}",
             get(read_api::trial_output),
         )
+        .route("/api/runs/{id}/output/search", get(output_api::search))
+        .route("/api/runs/{id}/output/seeds", get(output_api::seeds))
         .route("/api/runs/{id}/strip", get(read_api::strip))
         .route("/api/runs/{id}/coverage", get(read_api::coverage))
+        .route("/api/runs/{id}/bugs", get(bugs_api::bugs))
         .route("/api/search", get(api::search))
         .route("/api/failures", get(api::list_failures))
         .route("/api/failures/{id}", get(api::get_failure))
@@ -458,17 +480,22 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// What the server's `n` workers say of themselves: the backends this machine can run. With no workers no machine is asked.
+fn worker_caps(n: usize, engine: &Engine) -> String {
+    let backends = match n {
+        0 => Vec::new(),
+        _ => engine.ready_backend_ids(),
+    };
+    serde_json::json!({ "backends": backends }).to_string()
+}
+
 fn spawn_workers(
     n: usize,
     svc: &Service,
     engine: &Engine,
     stop: &Arc<AtomicBool>,
 ) -> Vec<JoinHandle<()>> {
-    let backends = match n {
-        0 => Vec::new(),
-        _ => engine.ready_backend_ids(),
-    };
-    let caps = serde_json::json!({ "backends": backends }).to_string();
+    let caps = worker_caps(n, engine);
     (0..n)
         .filter_map(|i| {
             let worker = match svc.register_local_worker(&format!("embedded-{i}"), &caps) {
@@ -529,6 +556,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         caller_streams: Arc::new(CallerStreams::new(config.max_sse_streams_per_caller)),
         replays,
         confirms: Confirmations::new(config.max_confirmations),
+        output_searches: Arc::new(output_api::SearchSlots::default()),
         body_read_timeout: config.body_read_timeout,
         organisation: config.organisation_name()?,
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
@@ -622,6 +650,7 @@ mod tests {
             limiter: Arc::new(RateLimiter::with_window(LIMIT, window)),
             register_limiter: Arc::new(RateLimiter::new(0)),
             register_retry_after_secs: 1,
+            output_searches: Arc::new(output_api::SearchSlots::default()),
             sse_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             caller_streams: Arc::new(CallerStreams::new(1)),
             replays: ReplaySlots::new(1),
@@ -630,6 +659,16 @@ mod tests {
             organisation: None,
             trusted_proxies: Arc::new(TrustedProxies::default()),
         }
+    }
+
+    #[test]
+    fn the_servers_workers_say_which_backends_the_machine_can_run() {
+        let engine = state_with_window(WINDOW).engine;
+        let said = |n| serde_json::from_str::<serde_json::Value>(&worker_caps(n, &engine)).unwrap();
+        let ready = engine.ready_backend_ids();
+        assert!(!ready.is_empty() && !ready.contains(&"embedded"));
+        assert_eq!(said(1), serde_json::json!({ "backends": ready }));
+        assert_eq!(said(0), serde_json::json!({ "backends": [] }));
     }
 
     #[test]

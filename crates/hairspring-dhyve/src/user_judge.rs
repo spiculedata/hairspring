@@ -371,7 +371,7 @@ pub fn seed_read(serial: &Serial, ready: bool) -> Option<bool> {
 
 /// Whether, after the first job line, there is an unframed line that is not one the launcher writes: the program's own
 /// output is always framed, so such a line came from the kernel or from the program writing to the console itself.
-fn has_stray_line(lines: &[Vec<u8>], ready: bool) -> bool {
+pub(crate) fn has_stray_line(lines: &[Vec<u8>], ready: bool) -> bool {
     let Some(start) = lines.iter().position(|l| l.starts_with(JOB_PREFIX)) else {
         return false;
     };

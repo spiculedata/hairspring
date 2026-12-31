@@ -11,6 +11,10 @@ use std::collections::BTreeMap;
 /// The detail key of a bundle replay that says whether the host differed from the recording.
 pub const ENVIRONMENT_CHANGED_KEY: &str = "environment_changed";
 
+/// The detail key of a check whose seed failed in another way than recorded, with how. Such a finding is never
+/// `not_reproducible`: that would read as fixed.
+pub const OTHER_FAILURE_KEY: &str = "other_failure";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingStatus {
@@ -83,7 +87,15 @@ pub fn finding_status(checks: &[CheckResult]) -> FindingStatus {
     let strict = status_of(&latest, CheckKind::StrictVerify);
     let pass = Some(CheckStatus::Pass);
     if rerun == Some(CheckStatus::Fail) || replay == Some(CheckStatus::Fail) {
-        return FindingStatus::NotReproducible;
+        let failed_otherwise = [CheckKind::SameSeedRerun, CheckKind::BundleReplay]
+            .iter()
+            .filter_map(|k| latest.get(k.as_str()))
+            .any(|c| c.detail.contains_key(OTHER_FAILURE_KEY));
+        return if failed_otherwise {
+            FindingStatus::Candidate
+        } else {
+            FindingStatus::NotReproducible
+        };
     }
     if rerun != pass {
         return FindingStatus::Candidate;
