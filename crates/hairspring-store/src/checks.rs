@@ -188,13 +188,14 @@ pub(crate) struct Held {
     pub id: String,
     pub checks: u64,
     pub trusted: bool,
-    /// Some check of it is neither inconclusive nor skipped, so a finding may rest on it.
+    /// Some check of it passed or failed. A finding may also rest on one that only saw the seed fail in another way; that one is
+    /// then in `keep`.
     pub has_answer: bool,
 }
 
 /// The confirmations to drop so that `adding` more checks fit under the per-failure cap. `held` lists the failure's
 /// confirmations oldest first. Whole confirmations go (a half-kept one would be read as a different one). Those without
-/// an answer go first, because they decide nothing, and those in `keep` last, because a finding rests on them. Within
+/// an answer go first, because they mostly decide nothing, and those in `keep` last, because a finding rests on them. Within
 /// each group untrusted ones go first and then the oldest, so a runner nobody trusts cannot push out a trusted answer.
 /// The confirmation being added is never among them.
 /// Accepted, because it is rare: a finding that comes from a cut confirmation loses the finished one that was passed over for it
