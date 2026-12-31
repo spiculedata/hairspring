@@ -9,6 +9,7 @@
 //! takes a seed that is new and says so with `HS_BRANCH <seed>`. A seed run from the point counts only if exactly that was said.
 use crate::behaviour;
 use crate::ckptmeta::has_register_area;
+use crate::compose_log::frame_of;
 use crate::error::{InfraError, InfraKind};
 use crate::frames;
 use crate::fwcfg::Inputs;
@@ -29,6 +30,7 @@ use hairspring_engine::branch::{
     BranchReceipt, BranchRequest, BranchStep, PointAt, PointLine, ReachedStep, MAX_POINT_LINE_CHARS,
 };
 use hairspring_engine::trial_log::TrialReport;
+use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +44,7 @@ const FIRST_RUN: u32 = 2;
 
 /// A string only a launcher that looks at its seed again holds.
 const LAUNCHER_MARK: &[u8] = b"HS_BRANCH ";
-const OLD_IMAGE: &str = "this guest image's launcher does not take a new seed at a chosen moment. Build an image with `guest/dhyve/build_image.sh --branch-points` and use that one, or remove `branch_points`";
+const OLD_IMAGE: &str = "this guest image's launcher does not take a new seed at a chosen moment. Build an image with `guest/dhyve/build_image.sh --branch-points` (for a Compose project with `--compose` too) and use that one, or remove `branch_points`";
 const OTHER_MODULE: &str =
     "this machine's VM module is not one this version can use to save at a chosen moment";
 
@@ -202,7 +204,9 @@ impl Walk<'_> {
             files.drop_memory();
             let whole = self.repeat_of(&level, &trial, step, i > 0)?;
             let start = base.record.keys.branch_count;
-            let console = Console::of(&whole, i > 0)?;
+            let project = self.session.project.as_ref();
+            let names = project.map(|p| p.names.as_slice());
+            let console = Console::of(&whole, i > 0, names)?;
             if self.request.check_only && i == last {
                 drop(files);
                 return Ok((Way::Lines(console.listed(start)), Saves(dirs)));
@@ -453,12 +457,13 @@ fn compare(whole: &Whole, part: &[u8], after: &Whole, target: u64) -> Result<boo
 struct Console {
     /// The count from which the program runs with its seed: after the job line, or after the line that says a new seed was taken.
     seeded: u64,
-    /// The program's own lines, joined from their frames.
+    /// The program's own lines, joined from their frames. Of a Compose project each begins with the name of its service.
     lines: Vec<(u64, String)>,
 }
 
 impl Console {
-    fn of(whole: &Whole, branched: bool) -> Result<Console, NoPoint> {
+    /// `services` are the names of a Compose project's services.
+    fn of(whole: &Whole, branched: bool, services: Option<&[String]>) -> Result<Console, NoPoint> {
         let printed: Vec<String> = whole
             .console
             .split(|b| *b == b'\n')
@@ -482,6 +487,12 @@ impl Console {
         let Some(seeded) = logged.iter().find(|(_, l)| l.starts_with(mark)) else {
             return because("the trial's log does not say where the program was given its seed");
         };
+        if let Some(names) = services {
+            return Ok(Console {
+                seeded: seeded.0 + 1,
+                lines: service_lines(logged, names),
+            });
+        }
         let mut lines = Vec::new();
         let mut parts: Vec<Vec<u8>> = Vec::new();
         for (count, text) in logged {
@@ -557,6 +568,30 @@ impl Console {
             })
             .collect()
     }
+}
+
+/// The lines of a Compose project's services, each with the count right after it. Two services can each be in the middle of a line.
+fn service_lines(logged: &[(u64, String)], names: &[String]) -> Vec<(u64, String)> {
+    let mut begun: BTreeMap<(u8, usize), Vec<u8>> = BTreeMap::new();
+    let mut lines = Vec::new();
+    for (count, text) in logged {
+        let Some((letter, service, goes_on, text)) = frame_of(text.as_bytes(), names.len()) else {
+            continue;
+        };
+        // What a health check prints before the save is not the output of a trial.
+        if letter == b'H' {
+            continue;
+        }
+        let mut whole = begun.remove(&(letter, service)).unwrap_or_default();
+        whole.extend_from_slice(&frames::unescape(text).0);
+        if goes_on {
+            begun.insert((letter, service), whole);
+        } else {
+            let text = safe_chars(&String::from_utf8_lossy(&whole));
+            lines.push((count + 1, format!("{}: {text}", names[service])));
+        }
+    }
+    lines
 }
 
 fn cut(text: &str) -> String {
@@ -643,7 +678,7 @@ mod tests {
             .flat_map(|(_, l)| format!("{l}\n").into_bytes())
             .collect();
         w.timeline.lines = lines.iter().map(|(c, l)| (*c, l.to_string())).collect();
-        Console::of(&w, branched)
+        Console::of(&w, branched, None)
     }
 
     #[test]
@@ -688,10 +723,35 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_a_service_is_named_and_two_services_do_not_mix() {
+        let logged: Vec<(u64, String)> = [
+            (99, "HS_JOB 1 rc=0"),
+            (149, "HS_SVC 1 check"),
+            (199, "O0+ half of "),
+            (249, "O1 paid"),
+            (299, "O0 a line"),
+            (349, "E1 \\x07 late"),
+            (399, "O7 no such service"),
+            (449, "HS_EVENT 1 0 end 0 1"),
+        ]
+        .map(|(c, l)| (c, l.to_string()))
+        .to_vec();
+        let names = ["db".to_string(), "check".to_string()];
+        let lines = service_lines(&logged, &names);
+        let texts: Vec<_> = lines.iter().map(|(c, l)| (*c, l.as_str())).collect();
+        assert_eq!(
+            texts[..2],
+            [(250, "check: paid"), (300, "db: half of a line")]
+        );
+        assert_eq!(texts.len(), 3);
+        assert!(texts[2].1.starts_with("check: ") && texts[2].1.ends_with(" late"));
+    }
+
+    #[test]
     fn counts_are_not_guessed_when_the_log_and_the_console_disagree() {
         let mut w = whole("HS_JOB 1 rc=0\nO a\n", 1000, "2");
         w.timeline.lines = vec![(5, "HS_JOB 1 rc=0".into())];
-        assert!(Console::of(&w, false).is_err());
+        assert!(Console::of(&w, false, None).is_err());
         assert!(console(&[(149, "O a")], false).is_err(), "no job line");
         assert!(console(&[(149, "HS_JOB 1 rc=0")], true).is_err());
         assert!(console(&[(140, "O rest"), (149, "HS_BRANCH 4")], true).is_ok());

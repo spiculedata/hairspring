@@ -4,6 +4,7 @@
 //! ```text
 //! hs/plan.txt                 the plan, as it is in the pack
 //! hs/ready                    the word `compose`
+//! hs/branch                   only with `branch_points`: the supervisor takes a new seed when it finds one
 //! hs/tree                     the totals the guest counts again
 //! hs/root/images/<k>/...      the files of image k
 //! hs/root/binds/<k>[/...]     a mounted file or folder
@@ -21,6 +22,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::image::write_after_base;
 use crate::safe_open::open_regular;
 use crate::shape::{write_room_bytes, Load, TreeLimits};
+use crate::userdata::BRANCH_FILE_TEXT;
 use hairspring_engine::config::DHYVE_MAX_MEMORY_MIB;
 use hairspring_pack::cpio::read::{Head, What};
 use hairspring_pack::manifest::Manifest;
@@ -88,6 +90,8 @@ pub(crate) struct Pack {
     volumes: Totals,
     /// The bytes of all files. The archive is a little larger.
     content: u64,
+    /// The supervisor looks at its seed again while the services run.
+    pub(crate) branch_points: bool,
 }
 
 fn unusable(why: impl std::fmt::Display) -> InfraError {
@@ -189,12 +193,14 @@ pub(crate) fn check(path: &Path) -> Result<Pack, InfraError> {
         tree: count.tree,
         volumes: count.volumes,
         content: count.content,
+        branch_points: false,
     })
 }
 
 /// The second reading: writes the entries of the guest's archive.
 struct Build<'a, W: Write> {
     out: &'a mut Writer<W>,
+    branch_points: bool,
     tree: Totals,
     /// The folders below `hs/root` that were written.
     folders: BTreeSet<String>,
@@ -240,14 +246,20 @@ impl<W: Write> Build<'_, W> {
 impl<W: Write> Visit for Build<'_, W> {
     fn plan(&mut self, manifest: &Manifest, _: &Plan, text: &str) -> Result<(), String> {
         let totals = format!("entries={} bytes={}\n", self.tree.entries, self.tree.bytes);
-        for (name, meta, data) in [
+        let branch = self
+            .branch_points
+            .then_some(("hs/branch", &DATA_META, BRANCH_FILE_TEXT));
+        let first = [
             ("hs", &DIR_META, &b""[..]),
             ("hs/plan.txt", &DATA_META, text.as_bytes()),
             ("hs/ready", &DATA_META, READY_TEXT),
+        ];
+        let last = [
             // Before the trees, so an archive the kernel stops unpacking part way has no totals to match.
             ("hs/tree", &DATA_META, totals.as_bytes()),
             (ROOT, &DIR_META, b""),
-        ] {
+        ];
+        for (name, meta, data) in first.into_iter().chain(branch).chain(last) {
             let written = self.out.entry_as(name.as_bytes(), meta, data);
             written.map_err(unwritten)?;
         }
@@ -349,6 +361,7 @@ impl Pack {
             |out: &mut Writer<BufWriter<File>>| {
                 let mut build = Build {
                     out,
+                    branch_points: pack.branch_points,
                     tree: pack.tree,
                     folders: BTreeSet::new(),
                     shared: BTreeMap::new(),

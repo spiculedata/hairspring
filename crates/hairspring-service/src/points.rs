@@ -720,7 +720,6 @@ impl Service {
 /// Why a target without `branch_points` can't be branched from. Only one that takes the setting is told that it lacks it.
 fn no_branch_points_because(kind: Option<&TargetKind>) -> &'static str {
     match kind {
-        Some(TargetKind::Compose { .. }) => "a Compose project cannot be branched from yet",
         Some(kind) if kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID => {
             "the target does not have `branch_points = true`"
         }
@@ -744,7 +743,7 @@ mod tests {
         let program = "[target.t]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"r\"\ncommand = [\"/a\"]\n";
         assert!(said(program).contains("does not have"));
         let project = "[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p\"\n";
-        assert!(said(project).contains("Compose project"));
+        assert!(said(project).contains("does not have"));
         assert!(said("").contains("only a target of the dhyve backend"));
     }
 

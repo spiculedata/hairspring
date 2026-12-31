@@ -130,6 +130,9 @@ pub enum TargetKind {
         /// How long all the services together may take to be ready, in seconds.
         #[serde(skip_serializing_if = "Option::is_none")]
         ready_timeout_secs: Option<std::num::NonZeroU16>,
+        /// As for a process target (experimental).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        branch_points: bool,
     },
 }
 
@@ -188,6 +191,9 @@ impl TargetKind {
         matches!(
             self,
             TargetKind::Process {
+                branch_points: true,
+                ..
+            } | TargetKind::Compose {
                 branch_points: true,
                 ..
             }

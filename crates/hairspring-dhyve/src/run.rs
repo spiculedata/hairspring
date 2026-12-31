@@ -306,7 +306,9 @@ fn build_image(
     ready: bool,
 ) -> Result<Option<UserRun>, InfraError> {
     match kind {
-        TargetKind::Compose { pack, .. } => set_up_compose(session, pack).map(Some),
+        TargetKind::Compose { pack, .. } => {
+            set_up_compose(session, pack, kind.branch_points()).map(Some)
+        }
         TargetKind::Process {
             command,
             env,
@@ -803,7 +805,15 @@ fn run_loop(
             lines: Vec::new(),
         });
     }
-    let judge = |trial: &TrialRun| judge_for(user.is_some(), ready, trial, timeout_secs);
+    let judge = |trial: &TrialRun| {
+        judge_for(
+            session.project.as_deref(),
+            user.is_some(),
+            ready,
+            trial,
+            timeout_secs,
+        )
+    };
     // A branch: the trial is repeated, checked and saved at the point, and the seeds below start there.
     let mut from_point = None;
     if let Some(request) = &req.branch {

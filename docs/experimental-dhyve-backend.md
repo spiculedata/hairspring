@@ -690,7 +690,7 @@ hand when no run is going on.
 - A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
   ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
   and ordinary runs do not need it.
-- A single program with a `rootfs`. A Compose project (`kind = "compose"`) cannot be branched from yet, and the setting is refused there.
+- A single program with a `rootfs`, or a Compose project; see "Other seeds from a moment of a trial" in [experimental-compose.md](experimental-compose.md).
 - The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
   its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
 

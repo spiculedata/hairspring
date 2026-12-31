@@ -142,7 +142,7 @@ fn script(vm: &Vm, guest: &Guest) -> (Vec<(u64, String)>, u64, i32) {
         }
     }
     let code = i32::from(vm.has("exit_odd") && guest.seed_at(end) % 2 == 1);
-    if user::is_ready_image(vm.fake) {
+    if user::is_ready_image(vm.fake) && !user::is_compose_image(vm.fake) {
         lines.push((end - 40, "HS_SEED_READ 1".to_string()));
     }
     lines.push((end - 1, format!("HS_EXIT {code} 0")));
