@@ -42,7 +42,7 @@ pub(crate) struct UserRun {
 }
 
 impl UserRun {
-    /// The hash of the built image, as `set_up` read it back from the disk.
+    /// The hash of the built image, as `set_up` read it back from its file.
     pub(crate) fn image_sha256(&self) -> Option<String> {
         let part = self.params.iter().find(|(name, _)| *name == "image_sha256");
         part.map(|(_, sha)| sha.clone())

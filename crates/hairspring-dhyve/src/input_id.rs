@@ -72,7 +72,7 @@ pub struct Context {
     pub build: String,
     pub cpu_model: Option<String>,
     pub os_release: Option<String>,
-    /// SHA-256 of the guest image, when it was read back from the disk a moment ago; `None` reads it here. An image can be more
+    /// SHA-256 of the guest image, when it was read back from its file a moment ago; `None` reads it here. An image can be more
     /// than a gigabyte.
     pub image_sha256: Option<String>,
 }
