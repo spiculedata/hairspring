@@ -297,3 +297,40 @@ fn what_no_service_uses_is_refused() {
         assert!(said.contains("no service uses"), "{name}: {said}");
     }
 }
+
+#[test]
+fn the_plan_alone_is_read_without_the_files_after_it() {
+    let parts = parts();
+    let whole = parts.pack();
+    let padded = |bytes: usize| 512 + bytes.next_multiple_of(512);
+    let head = padded(parts.manifest.to_string().len()) + padded(PLAN.len());
+    let plan = read_plan(&whole[..head]).unwrap();
+    assert_eq!(plan.to_text().unwrap(), PLAN);
+
+    let mut changed = whole.clone();
+    let at = head - 512 + PLAN.len() % 512 - 1;
+    changed[at] ^= 1;
+    assert!(read_plan(&changed[..]).is_err());
+    assert!(read_plan(&b"not a pack"[..]).is_err());
+}
+
+#[test]
+fn a_plan_that_is_too_long_is_refused_before_it_is_read() {
+    struct Counted<'a>(&'a [u8], usize);
+    impl Read for Counted<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let got = self.0.read(buffer)?;
+            self.1 += got;
+            Ok(got)
+        }
+    }
+    let mut parts = parts();
+    parts.members[0].1 = vec![b' '; 3 * MAX_PLAN_BYTES];
+    parts.list();
+    let whole = parts.pack();
+    let mut source = Counted(&whole, 0);
+    let said = read_plan(&mut source).unwrap_err();
+    assert!(said.contains("plan.txt in it is too long"), "{said}");
+    assert!(source.1 < 64 * 1024, "{} bytes were read", source.1);
+    assert!(read_all(&whole).unwrap_err().contains("too long"));
+}

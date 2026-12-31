@@ -2,7 +2,9 @@
 //!
 //! The record is JSON a worker sent, so nothing in it is trusted: each part is read on its own, and a part that is not
 //! the expected shape or size is left out rather than cut or guessed at.
+use crate::ingest::are_ends;
 use crate::view::{GuestService, OmittedBytes, ScheduleView, ServiceOutput};
+use hairspring_engine::kept_output::ENDS_KEY;
 use hairspring_engine::output_record::{parts, Part, STREAMS};
 use serde_json::Value;
 
@@ -17,6 +19,7 @@ pub(crate) struct OutputMeta {
     pub incomplete: bool,
     pub services: Vec<ServiceOutput>,
     pub schedule: Option<ScheduleView>,
+    pub ends: Option<Value>,
 }
 
 fn text_field(v: &Value, key: &str) -> Option<String> {
@@ -76,6 +79,26 @@ impl OutputMeta {
             incomplete: main.is_incomplete(),
             services: parts.iter().filter_map(service).collect(),
             schedule: v.get("schedule").and_then(schedule),
+            ends: v.get(ENDS_KEY).filter(|e| are_ends(e)).cloned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_services_ended_is_read_when_it_is_sound_and_left_out_otherwise() {
+        let ends = |list: &str| {
+            let record = format!(r#"{{"stdout":"a","ends":{list}}}"#);
+            OutputMeta::read(record.as_bytes()).ends
+        };
+        let two = r#"[{"name":"db","code":3},{"name":"web","signal":9}]"#;
+        assert_eq!(ends(two), serde_json::from_str(two).ok());
+        assert_eq!(ends("[]"), Some(serde_json::json!([])));
+        for bad in [r#"[{"name":"db"}]"#, r#"[{"name":"db","code":"x"}]"#, "7"] {
+            assert_eq!(ends(bad), None, "{bad}");
         }
     }
 }

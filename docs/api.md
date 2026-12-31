@@ -67,7 +67,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`); `refused` is true for a trial whose record broke a rule, of which only the number, seed, verdict and reason were kept |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | [one trial](#get-apirunsidtrialsseq); `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
 | `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
 | `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
 | `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
@@ -132,8 +132,33 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
   `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
   names a path on the host.
+- `services` is there only for a target that starts several services in one machine (`kind = "compose"`, experimental): each with its
+  `name`, the `networks` it is on and the services it starts `after`, each of those with `until` (`started`, `healthy`, or `completed`: ended
+  with 0). The one with `"test":true` is the test, which starts when all others are ready. For the project in
+  [experimental-compose.md](experimental-compose.md):
+
+  ```json
+  "services":[{"after":[],"name":"db","networks":["default"]},{"after":[{"service":"db","until":"healthy"}],"name":"web","networks":["default"]},{"after":[{"service":"web","until":"healthy"}],"name":"check","networks":["default"],"test":true}]
+  ```
+
+  They come from the plan in the pack, read for each answer; the pack's other files are not read, so this is no check of the pack. No
+  image, command, variable or path is listed. `services` is left out when this server cannot tell: it has no backend for the target, or cannot
+  read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
 
 The MCP `list_targets` tool returns the same fields.
+
+## `GET /api/runs/{id}/trials/{seq}`
+
+Role `read`. One trial: its row in `trial`, and what was kept of the program in `guest`, which is untrusted text: `detail` (the property
+record) and `schedule` (the scheduler's summary), each `null` when none was kept. For a target that starts several services
+(experimental) `guest` can also hold `ends`, how services ended before the machine stopped:
+
+```json
+"ends":[{"code":0,"name":"migrate"},{"name":"db","signal":9}]
+```
+
+Each has a `name`, and a `code` or a `signal`. A service that is not listed had not ended, and an empty list says that of all of them. `ends` is left
+out when it is not known, or when the trial kept no output.
 
 ## `GET /api/me`
 

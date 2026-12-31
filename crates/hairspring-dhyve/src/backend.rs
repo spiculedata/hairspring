@@ -5,12 +5,13 @@ use crate::logs::Bounds;
 use crate::session::Session;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, ReplayOptions, RunRequest};
-use hairspring_engine::backend_info::{BackendLimits, BackendVersion, Capabilities};
+use hairspring_engine::backend_info::{BackendLimits, BackendVersion, Capabilities, TargetService};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
 use hairspring_engine::confirm::{CheckResult, ConfirmRequest};
 use hairspring_engine::probe::ProbeReport;
 use hairspring_engine::report::{ReplayOutcome, RunOutcome};
 use hairspring_engine::EngineError;
+use std::path::Path;
 
 /// The id the config, bundles and listings name this backend by.
 pub const BACKEND_ID: &str = "dhyve";
@@ -153,6 +154,13 @@ impl Backend for DhyveBackend {
 
     fn takes_branches(&self) -> bool {
         true
+    }
+
+    fn services(&self, spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        match &spec.kind {
+            TargetKind::Compose { pack, .. } => crate::compose_image::services(Path::new(pack)),
+            _ => None,
+        }
     }
 
     fn run(

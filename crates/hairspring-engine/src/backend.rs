@@ -1,4 +1,6 @@
-use crate::backend_info::{BackendInfo, BackendLimits, BackendVersion, Capabilities};
+use crate::backend_info::{
+    BackendInfo, BackendLimits, BackendVersion, Capabilities, TargetService,
+};
 use crate::branch::BranchRequest;
 use crate::config::{Budget, TargetKind, TargetSpec};
 use crate::confirm::{CheckResult, ConfirmRequest};
@@ -164,6 +166,11 @@ pub trait Backend: Send + Sync {
         }
     }
     fn supports(&self, kind: &TargetKind) -> bool;
+    /// The services that a run of `spec` starts, for a target of several, in the order of its file. `None` when the backend
+    /// knows of none (the default), or cannot read them here. Asked for each listing, so it only reads, and not much.
+    fn services(&self, _spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        None
+    }
     /// Whether a run that crashed (panicked) is started again, as a failed job is. A backend whose runs are slow to set up
     /// says no: the run then ends as an error at once.
     fn retries_after_crash(&self) -> bool {
