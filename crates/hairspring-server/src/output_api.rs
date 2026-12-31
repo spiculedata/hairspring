@@ -70,7 +70,7 @@ fn query(p: &Params) -> Result<OutputQuery, ApiError> {
 
 /// Runs a search if there is a place for it and refuses it with `429` if not. The place moves into the blocking task, so
 /// it stays taken until the search ends, even if the client goes away.
-async fn in_slot<T: Send + 'static>(
+pub(crate) async fn in_slot<T: Send + 'static>(
     slots: &SearchSlots,
     key: String,
     run: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn both_endpoints_wait_for_a_place() {
+    async fn every_endpoint_that_reads_kept_output_waits_for_a_place() {
         let state = crate::tests::state_with(Duration::from_secs(60), Auth::open());
         let peer: SocketAddr = "192.0.2.7:1".parse().unwrap();
         let ask = |end: &'static str| {
@@ -197,6 +197,10 @@ mod tests {
                 let id = Path("run_0123456789abcdef".to_owned());
                 let q = ApiQuery(Params::from([("q".to_owned(), "a".to_owned())]));
                 let (state, peer) = (State(state), ConnectInfo(peer));
+                if end == "bugs" {
+                    let found = crate::bugs_api::bugs(state, peer, caller, HeaderMap::new(), id);
+                    return status(found.await);
+                }
                 status(match end {
                     "search" => search(state, peer, caller, HeaderMap::new(), id, q).await,
                     _ => seeds(state, peer, caller, HeaderMap::new(), id, q).await,
@@ -207,11 +211,11 @@ mod tests {
         let key = crate::ratelimit::anonymous_key(peer.ip());
         let taken = [(); MAX_SEARCHES_PER_CALLER]
             .map(|()| state.output_searches.take(key.clone()).expect("a place"));
-        for end in ["search", "seeds"] {
+        for end in ["search", "seeds", "bugs"] {
             assert_eq!(ask(end).await, StatusCode::TOO_MANY_REQUESTS, "{end}");
         }
         drop(taken);
-        for end in ["search", "seeds"] {
+        for end in ["search", "seeds", "bugs"] {
             assert_eq!(ask(end).await, StatusCode::NOT_FOUND, "{end}: no such run");
         }
     }
