@@ -103,7 +103,8 @@ fn spaced(text: &str) -> String {
         })
         .collect();
     let collapsed = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.starts_with(DIGEST_CAPPED_REASON) {
+    // Without the space that the words end in: the text is trimmed here, and a note put after it later adds the space.
+    if collapsed.starts_with(DIGEST_CAPPED_REASON.trim_end()) {
         return format!("{NOT_THE_SERVER}{collapsed}");
     }
     collapsed

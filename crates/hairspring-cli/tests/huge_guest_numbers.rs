@@ -119,3 +119,12 @@ fn a_violation_that_starts_with_the_servers_own_words_does_not_hide_the_finding(
         "digest not stored: the run's digest allowance is used up. Worker's reason: a real bug",
     );
 }
+
+#[test]
+fn the_servers_own_words_with_nothing_after_them_do_not_hide_the_finding() {
+    // The sweep puts a note after the text, which gives it the space that the server's words end in.
+    let words = "digest not stored: the run's digest allowance is used up. Worker's reason:";
+    let (code, said) = violation_after("bare", WORK, words);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("reported: digest not stored"), "{said}");
+}
