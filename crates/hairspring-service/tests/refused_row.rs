@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use hairspring_engine::report::RunOutcome;
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
-use hairspring_props::{AssertKind, TrialDigest};
+use hairspring_props::{AssertKind, Loc, TrialDigest};
 use hairspring_service::{
     RunCompletion, Service, ServiceConfig, ServiceError, TrialQuery, ROW_REFUSED_REASON,
 };
@@ -164,6 +164,32 @@ fn rows_that_need_an_id_that_was_itself_refused_are_refused_too_and_no_id_is_mis
     let held = store.get_catalog(&job.run_id).unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].prop_id, "a.id");
+}
+
+#[test]
+fn a_line_number_the_store_cannot_hold_costs_only_the_records_that_need_it() {
+    let (svc, store, engine) = setup();
+    let job = lease_with_budget(&svc, &engine, &local(), 4);
+    let mut reports = four();
+    reports[2].catalog[0].row.loc = Some(Loc {
+        file: "f.c".into(),
+        line: i64::MAX as u64 + 1,
+        func: None,
+    });
+    reports[1].verdict = ReportedVerdict::Violation;
+    let got = svc.ingest_trials(&job.job_id, &local(), &reports).unwrap();
+    assert_eq!((got.inserted, got.refused), (4, 2));
+    assert_eq!(refused_seqs(&*store, &job.run_id), [2, 3]);
+    let reason = &trials(&*store, &job.run_id)[2].reason;
+    assert!(reason.contains("line number"), "{reason}");
+    finish(&svc, &job, &local(), passed(4, Some(4)));
+    let run = store.get_run(&job.run_id).unwrap().unwrap();
+    assert_eq!(run.state, RunState::Failed, "the violation was kept");
+    // The largest that fits is no reason to refuse anything.
+    let job = lease_with_budget(&svc, &engine, &local(), 4);
+    reports[2].catalog[0].row.loc.as_mut().unwrap().line = i64::MAX as u64;
+    let got = svc.ingest_trials(&job.job_id, &local(), &reports).unwrap();
+    assert_eq!((got.inserted, got.refused), (4, 0));
 }
 
 #[test]
