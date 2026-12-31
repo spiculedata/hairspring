@@ -2,8 +2,14 @@ import { useEffect, useState } from 'react';
 
 const NAV_EVENT = 'hairspring:navigate';
 
+/** The page an address is on. A run and its seeds are one page with tabs. */
+const pageOf = (pathname: string): string => pathname.replace(/^(\/runs\/[^/]+)\/seeds$/, '$1');
+
+/** Follows a link in the page. Another page starts at its top; another tab of the same one stays where the reader is. */
 export function navigate(path: string): void {
+  const before = pageOf(window.location.pathname);
   if (window.location.pathname + window.location.search !== path) window.history.pushState({}, '', path);
+  if (pageOf(window.location.pathname) !== before) window.scrollTo?.(0, 0);
   window.dispatchEvent(new Event(NAV_EVENT));
 }
 

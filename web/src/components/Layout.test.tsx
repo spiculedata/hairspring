@@ -17,7 +17,7 @@ describe('Layout', () => {
 
   it('puts the navigation in a side column beside the main content, with the theme switch at its foot', () => {
     const html = render('/');
-    expect(html).toMatch(/<div class="frame"><div class="rail" id="main-nav"><nav class="sidenav" aria-label="Main">[\s\S]*<\/nav><div class="theme-switch" role="group"/);
+    expect(html).toMatch(/<div class="frame"><div class="rail" id="main-nav"><nav class="sidenav" aria-label="Main">[\s\S]*<\/nav><div class="theme-switch" role="region"/);
     expect(html.indexOf('class="sidenav"')).toBeLessThan(html.indexOf('<main'));
     expect(html.match(/<nav /g)).toHaveLength(1);
   });

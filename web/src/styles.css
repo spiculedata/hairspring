@@ -145,7 +145,12 @@ pre { max-width: 100%; overflow: auto; background: var(--card); border: 1px soli
   table.runs time { display: none; }
   .steps-note { display: block; font-size: .8rem; }
 }
+/* The narrowest phones: an id may take two lines, because the page must not scroll sideways. */
+@media (max-width: 23rem) {
+  table.runs:not(.failures) .record-id { white-space: normal; overflow-wrap: anywhere; }
+}
 table.failures .failure-message { min-width: 14rem; }
+.target-name { min-width: 9rem; }
 table.failures td { overflow-wrap: anywhere; vertical-align: top; }
 /* Activity log: one titled line per event, with the raw event behind a disclosure. */
 ol.activity { list-style: none; padding: 0; margin: 0; max-height: 22rem; overflow: auto; }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Mark } from '../brand/Mark';
 import { START_PATH, navigate } from '../router';
 import { SearchBox } from '../search/SearchBox';
@@ -56,7 +56,23 @@ export function Layout({
 }) {
   // Narrow windows only: the stylesheet always shows the navigation on a wide one. Following a link closes it.
   const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => setMenuOpen(false), [path]);
+  const main = useRef<HTMLElement>(null);
+  const shownPath = useRef(path);
+  useEffect(() => {
+    setMenuOpen(false);
+    if (shownPath.current === path) return;
+    shownPath.current = path;
+    // The link that was followed is gone with its page. Without this a keyboard reader would start again at the top bar.
+    if (document.activeElement === null || document.activeElement === document.body) main.current?.focus({ preventScroll: true });
+  }, [path]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
   return (
     <>
       <a className="skip-link" href="#main">
@@ -112,7 +128,7 @@ export function Layout({
           </nav>
           <ThemeSwitch />
         </div>
-        <main id="main" tabIndex={-1}>
+        <main id="main" tabIndex={-1} ref={main}>
           {children}
         </main>
       </div>

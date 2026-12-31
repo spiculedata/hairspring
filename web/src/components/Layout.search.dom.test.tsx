@@ -61,4 +61,41 @@ describe('the Menu button of a narrow window', () => {
     expect(menu.getAttribute('aria-expanded')).toBe('false');
     expect(rail.className).not.toContain('rail-open');
   });
+
+  it('closes with Escape, and leaves the button focused', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
+    render(<Layout path="/">body</Layout>);
+    await settle();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    menu.focus();
+    fireEvent.click(menu);
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
+describe('where the focus goes when a link is followed', () => {
+  const mounted = async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
+    const view = render(<Layout path="/runs"><a href="/x">a run</a></Layout>);
+    await settle();
+    return view;
+  };
+
+  it('goes to the new page when the link went with the old one', async () => {
+    const { rerender } = await mounted();
+    expect(document.activeElement).toBe(document.body);
+    screen.getByRole('link', { name: 'a run' }).focus();
+    rerender(<Layout path="/runs/run_1"><p>the run</p></Layout>);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
+  it('stays on a control that is still there', async () => {
+    const { rerender } = await mounted();
+    const link = screen.getByRole('link', { name: 'Targets' });
+    link.focus();
+    rerender(<Layout path="/targets"><p>targets</p></Layout>);
+    expect(document.activeElement).toBe(link);
+  });
 });

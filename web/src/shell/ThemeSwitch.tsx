@@ -8,7 +8,7 @@ export function ThemeSwitch() {
   const [mode, setMode] = useState<ThemeMode>(() => readStoredTheme());
   useEffect(() => applyTheme(mode), [mode]);
   return (
-    <div className="theme-switch" role="group" aria-label="Colour theme">
+    <div className="theme-switch" role="region" aria-label="Colour theme">
       {THEME_MODES.map((m) => (
         <button
           key={m}

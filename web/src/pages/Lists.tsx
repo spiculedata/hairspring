@@ -25,7 +25,7 @@ export function Targets() {
           <tbody>
             {(t.data ?? []).map((x) => (
               <tr key={x.name}>
-                <td>
+                <td className="target-name">
                   <strong>{x.name}</strong>
                   <div><Link to={startPath(x.name)}>Start a run<span className="sr-only">{` of ${x.name}`}</span></Link></div>
                 </td>
