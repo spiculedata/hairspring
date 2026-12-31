@@ -1,4 +1,4 @@
-/* The second look at the seed. See hs_branch.h. */
+/* The second look at what the machine was given. See hs_branch.h. */
 #include "hs_branch.h"
 
 #include "hs_console.h"
@@ -17,7 +17,8 @@
 #define FW_ENTRY_BYTES 64
 #define FW_NAME_AT 8
 #define SEED_NAME "opt/hs/seed"
-#define SEED_WIDTH 20
+#define LOOK_NAME "opt/hs/look"
+#define FIELD_WIDTH 20
 #define WANTED "seed\n"
 
 int hs_branch_wanted(const char *path)
@@ -56,31 +57,48 @@ static void read_bytes(const struct hs_ops *ops, unsigned char *out, size_t n)
 		out[i] = ops->inb(FW_DATA);
 }
 
-/* The key of the seed's field from the device's directory, or 0. */
-static uint16_t find_seed(const struct hs_ops *ops)
+/* The keys of the two fields from the device's directory; one that is not there stays 0. */
+static void find_fields(hs_branch *b)
 {
 	unsigned char head[4];
 	unsigned char entry[FW_ENTRY_BYTES];
+	const char *name = (const char *)entry + FW_NAME_AT;
 	uint32_t count;
 	uint32_t i;
-	uint16_t key = 0;
 
-	ops->outw(FW_DIR, FW_SEL);
-	read_bytes(ops, head, sizeof(head));
+	b->ops->outw(FW_DIR, FW_SEL);
+	read_bytes(b->ops, head, sizeof(head));
 	count = ((uint32_t)head[0] << 24) | ((uint32_t)head[1] << 16) | ((uint32_t)head[2] << 8) | head[3];
 	for (i = 0; i < count; i++) {
-		read_bytes(ops, entry, sizeof(entry));
-		if (strncmp((const char *)entry + FW_NAME_AT, SEED_NAME, FW_ENTRY_BYTES - FW_NAME_AT) == 0)
-			key = (uint16_t)((entry[4] << 8) | entry[5]);
+		uint16_t key;
+
+		read_bytes(b->ops, entry, sizeof(entry));
+		key = (uint16_t)((entry[4] << 8) | entry[5]);
+		if (strncmp(name, LOOK_NAME, FW_ENTRY_BYTES - FW_NAME_AT) == 0)
+			b->select = key;
+		else if (strncmp(name, SEED_NAME, FW_ENTRY_BYTES - FW_NAME_AT) == 0)
+			b->seed_select = key;
 	}
-	return key;
+}
+
+/* A field of twenty digits as a number and as text without the leading zeros. 0, or -1. */
+static int read_number(const struct hs_ops *ops, uint16_t select, char *text, uint64_t *value)
+{
+	char field[FIELD_WIDTH + 1];
+
+	if (select == 0)
+		return -1;
+	ops->outw(select, FW_SEL);
+	read_bytes(ops, (unsigned char *)field, FIELD_WIDTH);
+	field[FIELD_WIDTH] = '\0';
+	return hs_ready_seed_text(field, text) != 0 || hs_parse_seed(text, value) != 0 ? -1 : 0;
 }
 
 int hs_branch_look(hs_branch *b, char *seed_text)
 {
-	char field[SEED_WIDTH + 1];
 	char text[HS_BRANCH_SEED_TEXT];
 	char line[48];
+	uint64_t number;
 	uint64_t seed;
 	long long now = b->ops->vtime_ns();
 
@@ -89,16 +107,14 @@ int hs_branch_look(hs_branch *b, char *seed_text)
 	b->next_ns = now + HS_BRANCH_LOOK_NS;
 	/* The directory is walked once: a look costs one selection and the field's twenty bytes. */
 	if (b->select == 0)
-		b->select = find_seed(b->ops);
-	if (b->select == 0)
+		find_fields(b);
+	if (read_number(b->ops, b->select, text, &number) != 0)
 		return -1;
-	b->ops->outw(b->select, FW_SEL);
-	read_bytes(b->ops, (unsigned char *)field, SEED_WIDTH);
-	field[SEED_WIDTH] = '\0';
-	if (hs_ready_seed_text(field, text) != 0 || hs_parse_seed(text, &seed) != 0)
-		return -1;
-	if (seed == b->seed)
+	if (number == b->number)
 		return 0;
+	if (read_number(b->ops, b->seed_select, text, &seed) != 0)
+		return -1;
+	b->number = number;
 	b->seed = seed;
 	memcpy(seed_text, text, sizeof(text));
 	(void)snprintf(line, sizeof(line), "HS_BRANCH %s", text);

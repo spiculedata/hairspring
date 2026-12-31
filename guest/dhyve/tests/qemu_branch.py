@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The launcher's second look at its seed, in a real kernel under QEMU, for FUNCTION ONLY: a machine is saved while the
-program runs (QEMU's own migration to a file) and is started again from there with the same seed or another one in the fw_cfg
-field. QEMU's time is not deterministic, so nothing here says that two runs are equal; the machine tests show that.
+program runs (QEMU's own migration to a file) and is started again from there with the same or another number in opt/hs/look. QEMU's time is not deterministic, so nothing here says that two runs are equal; the machine tests show that.
 
 Needs an image built with `build_image.sh --branch-points --test-programs`.
   qemu_branch.py --image-dir DIR --kernel VMLINUZ --cc MUSL_CC --scratch NEW_DIR [--qemu QEMU]"""
@@ -27,11 +26,11 @@ SAVE_AFTER = "tick 40 "
 class Machine:
     """One QEMU with a control socket. It is stopped by its own handle."""
 
-    def __init__(self, a, folder, initrd, seed, incoming=None):
+    def __init__(self, a, folder, initrd, seed, look, incoming=None):
         os.makedirs(folder)
         self.serial = os.path.join(folder, "serial.txt")
         # A socket's path is short, so it is named from inside its folder.
-        fw = {"runner": 1, "seed": seed, "job": seed, "trigger": 0}
+        fw = {"runner": 1, "seed": seed, "job": seed, "trigger": 0, "look": look}
         argv = [a.qemu, "-machine", "pc-q35-8.2", "-cpu", "IvyBridge-v1,-vme,-x2apic,-tsc-deadline", "-smp", "1", "-m", "256M",
                 "-accel", "tcg,thread=single", "-nic", "none", "-display", "none", "-monitor", "none", "-no-reboot",
                 "-serial", "file:serial.txt", "-qmp", "unix:qmp,server=on,wait=off"]
@@ -142,21 +141,21 @@ def case(a, mode, check):
     save = os.path.join(a.scratch, mode + ".save")
     machines = []
 
-    def machine(name, seed, incoming=None):
-        machines.append(Machine(a, os.path.join(a.scratch, mode + "-" + name), initrd, seed, incoming))
+    def machine(name, seed, look, incoming=None):
+        machines.append(Machine(a, os.path.join(a.scratch, mode + "-" + name), initrd, seed, look, incoming))
         return machines[-1]
 
     try:
-        first = machine("first", 42)
+        first = machine("first", 42, 0)
         first.wait_for(SAVE_AFTER)
         first.save(save)
         check(mode, "nothing is said before the save", "HS_BRANCH" not in first.text())
-        for name, seed in (("same", 42), ("other", 77), ("largest", 2**64 - 1)):
-            text = machine(name, seed, save).go_on().finish()
+        for name, seed, look in (("unchanged", 42, 0), ("same seed", 42, 1), ("other", 77, 1), ("largest", 2**64 - 1, 2**64 - 1)):
+            text = machine(name.replace(" ", "-"), seed, look, save).go_on().finish()
             said = re.findall(r"^HS_BRANCH .*$", text, re.M)
             check(mode, name + ": the program ran to its end", "tick 199 " in text and "HS_EXIT 0 0" in text)
             check(mode, name + ": it did not start again", "HS_READY" not in text and "HS_JOB" not in text and "tick 0 " not in text)
-            check(mode, name + ": said " + repr(said), said == ([] if seed == 42 else ["HS_BRANCH %d" % seed]))
+            check(mode, name + ": said " + repr(said), said == ([] if look == 0 else ["HS_BRANCH %d" % seed]))
             if mode == "ready":
                 check(mode, name + ": the program was given the seed", "program seed %d\n" % seed in text)
     finally:
