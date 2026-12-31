@@ -62,6 +62,7 @@ pub(crate) struct InUse<'a> {
     judged: bool,
     failed: bool,
     undecided: bool,
+    wrong_stop: bool,
 }
 
 impl InUse<'_> {
@@ -78,7 +79,9 @@ impl InUse<'_> {
     /// A trial from the save could not be judged, for `why`. A machine that did not stop where it was told to says nothing of the
     /// save, whose files are checked before every restore: such a trial counts neither for it nor against it.
     pub(crate) fn errored(&mut self, why: &InfraError) {
-        if why.kind != InfraKind::WrongStop {
+        if why.kind == InfraKind::WrongStop {
+            self.wrong_stop = true;
+        } else {
             self.failed();
         }
     }
@@ -102,6 +105,12 @@ impl Drop for InUse<'_> {
             return;
         }
         if !self.failed {
+            if self.wrong_stop {
+                self.session.say(format!(
+                    "no seed gave an answer from the kept save {}: the machine did not stop at the count it was told to, so the save was left; if this happens again, delete that directory and run again",
+                    self.dir.display()
+                ));
+            }
             return;
         }
         self.lease = None;
@@ -242,6 +251,7 @@ impl Store {
             judged: false,
             failed: false,
             undecided: false,
+            wrong_stop: false,
         }
     }
 

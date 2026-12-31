@@ -507,6 +507,11 @@ fn a_run_whose_every_machine_stopped_at_a_wrong_count_leaves_the_save() {
         assert_eq!(out.status, RunStatus::Error);
         assert_eq!(kept(&rig).len(), 1, "{from}: {notices:?}");
         assert!(!notices.iter().any(|l| l.contains("removed")), "{from}");
+        let dir = kept(&rig)[0].display().to_string();
+        let named: Vec<_> = notices.iter().filter(|l| l.contains(&dir)).collect();
+        assert_eq!(named.len(), 1, "{from}: {notices:?}");
+        assert!(named[0].contains("did not stop at the count"), "{named:?}");
+        assert!(!named[0].contains("hang"), "{named:?}");
     }
     passed(&rig, &spec, 100);
     // The save was good all along. (A second go has the first name of a stamp too, so `prepares` would count it.)
