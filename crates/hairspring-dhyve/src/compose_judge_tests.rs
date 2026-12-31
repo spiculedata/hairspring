@@ -7,6 +7,7 @@ pub(crate) fn shop() -> Project {
         names: ["db", "web", "check"].map(String::from).to_vec(),
         test: 2,
         has_check: vec![true, true, false],
+        is_job: vec![false; 3],
         pack_sha256: "ab".into(),
         base_sha256: "cd".into(),
     }
@@ -93,6 +94,43 @@ fn a_service_that_ends_is_a_finding_when_the_test_then_waits_for_ever() {
         );
         assert_eq!(judged.exit_code, None);
     }
+}
+
+#[test]
+fn a_service_that_others_wait_for_to_complete_may_end_with_0_and_with_nothing_else() {
+    let mut project = shop();
+    project.is_job[0] = true;
+    let verdict = |body: &str| {
+        let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\n{body}HS_EXIT 0 0\n");
+        let serial = parse(text.as_bytes(), false);
+        let judged = project.judge_log(&serial, false, LogEnd::Unchecked, 30);
+        judged.unwrap().verdict
+    };
+    assert_eq!(verdict("HS_SVC_END 0 0\n"), Verdict::Pass);
+    assert!(finding(verdict("HS_SVC_END 0 3\n")).starts_with("service db ended with code 3"));
+    assert!(finding(verdict("HS_SVC_END 1 0\n")).starts_with("service web ended with code 0"));
+}
+
+#[test]
+fn a_service_that_ended_before_the_save_is_no_finding() {
+    let console =
+        "HS_SVC 0 db\nO0 migrated\nHS_SVC_END 0 0\nHS_READY\nHS_JOB 1 rc=0\nHS_EXIT 0 0\n";
+    let judged = shop().judge_log(
+        &parse(console.as_bytes(), false),
+        false,
+        LogEnd::Unchecked,
+        30,
+    );
+    assert_eq!(judged.unwrap().verdict, Verdict::Pass);
+}
+
+#[test]
+fn which_services_do_one_job_is_read_from_the_plan() {
+    let text = "hs-plan 1\nservice 0 job service\nimage 0\narg a\ncwd /\nuser 0 0\nhostname job\n\
+        service 1 web service\nimage 0\narg a\ncwd /\nuser 0 0\nhostname web\n\
+        service 2 check test\nimage 0\narg a\ncwd /\nuser 0 0\nhostname check\nafter 0 completed\nafter 1 started\nend\n";
+    let plan = hairspring_pack::plan::Plan::parse(text).unwrap();
+    assert_eq!(jobs(&plan.services), [true, false, false]);
 }
 
 #[test]

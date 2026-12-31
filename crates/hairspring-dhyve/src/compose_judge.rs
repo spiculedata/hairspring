@@ -12,7 +12,7 @@ use crate::session::Ended;
 use crate::trial::TrialRun;
 use crate::user_judge::{end_agrees, shown_up_to, MANY_EXITS, STRAY_TEXT, UNREADABLE_TEXT};
 use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
-use hairspring_pack::plan::{Role, Service};
+use hairspring_pack::plan::{Role, Service, Until};
 
 /// What of the pack the judge and the messages need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub(crate) struct Project {
     pub test: usize,
     /// Which services have a health check.
     pub has_check: Vec<bool>,
+    /// Which services do one job: another service waits until they have ended with 0.
+    pub is_job: Vec<bool>,
     pub pack_sha256: String,
     /// The guest image that the project's files were added to.
     pub base_sha256: String,
@@ -48,6 +50,15 @@ pub(crate) fn code_text(code: i32) -> String {
     }
 }
 
+/// Which services another one waits for until they have completed.
+fn jobs(services: &[Service]) -> Vec<bool> {
+    let is_job = |n| {
+        let waits = |s: &Service| s.after.contains(&(n, Until::Completed));
+        services.iter().any(waits)
+    };
+    (0..services.len()).map(is_job).collect()
+}
+
 impl Project {
     pub(crate) fn new(pack: &Pack, base_sha256: String) -> Project {
         let services = &pack.plan.services;
@@ -56,6 +67,7 @@ impl Project {
             names: services.iter().map(|s| s.name.clone()).collect(),
             test: services.iter().position(is_test).unwrap_or_default(),
             has_check: services.iter().map(|s| s.health.is_some()).collect(),
+            is_job: jobs(services),
             pack_sha256: pack.sha256.clone(),
             base_sha256,
         }
@@ -108,7 +120,10 @@ impl Project {
                     "service {name} used all the memory it may have, and a process of it was killed{words}"
                 ));
             }
-            let code = service.end.filter(|_| n != self.test)?;
+            let is_done = |code| self.is_job[n] && code == 0;
+            let code = service
+                .end
+                .filter(|code| n != self.test && !is_done(*code))?;
             Some(format!(
                 "service {name} ended with {} while the test was running{words}",
                 code_text(code)

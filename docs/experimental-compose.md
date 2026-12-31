@@ -230,7 +230,8 @@ the project.
 |---|---|
 | The test ended with 0, and every other service was still running | pass |
 | The test ended with another status, or by a signal | finding, with its last line: `service check ended with code 1: "order 17 was paid twice"` |
-| Another service ended by itself, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
+| A service that another one waits for with `service_completed_successfully` ended with 0 | no finding |
+| Any other service ended by itself after the save, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
 | A service reported a failed property or printed a line that starts with `HAIRSPRING_VIOLATION` | finding, unless the seed's time ran out first |
 | A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
 | The whole guest ran out of memory | no answer: raise `memory_mib` |
