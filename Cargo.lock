@@ -763,6 +763,7 @@ dependencies = [
  "hairspring-engine",
  "hairspring-hermit",
  "hairspring-mcp",
+ "hairspring-pack",
  "hairspring-props",
  "hairspring-server",
  "hairspring-service",
@@ -778,6 +779,9 @@ name = "hairspring-compose"
 version = "0.1.0"
 dependencies = [
  "hairspring-core",
+ "hairspring-dhyve",
+ "hairspring-engine",
+ "hairspring-pack",
  "serde_json",
 ]
 
@@ -806,6 +810,7 @@ dependencies = [
  "hairspring-core",
  "hairspring-dhyve",
  "hairspring-engine",
+ "hairspring-pack",
  "hairspring-props",
  "miniz_oxide",
  "serde_json",
@@ -847,6 +852,13 @@ dependencies = [
  "hairspring-service",
  "hairspring-store",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hairspring-pack"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

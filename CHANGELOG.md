@@ -21,9 +21,10 @@
   run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
 - Experimental, off by default (build with `--features compose`): `hairspring compose check compose.yaml` says which keys of a Docker
   Compose file could be taken, which would have no effect and which are refused, with a reason for each. It asks
-  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password. It cannot
-  pack or run the services yet. Not covered by the support matrix; see
-  `docs/experimental-compose.md`.
+  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password.
+  `hairspring compose pack` copies a project's images, files and settings into one file. It builds, pulls and starts nothing, and
+  removes the containers it creates to read the images. That file holds the values of variables and secrets, so use test passwords
+  only. Nothing can run it yet. Not covered by the support matrix; see `docs/experimental-compose.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A

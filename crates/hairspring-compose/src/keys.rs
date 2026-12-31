@@ -46,7 +46,7 @@ pub(crate) const SERVICE: &Table = &[
     ("healthcheck", Look(|w, at, v| w.object(at, v, HEALTHCHECK))),
     ("hostname", Taken),
     ("user", Taken),
-    ("tmpfs", Taken),
+    ("tmpfs", Look(tmpfs)),
     ("read_only", Taken),
     ("init", Taken),
     ("volumes", Look(mounts::answer)),
@@ -54,7 +54,7 @@ pub(crate) const SERVICE: &Table = &[
         "volumes_from",
         Refused("name the volumes in both services instead"),
     ),
-    ("networks", Look(service_networks)),
+    ("networks", Look(|w, at, v| each(w, at, v, NETWORK_USE))),
     ("network_mode", Look(network_mode)),
     ("container_name", Taken),
     ("ports", Notice(NO_OUTSIDE)),
@@ -139,10 +139,12 @@ const FILE_OR_VARIABLE: &Table = &[
 const FILE_USE: &Table = &[
     ("source", Taken),
     ("target", Taken),
-    ("uid", Taken),
-    ("gid", Taken),
+    ("uid", Notice(ROOTS_FILE)),
+    ("gid", Notice(ROOTS_FILE)),
     ("mode", Taken),
 ];
+
+const ROOTS_FILE: &str = "has no effect: the file belongs to root, and every user can read it unless `mode` says otherwise";
 
 const DEPENDS_ON: &Table = &[
     ("condition", Look(condition)),
@@ -236,13 +238,6 @@ fn network_mode(walk: &mut Walk, at: &At, value: &Value) {
     }
 }
 
-fn service_networks(walk: &mut Walk, at: &At, value: &Value) {
-    for name in value.as_object().into_iter().flat_map(|m| m.keys()) {
-        walk.uses_network(name);
-    }
-    each(walk, at, value, NETWORK_USE);
-}
-
 fn condition(walk: &mut Walk, at: &At, value: &Value) {
     let known = [
         "service_started",
@@ -284,15 +279,22 @@ fn environment(walk: &mut Walk, at: &At, value: &Value) {
     }
 }
 
+/// The names lead nowhere: nothing outside can be reached, and the guest is given only the names of services.
 fn extra_hosts(walk: &mut Walk, at: &At, value: &Value) {
-    let Some(hosts) = value.as_array() else {
+    if !value.is_array() {
+        return walk.refuse(at, UNKNOWN_FORM);
+    }
+    walk.notice(at, "has no effect yet: a service knows only the names of other services, and cannot reach outside");
+}
+
+fn tmpfs(walk: &mut Walk, at: &At, value: &Value) {
+    let Some(items) = value.as_array() else {
         return walk.refuse(at, UNKNOWN_FORM);
     };
-    let to_host = |v: &Value| v.as_str().is_some_and(|s| s.ends_with("=host-gateway"));
-    if hosts.iter().any(to_host) {
-        walk.notice(
-            at,
-            "has a name for the computer that runs Docker (`host-gateway`). It leads nowhere: a service cannot reach outside",
-        );
+    if items
+        .iter()
+        .any(|v| v.as_str().is_some_and(|s| s.contains(':')))
+    {
+        walk.notice(at, mounts::NO_TMPFS_OPTIONS);
     }
 }

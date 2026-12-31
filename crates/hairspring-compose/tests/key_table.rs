@@ -101,7 +101,6 @@ fn ordinary_keys_are_taken_without_a_word() {
     assert_taken("init", json!(true));
     assert_taken("container_name", json!("web-1"));
     assert_taken("profiles", json!(["test"]));
-    assert_taken("extra_hosts", json!(["other=10.0.0.1"]));
     assert_taken("network_mode", json!("none"));
     assert_taken("networks", json!({"default": {"aliases": ["shop"]}}));
     assert_taken("scale", json!(1));
@@ -238,11 +237,28 @@ fn an_unset_variable_that_is_passed_on_is_counted_and_nothing_of_it_is_shown() {
 }
 
 #[test]
-fn the_name_of_the_docker_host_leads_nowhere_and_says_so() {
+fn extra_names_and_the_docker_host_lead_nowhere_and_say_so() {
+    for hosts in [
+        json!(["other=10.0.0.1"]),
+        json!(["host.docker.internal=host-gateway"]),
+    ] {
+        assert_notice("extra_hosts", hosts, "extra_hosts");
+    }
+}
+
+#[test]
+fn settings_that_the_guest_cannot_keep_yet_say_so() {
+    assert_notice("tmpfs", json!(["/run:size=64m,mode=1777", "/a"]), "tmpfs");
+    assert_refused("tmpfs", json!("/run"), "tmpfs");
     assert_notice(
-        "extra_hosts",
-        json!(["host.docker.internal=host-gateway", "other=10.0.0.1"]),
-        "extra_hosts",
+        "volumes",
+        json!([{"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10"}}]),
+        "volumes.tmpfs.size",
+    );
+    assert_notice(
+        "secrets",
+        json!([{"source": "s", "target": "/run/secrets/s", "uid": "5"}]),
+        "secrets.uid",
     );
 }
 
@@ -269,21 +285,16 @@ fn every_refusal_is_listed_not_only_the_first() {
 }
 
 #[test]
-fn one_network_is_taken_and_several_in_use_are_refused() {
-    let project = |second: &str| {
-        json!({
-            "networks": {"front": {"name": "p_front", "ipam": {}}, "back": {"name": "p_back", "driver": "bridge"}},
-            "services": {"web": {"image": "a", "networks": {"front": null}},
-                         "db": {"image": "b", "networks": {second: null}}}
-        })
-    };
-    assert!(answer(project("front")).refusals.is_empty());
-    let lines = refusals(&answer(project("back")));
-    assert_eq!(lines.len(), 1, "{lines:?}");
+fn several_networks_are_taken() {
+    let report = answer(json!({
+        "networks": {"front": {"name": "p_front", "ipam": {}}, "back": {"name": "p_back", "driver": "bridge"}},
+        "services": {"web": {"image": "a", "networks": {"front": null, "back": {"aliases": ["w"]}}},
+                     "db": {"image": "b", "networks": {"back": null}}}
+    }));
     assert_eq!(
-        lines[0],
-        "`networks` is not supported: the services use 2 networks (back, front). Hairspring cannot keep several networks \
-         apart, and joining them would hide a separation you asked for"
+        (report.refusals.len(), report.notices.len()),
+        (0, 0),
+        "{report:?}"
     );
 }
 
@@ -353,7 +364,7 @@ fn volumes_are_taken_and_unknown_kinds_are_refused() {
         json!([
             {"type": "volume", "source": "d", "target": "/d", "volume": {}},
             {"type": "volume", "target": "/anon", "read_only": true},
-            {"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10"}}
+            {"type": "tmpfs", "target": "/t", "tmpfs": {}}
         ]),
     );
     assert_refused(

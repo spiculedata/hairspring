@@ -51,8 +51,9 @@ The diagram leaves out the experimental dhyve backend, which is off by default a
 | `hairspring-store` | `Store` trait, SQLite, PostgreSQL, shared conformance suite | core |
 | `hairspring-service` | The only place that mutates run/job state; validates and sanitises worker results | engine, store |
 | `hairspring-hermit`, `hairspring-wasm` | Additional backends | engine |
-| `hairspring-dhyve` | The experimental dhyve backend (FreeBSD; off by default, not in the support matrix) | engine |
-| `hairspring-compose` | Answers each key of a Docker Compose project: taken, no effect or refused (experimental; off by default; runs nothing) | core |
+| `hairspring-dhyve` | The experimental dhyve backend (FreeBSD; off by default, not in the support matrix) | engine, pack |
+| `hairspring-compose` | Answers each key of a Docker Compose project, and packs a project into one file (experimental; off by default; starts nothing) | core, engine, dhyve, pack |
+| `hairspring-pack` | The formats of that file: tar, cpio, plan and manifest (experimental; no I/O of its own) | nothing |
 | `hairspring-props`, `hairspring-check`, `hairspring-pubsub` | The guest event protocol parser, verdicts and statistics (pure, no I/O); pure history checkers over recorded operations; the at-least-once pub/sub consumer model behind the built-in demos | core |
 | `hairspring-mcp`, `hairspring-server`, `hairspring-worker`, `hairspring-cli` | Front ends and plumbing | service |
 | `hairspring-dapr` | Simulated Dapr sidecar (a standalone supervisor binary) | core |
