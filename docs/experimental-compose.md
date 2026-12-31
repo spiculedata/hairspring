@@ -116,8 +116,8 @@ file gets its name only once it is whole.
 - Owners (as numbers), modes, times, links and hard links are kept. The files that Docker adds to every container get the time at
   which the image was made. The same images, files and settings give the same bytes.
 - Devices and FIFOs are left out, and sockets in a mounted folder, with a notice.
-- File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to listen
-  on a port below 1024.
+- File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to send
+  raw network packets. Listening on a port below 1024 needs none, as with Docker.
 - A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
   be able to write to them.
 - A secret or config from a file keeps the mode of that file, as with Docker Compose; a `mode` in the Compose file has no effect on it, with a notice.

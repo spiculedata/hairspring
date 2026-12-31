@@ -545,7 +545,7 @@ fn what_is_lost_is_said_on_the_screen_and_in_the_pack_without_a_path_of_this_com
     let kept = manifest["notices"].to_string();
     for text in [
         "lose their file capabilities, so",
-        "listen on a port below 1024: ping",
+        "send raw network packets: ping",
         "(the guest makes its own /dev): tty",
         "cannot be packed: ./conf/s",
         "uses ./conf, which is copied",
