@@ -37,7 +37,8 @@ pub struct ServeArgs {
     pub max_confirmations: usize,
     /// Experimental: callers with the admin role may run one command, or read one file out, in a copy of a finished
     /// trial's machine (`POST /api/runs/{id}/experiments`; dhyve targets with `branch_points = true`). The command is root
-    /// in that machine. Needs tokens and `--workers` above 0. Each request is recorded with who made it.
+    /// in that machine. Needs tokens and `--workers` above 0. Each request is recorded with who made it: the command
+    /// line is stored as typed and stays after `hairspring gc`, so put no password in it.
     #[arg(long)]
     pub allow_exec: bool,
     /// File with one `token:role` per line, optionally `token:role label` (alternative to the HAIRSPRING_TOKENS

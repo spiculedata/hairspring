@@ -537,7 +537,10 @@ not used as a result.
 never a result: it is in no list of runs or failures, no rate, report or bundle, and the run it starts from does not change.
 
 Every route here needs the `admin` role. `POST` answers `403` with `"code":"exec_disabled"` unless the server was started with `hairspring serve --allow-exec`,
-which is refused without tokens. The commands are root in the copy of the machine, and a command line can hold a secret: it is stored as it was sent.
+which is refused without tokens. The commands are root in the copy of the machine.
+
+**Put no password in a command.** The command line is stored in the results database as it was typed, every admin can read it there, and it stays after `hairspring gc`,
+also when the run itself was removed.
 
 `POST` takes `trial`, `at` (`{"branches": N}` or `{"after_line": {"text": "...", "occurrence": 1}}`, as for points) and one of
 
