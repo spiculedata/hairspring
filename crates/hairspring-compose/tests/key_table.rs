@@ -101,14 +101,14 @@ fn ordinary_keys_are_taken_without_a_word() {
     assert_taken("init", json!(true));
     assert_taken("container_name", json!("web-1"));
     assert_taken("profiles", json!(["test"]));
-    assert_taken("extra_hosts", json!(["other=10.0.0.1"]));
     assert_taken("network_mode", json!("none"));
     assert_taken("networks", json!({"default": {"aliases": ["shop"]}}));
     assert_taken("scale", json!(1));
+    assert_taken("mem_limit", json!("1073741824"));
     assert_taken("healthcheck", json!({"disable": true}));
     assert_taken(
         "healthcheck",
-        json!({"test": ["CMD", "ok"], "timeout": "5s", "retries": 3, "start_period": "1s"}),
+        json!({"test": ["CMD", "ok"], "timeout": "5s", "retries": 3, "start_period": "1s", "interval": "9s"}),
     );
     assert_taken(
         "secrets",
@@ -122,7 +122,6 @@ fn keys_without_an_effect_get_one_notice_each() {
         ("ports", json!([{"target": 80}])),
         ("expose", json!(["80"])),
         ("restart", json!("always")),
-        ("mem_limit", json!("1073741824")),
         ("pids_limit", json!(5)),
         ("ulimits", json!({"nofile": 5})),
         ("cpus", json!(0.5)),
@@ -171,16 +170,17 @@ fn keys_that_cannot_be_kept_are_refused() {
 fn keys_inside_a_key_are_answered_too() {
     assert_notice(
         "healthcheck",
-        json!({"test": ["CMD", "ok"], "interval": "1m0s"}),
-        "healthcheck.interval",
+        json!({"test": ["CMD", "ok"], "start_interval": "1s"}),
+        "healthcheck.start_interval",
     );
     assert_refused("healthcheck", json!({"new": 1}), "healthcheck.new");
     assert_notice(
         "deploy",
-        json!({"replicas": 1, "resources": {"limits": {"memory": "5"}}, "placement": {}}),
-        "deploy.resources.limits.memory",
+        json!({"replicas": 1, "resources": {"limits": {"memory": "5", "pids": 5}}, "placement": {}}),
+        "deploy.resources.limits.pids",
     );
     assert_refused("deploy", json!({"replicas": 2}), "deploy.replicas");
+    assert_refused("mem_limit", json!("half"), "mem_limit");
     assert_refused(
         "deploy",
         json!({"resources": {"reservations": {"memory": "5"}}}),
@@ -238,12 +238,26 @@ fn an_unset_variable_that_is_passed_on_is_counted_and_nothing_of_it_is_shown() {
 }
 
 #[test]
-fn the_name_of_the_docker_host_leads_nowhere_and_says_so() {
-    assert_notice(
-        "extra_hosts",
-        json!(["host.docker.internal=host-gateway", "other=10.0.0.1"]),
-        "extra_hosts",
-    );
+fn extra_names_are_taken_and_one_for_the_docker_host_leads_nowhere() {
+    assert_taken("extra_hosts", json!(["other=10.0.0.1", "six=fe80::2"]));
+    let gateway = json!(["host.docker.internal=host-gateway"]);
+    assert_notice("extra_hosts", gateway, "extra_hosts");
+    assert_refused("extra_hosts", json!(["other=elsewhere"]), "extra_hosts");
+}
+
+#[test]
+fn the_size_and_mode_of_a_folder_in_memory_are_taken() {
+    assert_taken("tmpfs", json!(["/run:size=64m,mode=1777", "/a", "/b:ro"]));
+    assert_notice("tmpfs", json!(["/run:uid=5"]), "tmpfs");
+    assert_refused("tmpfs", json!("/run"), "tmpfs");
+}
+
+#[test]
+fn the_owner_of_a_secret_is_a_number() {
+    let owned =
+        |uid: &str| json!([{"source": "s", "target": "/run/secrets/s", "uid": uid, "gid": "5"}]);
+    assert_taken("secrets", owned("103"));
+    assert_refused("secrets", owned("app"), "secrets.uid");
 }
 
 #[test]
@@ -269,21 +283,16 @@ fn every_refusal_is_listed_not_only_the_first() {
 }
 
 #[test]
-fn one_network_is_taken_and_several_in_use_are_refused() {
-    let project = |second: &str| {
-        json!({
-            "networks": {"front": {"name": "p_front", "ipam": {}}, "back": {"name": "p_back", "driver": "bridge"}},
-            "services": {"web": {"image": "a", "networks": {"front": null}},
-                         "db": {"image": "b", "networks": {second: null}}}
-        })
-    };
-    assert!(answer(project("front")).refusals.is_empty());
-    let lines = refusals(&answer(project("back")));
-    assert_eq!(lines.len(), 1, "{lines:?}");
+fn several_networks_are_taken() {
+    let report = answer(json!({
+        "networks": {"front": {"name": "p_front", "ipam": {}}, "back": {"name": "p_back", "driver": "bridge"}},
+        "services": {"web": {"image": "a", "networks": {"front": null, "back": {"aliases": ["w"]}}},
+                     "db": {"image": "b", "networks": {"back": null}}}
+    }));
     assert_eq!(
-        lines[0],
-        "`networks` is not supported: the services use 2 networks (back, front). Hairspring cannot keep several networks \
-         apart, and joining them would hide a separation you asked for"
+        (report.refusals.len(), report.notices.len()),
+        (0, 0),
+        "{report:?}"
     );
 }
 
@@ -353,7 +362,7 @@ fn volumes_are_taken_and_unknown_kinds_are_refused() {
         json!([
             {"type": "volume", "source": "d", "target": "/d", "volume": {}},
             {"type": "volume", "target": "/anon", "read_only": true},
-            {"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10"}}
+            {"type": "tmpfs", "target": "/t", "tmpfs": {"size": "10", "mode": 511}}
         ]),
     );
     assert_refused(
@@ -372,12 +381,19 @@ fn volumes_are_taken_and_unknown_kinds_are_refused() {
 fn a_folder_of_the_project_is_copied_with_a_notice() {
     let dir = folder("inside");
     std::fs::create_dir_all(dir.join("conf")).unwrap();
-    for source in [dir.join("conf"), dir.to_path_buf()] {
+    for (source, shown) in [
+        (dir.join("conf"), "uses ./conf, which is copied"),
+        (
+            dir.to_path_buf(),
+            "uses the project folder, which is copied",
+        ),
+    ] {
         let report = check(&bind(&source, true), &dir).unwrap();
         assert!(report.refusals.is_empty(), "{report:?}");
         let lines = notices(&report);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("copied"), "{lines:?}");
+        assert!(lines[0].contains(shown), "{lines:?}");
+        assert!(!lines[0].contains(dir.to_str().unwrap()), "{lines:?}");
     }
 }
 
@@ -529,7 +545,11 @@ fn a_secret_file_outside_the_project_is_taken_with_a_notice_that_names_it() {
     assert!(report.refusals.is_empty(), "{report:?}");
     let lines = notices(&report);
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains(file.to_str().unwrap()) && lines[0].contains("outside"));
+    let from_project = format!(
+        "uses ../{}/pw, which is outside",
+        other.file_name().unwrap().to_str().unwrap()
+    );
+    assert!(lines[0].contains(&from_project), "{lines:?}");
 }
 
 #[test]

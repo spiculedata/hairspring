@@ -1,8 +1,9 @@
-export type RunTabId = 'properties' | 'seeds' | 'failures' | 'activity';
+export type RunTabId = 'properties' | 'seeds' | 'output' | 'failures' | 'activity';
 
 export const RUN_TABS: readonly { id: RunTabId; label: string }[] = [
   { id: 'properties', label: 'Properties' },
   { id: 'seeds', label: 'Seeds and trials' },
+  { id: 'output', label: 'Output' },
   { id: 'failures', label: 'Failures' },
   { id: 'activity', label: 'Activity' },
 ];

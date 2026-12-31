@@ -156,6 +156,8 @@ To use your own program instead, run `hairspring init` for a starter `hairspring
   result stays as stored. `hairspring confirm` does the same.
 - `--format json`, `junit` or `sarif` writes the same result for other tools.
 - `hairspring results` lists stored runs. `hairspring show <run id>` shows one, including the properties it checked.
+- `hairspring search-output <run id> <text>` finds a text in what the trials of a run wrote, and counts the failed and passed trials that have
+  it. Trials that kept no output are counted apart. It exits 3 when no line has the text but not everything could be read. `--help` has the filters.
 - A small budget may or may not hit the race, depending on your machine and the budget. A pass with a small budget only
   tells you that those seeds didn't fail. You can raise `max_trials`, or run the `fixed` mode for comparison (the same
   program with a mutex).

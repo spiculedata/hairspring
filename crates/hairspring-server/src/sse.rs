@@ -58,12 +58,7 @@ pub async fn events(
     blocking(move || Ok(svc.store().get_run(&id)?))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    // Keyed like the rate limit: the token, or the client address when there are no tokens.
-    let caller_key = if s.auth.is_open() {
-        crate::ratelimit::anonymous_key(crate::client_ip(&s, peer, &headers))
-    } else {
-        caller.key.clone()
-    };
+    let caller_key = crate::caller_key(&s, peer, &headers, &caller);
     let caller_slot = s.caller_streams.try_acquire(caller_key).ok_or_else(|| {
         ApiError::new(
             axum::http::StatusCode::TOO_MANY_REQUESTS,

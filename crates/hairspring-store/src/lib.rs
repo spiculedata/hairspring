@@ -25,6 +25,8 @@ mod pg_lineage;
 #[cfg(feature = "postgres")]
 mod pg_listing;
 #[cfg(feature = "postgres")]
+mod pg_output_rows;
+#[cfg(feature = "postgres")]
 mod pg_retention;
 #[cfg(feature = "postgres")]
 mod pg_run_end;
@@ -51,6 +53,7 @@ mod sqlite_index_check;
 mod sqlite_jobs;
 mod sqlite_lineage;
 mod sqlite_listing;
+mod sqlite_output_rows;
 mod sqlite_process;
 mod sqlite_read_pool;
 mod sqlite_retention;
@@ -299,6 +302,14 @@ pub trait Store: Send + Sync {
         after_seq: Option<u64>,
         limit: u32,
     ) -> Result<Vec<TrialStripRow>>;
+    /// The verdict, flags and output reference of each trial, in sequence order, after `after_seq` when given. Like the
+    /// strip rows it reads neither the digest nor the output itself.
+    fn list_trial_output_rows(
+        &self,
+        run_id: &str,
+        after_seq: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<TrialOutputRow>>;
     fn get_catalog(&self, run_id: &str) -> Result<Vec<CatalogRowRecord>>;
     fn list_run_properties(&self, run_id: &str) -> Result<Vec<RunPropertyRow>>;
     /// The workers that reported trials for the run, with whether all of their rows were from a trusted worker.

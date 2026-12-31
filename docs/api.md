@@ -65,8 +65,10 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/properties` | `read` | the property table (parameters `status`, `kind`, `q`, `sort`, `cursor`, `limit`) |
 | `GET /api/runs/{id}/properties/{idx}` | `read` | one property, with a page of seeds |
 | `GET /api/runs/{id}/trials` | `read` | judged trials (parameters `verdict` (`pass`, `violation`, `inconclusive`, `cut`, `unusable` or `infra`; `cut` is its own value, never listed under `inconclusive`), `fails`, `hits`, `misses`, `degraded`, `perturbing`, `fp`, `seed`, `cursor`, `limit`) |
-| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true when more was or may have been lost before it was recorded |
-| `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download |
+| `GET /api/runs/{id}/trials/{seq}` | `read` | one trial; `output_omitted_bytes` is what was cut from the middle of each kept stream, and `output_incomplete` is true, and otherwise left out, when more was or may have been lost before it was recorded |
+| `GET /api/runs/{id}/trials/{seq}/output/{stream}` | `read` | a trial's kept output as a plain-text download; `?service=N` for the N-th other service of a trial that ran several |
+| `GET /api/runs/{id}/output/search?q=...` | `read` | [the lines of the run's kept output that have a text](#searching-a-runs-output) |
+| `GET /api/runs/{id}/output/seeds?q=...` | `read` | [which trials have the text, which do not and which cannot be told](#searching-a-runs-output) |
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
 | `GET /api/runs/{id}/coverage` | `read` | cumulative coverage over trials |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
@@ -348,6 +350,77 @@ and `q=pubsub` on the same server:
 The web UI's top-bar search box uses this endpoint. What each group costs a server is in the "Search" section of
 [architecture.md](architecture.md#search).
 
+## Searching a run's output
+
+Role `read`, the same as reading one trial's output. Two endpoints look for a text in what the trials of one run wrote to
+standard output and standard error:
+
+- `GET /api/runs/{id}/output/search` lists the matching lines, each with the lines around it;
+- `GET /api/runs/{id}/output/seeds` lists the trials, each `present`, `absent` or `unknown`.
+
+| Parameter | Value |
+|---|---|
+| `q` | the text, 1 to 200 characters. A tab can be sent as it is. Other control characters, and the zero-width and direction characters, are refused as they are; write them as answers show them, for example `\u{1B}` or `\u{200B}`, which finds the character and also that spelling. It is looked for within one line, as plain text: it is not a pattern |
+| `ignore_case` | `true` or `false` (the default) |
+| `verdict` | only trials with this verdict, the values of the trials list |
+| `stream` | `stdout` or `stderr`; both when it is left out |
+| `seed` | only the trial that ran this seed |
+| `context` | lines shown before and after a match, 0 to 5 (default 1); used by `search` only |
+| `limit` | matching lines in a page (default 50, at most 200), or trials for `seeds` (default 500, at most 2000) |
+| `cursor` | `next_cursor` of the page before, unchanged |
+
+A line in `hits`, from a scratch server (one line here, wrapped for reading):
+
+```json
+{"class":"violation","group":"failed","guest":{"after":" update of key 17","after_cut":false,"before":"worker 3 ",
+ "before_cut":false,"context_after":[{"cut":false,"line":1201,"text":"step 1201 ok"}],
+ "context_before":[{"cut":false,"line":1199,"text":"step 1199 ok"}],"matched":"lost"},"line":1200,"matches":1,
+ "path":"/runs/run_5409fa7b93e70505/trials/1?stream=stdout&line=1200","seed":"11","seq":1,"stream":"stdout","verdict":"violation"}
+```
+
+- `path` is the page of the web UI that opens the trial's output at that line. `line` counts the kept lines of the stream
+  from 1. `matches` is how often the text is in the line; the first place is shown.
+- `group` is `failed` (a violation), `passed` (a pass that counts), or `other` (no answer, or a trial that is left out of the
+  rates).
+- Text from the program is under `guest`. Control characters and the characters that change the direction of text are
+  written out, for example `\u{1B}`. At most 160 characters are shown on each side of the match and 240 of a line around
+  it; `before_cut`, `after_cut` and `cut` say when there was more.
+
+**What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
+its beginning, and the `sim` and `wasm` backends keep no output. What a `dhyve` target (experimental) printed before it said
+`ready` is in no trial's output. Lines that start with `hermit:` are dropped from what a
+`process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
+`trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance
+was used up) and `unreadable`. In `seeds`, a trial is `absent` only when all of its output was read; otherwise it is
+`unknown`, with the reason in `why` (`not_kept`, `over_allowance`, `unreadable`, `stream_missing`, `cut`, or `lost` when output was lost before it was recorded and nobody
+knows how much). A stream whose
+length is exactly one at which the recorder cuts is taken as cut, because that cut is not recorded. `run` has the run's
+`state`, whether it is `finished`, and `trials_run` beside `trials_stored`. `run.incomplete` says why the stored trials may not be
+all that ran: `not_finished`, `ended_in_error`, `cancelled`, `not_stored` or `count_unknown`, and `null` when they are.
+
+**When "none" is an answer.** Each page of `seeds` has `unread`: `null` when all that was asked for was read, or else the reason (one of
+`run.incomplete`, or `output_not_read`). No trial has the text only when `unread` is `null` on every page to the last, at least
+one trial was looked at and none is `present`. With `verdict`, `stream` or `seed` that is an answer about those trials and that
+stream only.
+
+**Pages and limits.** One request reads at most 64 MiB and starts no further trial after 2 seconds. `stopped` says why a
+page ended before the last trial (`page`, `bytes`, `time` or `trials`) and is `null` at the end. A page can therefore have
+no hits and still have a `next_cursor`: the search is over only when `next_cursor` is `null`. A server runs at most 4 of these
+searches at once, and at most 2 for one caller (a token, or an address when the server has no tokens). One more is a `429` with
+`Retry-After: 2`.
+
+**Several services.** A trial whose guest ran several services can have a record with the output of each. All of them are searched. A
+line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
+`&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
+only program. No backend stores such records today. `GET /api/runs/{id}/trials/{seq}` lists the other services in
+`output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. Both are left out when they do not apply.
+
+**Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
+No time order between the two streams, or between threads or processes that share one, is recorded, so none is given.
+
+A 400 names the parameter and never repeats the text. Both endpoints answer as [NDJSON](ndjson.md) too.
+`hairspring search-output` does the same search on the command line.
+
 ## Paging and filters
 
 `GET /api/runs` and `GET /api/failures` need the `read` role and list newest first.
@@ -496,6 +569,8 @@ sent beyond a short, single-line, sanitised piece. A `429` and the `503` carry a
 | 429 | the per-client rate limit (default 1200 requests a minute) | `rate limit exceeded`, `Retry-After: 60` |
 | 429 | too many replays at once (default 2, `--max-replays`) | `too many replays are running; try again shortly`, `Retry-After: 5` |
 | 429 | too many confirmations at once (`--max-confirmations`) | `too many confirmations are running; try again shortly`, `Retry-After: 30` |
+| 429 | 4 searches of a run's output are already running | `too many output searches are running; try again shortly`, `Retry-After: 2` |
+| 429 | 2 searches of a run's output are already running for this caller | `too many output searches are running for this caller; try again shortly`, `Retry-After: 2` |
 | 429 | too many open event streams | `too many open event streams` or `too many open event streams for this caller` |
 | 429 | a token registered too many workers in an hour (default 100, `--register-limit`) | `worker registration limit reached for this token`, `Retry-After: 3600` |
 | 500 | an internal error | `internal error`; the detail is logged by the server, never returned |

@@ -129,12 +129,26 @@ export interface ScheduleData {
 
 export type StreamName = 'stdout' | 'stderr';
 
-export interface TrialDetailResponse {
+/** What one program of a trial printed, without the text. */
+export interface OutputPart {
+  output_streams: readonly StreamName[];
+  output_omitted_bytes: { stdout: number; stderr: number };
+  /** Output was or may have been lost before it was recorded, nobody knows how much. */
+  output_incomplete?: boolean;
+}
+
+/** One other service of a guest that runs several. Its name is untrusted. */
+export interface ServiceOutput extends OutputPart {
+  service: number;
+  guest: { name: string };
+}
+
+export interface TrialDetailResponse extends OutputPart {
   run_id: string;
   trial: TrialRow;
   guest: { detail: KeptRecord | null; schedule: ScheduleData | null };
-  output_streams: readonly StreamName[];
-  output_omitted_bytes: { stdout: number; stderr: number };
+  /** The other services; the output fields above are then the test service's. Absent when there is one program. */
+  output_services?: readonly ServiceOutput[];
   guest_note: string;
 }
 
@@ -144,6 +158,8 @@ export interface TrialPageResponse {
   next_cursor: string | null;
 }
 
+const isServiceOutput = (v: unknown): boolean =>
+  isObject(v) && typeof v.service === 'number' && isObject(v.guest) && typeof v.guest.name === 'string' && Array.isArray(v.output_streams) && isObject(v.output_omitted_bytes);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function isKeptRecord(v: unknown): boolean {
@@ -161,6 +177,7 @@ export function isTrialDetail(v: unknown): v is TrialDetailResponse {
   if (!isObject(v) || !isObject(v.trial) || !isObject(v.guest) || !isObject(v.output_omitted_bytes)) return false;
   if (typeof v.trial.seed !== 'string' || typeof v.trial.verdict !== 'string' || !isObject(v.trial.guest)) return false;
   if (!Array.isArray(v.output_streams)) return false;
+  if (v.output_services !== undefined && !(Array.isArray(v.output_services) && v.output_services.every(isServiceOutput))) return false;
   return v.guest.detail === null || v.guest.detail === undefined ? true : isKeptRecord(v.guest.detail);
 }
 

@@ -321,7 +321,7 @@ fn a_kept_trial_reports_its_schedule_fields_and_how_much_output_was_cut() {
     );
     let json = serde_json::to_value(&d).unwrap();
     assert!(json["guest"]["schedule"]["sched_turns"].is_u64());
-    assert_eq!(json["output_incomplete"], false);
+    assert!(json.get("output_incomplete").is_none());
 }
 
 #[test]
