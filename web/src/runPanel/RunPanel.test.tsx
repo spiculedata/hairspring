@@ -43,12 +43,11 @@ describe('RunPanel', () => {
     expect(html).not.toContain('run-panel-warning');
   });
 
-  it('has the two headings and the outcome badge', () => {
+  it('has the two headings, and leaves the state to the title of the page', () => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion({ kind: 'complete' })} />);
     expect(text(html)).toContain('What this run shows');
     expect(text(html)).toContain('What it does not show');
-    expect(html).toContain('badge');
-    expect(text(html)).toContain('No failure seen');
+    expect(html).not.toContain('class="badge');
   });
 
   it.each<[string, RunCompletion]>([
@@ -58,6 +57,7 @@ describe('RunPanel', () => {
     ['time_or_step_limited', { kind: 'time_or_step_limited', trials_run: 2, trials_budget: 30 }],
     ['ended_early', { kind: 'ended_early' }],
     ['digest_allowance_used_up', { kind: 'digest_allowance_used_up' }],
+    ['rows_refused', { kind: 'rows_refused' }],
     ['aborted', { kind: 'aborted' }],
   ])('renders a non-empty list on each side for completion %s', (_n, completion) => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion(completion)} />);
@@ -94,15 +94,13 @@ describe('RunPanel', () => {
     expect(text(two)).toContain('2 properties failed; any rate is in the property table.');
   });
 
-  it('renders zero trials as nothing run, with a neutral badge', () => {
+  it('renders zero trials as nothing run', () => {
     const html = renderToString(<RunPanel detail={detail({ trials: 0 })} page={withCompletion({ kind: 'complete' })} />);
     expect(text(html)).toContain('No trials were run.');
-    expect(html).not.toContain('badge-good');
   });
 
   it('renders before the property page has loaded without a pass-looking claim', () => {
     const html = renderToString(<RunPanel detail={detail()} page={undefined} />);
-    expect(html).not.toContain('badge-good');
     expect(text(html)).not.toContain('none of them failed');
     expect(text(html)).toContain('How the run ended: its completion has not loaded.');
   });

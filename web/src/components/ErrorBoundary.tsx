@@ -7,7 +7,7 @@ export function ErrorNotice({ label, message, onRetry }: { label: string; messag
         {`${label} could not be shown: ${message}`}
       </p>
       {onRetry && (
-        <button type="button" onClick={onRetry} aria-label={`Retry ${label}`}>
+        <button type="button" className="secondary" onClick={onRetry} aria-label={`Retry ${label}`}>
           Retry
         </button>
       )}

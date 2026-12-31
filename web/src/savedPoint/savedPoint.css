@@ -18,7 +18,7 @@
 
 .point-code-v { --point-colour: var(--fail); }
 .point-code-x, .point-code-i { --point-colour: var(--gap); }
-.point-code-p { --point-colour: var(--pass); }
+.point-code-p { --point-colour: var(--neutral); }
 .point-code-x::after, .point-code-i::after, .point-code-u::after { border-top-style: dashed; }
 .point-code-none::after { border-top-style: dotted; }
 

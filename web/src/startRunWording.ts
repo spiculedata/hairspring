@@ -27,3 +27,6 @@ export const TRIALS_PLACEHOLDER = "the target's own";
 export const START_RUN = 'Start run';
 export const START_SWEEP = 'Start sweep';
 export const STARTING = 'Starting…';
+
+export const START_INTRO = 'Choose what to run and what you want to know. The run\'s own page opens as soon as the server accepts it.';
+export const START_NO_TARGETS = 'This server lists no targets, so there is nothing to start. Add one to its hairspring.toml and start the server again.';

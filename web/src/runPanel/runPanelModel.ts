@@ -54,6 +54,7 @@ function isStoppedEarly(i: RunPanelInput): boolean {
     case 'aborted':
     case 'ended_early':
     case 'digest_allowance_used_up':
+    case 'rows_refused':
       return true;
     case 'time_or_step_limited':
       return i.completion.trials_budget > 0 && i.completion.trials_run < i.completion.trials_budget;
@@ -99,13 +100,12 @@ function sweepWithSummary(i: RunPanelInput, s: SweepSummary): RunPanelModel {
   if (s.violations === 0) {
     // The counts and the run disagree: say the counts and make no claim.
     if (hasFailure(i)) return { shows: [w.trialsRan(s.trials), ...failureLines(i)], doesNotShow: only([w.SWEEP_DISAGREES_NOT, apart]) };
-    return { shows: [w.trialsRan(s.trials), w.sweepNoFailure(rated)], doesNotShow: only([w.SWEEP_NO_FAILURE_NOT, apart]) };
+    return { shows: [w.sweepCounts(s.trials, s.passes, 0)], doesNotShow: only([w.SWEEP_NO_FAILURE_NOT, apart]) };
   }
   const seed = i.firstFailingSeed ?? s.first_failing_seeds[0];
   return {
     shows: only([
       w.sweepCounts(s.trials, s.passes, s.violations),
-      w.ratedFailed(s.violations, rated),
       seed ? w.firstFailingSeed(seed) : undefined,
       ...rateLines(i),
     ]),

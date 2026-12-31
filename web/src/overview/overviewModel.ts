@@ -17,6 +17,23 @@ export function attentionRuns(runs: readonly Run[], limit: number): Run[] {
   return newestFirst(runs.filter((r) => ATTENTION_STATES.includes(r.state))).slice(0, limit);
 }
 
+const DAY_MS = 86_400_000;
+
+export interface LastDay {
+  readonly failed: number;
+  /** The list ends within the last day, so older runs of the day may be missing from the count. */
+  readonly atLeast: boolean;
+  /** The newest run that failed or ended in an error, whenever it was. */
+  readonly newest: Run | undefined;
+}
+
+/** What failed in the last 24 hours among the newest runs. `limit` is how many runs were asked for. */
+export function lastDay(runs: readonly Run[], limit: number, now: number): LastDay {
+  const isNew = (r: Run) => r.created_at > now - DAY_MS;
+  const failed = attentionRuns(runs, runs.length);
+  return { failed: failed.filter(isNew).length, atLeast: runs.length >= limit && runs.every(isNew), newest: failed[0] };
+}
+
 /** The newest `limit` runs of any state. */
 export function recentRuns(runs: readonly Run[], limit: number): Run[] {
   return newestFirst(runs).slice(0, limit);

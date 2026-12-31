@@ -1,8 +1,7 @@
-import { StatusBadge } from '../components/StatusBadge';
 import type { PropertyPage, RateCellData, RunDetail } from '../types';
 import './runPanel.css';
 import { runPanelModel, type RunPanelInput } from './runPanelModel';
-import { DOES_NOT_SHOW_HEADING, OUTCOME_LABEL, PANEL_LABEL, SHOWS_HEADING } from './runPanelWording';
+import { DOES_NOT_SHOW_HEADING, PANEL_LABEL, SHOWS_HEADING } from './runPanelWording';
 
 /** The rate cells of the failed properties on the loaded page. Property ids and messages are not read: they are guest text. */
 function failedRates(page: PropertyPage | undefined): RateCellData[] {
@@ -47,16 +46,12 @@ function Sentences({ heading, lines }: { heading: string; lines: readonly string
 
 /**
  * What this run shows and what it does not, in sentences built only from the server's run detail and property page.
- * The sentences are in runPanelModel.ts; the words are in runPanelWording.ts.
+ * The run's state is in the page's title, above. The sentences are in runPanelModel.ts; the words are in runPanelWording.ts.
  */
 export function RunPanel({ detail, page }: { detail: RunDetail; page: PropertyPage | undefined }) {
   const { shows, doesNotShow } = runPanelModel(panelInput(detail, page));
   return (
     <section className="card run-panel" aria-label={PANEL_LABEL}>
-      <p className="run-panel-outcome">
-        <span className="muted">{OUTCOME_LABEL}: </span>
-        <StatusBadge kind="run" state={detail.run.state} trials={detail.run.trials} completion={page?.header.completion} />
-      </p>
       {(detail.warnings ?? []).map((w) => (
         <p key={w} className="run-panel-warning" role="note">
           <strong>Warning: </strong>

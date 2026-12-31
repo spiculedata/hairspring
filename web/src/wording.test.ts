@@ -142,6 +142,7 @@ describe('fixed phrases', () => {
     expect(unmetSuppressedReason({ kind: 'stopped_at_first_failure' }, false)).toMatch(/stopped at its first failure/);
     expect(unmetSuppressedReason({ kind: 'complete' }, true)).toMatch(/incomplete/);
     expect(unmetSuppressedReason({ kind: 'digest_allowance_used_up' }, false)).toMatch(/incomplete/);
+    expect(unmetSuppressedReason({ kind: 'rows_refused' }, true)).toMatch(/not stored as sent/);
     expect(unmetSuppressedReason({ kind: 'running' }, false)).toMatch(/not finished/);
     expect(
       unmetSuppressedReason({ kind: 'time_or_step_limited', trials_run: 3, trials_budget: 10 }, false, true),
@@ -182,7 +183,7 @@ describe('F16: the empty failures text is generated, never a fixed all-clear', (
     expect(noFailuresText({ live: false, headline: 'No trial failed a property in 4,790 rated trials' })).toBe(
       'No trial failed a property in 4,790 rated trials',
     );
-    expect(noFailuresText({ live: false, headline: 'Nothing was rated: 0 rated trials' })).toBe('Nothing was rated: 0 rated trials');
+    expect(noFailuresText({ live: false, headline: 'No property was rated: 0 trials sent a property report that can be rated' })).toBe('No property was rated: 0 trials sent a property report that can be rated');
   });
   it('does not claim anything while the run is live', () => {
     expect(noFailuresText({ live: true, headline: undefined })).toBe('No failures reported yet.');

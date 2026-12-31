@@ -4,6 +4,7 @@ import { formatCount } from '../wording';
 import { ScrollRegion } from './ScrollRegion';
 import { GuestText } from './GuestText';
 import { Link } from './Layout';
+import { RecordLink } from './RecordLink';
 import { StatusBadge } from './StatusBadge';
 import { TimeStamp } from './TimeStamp';
 
@@ -36,7 +37,6 @@ export function FailuresTable({ failures }: { failures: readonly FailureSummary[
         <thead>
           <tr>
             <th>Failure</th>
-            <th>Target</th>
             {showState && <th>State</th>}
             <th>Message</th>
             <th>Run</th>
@@ -50,13 +50,12 @@ export function FailuresTable({ failures }: { failures: readonly FailureSummary[
             const to = failurePath(f.id);
             return (
               <tr key={f.id}>
-                <td>{to === undefined ? f.id : <Link to={to}>{f.id}</Link>}</td>
-                <td>{f.target}</td>
+                <td><RecordLink to={to} target={f.target} id={f.id} /></td>
                 {showState && <td>{f.finding === undefined ? null : <StatusBadge kind="finding" status={f.finding.status} />}</td>}
-                <td>
+                <td className="failure-message">
                   <GuestText text={f.message} max={MESSAGE_CHARS} expandable={false} />
                 </td>
-                <td>{RUN_ID_PLAIN.test(f.run_id) ? <Link to={runPath(f.run_id)}>{f.run_id}</Link> : f.run_id}</td>
+                <td>{RUN_ID_PLAIN.test(f.run_id) ? <Link to={runPath(f.run_id)}><code className="record-id">{f.run_id}</code></Link> : f.run_id}</td>
                 <td className="num opt">{formatCount(f.original_len)}</td>
                 <td className="num opt">{formatCount(f.shrunk_len)}</td>
                 <td>

@@ -105,13 +105,13 @@ function ConfirmRunPanel({ failureId, limits, onFinished }: { failureId: string;
             <button type="button" onClick={start} disabled={phase === 'starting'}>
               {phase === 'starting' ? STARTING_CONFIRMATION : START_CONFIRMATION}
             </button>
-            <button type="button" onClick={dismiss} disabled={phase === 'starting'}>
+            <button type="button" className="secondary" onClick={dismiss} disabled={phase === 'starting'}>
               {NOT_NOW}
             </button>
           </div>
         </div>
       ) : (
-        <button type="button" ref={runButton} onClick={() => setPhase('asking')} disabled={running}>
+        <button type="button" className="secondary" ref={runButton} onClick={() => setPhase('asking')} disabled={running}>
           {RUN_CONFIRMATION}
         </button>
       )}

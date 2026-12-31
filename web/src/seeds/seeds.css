@@ -1,16 +1,19 @@
 /* Results explorer: seed explorer. Meaning is always in the text; colour, height and marks only add emphasis. */
-.strip { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; cursor: crosshair; }
+/* No frame: the marks stand on one line, the line of the trace. */
+.strip { position: relative; border-bottom: 1px solid var(--border-strong); overflow: hidden; cursor: pointer; }
 .strip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .strip canvas { display: block; }
 .strip-status { min-height: 1.5em; margin: .35rem 0; }
+/* The keys are read out with the strip, and shown to those who are using them. */
 .strip-keys { font-size: .8rem; margin: .25rem 0 .75rem; }
+.strip:not(:focus) ~ .strip-keys { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 table.strip-counts { width: auto; margin-top: .5rem; }
-table.strip-counts caption { text-align: left; color: var(--muted); font-size: .8rem; padding: .25rem 0; }
+table.strip-counts caption { white-space: nowrap; text-align: left; color: var(--muted); font-size: .8rem; padding: .25rem 0; }
 table.strip-counts th, table.strip-counts td { padding: .2rem .75rem .2rem 0; }
 .class-v, .class-violation { color: var(--bad); }
-.class-x, .class-infra, .class-i, .class-inconclusive { color: var(--gap); }
-.class-u, .class-unusable, .class-e, .class-excluded { color: var(--muted); }
-.class-p, .class-pass { color: var(--good); }
+.class-x, .class-infra, .class-u, .class-unusable, .class-i, .class-inconclusive { color: var(--gap); }
+.class-e, .class-excluded { color: var(--muted); }
+.class-p, .class-pass { color: var(--neutral); }
 
 /* Row height is 40px = 8px + 23px clipped block + 8px + 1px border (ROW_HEIGHT and CLIP_HEIGHT in rowMetrics.ts). */
 table.seeds { margin-top: 0; table-layout: fixed; width: 100%; }
@@ -19,9 +22,9 @@ table.seeds thead th { position: sticky; top: 0; background: var(--card); z-inde
 table.seeds tbody td, table.seeds tbody th { padding: 8px .5rem; border-bottom: 1px solid var(--line); overflow: hidden; vertical-align: top; font-weight: 400; line-height: 1.25; }
 table.seeds tbody th.verdict { font-weight: 600; white-space: nowrap; }
 table.seeds tr.start-row td, table.seeds tr.start-row th { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: .85rem; }
+.mono { font-family: var(--font-mono); font-size: .85rem; }
 table.seeds button.linklike { color: var(--accent); text-decoration: underline; padding: 0; font: inherit; }
-table.seeds button.fp-filter { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: .85rem; }
+table.seeds button.fp-filter { min-height: 24px; line-height: 24px; font-family: var(--font-mono); font-size: .85rem; }
 
 .seed-filters .row { align-items: end; }
 .prop-chip { display: inline-flex; gap: .35rem; align-items: baseline; }

@@ -52,6 +52,12 @@ Web UI (web/, built with Vite and embedded into the server binary)
   axe-core              MPL-2.0 (test only, not shipped)
   @types/react, @types/react-dom, @types/node  MIT
 
+  Atkinson Hyperlegible Next, Atkinson Hyperlegible Mono (fonts, Latin subsets)
+                        SIL Open Font License 1.1 (shipped)
+
+The two font files are in web/src/fonts and their licence text is in
+web/public/fonts-licence.txt, which the server also serves.
+
 Only react and react-dom are runtime dependencies; the others are build and
 test tooling. Transitive packages are recorded in web/package-lock.json.
 

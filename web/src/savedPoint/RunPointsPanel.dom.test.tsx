@@ -6,18 +6,24 @@ import { api, ApiError } from '../api';
 import { resetMeForTests } from '../meStore';
 import { seedsApi } from '../seeds/api';
 import { seedRow, stripPage } from '../seeds/fixtures';
+import type { Target } from '../types';
 import { branchesApi, type RunPoints } from './branches';
 import { branch, points } from './branchFixtures';
 import { RunPointsPanel } from './RunPointsPanel';
 
 const answer = (p: RunPoints) => vi.spyOn(branchesApi, 'points').mockResolvedValue(p);
 const mount = (backend = 'dhyve') => render(<RunPointsPanel runId="run_1" backend={backend} live={false} />);
+const targetOn = (backend: string, shared_start: boolean): Target => ({
+  name: `on-${backend}`, kind: 'process', description: '', budget: { max_steps: 1, max_trials: 1, wall_secs: 1 }, backend,
+  capabilities: { replay: false, confirm: false, shrink: false, strict_verify: false, snapshot_branch: false, fault_injection: false, multi_process: false, shared_start },
+});
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe('RunPointsPanel', () => {
   beforeEach(() => {
     resetMeForTests();
     vi.spyOn(api, 'me').mockResolvedValue({ role: 'run', open_mode: false, can: { read: true, run: true, admin: false }, roles: ['read', 'run', 'admin'] });
+    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('sim', false), targetOn('dhyve', true)]);
     vi.spyOn(seedsApi, 'strip').mockResolvedValue(stripPage({ codes: 'e', first_seq: 0, scanned_trials: 1 }));
     vi.spyOn(seedsApi, 'trials').mockResolvedValue({ run_id: 'run_1', trials: [seedRow({ seq: 0, seed: '1' })], next_cursor: null, scanned_trials: 1 });
   });
@@ -35,9 +41,12 @@ describe('RunPointsPanel', () => {
     expect(screen.queryByText('Points inside a trial')).toBeNull();
   });
 
-  it('asks nothing for a backend without saved points', () => {
+  it('asks and draws nothing for a backend whose seeds do not share a start', async () => {
     const asked = answer(points([]));
-    mount('sim');
+    const { container } = mount('sim');
+    await waitFor(() => expect(api.targets).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(container.textContent).toBe('');
     expect(asked).not.toHaveBeenCalled();
   });
 

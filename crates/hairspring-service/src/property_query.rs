@@ -114,6 +114,10 @@ fn notes(
             "The run's digest allowance was used up: some trials hold an empty stand-in digest and are counted in no statistic, so its trial data is incomplete and no UNMET result is stated."
                 .to_owned(),
         ),
+        RunCompletion::RowsRefused => out.push(
+            "Some trials were not stored as their worker sent them and are counted in no statistic, so the run's trial data is incomplete and no UNMET result is stated."
+                .to_owned(),
+        ),
         RunCompletion::TimeOrStepLimited { .. } if all_workers_trusted => out.push(format!(
             "The run was {}: results are for the trials it ran, and UNMET is stated for those trials.",
             completion.label()
@@ -146,7 +150,9 @@ fn notes(
     if run.ingest_incomplete
         && !matches!(
             completion,
-            RunCompletion::EndedEarly | RunCompletion::DigestAllowanceUsedUp
+            RunCompletion::EndedEarly
+                | RunCompletion::DigestAllowanceUsedUp
+                | RunCompletion::RowsRefused
         )
     {
         out.push("The stored trial rows may be incomplete.".to_owned());

@@ -23,7 +23,7 @@ describe('ErrorBoundary markup', () => {
 
   it('offers a Retry button named for the part it retries, and none when it cannot retry', () => {
     const withRetry = renderToString(<ErrorNotice label="Strip" message="boom" onRetry={() => undefined} />);
-    expect(withRetry).toMatch(/<button type="button" aria-label="Retry Strip">Retry<\/button>/);
+    expect(withRetry).toMatch(/<button type="button" class="secondary" aria-label="Retry Strip">Retry<\/button>/);
     expect(renderToString(<ErrorNotice label="Strip" message="boom" />)).not.toContain('<button');
   });
 

@@ -17,7 +17,7 @@ pub(crate) fn is_capped_reason(reason: &str) -> bool {
 }
 
 /// The digest that stands in for a dropped one: no events, excluded from every statistic.
-fn excluded_digest() -> Vec<u8> {
+pub(crate) fn excluded_digest() -> Vec<u8> {
     TrialDigest {
         flags: DigestFlags {
             excluded: true,

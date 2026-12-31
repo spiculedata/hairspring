@@ -3,6 +3,7 @@ mod api;
 mod auth;
 #[cfg(test)]
 mod body_order_tests;
+mod bugs_api;
 mod client_addr;
 mod confirm_api;
 mod conn;
@@ -453,6 +454,7 @@ fn router(state: AppState) -> Router {
         .route("/api/runs/{id}/output/seeds", get(output_api::seeds))
         .route("/api/runs/{id}/strip", get(read_api::strip))
         .route("/api/runs/{id}/coverage", get(read_api::coverage))
+        .route("/api/runs/{id}/bugs", get(bugs_api::bugs))
         .route("/api/search", get(api::search))
         .route("/api/failures", get(api::list_failures))
         .route("/api/failures/{id}", get(api::get_failure))

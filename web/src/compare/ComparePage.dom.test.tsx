@@ -219,10 +219,19 @@ describe('ComparePage, runs it cannot compare in full', () => {
 describe('ComparePage, choosing the runs', () => {
   it('offers the other runs of the same target when one run is given', async () => {
     mount('?a=run_a', fake('run_a'), fake('run_b'), fake('run_other', { target: 'pubsub-buggy' }));
-    const link = await screen.findByRole('link', { name: 'run_b' });
+    const link = await screen.findByRole('link', { name: /run_b/ });
     expect(link.getAttribute('href')).toBe('/compare?a=run_a&b=run_b');
-    expect(screen.queryByRole('link', { name: 'run_a' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'run_other' })).toBeNull();
+    expect(within(screen.getByRole('table')).queryByRole('link', { name: /run_a/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'run_a' }).getAttribute('href')).toBe('/runs/run_a');
+    expect(screen.queryByRole('link', { name: /run_other/ })).toBeNull();
+  });
+
+  it('lists the newest runs of every target when nothing is chosen, each as the first of the two', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ runs: [run('run_a'), run('run_other', { target: 'pubsub-buggy' })] })));
+    window.history.replaceState({}, '', '/compare');
+    render(<ComparePage />);
+    expect((await screen.findByRole('link', { name: /pubsub-buggy/ })).getAttribute('href')).toBe('/compare?a=run_other');
+    expect(screen.getByRole('link', { name: /run_a/ }).getAttribute('href')).toBe('/compare?a=run_a');
   });
 
   it('takes two ids typed in, and refuses text that is not an id beside the box', () => {

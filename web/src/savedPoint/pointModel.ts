@@ -31,11 +31,6 @@ export const MAX_SINGLE_LINES = 40;
 /** In a bigger run, this many failures keep a line of their own. */
 export const MAX_SINGLE_NOTABLE = 12;
 
-/** Backends that save the machine once and start every seed of a run from that save. */
-const SHARED_POINT_BACKENDS: ReadonlySet<string> = new Set(['dhyve']);
-
-export const hasSharedPoint = (backend: string): boolean => SHARED_POINT_BACKENDS.has(backend);
-
 const codeAt = (codes: string, i: number): StripCode => STRIP_CODES.find((c) => c === codes[i]) ?? UNKNOWN_CODE;
 
 /** The lines of a run's saved point, from the strip's codes (one for each trial). Every trial is in exactly one line. */

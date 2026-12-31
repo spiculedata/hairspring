@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Low-fidelity web UI for Hairspring (runs, failures, replay)",
+  "description": "Web UI for Hairspring: start runs, read what they show, open failing seeds, replay and compare",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",

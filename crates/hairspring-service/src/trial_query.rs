@@ -4,6 +4,7 @@ use crate::coverage_series;
 use crate::digest_cap::is_capped_reason;
 use crate::output_view::OutputMeta;
 use crate::query::*;
+use crate::refused_row::is_refused_reason;
 use crate::result_cache::Computed;
 use crate::scan::{failing_indexes, presence, Flow};
 use crate::trial_class::TrialClass;
@@ -85,6 +86,7 @@ fn trial_row(t: &TrialRecord, failing: Failing) -> TrialRow {
         failing_idx: failing.idx,
         digest_unreadable: failing.unreadable,
         digest_capped: is_capped_reason(&t.reason),
+        refused: is_refused_reason(&t.reason),
         timed_out: t.timed_out,
         degraded: t.degraded,
         perturbing: t.perturbing,

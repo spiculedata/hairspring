@@ -24,12 +24,12 @@ const stylesCss = readSource('styles.css');
 const explorerCss = readSource('explorer/explorer.css');
 
 describe('the page widths the column budgets rest on, read from the stylesheets', () => {
-  it('main is at most 1000px wide with 16px gutters', () => {
-    expect(/main\s*\{[^}]*max-width:\s*1000px/.test(stylesCss)).toBe(true);
-    expect(/main\s*\{[^}]*padding:\s*1rem 16px/.test(stylesCss)).toBe(true);
-    expect(MAIN_MAX_WIDTH_PX).toBe(1000);
-    expect(MAIN_GUTTER_PX).toBe(16);
-    expect(CONTENT_WIDTH_PX).toBe(1000 - 2 * 16);
+  it('main is at most 1080px wide with 24px gutters', () => {
+    expect(/main\s*\{[^}]*max-width:\s*1080px/.test(stylesCss)).toBe(true);
+    expect(/main\s*\{[^}]*padding:\s*1rem 24px/.test(stylesCss)).toBe(true);
+    expect(MAIN_MAX_WIDTH_PX).toBe(1080);
+    expect(MAIN_GUTTER_PX).toBe(24);
+    expect(CONTENT_WIDTH_PX).toBe(1080 - 2 * 24);
   });
 
   it('the scroll box has a 1px border on each side', () => {

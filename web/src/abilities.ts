@@ -11,6 +11,7 @@ const ABILITY_LABELS: Readonly<Record<keyof Capabilities, string>> = Object.free
   snapshot_branch: 'branch from a saved state',
   fault_injection: 'inject faults',
   multi_process: 'several processes',
+  shared_start: 'one saved start for all seeds',
 });
 
 export const NO_ABILITIES = 'none of the optional features';
@@ -62,6 +63,18 @@ export function refusalsOf(target: Target | undefined): Refusals {
     ...(c.confirm === false ? { confirm: noConfirmText(target.backend) } : {}),
     ...(own === undefined ? {} : { confirmWallSecs: own }),
   };
+}
+
+/**
+ * Whether the server says that every seed of a run on `backend` starts from one saved state. It is read from any target of that
+ * backend, because the run's own target may be gone. Not known counts as no: the page then draws nothing.
+ */
+export function sharesStart(targets: readonly Target[] | undefined, backend: string): boolean {
+  return targets?.some((t) => t.backend === backend && t.capabilities?.shared_start === true) ?? false;
+}
+
+export function useSharesStart(backend: string): boolean {
+  return sharesStart(usePolling(api.targets, 3_600_000, () => true).data, backend);
 }
 
 export function useRefusals(targetName: string | undefined, bundle?: string): Refusals {

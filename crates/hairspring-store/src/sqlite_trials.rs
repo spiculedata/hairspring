@@ -497,6 +497,19 @@ pub(crate) fn count_trials(conn: &Connection, run_id: &str) -> Result<u64> {
     )? as u64)
 }
 
+/// Compared character by character, so nothing in `start` is a pattern.
+pub(crate) fn trials_with_reason_start(
+    conn: &Connection,
+    run_id: &str,
+    start: &str,
+) -> Result<Vec<u64>> {
+    let mut stmt = conn.prepare(
+        "SELECT seq FROM trials WHERE run_id=?1 AND substr(reason, 1, length(?2))=?2 ORDER BY seq",
+    )?;
+    let rows = stmt.query_map(params![run_id, start], |r| r.get::<_, i64>(0))?;
+    rows.map(|r| Ok(r? as u64)).collect()
+}
+
 pub(crate) fn get_trial(conn: &Connection, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
     Ok(conn
         .query_row(

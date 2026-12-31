@@ -11,6 +11,7 @@ use crate::logs::{len_now, Bounds, Breach};
 use crate::shape::VmShape;
 use crate::signal::Terminator;
 use crate::spawn::{SpawnLog, Spawner};
+use crate::start_order::{start_order, StartOrder};
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -37,6 +38,8 @@ pub enum Ended {
     EndpointFailed,
     /// The guest's console holds the launcher's failure line, so nothing more can come of the VM.
     LaunchFailed,
+    /// The guest of a start from power-on began before the machine was set up, so the start is of no use.
+    BeganEarly,
 }
 
 /// Whether the console log holds the launcher's failure line. The guest prints it and then does not always end the VM, so
@@ -75,6 +78,9 @@ pub struct Watch<'a> {
     pub stop_on_failure: bool,
     /// Stop as soon as the console holds the launcher's `HS_LAUNCH_FAIL` line (a prepare of a user's program).
     pub stop_on_launch_failure: bool,
+    /// The control socket of a start from power-on: stop as soon as the run log shows that the guest began before the machine was set
+    /// up. `None` for a restore.
+    pub set_up_first: Option<&'a Path>,
     /// Told how long the wait has lasted, now and then ([`TICK_EVERY`]); a `false` answer ends the wait as if its time had run
     /// out, and the caller knows why. Used to keep a long prepare from being silent.
     pub tick: Option<&'a dyn Fn(Duration) -> bool>,
@@ -407,6 +413,7 @@ impl Session {
         let mut last_look = Instant::now();
         let mut done_at: Option<Instant> = None;
         let mut last_tick: Option<Instant> = None;
+        let mut unset_up = w.set_up_first;
         loop {
             if let Some(tick) = w.tick {
                 if last_tick.is_none_or(|at| at.elapsed() >= TICK_EVERY) {
@@ -436,6 +443,13 @@ impl Session {
             }
             if last_look.elapsed() >= w.every {
                 last_look = Instant::now();
+                if let Some(sock) = unset_up {
+                    match start_order(w.run_log, sock) {
+                        StartOrder::GuestFirst => return Ended::BeganEarly,
+                        StartOrder::SetUpFirst => unset_up = None,
+                        StartOrder::NotShown => {}
+                    }
+                }
                 if let Some(breach) = w.bounds.breach(len_now(w.run_log), len_now(w.uart_log)) {
                     return Ended::Breach(breach);
                 }

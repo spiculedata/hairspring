@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '../types';
-import { attentionRuns, firstSafeTargetName, recentRuns } from './overviewModel';
+import { attentionRuns, firstSafeTargetName, lastDay, recentRuns } from './overviewModel';
+import { lastDayText } from './overviewWording';
 
 const run = (id: string, state: string, created_at: number): Run => ({
   id,
@@ -54,5 +55,28 @@ describe('firstSafeTargetName', () => {
   it('is undefined for no usable name', () => {
     expect(firstSafeTargetName([])).toBeUndefined();
     expect(firstSafeTargetName([{ name: '$(x)' }, { name: '' }])).toBeUndefined();
+  });
+});
+
+describe('what failed in the last day', () => {
+  const HOUR = 3_600_000;
+  const now = 1_000 * HOUR;
+  const said = (runs: Run[], limit = 20) => lastDayText(lastDay(runs, limit, now), now);
+
+  it('counts the failed and errored runs of the last 24 hours and names the newest', () => {
+    const runs = [run('a', 'failed', now - HOUR), run('b', 'error', now - 5 * HOUR), run('c', 'passed', now), run('d', 'failed', now - 30 * HOUR)];
+    expect(said(runs)).toBe('2 runs of the last 24 hours failed or errored. The newest is t, 1h ago.');
+  });
+
+  it('says "at least" when the list may not reach back a whole day', () => {
+    expect(said([run('a', 'failed', now - HOUR), run('b', 'passed', now - 2 * HOUR)], 2)).toMatch(/^At least 1 run /);
+  });
+
+  it('says when nothing of the last day failed, with the age of the newest that did', () => {
+    expect(said([run('a', 'failed', now - 50 * HOUR)])).toBe('No run of the last 24 hours failed or errored. The newest that did is t, 2d ago.');
+  });
+
+  it('says nothing when no run on the list failed', () => {
+    expect(said([run('a', 'passed', now)])).toBeUndefined();
   });
 });

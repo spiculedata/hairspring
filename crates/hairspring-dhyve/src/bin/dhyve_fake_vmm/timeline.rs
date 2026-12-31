@@ -13,7 +13,8 @@
 //! Words that make a VM misbehave: `drift_line` (the output after a restore of a middle stop differs), `drift_mem`, `drift_regs`
 //! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `first_drift_mem`
 //! and `first_drift_regs` (the state at the end differs after any restore), `no_branch_line`,
-//! `wrong_branch_line` and `two_branch_lines`.
+//! `wrong_branch_line`, `two_branch_lines` and `wrong_stop` (a run to its end is as it should be, but the VM then says that it did
+//! not stop where it was told to).
 //!
 //! A machine that is given a request (the file `ask`) appends it to `asks.log`, says that it saw it, writes the lines of the file
 //! `ask_answer` and ends, or with the word `ask_hang` stays until it is destroyed, or with `ask_killed` is ended by a signal.
@@ -278,6 +279,11 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
         vm.det(&format!("STATE_HASH {name}=0x{h:016x}"));
     }
     if !stopped {
+        // Only the VM's end tells this run from a good one.
+        if vm.has("wrong_stop") {
+            vm.det("WRONG_STOP target=1000 count=1007, exiting");
+            return 6;
+        }
         return 0;
     }
     hold(vm, &guest);

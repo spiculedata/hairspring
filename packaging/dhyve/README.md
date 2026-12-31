@@ -429,9 +429,9 @@ budget ran out before the range was done: `INCONCLUSIVE`). A pass shows that the
 the program is correct, and a failure says nothing about how often the backend finds bugs.
 
 **The bundle records what the run was made from** (the seed, the build, the target and the input parts) and how it ended. It does not hold the
-program. `hairspring replay BUNDLE` prepares the machine from the beginning and runs the seed again, and `hairspring confirm` does more; both
-have so far been tried only against stand-in VM programs. See "Checking a finding again" in
-[the reference](../../docs/experimental-dhyve-backend.md#checking-a-finding-again).
+program. `hairspring replay BUNDLE` prepares the machine from the beginning and runs the seed again, and `hairspring confirm` does more.
+An earlier version of this code was run on one FreeBSD 15.2 machine; no results are published.
+See "Checking a finding again" in [the reference](../../docs/experimental-dhyve-backend.md#checking-a-finding-again).
 
 If no seed failed, widen the range, for example `--seeds 1001..1201 --budget-secs 800`. If the run is refused, read the reason
 first; see "If a run is refused" in [the reference](../../docs/experimental-dhyve-backend.md#if-a-run-is-refused).

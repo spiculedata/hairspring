@@ -14,6 +14,7 @@ use crate::safe_open::open_regular;
 use crate::serial::{self, Serial};
 use crate::session::{Ended, Session, VmGuard, Watch};
 use crate::spawn::Spawner;
+use crate::vm_end::wrong_stop;
 use crate::vmargs::restore_args_at;
 use crate::vmname::{Stamp, VmName, NAMES_PER_STAMP};
 use hairspring_core::point::encoding::sha256_hex;
@@ -33,6 +34,8 @@ pub struct TrialRun {
     pub control: Report,
     pub ended: Ended,
     pub vm_exit: Option<i32>,
+    /// Set when the VM program says that the guest was not stopped where it was told to: nothing of this trial may be used.
+    pub wrong_stop: Option<InfraError>,
     /// The serial log; `None` when the file was never there or was refused.
     pub serial: Option<Serial>,
     /// The seeds this VM's guest said it took anew, one for each `HS_BRANCH` line it wrote (see `branch`). Those lines are not
@@ -158,14 +161,22 @@ impl Session {
         )
     }
 
-    /// [`restore_trial`](Session::restore_trial) once more for a seed that ran beside others: under a stamp of its own, because its
-    /// first VM had a name already, and only when no other VM is there, because it has to be alone.
+    /// [`restore_trial`](Session::restore_trial) once more for a seed whose first trial does not count: under a stamp of its own,
+    /// because its first VM had a name already. A seed that ran beside others is started only when no other VM is there, because it
+    /// has to be alone. `limit` is the absolute branch limit when it is not the target's own.
     pub(crate) fn restore_again(
         &self,
         prepared: &Prepared,
         inputs: Inputs,
+        limit: Option<u64>,
     ) -> Result<TrialRun, InfraError> {
-        self.restore_numbered(prepared, NAMES_PER_STAMP, inputs, true, None)
+        self.restore_numbered(
+            prepared,
+            NAMES_PER_STAMP,
+            inputs,
+            self.seeds_at_once() > 1,
+            limit,
+        )
     }
 
     /// `limit` is the absolute branch limit when it is not the target's own.
@@ -339,6 +350,7 @@ impl Session {
             stop_on_failure: true,
             tick: None,
             stop_on_launch_failure: false,
+            set_up_first: None,
             grace_after_done: None,
         };
         let ended = running.guard.wait(&watch);
@@ -390,7 +402,7 @@ impl Session {
         };
         let log_end = if matches!(c.ended, Ended::Exited(_)) {
             open_regular(&c.run.run_log).map_or(LogEnd::Other, |f| {
-                log_end_at(BufReader::new(f), &sock, c.limit)
+                log_end_at(BufReader::new(f), &sock, c.limit).with_status(c.vm_exit)
             })
         } else {
             LogEnd::Other
@@ -400,6 +412,7 @@ impl Session {
             .then(|| open_regular(&c.run.run_log).ok())
             .flatten()
             .and_then(|f| final_state(BufReader::new(f)));
+        let wrong_stop = wrong_stop(c.vm_exit, &c.run.run_log);
         let run_log_len = len_now(&c.run.run_log);
         let uart_len = len_now(&c.run.uart_log);
         if !self.keep_all {
@@ -414,6 +427,7 @@ impl Session {
             control: c.control,
             ended: c.ended,
             vm_exit: c.vm_exit,
+            wrong_stop,
             serial,
             new_seeds,
             behaviour,

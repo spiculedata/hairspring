@@ -268,5 +268,6 @@ pub async fn trials(
         "ok": true,
         "inserted": receipt.inserted,
         "duplicates": receipt.duplicates,
+        "refused": receipt.refused,
     })))
 }

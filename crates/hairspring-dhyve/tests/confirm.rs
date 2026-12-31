@@ -311,6 +311,29 @@ fn a_seed_that_gives_no_answer_shows_nothing() {
 }
 
 #[test]
+fn a_machine_that_did_not_stop_where_it_was_told_to_gives_no_answer_and_the_user_may_run_it_again()
+{
+    let rig = known("cf-wrong-stop");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, "user wrong_stop"]);
+    let out = replay(&rig, &spec, &bundle, false);
+    assert!(!out.reproduced && out.other_failure.is_none(), "{out:?}");
+    let why = out.inconclusive.unwrap();
+    assert!(why.contains("did not stop at the count"), "{why}");
+    assert!(why.ends_with("You can simply run it again"), "{why}");
+    assert_eq!(starts(&rig), 2, "the seed is not run again by itself");
+
+    rig.forget_calls();
+    rig.modes(&[CLEAN, FAILS, "user wrong_stop", FAILS, FAILS]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:#?}");
+    let why = &rerun.detail["inconclusive"];
+    assert!(why.contains("You can simply run it again"), "{why}");
+}
+
+#[test]
 fn a_confirmation_reruns_from_one_fresh_start_and_replays_from_it() {
     let rig = known("cf-default");
     let spec = user_spec(&rig, 2);
@@ -578,6 +601,34 @@ fn a_control_that_fails_is_said_and_one_with_other_settings_is_not_run() {
     assert!(
         control.detail["inconclusive"].contains("not a control"),
         "{control:?}"
+    );
+    assert_eq!(prepares(&rig), 1, "the control was not started");
+}
+
+#[test]
+fn the_same_program_with_another_value_of_branch_points_is_not_run_as_the_control() {
+    let rig = known("cf-control-points");
+    std::fs::write(
+        &rig.host.initrd,
+        b"HS_SEED_READ HS_READY_FILE HS_BRANCH end",
+    )
+    .unwrap();
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    // Were it run as the control, it would pass.
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
+    let mut other = spec.clone();
+    other.name = "fixed".into();
+    if let TargetKind::Process { branch_points, .. } = &mut other.kind {
+        *branch_points = true;
+    }
+    let checks = confirm_on(&backend(&rig), &spec, Some(&other), &bundle, with_control()).unwrap();
+    let control = of(&checks, CheckKind::FixedControl);
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    let why = &control.detail["inconclusive"];
+    assert!(
+        why.contains("`branch_points`") && why.contains("not a control"),
+        "{why}"
     );
     assert_eq!(prepares(&rig), 1, "the control was not started");
 }

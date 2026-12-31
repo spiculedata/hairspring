@@ -15,6 +15,8 @@ export interface Capabilities {
   snapshot_branch: boolean;
   fault_injection: boolean;
   multi_process: boolean;
+  /** Absent from a server too old to send it. */
+  shared_start?: boolean;
 }
 
 /** The guest machine's settings, with the defaults filled in. */
@@ -250,7 +252,7 @@ export interface Excluded {
 }
 
 export type RunCompletion =
-  | { kind: 'running' | 'complete' | 'stopped_at_first_failure' | 'ended_early' | 'digest_allowance_used_up' | 'aborted' }
+  | { kind: 'running' | 'complete' | 'stopped_at_first_failure' | 'ended_early' | 'digest_allowance_used_up' | 'rows_refused' | 'aborted' }
   | { kind: 'time_or_step_limited'; trials_run: number; trials_budget: number };
 
 export interface RunHeader {

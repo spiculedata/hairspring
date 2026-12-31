@@ -43,6 +43,8 @@ describe('FailurePage and what the backend can do', () => {
     vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true }))]);
     render(<FailurePage id="f_abc" />);
     expect(await screen.findByText(/dhyve backend has no confirmation checks/)).toBeTruthy();
+    expect(document.querySelector('.ladder')).toBeNull();
+    expect(document.body.textContent).not.toContain('Not reached');
     expect(document.body.textContent).not.toContain('It needs Hermit');
     expect(document.body.textContent).not.toContain('hairspring confirm');
     expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy();
