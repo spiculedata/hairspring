@@ -223,8 +223,9 @@ fn a_folder_that_two_services_mount_is_copied_once() {
 #[test]
 fn secrets_and_configs_have_the_usual_places_and_modes() {
     let service = json!({
-        "secrets": [{"source": "a"}, {"source": "b", "target": "pw", "mode": "0400"}, {"source": "a", "target": "/x", "mode": "0400"}, {"source": "v"}],
-        "configs": [{"source": "c"}]
+        "secrets": [{"source": "a"}, {"source": "b", "target": "pw", "mode": "0400", "uid": "70", "gid": "71"},
+            {"source": "a", "target": "/x", "mode": "0400"}, {"source": "v"}],
+        "configs": [{"source": "c", "uid": "70", "gid": "71", "mode": "0400"}, {"source": "w", "uid": "70"}]
     });
     let work = Work::new(&std::env::temp_dir()).unwrap();
     let file = |name: &str, mode| {
@@ -235,22 +236,23 @@ fn secrets_and_configs_have_the_usual_places_and_modes() {
     };
     let more = json!({
         "secrets": {"a": {"file": file("a", 0o640)}, "b": {"environment": "B"}, "v": {"environment": "V"}},
-        "configs": {"c": {"file": file("c", 0o600)}}
+        "configs": {"c": {"file": file("c", 0o600)}, "w": {"environment": "W"}}
     });
     let built = built_with(json!({"check": service}), more.clone(), with_command()).unwrap();
     let files = &built.plan.services[0].files;
     let seen: Vec<_> = files
         .iter()
-        .map(|f| (f.path.as_str(), f.index, f.mode))
+        .map(|f| (f.path.as_str(), f.index, f.mode, f.uid, f.gid))
         .collect();
     assert_eq!(
         seen,
         [
-            ("/c", 3, 0o600),
-            ("/run/secrets/a", 0, 0o640),
-            ("/run/secrets/pw", 1, 0o400),
-            ("/run/secrets/v", 2, 0o444),
-            ("/x", 0, 0o640)
+            ("/c", 3, 0o600, 0, 0),
+            ("/run/secrets/a", 0, 0o640, 0, 0),
+            ("/run/secrets/pw", 1, 0o400, 70, 71),
+            ("/run/secrets/v", 2, 0o444, 0, 0),
+            ("/w", 4, 0o444, 70, 0),
+            ("/x", 0, 0o640, 0, 0)
         ]
     );
     assert_eq!(built.files[1], Source::Variable("B".into()));
@@ -260,6 +262,12 @@ fn secrets_and_configs_have_the_usual_places_and_modes() {
         "{said}"
     );
     assert!(said.contains("(0640)"), "{said}");
+    let said = &built.notices[1];
+    assert!(
+        said.starts_with("service check: the `uid`, `gid` and `mode` in `configs` have no effect"),
+        "{said}"
+    );
+    assert_eq!(built.notices.len(), 2, "{:?}", built.notices);
     let odd = json!({"check": {"secrets": [{"source": "a", "mode": 256}]}});
     assert!(built_with(odd, more, with_command()).is_err());
     assert!(test_with("secrets", json!([{"source": "gone"}])).is_err());
@@ -432,18 +440,26 @@ fn folders_in_one_another_are_said_to_be_copies_when_one_can_be_written() {
     let dir = work.path("").canonicalize().unwrap();
     std::fs::create_dir_all(dir.join("data/in")).unwrap();
     std::fs::create_dir(dir.join("database")).unwrap();
-    let notices = |read_only: bool| {
-        let bind = |name: &str| json!({"type": "bind", "source": dir.join(name), "target": format!("/{name}"), "read_only": read_only});
-        let mounts = json!([bind("data"), bind("data/in"), bind("database")]);
+    let notices = |mounts: &[(&str, bool)]| {
+        let bind = |(name, read_only): &(&str, bool)| json!({"type": "bind", "source": dir.join(name), "target": format!("/m/{name}"), "read_only": read_only});
+        let mounts: Vec<Value> = mounts.iter().map(bind).collect();
         let project = json!({"name": "p", "services": {"check": {"volumes": mounts}}});
         let images = [("check".to_string(), (0, image(with_command())))].into();
         build(&project, &dir, "check", &images).unwrap().notices
     };
-    let said = notices(false);
-    assert_eq!(said.len(), 1, "{said:?}");
+    for (outer, inner) in [(false, false), (true, false), (false, true)] {
+        let said = notices(&[("data", outer), ("data/in", inner), ("database", false)]);
+        assert_eq!(said.len(), 1, "{outer} {inner}: {said:?}");
+        assert!(
+            said[0].starts_with("./data/in is mounted by itself and as a part of ./data."),
+            "{said:?}"
+        );
+    }
+    let said = notices(&[("data", true), ("data/in", true), ("database", false)]);
+    assert_eq!(said, [""; 0]);
+    let said = notices(&[("", false), ("data", false)]);
     assert!(
-        said[0].starts_with("./data/in is mounted by itself and as a part of ./data."),
+        said[0].contains("./data is mounted by itself and as a part of the project folder."),
         "{said:?}"
     );
-    assert_eq!(notices(true), [""; 0]);
 }

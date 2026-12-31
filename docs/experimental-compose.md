@@ -120,8 +120,9 @@ file gets its name only once it is whole.
   raw network packets. Listening on a port below 1024 needs none, as with Docker.
 - A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
   be able to write to them.
-- A secret or config from a file keeps the mode of that file, as with Docker Compose; a `mode` in the Compose file has no effect on it, with a notice.
-  One from a variable has the mode 0444, or its `mode`. Both belong to root unless `uid` or `gid` say otherwise. You get a notice when that
+- A secret or config from a file keeps the mode of that file, as with Docker Compose; it belongs to root, and `uid`, `gid` and
+  `mode` in the Compose file have no effect on it, with a notice. One from a variable has the mode 0444 and belongs to root unless they say
+  otherwise. You get a notice when that
   means that the service may not read it. One can be up to 1 MiB.
 - When a service mounts a folder and also something inside it, these are separate copies. With Docker, what is written to one is seen in the
   other. You get a notice when a service can write to one of them.

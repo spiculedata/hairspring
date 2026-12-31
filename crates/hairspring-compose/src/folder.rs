@@ -62,14 +62,20 @@ fn meta(kind: u32, found: &Metadata) -> Meta {
 impl Listing {
     /// A file, or another name of one that is in the list already.
     fn file(&mut self, found: &Metadata) -> Kind {
-        if found.nlink() > 1 {
-            let first = self.names.entry((found.dev(), found.ino()));
+        let id = (found.dev(), found.ino());
+        self.file_with(id, found.nlink(), found.len())
+    }
+
+    /// `id` is the device and the inode: the same inode on another device is another file.
+    fn file_with(&mut self, id: (u64, u64), names: u64, size: u64) -> Kind {
+        if names > 1 {
+            let first = self.names.entry(id);
             let first = *first.or_insert(self.nodes.len());
             if first != self.nodes.len() {
                 return Kind::Name { first };
             }
         }
-        Kind::File { size: found.len() }
+        Kind::File { size }
     }
 
     fn add(&mut self, path: PathBuf, name: Vec<u8>, room: &mut Room) -> Result<bool, String> {
@@ -286,6 +292,32 @@ mod tests {
             .collect();
         assert_eq!(seen, [(2, 2, &b"x"[..]), (2, 2, b""), (3, 1, b"y")]);
         assert_eq!((room.count().bytes, room.count().entries), (8192, 4));
+    }
+
+    #[test]
+    fn two_names_are_one_file_only_with_the_same_device_and_inode() {
+        let mut listing = Listing::default();
+        let mut add = |id| {
+            let kind = listing.file_with(id, 2, 1);
+            let first = match kind {
+                Kind::Name { first } => Some(first),
+                _ => None,
+            };
+            listing.nodes.push(Node {
+                path: PathBuf::new(),
+                name: Vec::new(),
+                meta: Meta {
+                    mode: S_IFREG,
+                    uid: 0,
+                    gid: 0,
+                    mtime: 0,
+                },
+                kind,
+            });
+            first
+        };
+        let seen = [(1, 5), (2, 5), (1, 6), (1, 5), (2, 5), (1, 6)].map(&mut add);
+        assert_eq!(seen, [None, None, None, Some(0), Some(1), Some(2)]);
     }
 
     #[test]

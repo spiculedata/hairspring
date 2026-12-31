@@ -381,15 +381,18 @@ fn volumes_are_taken_and_unknown_kinds_are_refused() {
 fn a_folder_of_the_project_is_copied_with_a_notice() {
     let dir = folder("inside");
     std::fs::create_dir_all(dir.join("conf")).unwrap();
-    for source in [dir.join("conf"), dir.to_path_buf()] {
+    for (source, shown) in [
+        (dir.join("conf"), "uses ./conf, which is copied"),
+        (
+            dir.to_path_buf(),
+            "uses the project folder, which is copied",
+        ),
+    ] {
         let report = check(&bind(&source, true), &dir).unwrap();
         assert!(report.refusals.is_empty(), "{report:?}");
         let lines = notices(&report);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].contains("uses .") && lines[0].contains("copied"),
-            "{lines:?}"
-        );
+        assert!(lines[0].contains(shown), "{lines:?}");
         assert!(!lines[0].contains(dir.to_str().unwrap()), "{lines:?}");
     }
 }

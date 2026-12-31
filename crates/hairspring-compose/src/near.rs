@@ -31,7 +31,10 @@ pub(crate) fn near(project_dir: &Path, path: &Path) -> String {
         None => path.to_path_buf(),
     };
     let shown = shown.display().to_string();
-    clean(shown.strip_suffix('/').unwrap_or(&shown))
+    match shown.strip_suffix('/').unwrap_or(&shown) {
+        "." => "the project folder".into(),
+        shown => clean(shown),
+    }
 }
 
 #[cfg(test)]
@@ -41,7 +44,7 @@ mod tests {
     #[test]
     fn a_path_is_shown_from_the_project_folder() {
         let near = |path: &str| near(Path::new("/no/project"), Path::new(path));
-        assert_eq!(near("/no/project"), ".");
+        assert_eq!(near("/no/project"), "the project folder");
         assert_eq!(near("/no/project/a/b"), "./a/b");
         assert_eq!(near("/no/other/b"), "../other/b");
         assert_eq!(near("/x"), "../../x");
