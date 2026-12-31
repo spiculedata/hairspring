@@ -375,8 +375,12 @@ fn a_long_prepare_says_what_it_waits_for_and_a_stop_asked_for_meanwhile_ends_it(
     );
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
     assert_eq!(
-        said[0],
-        "waiting for the program to say `ready`: 0 s so far, up to 900 s"
+        said[..3],
+        [
+            "building the machine's image from the program's files",
+            "getting the virtual machine ready (this takes minutes when it has to start from the beginning)",
+            "waiting for the program to say `ready`: 0 s so far, up to 900 s"
+        ]
     );
     let stopped = ready_rig("rb-progress-stop");
     stopped.modes(&["user never_ready"]);
@@ -385,8 +389,9 @@ fn a_long_prepare_says_what_it_waits_for_and_a_stop_asked_for_meanwhile_ends_it(
         &ready_spec(&stopped, None),
         RunRequest::new("demo", 100),
         1,
-        &mut |_| false,
+        &mut |p| !p.message.starts_with("waiting for "),
     );
+    assert_eq!(stopped.starts().len(), 1, "it was stopped in its prepare");
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!(out.error.as_deref(), Some("cancelled"));
     assert_eq!(out.trials, 0);
@@ -406,7 +411,14 @@ fn a_target_that_does_not_ask_for_ready_mode_runs_as_it_always_did() {
     assert!(rig.user_image().iter().all(|l| !l.starts_with("hs/ready")));
     assert!(out.warnings.is_empty());
     assert!(!serde_json::to_string(&out).unwrap().contains("warnings"));
-    assert!(said.iter().all(|m| m.starts_with("trial ")), "{said:?}");
+    assert!(
+        said[2..].iter().all(|m| m.starts_with("trial ")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter().all(|m| !m.contains("`ready`")),
+        "there is no `ready` to wait for: {said:?}"
+    );
     let starts = rig.start_words();
     assert_eq!(
         limit_of(&starts[0]),
@@ -414,4 +426,59 @@ fn a_target_that_does_not_ask_for_ready_mode_runs_as_it_always_did() {
         "a limit from power-on, as before"
     );
     assert_eq!(limit_of(&starts[1]), Some(BUDGET));
+}
+
+#[test]
+fn a_run_reports_once_before_its_first_trial_the_input_id_its_bundles_record() {
+    for ready in [true, false] {
+        let rig = ready_rig(&format!("rb-input-id-{ready}"));
+        rig.modes(&["user", "exit=3"]);
+        let spec = match ready {
+            true => ready_spec(&rig, None),
+            false => user_spec(&rig, 2),
+        };
+        let mut said: Vec<Progress> = Vec::new();
+        let request = RunRequest::new("demo", 100);
+        let out = run_with(&rig, &spec, request, 1, &mut |p| {
+            said.push(p);
+            true
+        });
+        let bundle = Bundle::decode(&out.failure.expect("a finding").bundle).unwrap();
+        let given: Vec<(usize, &String)> = said
+            .iter()
+            .enumerate()
+            .filter_map(|(n, p)| p.input_id.as_ref().map(|id| (n, id)))
+            .collect();
+        assert_eq!(given.len(), 1, "{said:?}");
+        let (at, id) = given[0];
+        assert_eq!(id.len(), 12, "{id}");
+        assert!(bundle.params["input_id"].starts_with(id.as_str()), "{id}");
+        let first_trial = said.iter().position(|p| p.message.starts_with("trial "));
+        assert!(at < first_trial.unwrap(), "{said:?}");
+        assert!(said[..=at].iter().all(|p| (p.steps, p.trials) == (0, 0)));
+    }
+}
+
+#[test]
+fn a_stop_asked_for_before_the_machine_starts_is_a_cancelled_run_and_starts_no_machine() {
+    for (name, sweep, stop_at) in [
+        ("rb-stop-image", false, "building "),
+        ("rb-stop-early", false, "getting "),
+        ("rb-stop-image-sweep", true, "building "),
+        ("rb-stop-early-sweep", true, "getting "),
+    ] {
+        let rig = ready_rig(name);
+        rig.modes(&["user"]);
+        let request = RunRequest::new("demo", 100);
+        let request = match sweep {
+            true => request.with_mode(hairspring_engine::mode::RunMode::Sweep),
+            false => request,
+        };
+        let out = run_with(&rig, &ready_spec(&rig, None), request, 2, &mut |p| {
+            !p.message.starts_with(stop_at)
+        });
+        assert_eq!((out.status, out.trials), (RunStatus::Error, 0), "{name}");
+        assert_eq!(out.error.as_deref(), Some("cancelled"), "{name}");
+        assert!(rig.starts().is_empty(), "{name}: no machine was started");
+    }
 }

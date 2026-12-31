@@ -9,11 +9,17 @@ use hairspring_core::bundle::Bundle;
 use hairspring_core::point::IdentityDraft;
 use std::sync::Arc;
 
+/// What a backend reports during a run. It is shown to people and is never read for a result. A backend that takes long to
+/// set up reports before its first trial too, with `trials` at 0.
 #[derive(Debug, Clone)]
 pub struct Progress {
     pub steps: u64,
     pub trials: u64,
+    /// One short line. Whoever stores it makes it one line of safe characters and cuts it.
     pub message: String,
+    /// A short name for the input the run executes with, for a backend that has one, said once when it is known. At most
+    /// 64 characters, each an ASCII letter or digit or one of `-_.:`; anything else is left out by whoever stores it.
+    pub input_id: Option<String>,
 }
 
 /// Where a backend hands each finding the moment it is judged, before it starts the next trial, so that a caller can keep

@@ -57,6 +57,7 @@ fn a_progress_message_from_a_worker_is_one_clean_line_in_the_stored_event() {
         steps: 1,
         trials: 1,
         message: HOSTILE.to_string(),
+        input_id: None,
     };
     svc.report_job_progress(&job.job_id, &worker.id, &progress)
         .unwrap();

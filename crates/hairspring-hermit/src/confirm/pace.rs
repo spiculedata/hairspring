@@ -109,6 +109,7 @@ impl<'a> Pace<'a> {
             steps: self.runs,
             trials: self.runs,
             message: "checking whether to stop".to_string(),
+            input_id: None,
         })
     }
 
@@ -119,6 +120,7 @@ impl<'a> Pace<'a> {
             steps: self.runs,
             trials: self.runs,
             message,
+            input_id: None,
         });
         self.cancelled = self.cancelled || !keep_going;
     }

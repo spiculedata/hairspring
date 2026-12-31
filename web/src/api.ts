@@ -194,9 +194,10 @@ export const api = {
   },
 };
 
-/** Streams run events with fetch (EventSource cannot send an Authorization header). */
-export async function streamRunEvents(runId: string, onEvent: (e: SseEvent) => void, signal: AbortSignal): Promise<void> {
-  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events`, { headers: headers(false), signal });
+/** Streams run events with fetch (EventSource cannot send an Authorization header), those after the event `after` when it is given. */
+export async function streamRunEvents(runId: string, onEvent: (e: SseEvent) => void, signal: AbortSignal, after = ''): Promise<void> {
+  const query = after === '' ? '' : `?after=${encodeURIComponent(after)}`;
+  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events${query}`, { headers: headers(false), signal });
   if (!res.ok || !res.body) throw await failure(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

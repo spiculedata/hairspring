@@ -68,6 +68,7 @@ pub(crate) fn run(
             steps: steps_total,
             trials: round + 1,
             message: format!("{} of {max_trials} trials run", round + 1),
+            input_id: None,
         });
         if !keep_going {
             return Ok(assemble_error(

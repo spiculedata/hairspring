@@ -78,7 +78,7 @@ use hairspring_store::{
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Largest bundle text accepted from a caller.
 pub const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
@@ -130,7 +130,7 @@ impl Default for ServiceConfig {
 pub struct Service {
     store: Arc<dyn Store>,
     cfg: Arc<ServiceConfig>,
-    progress_seen: Arc<Mutex<HashMap<String, Instant>>>,
+    progress_seen: Arc<Mutex<HashMap<String, jobs::ProgressSeen>>>,
     coverage_cache: Arc<coverage_cache::CoverageCache>,
     run_facts: Arc<run_facts::RunFactsCache>,
 }
