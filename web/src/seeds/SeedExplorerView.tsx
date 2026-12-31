@@ -5,6 +5,7 @@ import type { Excluded } from '../types';
 import {
   continueReading,
   excludedText,
+  howItEnded,
   LOADING_TRIALS,
   loadMoreTrials,
   NO_TRIALS,
@@ -102,7 +103,7 @@ export function SeedExplorerView(props: SeedExplorerViewProps) {
   const excluded = context === undefined ? undefined : excludedText(context.excluded);
   return (
     <>
-      {context !== undefined && <p className="muted">{context.completionLabel}</p>}
+      {context !== undefined && <p className="muted">{howItEnded(context.completionLabel)}</p>}
       {context?.stoppedAtFirstFailure === true && <p className="note">{stoppedRunNote(lastTrial)}</p>}
       {live && <p className="muted">{runningNote(judged)}</p>}
       {excluded !== undefined && <p className="excluded">{excluded}</p>}

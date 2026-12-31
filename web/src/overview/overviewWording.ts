@@ -7,6 +7,9 @@ export const ATTENTION_HEADING = 'Needs attention';
 export const ATTENTION_RUNS_HEADING = 'Failed or errored runs';
 export const ATTENTION_FAILURES_HEADING = 'Newest failures';
 export const RECENT_RUNS_HEADING = 'Recent runs';
+/** Used when some of the newest runs are already listed under Needs attention. */
+export const OTHER_RECENT_RUNS_HEADING = 'Other recent runs';
+export const NO_OTHER_RECENT_RUNS = 'The newest runs are all listed above.';
 export const WORKERS_HEADING = 'Workers';
 export const ALL_RUNS_LINK = 'All runs';
 export const ALL_FAILURES_LINK = 'All failures';

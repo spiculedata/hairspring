@@ -257,7 +257,7 @@ export const WITNESS_VALUES_NOTE = 'as the program recorded them with that evalu
 export const STOPPED_TRIAL_NOTE =
   'This run stopped at its first failure. One failing seed says that seed failed; it is not a rate and does not say how often this property fails.';
 export const NOT_REPLAYED_NOTE =
-  'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the run page re-runs a stored bundle and reports only whether that bundle still fails.';
+  'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the failure page re-runs a stored bundle and reports only whether that bundle still fails.';
 export const NO_DETAIL_NOTE = 'No detail was kept for this trial, so only its row is shown. Detail is kept for failing, degraded, early and sampled trials.';
 export const DETAIL_TRUNCATED_NOTE = 'The property list was too large to keep and is left out; processes, threads and health are shown.';
 export const RAW_EVENTS_NOTE = 'Raw event lines are not stored. The counts and witnesses above are what the worker folded from them.';
@@ -376,11 +376,15 @@ export function stripSummary(counts: CodeCounts): string {
   return parts.length === 0 ? `${formatCount(total)} judged` : `${formatCount(total)} judged: ${parts.join(', ')}`;
 }
 
+/** The server's words for how a run ended, or that it has not, said as such: "complete" alone tells a reader nothing. */
+export const howItEnded = (label: string): string => `How the run ended: ${label}.`;
+
 export const STRIP_TITLE = 'Judged trials';
 export const STRIP_NOTE =
   'One mark per judged trial, in judging order. When there are more trials than pixels, a mark stands for a group and shows the worst trial in it. Height and the table say the same as colour.';
 export const STRIP_KEYS_NOTE = 'Arrow keys move one mark, Page Up and Page Down move ten, Home and End go to the ends, N and P jump to the next or previous trial that is not a pass, Enter opens the table there.';
-export const TRACE_KEYS_NOTE = 'Press a mark to open its trial. Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
+export const TRACE_PRESS_NOTE = 'Press a mark to open its trial.';
+export const TRACE_KEYS_NOTE = 'Arrow keys move one mark, N and P jump to the next or previous trial that is not a pass, Enter opens it.';
 export const STRIP_COUNTS_CAPTION = 'Judged trials by class';
 
 export function stripTruncated(n: number): string {

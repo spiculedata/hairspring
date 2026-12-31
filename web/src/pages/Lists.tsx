@@ -1,8 +1,10 @@
 import { abilitiesText, machineLines } from '../abilities';
 import { api } from '../api';
+import { Link } from '../components/Layout';
 import { LoadFailed } from '../components/Notices';
 import { ScrollRegion } from '../components/ScrollRegion';
 import { UpdatedAt } from '../components/UpdatedAt';
+import { startPath } from '../router';
 import { usePolling } from '../usePolling';
 
 const TABLE_MAX_HEIGHT = 640;
@@ -23,7 +25,10 @@ export function Targets() {
           <tbody>
             {(t.data ?? []).map((x) => (
               <tr key={x.name}>
-                <td>{x.name}</td>
+                <td>
+                  <strong>{x.name}</strong>
+                  <div><Link to={startPath(x.name)}>Start a run<span className="sr-only">{` of ${x.name}`}</span></Link></div>
+                </td>
                 <td>{x.kind}</td>
                 <td>
                   {x.backend}

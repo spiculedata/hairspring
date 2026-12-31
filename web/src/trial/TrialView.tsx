@@ -18,6 +18,8 @@ export type { RunContext };
 
 export interface TrialViewProps {
   detail: TrialDetailResponse;
+  /** The target of the run, for the way back to it; left out until it has loaded. */
+  target?: string;
   context: RunContext | undefined;
   tails: Partial<Record<StreamName, TailState>>;
   onDownload: (stream: StreamName) => void;
@@ -31,7 +33,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, context, tails, onDownload, actions }: TrialViewProps) {
+export function TrialView({ detail, target, context, tails, onDownload, actions }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -46,7 +48,7 @@ export function TrialView({ detail, context, tails, onDownload, actions }: Trial
   const streams = STREAMS.filter((s) => detail.output_streams.includes(s) || tails[s] !== undefined);
   return (
     <>
-      <TrialHeader runId={detail.run_id} trial={trial} context={context} />
+      <TrialHeader runId={detail.run_id} target={target} trial={trial} context={context} />
       {actions}
       {lead !== undefined && <p className="note caveat">{lead}</p>}
       <TrialNav items={navItems(hasDetail)} />

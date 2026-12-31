@@ -1,6 +1,7 @@
 /* The trace: one mark for each judged trial, on a line. Colours come from the tokens in styles.css only. */
 .trace { margin: var(--space-4) 0 var(--space-2); }
-.trace .strip-status { margin: var(--space-1) 0 0; font-size: var(--text-s); }
+.trace .strip-status, .trace .strip-press { display: inline; font-size: var(--text-s); }
+.trace .strip-status { margin: 0 .5rem 0 0; }
 .trace-glance { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); margin-top: var(--space-1); font-size: var(--text-s); }
 .trace-glance[hidden] { display: none; }
 .trace-glance-line { flex: 1 1 14rem; max-width: 32rem; min-width: 0; border-bottom: 1px solid var(--border-strong); }

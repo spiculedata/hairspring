@@ -6,7 +6,7 @@
 .excluded { color: var(--fg); }
 
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: .5rem 0; }
-.chip { font-size: .78rem; padding: .1rem .55rem; border-radius: 999px; border: 1px solid currentColor; }
+.chip { font-size: .78rem; padding: .1rem .55rem; border-radius: var(--radius-s); border: 1px solid currentColor; }
 .chip-muted { color: var(--muted); border-style: dashed; }
 .chip-warn { color: var(--gap); }
 .chip-info { color: var(--fg); }

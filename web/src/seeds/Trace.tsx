@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { navigate, trialPath } from '../router';
-import { stripSummary, TRACE_KEYS_NOTE } from '../wording';
+import { stripSummary, TRACE_KEYS_NOTE, TRACE_PRESS_NOTE } from '../wording';
 import { drawStrip } from './drawStrip';
 import { binStrip, countCodes } from './strip';
 import { StripCanvas, useWidth } from './StripCanvas';
@@ -22,7 +22,7 @@ export function Trace({ runId, codes, here }: { runId: string; codes: string; he
   };
   return (
     <div className="trace">
-      <StripCanvas codes={codes} onOpen={open} here={here} keysNote={TRACE_KEYS_NOTE} />
+      <StripCanvas codes={codes} onOpen={open} here={here} keysNote={TRACE_KEYS_NOTE} pressNote={TRACE_PRESS_NOTE} />
     </div>
   );
 }

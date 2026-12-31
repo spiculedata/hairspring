@@ -1,8 +1,10 @@
 import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
+import { RecordLink } from '../components/RecordLink';
 import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
 import { failurePath, runPath } from '../router';
+import { TraceGlance } from '../seeds/Trace';
 import type { FailureSummary, Run, Worker } from '../types';
 import './overview.css';
 import { newestFailures } from './overviewModel';
@@ -12,7 +14,9 @@ import {
   ALL_WORKERS_LINK,
   ATTENTION_FAILURES_HEADING,
   ATTENTION_RUNS_HEADING,
+  NO_OTHER_RECENT_RUNS,
   NO_RECENT_RUNS,
+  OTHER_RECENT_RUNS_HEADING,
   NO_WORKERS,
   RECENT_RUNS_HEADING,
   WORKERS_NOTE,
@@ -35,13 +39,17 @@ export function AttentionRuns({ runs }: { runs: readonly Run[] }) {
       <ul className="overview-list">
         {runs.map((r) => (
           <li key={r.id}>
-            <Link to={runPath(r.id)}>{r.id}</Link> <RunBadge run={r} /> <span className="muted">{r.target}</span>{' '}
-            <TimeStamp ms={r.created_at} />
+            <div className="overview-row">
+              <RecordLink to={runPath(r.id)} target={r.target} id={r.id} />{' '}
+              <span><RunBadge run={r} /></span>{' '}
+              <span><TimeStamp ms={r.created_at} /></span>
+            </div>
             {r.error !== null && r.error !== '' && (
               <div className="overview-detail">
                 <GuestText text={r.error} max={ERROR_CHARS} expandable={false} />
               </div>
             )}
+            <TraceGlance runId={r.id} />
           </li>
         ))}
       </ul>
@@ -59,10 +67,10 @@ export function AttentionFailures({ failures, limit }: { failures: readonly Fail
             const to = failurePath(f.id);
             return (
               <li key={f.id}>
-                {to === undefined ? f.id : <Link to={to}>{f.id}</Link>} <span className="muted">{f.target}</span>{' '}
-                <TimeStamp ms={f.created_at} />
-                <div className="overview-detail">
-                  <GuestText text={f.message} max={MESSAGE_CHARS} expandable={false} />
+                <div className="overview-row">
+                  <RecordLink to={to} target={f.target} id={f.id} />{' '}
+                  <span className="overview-message"><GuestText text={f.message} max={MESSAGE_CHARS} expandable={false} /></span>{' '}
+                  <span><TimeStamp ms={f.created_at} /></span>
                 </div>
               </li>
             );
@@ -75,18 +83,18 @@ export function AttentionFailures({ failures, limit }: { failures: readonly Fail
   );
 }
 
-export function RecentRuns({ runs }: { runs: readonly Run[] }) {
+/** The newest runs. `rest` says that some of the newest are listed above on the page and left out here. */
+export function RecentRuns({ runs, rest = false }: { runs: readonly Run[]; rest?: boolean }) {
   return (
     <>
-      <h2 id="overview-recent">{RECENT_RUNS_HEADING}</h2>
+      <h2 id="overview-recent">{rest ? OTHER_RECENT_RUNS_HEADING : RECENT_RUNS_HEADING}</h2>
       {runs.length === 0 ? (
-        <p className="muted">{NO_RECENT_RUNS}</p>
+        <p className="muted">{rest ? NO_OTHER_RECENT_RUNS : NO_RECENT_RUNS}</p>
       ) : (
         <table className="runs">
           <thead>
             <tr>
               <th>Run</th>
-              <th>Target</th>
               <th>State</th>
               <th>Started</th>
             </tr>
@@ -95,9 +103,8 @@ export function RecentRuns({ runs }: { runs: readonly Run[] }) {
             {runs.map((r) => (
               <tr key={r.id}>
                 <td>
-                  <Link to={runPath(r.id)}>{r.id}</Link>
+                  <RecordLink to={runPath(r.id)} target={r.target} id={r.id} />
                 </td>
-                <td>{r.target}</td>
                 <td>
                   <RunBadge run={r} />
                 </td>

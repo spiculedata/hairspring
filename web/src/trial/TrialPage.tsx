@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import { Crumbs } from '../components/Crumbs';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
-import { Link } from '../components/Layout';
 import { useReportMissing } from '../PageStatus';
 import { runPath } from '../router';
 import { usePolling } from '../usePolling';
+import { Trace } from '../seeds/Trace';
+import { useStrip } from '../seeds/useStrip';
 import { trialApi } from './api';
+import { FailingNeighbours } from './FailingNeighbours';
 import { TrialActions } from './TrialActions';
 import { TrialView } from './TrialView';
-import { downloadOutput, useOutputTails, useRunContext, useTrialDetail } from './useTrial';
+import { downloadOutput, useOutputTails, useRunContext, useRunTarget, useTrialDetail } from './useTrial';
 import type { StreamName } from './types';
 
 const LOOKUP_RETRY_MS = 30_000;
@@ -17,6 +20,8 @@ const LOOKUP_RETRY_MS = 30_000;
 function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const detail = useTrialDetail(runId, seq);
   const context = useRunContext(runId);
+  const target = useRunTarget(runId);
+  const strip = useStrip(runId, false);
   const tails = useOutputTails(runId, seq, detail.data?.output_streams ?? []);
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
@@ -32,10 +37,17 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
     <>
       <TrialView
         detail={detail.data}
+        target={target}
         context={context}
         tails={tails}
         onDownload={onDownload}
-        actions={<TrialActions runId={runId} trial={detail.data.trial} context={context} />}
+        actions={
+          <>
+            <Trace runId={runId} codes={strip.strip.codes} here={seq} />
+            <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
+            <TrialActions runId={runId} trial={detail.data.trial} context={context} />
+          </>
+        }
       />
       {downloadError !== undefined && <ErrorLine message={downloadError} />}
     </>
@@ -61,10 +73,8 @@ export function SeedPage({ runId, seed }: { runId: string; seed: string }) {
   if (lookup.data.seq === undefined) {
     return (
       <>
+        <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: 'Run', to: runPath(runId) }, { label: `Seed ${seed}` }]} />
         <h1>No stored trial</h1>
-        <p>
-          <Link to={runPath(runId)}>← Run</Link>
-        </p>
         <p className="muted">This run has no stored trial for that seed. Trial rows are kept for recent runs only.</p>
       </>
     );

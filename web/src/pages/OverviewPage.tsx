@@ -1,7 +1,7 @@
 import { api } from '../api';
+import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
 import { UpdatedAt } from '../components/UpdatedAt';
-import { Link } from '../components/Layout';
 import { FirstRunGuide } from '../overview/FirstRunGuide';
 import { AttentionFailures, AttentionRuns, RecentRuns, WorkersSummary } from '../overview/OverviewSections';
 import { attentionRuns, recentRuns } from '../overview/overviewModel';
@@ -73,6 +73,8 @@ export function OverviewPage() {
   // After a failed poll the last good list may be out of date, so an empty one no longer shows the guide.
   const isRunsEmpty = hasNoRuns && runs.error === undefined;
   const hasNoFailures = failures.data?.length === 0;
+  const shownAbove = new Set(attentionRuns(runs.data ?? [], ATTENTION_SHOWN).map((r) => r.id));
+  const others = (runs.data ?? []).filter((r) => !shownAbove.has(r.id));
   const showGuide = isRunsEmpty;
   const showAttention = !(hasNoRuns && hasNoFailures);
   return (
@@ -97,7 +99,7 @@ export function OverviewPage() {
       )}
       {runs.data !== undefined && !hasNoRuns && (
         <section aria-labelledby="overview-recent">
-          <RecentRuns runs={recentRuns(runs.data, RECENT_SHOWN)} />
+          <RecentRuns runs={recentRuns(others, RECENT_SHOWN)} rest={others.length < runs.data.length} />
         </section>
       )}
       <section aria-labelledby="overview-workers">

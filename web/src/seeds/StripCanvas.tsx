@@ -27,8 +27,10 @@ interface Props {
   onOpen: (trial: number) => void;
   /** The trial the page is about, marked in the strip. */
   here?: number;
-  /** What the keys and a press do, in words. */
+  /** What the keys do, in words. */
   keysNote?: string;
+  /** What pressing a mark does, shown after the counts. */
+  pressNote?: string;
 }
 
 /**
@@ -36,7 +38,7 @@ interface Props {
  * trials (showing the worst in it) past that. The canvas is decoration; the control is the slider around it, which
  * keyboard users operate and which reads out the same words the counts table below it gives.
  */
-export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE }: Props) {
+export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE, pressNote }: Props) {
   const keysId = useId();
   const theme = useCanvasTheme();
   const wrap = useRef<HTMLDivElement>(null);
@@ -103,6 +105,7 @@ export function StripCanvas({ codes, onOpen, here, keysNote = STRIP_KEYS_NOTE }:
       <p className="muted strip-status" role="status">
         {textOf(current)}
       </p>
+      {pressNote !== undefined && <p className="muted strip-press">{pressNote}</p>}
       <p id={keysId} className="muted strip-keys">
         {keysNote}
       </p>

@@ -28,7 +28,7 @@ export function PropertyOverviewView({ page, rows, query, onQuery, onLoadMore, l
       <PropertyTable properties={rows} total={page.total} runId={page.run_id} />
       {onLoadMore && (
         <p>
-          <button type="button" onClick={onLoadMore} disabled={loadingMore}>
+          <button type="button" className="secondary" onClick={onLoadMore} disabled={loadingMore}>
             {loadMore(rows.length, page.total)}
           </button>
         </p>

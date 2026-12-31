@@ -24,8 +24,9 @@ const TICK_PX = 3;
 /** A failure carries a round head when its place is at least this wide, which sets it apart by shape as well. */
 const HEAD_MIN_PX = 9;
 const HEAD_RADIUS = 4;
-/** The post that marks the trial the page is about: its least width, and the height of its solid foot. */
+/** The post that marks the trial the page is about: its least and greatest width, and the height of its solid foot. */
 const HERE_MIN_PX = 12;
+const HERE_MAX_PX = 22;
 const HERE_FOOT_PX = 4;
 
 function colour(style: CSSStyleDeclaration, name: string): string {
@@ -54,7 +55,7 @@ export function drawStrip(canvas: HTMLCanvasElement, bins: readonly StripBin[], 
   const bars = layoutBars(bins, width, height);
   const at = here === undefined ? undefined : bars[here];
   if (at) {
-    const w = Math.max(at.w, HERE_MIN_PX);
+    const w = Math.min(Math.max(at.w, HERE_MIN_PX), HERE_MAX_PX);
     const x = Math.min(Math.max(0, at.x + at.w / 2 - w / 2), width - w);
     ctx.fillStyle = colour(style, HERE_VAR);
     ctx.globalAlpha = 0.18;
@@ -63,7 +64,8 @@ export function drawStrip(canvas: HTMLCanvasElement, bins: readonly StripBin[], 
     ctx.fillRect(x, height - HERE_FOOT_PX, w, HERE_FOOT_PX);
   }
   for (const bar of bars) {
-    const w = Math.min(bar.w, TICK_PX);
+    // A pixel is left between marks as soon as there is one to spare.
+    const w = Math.min(Math.max(1, bar.w - 1), TICK_PX);
     ctx.fillStyle = colour(style, COLOUR_VARS[bar.code]);
     ctx.fillRect(bar.x + (bar.w - w) / 2, height - bar.h, w, bar.h);
     if (bar.code === 'v' && bar.w >= HEAD_MIN_PX) {
