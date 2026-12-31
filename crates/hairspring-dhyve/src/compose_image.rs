@@ -23,11 +23,12 @@ use crate::image::write_after_base;
 use crate::safe_open::open_regular;
 use crate::shape::{write_room_bytes, Load, TreeLimits};
 use crate::userdata::BRANCH_FILE_TEXT;
+use hairspring_engine::backend_info::{TargetService, WaitUntil, WaitsFor};
 use hairspring_engine::config::DHYVE_MAX_MEMORY_MIB;
 use hairspring_pack::cpio::read::{Head, What};
 use hairspring_pack::manifest::Manifest;
-use hairspring_pack::plan::Plan;
-use hairspring_pack::read::{read, Tree, Visit};
+use hairspring_pack::plan::{Plan, Role, Service, Until, MAX_NAME_BYTES};
+use hairspring_pack::read::{read, read_plan, Tree, Visit};
 use hairspring_pack::{BIND_ENTRY, MAX_ALL_NAMES_BYTES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -195,6 +196,35 @@ pub(crate) fn check(path: &Path) -> Result<Pack, InfraError> {
         content: count.content,
         branch_points: false,
     })
+}
+
+/// The services of the pack at `path`, from its plan alone: the files are not read, so this is no check of the pack. None too
+/// when a network has a name longer than a service may have: each service repeats the names, and a listing must stay short.
+pub(crate) fn services(path: &Path) -> Option<Vec<TargetService>> {
+    let plan = read_plan(BufReader::new(open_regular(path).ok()?)).ok()?;
+    if plan.networks.iter().any(|n| n.len() > MAX_NAME_BYTES) {
+        return None;
+    }
+    let service = |s: &Service| {
+        let networks = s.nets.iter().map(|n| plan.networks.get(n.network).cloned());
+        let after = s.after.iter().map(|(place, until)| {
+            Some(WaitsFor {
+                service: plan.services.get(*place)?.name.clone(),
+                until: match until {
+                    Until::Started => WaitUntil::Started,
+                    Until::Healthy => WaitUntil::Healthy,
+                    Until::Completed => WaitUntil::Completed,
+                },
+            })
+        });
+        Some(TargetService {
+            name: s.name.clone(),
+            test: s.role == Role::Test,
+            networks: networks.collect::<Option<_>>()?,
+            after: after.collect::<Option<_>>()?,
+        })
+    };
+    plan.services.iter().map(service).collect()
 }
 
 /// The second reading: writes the entries of the guest's archive.

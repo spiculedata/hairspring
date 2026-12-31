@@ -131,11 +131,7 @@ impl Service {
     /// it.
     pub fn search(&self, engine: &Engine, q: Option<&str>) -> Result<SearchResults> {
         let probe = probe(q)?;
-        let names = self
-            .list_targets(engine)
-            .into_iter()
-            .map(|t| t.name)
-            .collect();
+        let names = engine.target_names();
         let found = self.store.search(&SearchQuery {
             text: probe.text.clone(),
             seed: probe.seed,

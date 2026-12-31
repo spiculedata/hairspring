@@ -150,7 +150,9 @@ pub async fn targets(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     caller.need(Role::Read)?;
-    let value = json!({ "targets": s.svc.list_targets(&s.engine) });
+    // It reads the pack of a target that starts several services.
+    let targets = blocking(move || Ok(s.svc.list_targets(&s.engine))).await?;
+    let value = json!({ "targets": targets });
     list_response(&headers, value, "targets")
 }
 

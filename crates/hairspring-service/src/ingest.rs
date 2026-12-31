@@ -141,7 +141,7 @@ fn is_service_name(v: &serde_json::Value) -> bool {
 }
 
 /// How services ended: each has a name, and a code or a signal.
-fn are_ends(v: &serde_json::Value) -> bool {
+pub(crate) fn are_ends(v: &serde_json::Value) -> bool {
     let is_status = |v: &serde_json::Value| v.as_u64().is_some_and(|n| n <= MAX_EXIT_STATUS);
     let is_end = |one: &serde_json::Value| {
         one.as_object().is_some_and(|o| {

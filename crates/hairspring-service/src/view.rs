@@ -226,6 +226,10 @@ pub struct GuestDetail {
     pub detail: Option<Value>,
     /// The scheduler summary, when the worker kept one and it passed the checks.
     pub schedule: Option<ScheduleView>,
+    /// How services ended before the machine stopped, for a target with several (experimental): each a `name`, and a `code` or a
+    /// `signal`. One that is not listed had not ended. Left out when it is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Value>,
 }
 
 /// Bytes the capture had to cut from the middle of each kept output stream, whose head and tail halves are kept (zero
