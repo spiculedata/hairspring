@@ -12,6 +12,7 @@ import { usePropertyOverview } from '../explorer/usePropertyOverview';
 import { useReportMissing } from '../PageStatus';
 import { navigate, useSearch } from '../router';
 import { RunPanel } from '../runPanel/RunPanel';
+import { SavedPointPanel } from '../savedPoint/SavedPointPanel';
 import { SeedExplorer } from '../seeds/SeedExplorer';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
@@ -95,7 +96,14 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
             </ErrorBoundary>
           </>
         )}
-        {tab === 'seeds' && <SeedExplorer key={search} runId={run.id} live={live} firstFailingSeed={firstFailingSeed} strip={strip} />}
+        {tab === 'seeds' && (
+          <>
+            <SeedExplorer key={search} runId={run.id} live={live} firstFailingSeed={firstFailingSeed} strip={strip} />
+            <ErrorBoundary label="Saved point">
+              <SavedPointPanel runId={run.id} backend={run.backend} live={live} />
+            </ErrorBoundary>
+          </>
+        )}
         {tab === 'failures' && (
           <>
             <h2>Failures</h2>
