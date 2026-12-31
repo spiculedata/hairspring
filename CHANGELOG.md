@@ -67,6 +67,8 @@
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
   and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
   `branch_limit`.
+- dhyve backend: a trial whose VM would not end left a copy of the guest's memory (`state_mem.bin`) under the state directory. It is now
+  removed; the logs are still kept.
 
 ### Changed
 

@@ -145,7 +145,10 @@ impl Session {
         }
         self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
         let running = self.start_restore(prepared, spawner, stamp, name, inputs, limit, started)?;
-        let ended = self.see_out(running)?;
+        // A VM that will not end is an error, and nobody removes its files later: its logs are left, the copy of its memory is not.
+        let ended = self
+            .see_out(running)
+            .inspect_err(|_| self.clean_run(&run, true))?;
         drop(lock);
         Ok(self.collect(ended))
     }
