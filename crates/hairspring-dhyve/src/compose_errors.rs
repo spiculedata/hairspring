@@ -23,14 +23,14 @@ pub(crate) const SUPERVISOR_MARK: &[u8] = b"HS_SVC_FAIL";
 pub(crate) fn no_base_image() -> InfraError {
     InfraError::new(
         InfraKind::Compose,
-        format!("kind = \"compose\" needs a guest image of its own. Set {ENV_COMPOSE_INITRD} to the file initrd-compose.cpio, which `guest/dhyve/build_image.sh --compose` makes."),
+        format!("kind = \"compose\" needs a guest image of its own. Set {ENV_COMPOSE_INITRD} to the file initrd-compose.cpio, which `guest/dhyve/get_guest_image.sh --compose` makes."),
     )
 }
 
 pub(crate) fn wrong_base_image() -> InfraError {
     InfraError::new(
         InfraKind::Compose,
-        format!("The guest image that {ENV_COMPOSE_INITRD} names cannot run the services of a Compose project. Use the file initrd-compose.cpio, which `guest/dhyve/build_image.sh --compose` makes."),
+        format!("The guest image that {ENV_COMPOSE_INITRD} names cannot run the services of a Compose project. Use the file initrd-compose.cpio, which `guest/dhyve/get_guest_image.sh --compose` makes."),
     )
 }
 
@@ -60,6 +60,14 @@ fn cause_text(failure: &ServiceFailure) -> String {
         }
         ("exec", WRONG_FORMAT) => "its program is not one for linux/amd64".into(),
         ("exec", NOT_ALLOWED) => "its user may not run its program".into(),
+        ("setup-memory", _) => {
+            "the first files of its volumes do not fit its memory limit. Files are in memory here: raise its `mem_limit`"
+                .into()
+        }
+        ("etc-readonly", _) => {
+            "its /etc cannot be written to and does not have the files `hosts`, `hostname` and `resolv.conf`, which the guest fills in. Make them part of what is mounted there"
+                .into()
+        }
         ("cwd", _) => format!(
             "its working directory cannot be used (error {})",
             failure.number

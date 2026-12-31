@@ -104,6 +104,15 @@ fn too_little_memory_in_the_guest_says_nothing_about_the_project() {
         "{said}"
     );
     assert!(unclear(verdict("HS_OOM\nHS_EXIT 0 0\n")).contains("ran out of memory"));
+    // It is told as soon as it is seen, and counts more than a service's own limit, whichever comes first.
+    for two in [
+        "HS_OOM\nHS_SVC_OOM 0 limit 0 100\nHS_SVC_END 0 137\nHS_EXIT 1 0\n",
+        "HS_SVC_OOM 0 limit 0 100\nHS_SVC_END 0 137\nHS_OOM\nHS_EXIT 1 0\n",
+    ] {
+        assert!(unclear(verdict(two)).contains("`memory_mib`"), "{two}");
+        let late = judged_at(two, true, LogEnd::Unchecked).unwrap();
+        unclear(late.verdict);
+    }
 }
 
 #[test]

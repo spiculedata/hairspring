@@ -59,6 +59,20 @@ fn other_ends_of_the_start_say_what_happened_and_that_it_is_no_finding() {
             "step bind failed with error 22",
         ),
         (
+            [
+                "HS_SVC_FAIL 0 setup-memory 12",
+                "HS_LAUNCH_FAIL service-setup 12",
+            ],
+            "the first files of its volumes do not fit its memory limit",
+        ),
+        (
+            [
+                "HS_SVC_FAIL 0 etc-readonly 30",
+                "HS_LAUNCH_FAIL service-setup 30",
+            ],
+            "its /etc cannot be written to",
+        ),
+        (
             ["", "HS_LAUNCH_FAIL plan-key 7"],
             "(stage plan-key, line 7)",
         ),

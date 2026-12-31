@@ -195,7 +195,7 @@ file gets its name only once it is whole.
 
 You need a machine that is set up for the [dhyve backend](experimental-dhyve-backend.md), with a `hairspring` built with the `dhyve`
 feature (the `compose` feature isn't needed there), and one more thing: a guest image for Compose projects. The script
-`guest/dhyve/build_image.sh` makes it with the option `--compose`, as `initrd-compose.cpio`. Name it in the environment, beside the other settings:
+`guest/dhyve/get_guest_image.sh --compose --compose-kit DIR` makes it, as `initrd-compose.cpio`. `DIR` is the kit that `guest/dhyve/build_kit.sh --compose` builds; no release has it yet. Name it in the environment, beside the other settings:
 
 ```bash
 export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.cpio
@@ -279,7 +279,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |
 | `tty`, `stdin_open` | no effect | services run without a terminal, and nothing can be typed to them |
-| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. A service that is stopped for using more is a finding, unless files took a part of the limit. It may need a higher limit than with Docker. A program may not see the limit from inside, so give a Java service `-Xmx` too |
+| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. A service that is stopped for using more is a finding, unless files took a part of the limit. It may need a higher limit than with Docker. |
 | `pids_limit`, `ulimits` | no effect | |
 | `cpus`, `cpu_shares`, `cpuset` | no effect | |
 | `stop_signal`, `stop_grace_period`, `logging`, `labels`, `pull_policy`, `dns` | no effect | |
