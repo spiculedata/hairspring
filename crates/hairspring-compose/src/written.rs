@@ -2,6 +2,7 @@
 //! files with variables (`env_file`) that are missing or outside the project folder. The project as it was written has them.
 use crate::docker::{arguments, docker, json, project_dir, Request};
 use crate::mounts::resolve;
+use crate::near::near;
 use crate::report::clean;
 use crate::runner::Limits;
 use serde_json::{Map, Value};
@@ -67,8 +68,8 @@ fn env_file(file: &Value, project_dir: &Path) -> Option<String> {
     let Some(path) = file["path"].as_str().and_then(without_variables) else {
         return Some("has a path with a variable in it, so this command cannot tell whether the file is missing or outside the project folder".into());
     };
-    let shown = clean(&path);
     let real = Path::new(&path);
+    let shown = near(project_dir, real);
     if real.symlink_metadata().is_err() {
         // Docker has already refused a missing file that is required.
         return Some(format!(

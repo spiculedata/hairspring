@@ -269,10 +269,20 @@ export function outputOmitted(bytes: number): string {
   return `${formatCount(bytes)} ${bytes === 1 ? 'byte' : 'bytes'} cut from the middle of the stream; its start and end were kept`;
 }
 
-export function outputTrimmed(chars: number, lines: number): string {
+export const TEST_SERVICE = 'Test service';
+export const OUTPUT_LOST = 'Some of this output was lost before it was recorded. How much is not known.';
+export const OUTPUT_ORDER_NOTE =
+  'Line numbers count the kept lines of this stream from 1. Lines are in the order they were recorded; no time order between stdout and stderr, or between threads that write to one, is recorded.';
+
+export function lineNotKept(line: number): string {
+  return `The kept output of this stream has no line ${formatCount(line)}.`;
+}
+
+export function outputTrimmed(chars: number, lines: number, later = 0): string {
   const parts = [
     chars > 0 ? `${formatCount(chars)} earlier ${chars === 1 ? 'character' : 'characters'}` : undefined,
     lines > 0 ? `${formatCount(lines)} earlier ${lines === 1 ? 'line' : 'lines'}` : undefined,
+    later > 0 ? `${formatCount(later)} later ${later === 1 ? 'line' : 'lines'}` : undefined,
   ].filter((p): p is string => p !== undefined);
   return `… ${parts.join(' and ')} not shown here; download the stream for the whole kept tail`;
 }

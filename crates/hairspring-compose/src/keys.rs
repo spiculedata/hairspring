@@ -1,16 +1,18 @@
 //! The table: what each key is answered with. A key that is not here is refused. `docs/experimental-compose.md` shows the
 //! same table to users; change both together.
 use crate::mounts;
+use crate::services::id;
+use crate::settings::memory;
+use crate::tmpfs::short;
 use crate::walk::Answer::{self, Look, Notice, OtherTool, Refused, Taken};
 use crate::walk::{At, Table, Walk, UNKNOWN_FORM};
 use serde_json::Value;
+use std::net::IpAddr;
 
 const NO_OUTSIDE: &str =
     "has no effect: nothing outside can connect. Services reach each other without it";
 const ONE_CORE: &str = "has no effect: all services share one processor core";
 const NO_LIMIT: &str = "has no effect yet: the service is not held to it";
-const NO_MEMORY_LIMIT: &str =
-    "has no effect yet. Java chooses its heap size from this limit, so give a Java service -Xmx";
 const NO_STOP: &str = "has no effect: services are not stopped one by one";
 const MORE_RIGHTS: &str = "has no effect: the service has more rights than it has in production";
 const NO_RIGHTS: &str = "a service cannot get rights over the machine it runs in";
@@ -46,7 +48,7 @@ pub(crate) const SERVICE: &Table = &[
     ("healthcheck", Look(|w, at, v| w.object(at, v, HEALTHCHECK))),
     ("hostname", Taken),
     ("user", Taken),
-    ("tmpfs", Taken),
+    ("tmpfs", Look(tmpfs)),
     ("read_only", Taken),
     ("init", Taken),
     ("volumes", Look(mounts::answer)),
@@ -54,7 +56,7 @@ pub(crate) const SERVICE: &Table = &[
         "volumes_from",
         Refused("name the volumes in both services instead"),
     ),
-    ("networks", Look(service_networks)),
+    ("networks", Look(|w, at, v| each(w, at, v, NETWORK_USE))),
     ("network_mode", Look(network_mode)),
     ("container_name", Taken),
     ("ports", Notice(NO_OUTSIDE)),
@@ -63,7 +65,7 @@ pub(crate) const SERVICE: &Table = &[
         "restart",
         Notice("has no effect: a service that stops is reported, not started again"),
     ),
-    ("mem_limit", Notice(NO_MEMORY_LIMIT)),
+    ("mem_limit", Look(bytes)),
     ("pids_limit", Notice(NO_LIMIT)),
     ("ulimits", Notice(NO_LIMIT)),
     ("cpus", Notice(ONE_CORE)),
@@ -139,8 +141,8 @@ const FILE_OR_VARIABLE: &Table = &[
 const FILE_USE: &Table = &[
     ("source", Taken),
     ("target", Taken),
-    ("uid", Taken),
-    ("gid", Taken),
+    ("uid", Look(number)),
+    ("gid", Look(number)),
     ("mode", Taken),
 ];
 
@@ -159,7 +161,7 @@ const HEALTHCHECK: &Table = &[
     ("timeout", Taken),
     ("retries", Taken),
     ("start_period", Taken),
-    ("interval", Notice(OWN_INTERVAL)),
+    ("interval", Taken), // it adds to the time a service gets, with `retries`
     ("start_interval", Notice(OWN_INTERVAL)),
 ];
 const OWN_INTERVAL: &str =
@@ -173,7 +175,7 @@ const DEPLOY: &Table = &[
 const RESOURCES: &Table = &[("limits", Look(|w, at, v| w.object(at, v, LIMITS)))];
 
 const LIMITS: &Table = &[
-    ("memory", Notice(NO_MEMORY_LIMIT)),
+    ("memory", Look(bytes)),
     ("cpus", Notice(ONE_CORE)),
     ("pids", Notice(NO_LIMIT)),
 ];
@@ -236,13 +238,6 @@ fn network_mode(walk: &mut Walk, at: &At, value: &Value) {
     }
 }
 
-fn service_networks(walk: &mut Walk, at: &At, value: &Value) {
-    for name in value.as_object().into_iter().flat_map(|m| m.keys()) {
-        walk.uses_network(name);
-    }
-    each(walk, at, value, NETWORK_USE);
-}
-
 fn condition(walk: &mut Walk, at: &At, value: &Value) {
     let known = [
         "service_started",
@@ -284,15 +279,41 @@ fn environment(walk: &mut Walk, at: &At, value: &Value) {
     }
 }
 
+/// `NAME=ADDRESS`, as Docker prints them. A name for this computer itself leads nowhere, because nothing outside can be reached.
 fn extra_hosts(walk: &mut Walk, at: &At, value: &Value) {
-    let Some(hosts) = value.as_array() else {
+    let Some(items) = value.as_array() else {
         return walk.refuse(at, UNKNOWN_FORM);
     };
-    let to_host = |v: &Value| v.as_str().is_some_and(|s| s.ends_with("=host-gateway"));
-    if hosts.iter().any(to_host) {
-        walk.notice(
-            at,
-            "has a name for the computer that runs Docker (`host-gateway`). It leads nowhere: a service cannot reach outside",
-        );
+    for item in items {
+        match item.as_str().and_then(|text| text.split_once('=')) {
+            Some((name, "host-gateway")) => {
+                let why = format!("has {name} for this computer, which leads nowhere: a service cannot reach outside");
+                walk.notice(at, &why);
+            }
+            Some((_, address)) if address.parse::<IpAddr>().is_ok() => {}
+            _ => walk.refuse(at, "a name needs a plain address"),
+        }
+    }
+}
+
+fn tmpfs(walk: &mut Walk, at: &At, value: &Value) {
+    let Some(items) = value.as_array() else {
+        return walk.refuse(at, UNKNOWN_FORM);
+    };
+    let has_more = |v: &Value| v.as_str().is_some_and(|entry| short(entry).has_more);
+    if items.iter().any(has_more) {
+        walk.notice(at, "has options that have no effect: only `ro`, `mode`, and `size` in bytes or with k, m, g or t, are kept");
+    }
+}
+
+fn bytes(walk: &mut Walk, at: &At, value: &Value) {
+    if memory(value).is_none() {
+        walk.refuse(at, "only a number of bytes can be taken here");
+    }
+}
+
+fn number(walk: &mut Walk, at: &At, value: &Value) {
+    if id(value).is_none() {
+        walk.refuse(at, "only a number can be taken here");
     }
 }

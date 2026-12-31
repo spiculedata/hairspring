@@ -2,7 +2,7 @@
 use crate::coverage_cache::{open_scan_keep, CoverageToken, OpenRows};
 use crate::coverage_series;
 use crate::digest_cap::is_capped_reason;
-use crate::output_view::{OutputMeta, STREAMS};
+use crate::output_view::OutputMeta;
 use crate::query::*;
 use crate::refused_row::is_refused_reason;
 use crate::result_cache::Computed;
@@ -10,6 +10,7 @@ use crate::scan::{failing_indexes, presence, Flow};
 use crate::trial_class::TrialClass;
 use crate::view::*;
 use crate::{Result, Service, ServiceError};
+use hairspring_engine::output_record::{parts, STREAMS};
 use hairspring_props::record::TrialRecord as KeptRecord;
 use hairspring_props::TrialDigest;
 use hairspring_store::{KeptState, RunRecord, TrialRecord};
@@ -265,12 +266,26 @@ impl Service {
             },
             output_streams: meta.streams,
             output_omitted_bytes: meta.omitted,
+            output_incomplete: meta.incomplete,
+            output_services: meta.services,
             guest_note: GUEST_NOTE,
         }))
     }
 
     /// The kept text of one output stream of a trial (`stdout` or `stderr`). `None` when the trial kept none.
     pub fn trial_output(&self, run_id: &str, seq: u64, stream: &str) -> Result<Option<String>> {
+        self.trial_service_output(run_id, seq, 0, stream)
+    }
+
+    /// The same for one service of a guest that runs several, by its number in the record: 0 is the test service, or the
+    /// only program. `None` also when the trial has no such service.
+    pub fn trial_service_output(
+        &self,
+        run_id: &str,
+        seq: u64,
+        service: usize,
+        stream: &str,
+    ) -> Result<Option<String>> {
         let Some(stream) = STREAMS.into_iter().find(|s| *s == stream) else {
             return Err(ServiceError::InvalidRequest(
                 "`stream` must be stdout or stderr".into(),
@@ -287,7 +302,12 @@ impl Service {
         };
         let v: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| ServiceError::Internal(format!("kept output is unreadable: {e}")))?;
-        Ok(v.get(stream).and_then(|x| x.as_str()).map(str::to_owned))
+        let (parts, _) = parts(&v).unwrap_or_default();
+        Ok(parts
+            .iter()
+            .find(|p| p.number() == service)
+            .and_then(|p| p.stream(stream))
+            .map(|s| s.text))
     }
 
     /// Cumulative distinct properties reached (and true) and distinct schedules, by trial. `None` for an unknown run.

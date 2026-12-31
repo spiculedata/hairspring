@@ -517,7 +517,7 @@ pub(crate) fn get_trial(conn: &Connection, run_id: &str, seq: u64) -> Result<Opt
 }
 
 /// `after` is exclusive; `None` starts from the first row.
-fn after_bound(after: Option<u64>) -> i64 {
+pub(crate) fn after_bound(after: Option<u64>) -> i64 {
     after.map_or(-1, to_db)
 }
 

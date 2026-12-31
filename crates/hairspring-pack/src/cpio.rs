@@ -1,8 +1,9 @@
 //! A `newc` cpio archive, written one entry at a time, and a small reader for tests and the stand-in VM program.
 //!
-//! The writer is deterministic: inode numbers count up from 1, every owner is 0, every time is 0 and every device number
-//! is 0. Nothing is held in memory but one entry's header, so an archive is streamed to its file.
-use std::io::{Read, Write};
+//! The writer is deterministic: inode numbers count up from 1 and every device number is 0. With [`Writer::entry`] every owner
+//! and every time is 0 too; [`Writer::entry_as`] takes them from its caller. Nothing is held in memory but one entry's header,
+//! so an archive is streamed to its file.
+use std::io::{Read, Seek, SeekFrom, Write};
 
 const MAGIC: &[u8; 6] = b"070701";
 const HEADER_LEN: usize = 110;
@@ -18,6 +19,49 @@ pub const S_IFREG: u32 = 0o100_000;
 pub const S_IFLNK: u32 = 0o120_000;
 /// The permission and the setuid, setgid and sticky bits.
 pub const MODE_BITS: u32 = 0o7777;
+
+const LINKS_FIELD: usize = 4;
+
+/// What an entry says about its file apart from the name, the size and the kind of links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Meta {
+    /// The kind of the file and its permission bits.
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    /// Seconds since 1970.
+    pub mtime: u32,
+}
+
+impl Meta {
+    /// A file of root's with the time 0.
+    pub fn of_root(mode: u32) -> Meta {
+        Meta {
+            mode,
+            ..Meta::default()
+        }
+    }
+}
+
+/// Where an entry is in its archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub inode: u32,
+    pub header_at: u64,
+    pub data_at: u64,
+}
+
+/// Sets how many names a file has, in the header at `header_at` of a finished archive: it is not known when the first name is
+/// written. The kernel joins names only when their count is 2 or more.
+pub fn set_links<F: Write + Seek>(
+    archive: &mut F,
+    header_at: u64,
+    links: u32,
+) -> std::io::Result<()> {
+    let field = (MAGIC.len() + LINKS_FIELD * FIELD_LEN) as u64;
+    archive.seek(SeekFrom::Start(header_at + field))?;
+    archive.write_all(format!("{links:08X}").as_bytes())
+}
 
 fn pad_for(position: u64) -> usize {
     ((ALIGN - position % ALIGN) % ALIGN) as usize
@@ -51,16 +95,34 @@ impl<W: Write> Writer<W> {
         self.put(&zeros[..pad_for(self.written)])
     }
 
-    fn header(&mut self, name: &[u8], mode: u32, size: u64) -> std::io::Result<()> {
+    fn header(
+        &mut self,
+        name: &[u8],
+        meta: &Meta,
+        size: u64,
+        same_as: Option<u32>,
+    ) -> std::io::Result<Placed> {
         let too_big =
             || std::io::Error::new(std::io::ErrorKind::InvalidInput, "an entry is too large");
         let size = u32::try_from(size).map_err(|_| too_big())?;
         let name_len = u32::try_from(name.len() + 1).map_err(|_| too_big())?;
-        let nlink = if mode & S_IFMT == S_IFDIR { 2 } else { 1 };
-        let inode = self.next_inode;
-        self.next_inode = self.next_inode.wrapping_add(1);
+        let is_dir = meta.mode & S_IFMT == S_IFDIR;
+        let nlink = if is_dir || same_as.is_some() { 2 } else { 1 };
+        let inode = same_as.unwrap_or(self.next_inode);
+        if same_as.is_none() {
+            self.next_inode = self.next_inode.wrapping_add(1);
+        }
+        let Meta {
+            mode,
+            uid,
+            gid,
+            mtime,
+        } = *meta;
         // ino, mode, uid, gid, nlink, mtime, filesize, devmajor, devminor, rdevmajor, rdevminor, namesize, check
-        let fields: [u32; FIELDS] = [inode, mode, 0, 0, nlink, 0, size, 0, 0, 0, 0, name_len, 0];
+        let fields: [u32; FIELDS] = [
+            inode, mode, uid, gid, nlink, mtime, size, 0, 0, 0, 0, name_len, 0,
+        ];
+        let header_at = self.written;
         let mut head = Vec::with_capacity(HEADER_LEN);
         head.extend_from_slice(MAGIC);
         for value in fields {
@@ -70,14 +132,35 @@ impl<W: Write> Writer<W> {
         self.put(&head)?;
         self.put(name)?;
         self.put(&[0])?;
-        self.pad()
+        self.pad()?;
+        Ok(Placed {
+            inode,
+            header_at,
+            data_at: self.written,
+        })
     }
 
-    /// An entry with no data (a directory), or one whose data is `data`.
+    /// An entry with no data (a directory), or one whose data is `data`. Its owner is root and its time 0.
     pub fn entry(&mut self, name: &[u8], mode: u32, data: &[u8]) -> std::io::Result<()> {
-        self.header(name, mode, data.len() as u64)?;
+        self.entry_as(name, &Meta::of_root(mode), data).map(|_| ())
+    }
+
+    /// As [`Writer::entry`], with an owner and a time.
+    pub fn entry_as(&mut self, name: &[u8], meta: &Meta, data: &[u8]) -> std::io::Result<Placed> {
+        let placed = self.header(name, meta, data.len() as u64, None)?;
         self.put(data)?;
-        self.pad()
+        self.pad()?;
+        Ok(placed)
+    }
+
+    /// Another name of the file that `first` is. [`set_links`] has to give both the number of names afterwards.
+    pub fn another_name(
+        &mut self,
+        name: &[u8],
+        meta: &Meta,
+        first: &Placed,
+    ) -> std::io::Result<Placed> {
+        self.header(name, meta, 0, Some(first.inode))
     }
 
     /// An entry whose `size` bytes are read from `source`. A source that holds fewer or more bytes than `size` is an error,
@@ -89,7 +172,19 @@ impl<W: Write> Writer<W> {
         size: u64,
         source: &mut dyn Read,
     ) -> std::io::Result<()> {
-        self.header(name, mode, size)?;
+        self.entry_from_as(name, &Meta::of_root(mode), size, source)
+            .map(|_| ())
+    }
+
+    /// As [`Writer::entry_from`], with an owner and a time.
+    pub fn entry_from_as(
+        &mut self,
+        name: &[u8],
+        meta: &Meta,
+        size: u64,
+        source: &mut dyn Read,
+    ) -> std::io::Result<Placed> {
+        let placed = self.header(name, meta, size, None)?;
         let mut left = size;
         let mut buffer = vec![0u8; COPY_BUFFER];
         while left > 0 {
@@ -111,7 +206,8 @@ impl<W: Write> Writer<W> {
                 "a file is longer than it was",
             ));
         }
-        self.pad()
+        self.pad()?;
+        Ok(placed)
     }
 
     /// Ends the archive and returns the writer's output.
@@ -128,6 +224,11 @@ pub struct Entry {
     pub name: Vec<u8>,
     pub mode: u32,
     pub data: Vec<u8>,
+    pub inode: u32,
+    pub links: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub mtime: u32,
 }
 
 fn field(header: &[u8], index: usize) -> Result<u32, String> {
@@ -166,7 +267,16 @@ pub fn read_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         if name == TRAILER {
             return Ok(out);
         }
-        out.push(Entry { name, mode, data });
+        out.push(Entry {
+            name,
+            mode,
+            data,
+            inode: field(head, 0)?,
+            links: field(head, LINKS_FIELD)?,
+            uid: field(head, 2)?,
+            gid: field(head, 3)?,
+            mtime: field(head, 5)?,
+        });
     }
 }
 
@@ -210,6 +320,65 @@ mod tests {
         assert_eq!(fields[6], "00000002", "size");
         assert_eq!(fields[11], "00000002", "name size with its NUL");
         assert_eq!(fields[12], "00000000", "check");
+    }
+
+    #[test]
+    fn an_owner_and_a_time_are_kept() {
+        let meta = Meta {
+            mode: S_IFREG | 0o640,
+            uid: 999,
+            gid: 70,
+            mtime: 1_700_000_000,
+        };
+        let bytes = archive(|w| {
+            w.entry_as(b"a", &meta, b"x").unwrap();
+            w.entry_from_as(b"b", &meta, 1, &mut &b"y"[..]).unwrap();
+        });
+        for entry in read_entries(&bytes).unwrap() {
+            let read = Meta {
+                mode: entry.mode,
+                uid: entry.uid,
+                gid: entry.gid,
+                mtime: entry.mtime,
+            };
+            assert_eq!(read, meta);
+        }
+    }
+
+    #[test]
+    fn several_names_of_one_file_share_an_inode_and_the_bytes_are_there_once() {
+        let meta = Meta::of_root(S_IFREG | 0o755);
+        let mut headers = Vec::new();
+        let bytes = archive(|w| {
+            let first = w.entry_as(b"a", &meta, b"bytes").unwrap();
+            headers.push(first.header_at);
+            for name in [b"b", b"c"] {
+                headers.push(w.another_name(name, &meta, &first).unwrap().header_at);
+            }
+            w.entry(b"d", S_IFREG, b"").unwrap();
+        });
+        let mut file = std::io::Cursor::new(bytes);
+        for header in headers {
+            set_links(&mut file, header, 3).unwrap();
+        }
+        let read = read_entries(file.get_ref()).unwrap();
+        let seen: Vec<_> = read
+            .iter()
+            .map(|e| (e.inode, e.links, e.data.len()))
+            .collect();
+        assert_eq!(seen, [(1, 3, 5), (1, 3, 0), (1, 3, 0), (2, 1, 0)]);
+    }
+
+    #[test]
+    fn a_place_says_where_the_data_is() {
+        let mut placed = None;
+        let bytes = archive(|w| {
+            w.entry(b"first", S_IFREG, b"123").unwrap();
+            let meta = Meta::of_root(S_IFREG);
+            placed = Some(w.entry_as(b"a", &meta, b"here").unwrap());
+        });
+        let at = placed.unwrap().data_at as usize;
+        assert_eq!(&bytes[at..at + 4], b"here");
     }
 
     #[test]

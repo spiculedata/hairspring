@@ -8,6 +8,12 @@
 
 ### Added
 
+- Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
+  `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
+  each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,
+  and never reports a text as absent when something was left unread. The server runs at most 4 such searches at once, 2 for one caller, and
+  answers 429 beyond that. Line numbers on a trial's page now count the kept lines from 1, and `?stream=...&line=...` opens the
+  page at a line. See `docs/web-ui.md` and `docs/api.md`.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many. For the other
   backends it says that there is no tree. See `docs/web-ui.md`.
@@ -15,15 +21,18 @@
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
   one changed byte was refused and made again. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
+- Experimental, off by default: `HAIRSPRING_DHYVE_SEEDS_AT_ONCE=N` (2 or 3) makes the dhyve backend run N seeds at once, each on a host
+  core of its own. No results are published. See `docs/experimental-dhyve-backend.md`. Without it nothing changes.
 - The web UI's start form takes a time limit, and names the seeds that a sweep will run.
 - The web UI has a page that puts two runs side by side (`/compare?a=...&b=...`, or **Compare with another run** on a run's
   page): their facts and counts, their properties, and each seed with both results (same, different, cannot tell, or only in one
   run). It says that it cannot tell what a difference means when the inputs differ or are not known to be equal. See `docs/web-ui.md`.
 - Experimental, off by default (build with `--features compose`): `hairspring compose check compose.yaml` says which keys of a Docker
   Compose file could be taken, which would have no effect and which are refused, with a reason for each. It asks
-  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password. It cannot
-  pack or run the services yet. Not covered by the support matrix; see
-  `docs/experimental-compose.md`.
+  `docker compose config` to read the file, fetches nothing, and does not show Docker's messages, which can quote a password.
+  `hairspring compose pack` copies a project's images, files and settings into one file. It builds, pulls and starts nothing, and
+  removes the containers it creates to read the images. That file holds the values of variables and secrets, so use test passwords
+  only. Nothing can run it yet. Not covered by the support matrix; see `docs/experimental-compose.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A
@@ -48,6 +57,12 @@
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
+- One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
+  2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
+  the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.
+  The same went for counts of one property that add up past 2^64-1 (now capped), for a violation text that starts with
+  words only the server writes (now shown with `reported: ` in front), and for a program with more than 8,192 properties
+  that first times out and then finishes (its records are now sent in more parts).
 - Experimental, off by default: `HAIRSPRING_DHYVE_CORE` now decides which host core runs a dhyve guest's processor. Before, it held only
   the VM program's process, and the guest ran on host core 0. By default the guest now runs on core 1. Every dhyve input id changes
   once, so saves kept by an earlier build are not used, and a kept save is used only on the core it was made on.
@@ -70,6 +85,8 @@
   line came first)") though nothing was wrong with it. Two lines at the start of the virtual machine's log can come in either order,
   and the trial was ended when they came in the less usual one. Every order seen is now accepted, also when a trial uses up its
   `branch_limit`.
+- dhyve backend: a trial whose VM would not end left a copy of the guest's memory (`state_mem.bin`) under the state directory. It is now
+  removed; the logs are still kept.
 
 ### Changed
 

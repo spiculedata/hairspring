@@ -588,6 +588,15 @@ impl Store for SqliteStore {
         self.read(|c| trials::list_trial_strip_rows(c, run_id, after_seq, limit))
     }
 
+    fn list_trial_output_rows(
+        &self,
+        run_id: &str,
+        after_seq: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<TrialOutputRow>> {
+        self.read(|c| crate::sqlite_output_rows::list(c, run_id, after_seq, limit))
+    }
+
     fn get_catalog(&self, run_id: &str) -> Result<Vec<CatalogRowRecord>> {
         self.read(|c| trials::get_catalog(c, run_id))
     }

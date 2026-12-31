@@ -41,6 +41,14 @@ pub(crate) struct UserRun {
     _image: ImageFile,
 }
 
+impl UserRun {
+    /// The hash of the built image, as `set_up` read it back from its file.
+    pub(crate) fn image_sha256(&self) -> Option<String> {
+        let part = self.params.iter().find(|(name, _)| *name == "image_sha256");
+        part.map(|(_, sha)| sha.clone())
+    }
+}
+
 fn image_stamp(session: &Session) -> Result<Stamp, InfraError> {
     if let Some(stamp) = &session.host.session_stamp {
         return Ok(stamp.clone());

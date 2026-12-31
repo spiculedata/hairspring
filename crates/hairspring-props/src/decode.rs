@@ -164,6 +164,12 @@ fn uint(v: &Json, name: &'static str) -> Res<u64> {
     }
 }
 
+/// A source line. One above what a server can store (its integers are signed) is no real line; it is capped, so that the event
+/// still counts and the server doesn't refuse the trial.
+fn line_number(v: &Json) -> Res<u64> {
+    Ok(uint(v, "line")?.min(i64::MAX as u64))
+}
+
 /// Ordinals start at 1.
 fn ordinal(v: &Json) -> Res<u64> {
     match uint(v, "ord")? {
@@ -221,7 +227,7 @@ fn decode_loc(v: &Json) -> Res<Loc> {
     };
     Ok(Loc {
         file: text(field(o, "file")?, "file", MAX_LOC_FILE_BYTES)?,
-        line: uint(field(o, "line")?, "line")?,
+        line: line_number(field(o, "line")?)?,
         func: optional(o, "func")
             .map(|f| text(f, "func", MAX_LOC_FUNC_BYTES))
             .transpose()?,
