@@ -93,6 +93,7 @@ impl Tally {
             return TrialReport {
                 detail: None,
                 output: None,
+                kept_dropped: true,
                 ..report
             };
         }

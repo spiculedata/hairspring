@@ -2,13 +2,13 @@
 use crate::capture::{drain, Captured};
 use crate::env::{engine_guest_env, pass_through_args, PROC_PID_ENV, ROOT_PROC_ENV, ROOT_PROC_TAG};
 use crate::events::{self, EventsFault};
-use crate::head_tail::Omitted;
 use crate::interrupt;
 use crate::line_scan::Findings;
 use crate::summary::{self, Summary};
 use crate::summary_dir::{PrivateDir, ScratchDir};
 use crate::trial_tmp::hermit_temp_env;
 use crate::HermitSettings;
+use hairspring_engine::head_tail::Omitted;
 use hairspring_engine::scheduler::{Heuristic, SchedulerSpec};
 use hairspring_props::TrialProps;
 use std::collections::BTreeMap;

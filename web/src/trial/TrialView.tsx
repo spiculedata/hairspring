@@ -79,7 +79,11 @@ export function TrialView({ detail, context, tails, onDownload, target, service 
         {streams.length > 0 ? (
           <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={line} onDownload={onDownload} />
         ) : (
-          <p className="muted">No output was kept for this trial.</p>
+          <p className="muted">
+            {trial.kept === 'dropped_cap'
+              ? 'The output of this trial was dropped: its run had used its allowance for kept output.'
+              : 'No output was kept for this trial.'}
+          </p>
         )}
         <p>
           <Link to={outputSearchPath(detail.run_id, EMPTY_QUERY)}>Search the output of all trials</Link>

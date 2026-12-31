@@ -62,6 +62,10 @@ pub struct TrialReport {
     pub detail: Option<String>,
     /// Kept output tails (JSON), as text.
     pub output: Option<String>,
+    /// The trial had detail or output to keep, and the worker dropped them because the run had used its allowance. An older
+    /// server ignores the key and takes the trial for one that kept none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_dropped: bool,
 }
 
 /// The largest counter a record may carry: the store's integers are signed. A larger one is refused with its whole batch, so
@@ -168,6 +172,7 @@ impl TrialReport {
             digest: digest.encode(),
             detail: None,
             output: None,
+            kept_dropped: false,
         }
     }
 }
@@ -260,6 +265,7 @@ mod tests {
             digest: vec![0, 1, 0xab, 0xff],
             detail: Some("{}".to_string()),
             output: None,
+            kept_dropped: false,
         }
     }
 

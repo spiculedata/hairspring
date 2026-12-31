@@ -71,6 +71,7 @@ fn stored_run(svc: &Service, engine: &Engine, ids_each: usize) -> String {
             digest: rec.digest.encode(),
             detail: None,
             output: None,
+            kept_dropped: false,
         });
     }
     svc.ingest_trials(&job.job_id, &worker, &batch).unwrap();

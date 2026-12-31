@@ -35,6 +35,7 @@ fn corrupt_trial(seq: u64) -> NewTrial {
         detail: None,
         output: None,
         on_digest_cap: None,
+        kept_dropped: false,
     }
 }
 

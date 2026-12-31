@@ -6,8 +6,8 @@
 //! the guest's protocol lines all reach the parser however much ordinary output surrounds them. The splitter works
 //! on the byte stream, one line at a time, and never holds more than one bounded line (plus the two buffers); it
 //! does not parse events, that is `hairspring-props`' job.
-use crate::head_tail::{HeadTail, Omitted};
 use crate::line_scan::{Findings, LineScan};
+use hairspring_engine::head_tail::{HeadTail, Omitted};
 use hairspring_props::limits::{EVENT_PREFIX_BARE, MAX_LINE_BYTES};
 use std::io::Read;
 use std::sync::mpsc;

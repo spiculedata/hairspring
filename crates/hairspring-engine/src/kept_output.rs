@@ -1,0 +1,198 @@
+//! What a run keeps of its trials' output and detail, the same for every backend that has some: which trials keep it, how
+//! much, and the JSON record the store takes (`{"stdout": ..., "stderr": ...}`).
+use crate::head_tail::HeadTail;
+use crate::trial_log::ReportedVerdict;
+
+/// The first trials of a run always keep their detail, so every run has a few examples to look at.
+pub const DETAIL_FIRST_TRIALS: u64 = 32;
+/// One trial in this many keeps its detail whatever it did, so passing trials are represented too.
+pub const DETAIL_SAMPLE_EVERY: u64 = 100;
+/// Most bytes kept of each output stream.
+pub const OUTPUT_STREAM_BYTES: usize = 64 * 1024;
+/// Largest kept output record once serialised; the streams are cut shorter until it fits.
+pub const MAX_OUTPUT_JSON_BYTES: usize = 128 * 1024;
+/// The key of a record whose streams may lack more than their counts of omitted bytes say: the guest kept no more, or part of
+/// the output could not be read. Its value is `true`; a record that lacks nothing else has no such key.
+pub const INCOMPLETE_KEY: &str = "incomplete";
+/// The key of the list of the other services in a guest that runs several, and of each one's name in it. Each has the keys of a
+/// record of its own beside its name.
+pub const SERVICES_KEY: &str = "services";
+pub const SERVICE_NAME_KEY: &str = "name";
+/// Most services a record lists, and the longest name, in bytes.
+pub const MAX_SERVICES: usize = 32;
+pub const MAX_SERVICE_NAME_BYTES: usize = 128;
+/// The last line of each stream of a record with [`INCOMPLETE_KEY`].
+pub const INCOMPLETE_NOTE: &str = "[... some of this trial's output was lost, here or before ...]";
+
+/// Whether a trial keeps its detail and output.
+pub fn keeps_detail(seq: u64, seed: u64, verdict: ReportedVerdict, degraded: bool) -> bool {
+    verdict != ReportedVerdict::Pass
+        || degraded
+        || seq < DETAIL_FIRST_TRIALS
+        || seed.is_multiple_of(DETAIL_SAMPLE_EVERY)
+}
+
+/// What one program printed, whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Printed<'a> {
+    pub stdout: &'a [u8],
+    pub stderr: &'a [u8],
+    /// Output was lost before it came here, nobody knows how much.
+    pub incomplete: bool,
+}
+
+/// The record of a trial: `main` is the program under test (in a guest that runs several services, the test service), and
+/// `services` are the others by name, in their order. Each stream is cut in the middle, with a mark there and the number of bytes
+/// left out, until the record fits. The other services get a quarter of the room of `main`.
+///
+/// `main` is at the top of the record, as in a trial with one program, so a reader that knows nothing of services still works.
+pub fn output_json(main: Printed, services: &[(&str, Printed)]) -> String {
+    let mut limit = OUTPUT_STREAM_BYTES;
+    loop {
+        let mut record = record(main, limit);
+        if !services.is_empty() {
+            record[SERVICES_KEY] = services
+                .iter()
+                .map(|(name, printed)| {
+                    let mut one = self::record(*printed, limit / 4);
+                    one[SERVICE_NAME_KEY] = (*name).into();
+                    one
+                })
+                .collect();
+        }
+        let text = record.to_string();
+        if text.len() <= MAX_OUTPUT_JSON_BYTES || limit == 0 {
+            return text;
+        }
+        limit /= 2;
+    }
+}
+
+fn record(printed: Printed, limit: usize) -> serde_json::Value {
+    let mut record = serde_json::json!({});
+    for (name, bytes) in [("stdout", printed.stdout), ("stderr", printed.stderr)] {
+        let mut kept = HeadTail::new(limit);
+        kept.push(bytes);
+        let (mut text, omitted) = kept.finish();
+        if printed.incomplete {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(INCOMPLETE_NOTE);
+            text.push('\n');
+        }
+        record[name] = text.into();
+        if omitted.is_truncated() {
+            record[format!("{name}_omitted_bytes")] = omitted.bytes.into();
+        }
+    }
+    if printed.incomplete {
+        record[INCOMPLETE_KEY] = true.into();
+    }
+    record
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn read(stdout: &[u8], stderr: &[u8], incomplete: bool) -> Value {
+        let main = Printed {
+            stdout,
+            stderr,
+            incomplete,
+        };
+        let text = output_json(main, &[]);
+        assert!(text.len() <= MAX_OUTPUT_JSON_BYTES, "{}", text.len());
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn short_streams_are_kept_whole_and_nothing_else_is_said() {
+        assert_eq!(
+            read(b"a\nb\n", b"", false),
+            serde_json::json!({"stdout": "a\nb\n", "stderr": ""})
+        );
+    }
+
+    #[test]
+    fn a_long_stream_keeps_its_start_and_its_end_and_counts_what_it_lost() {
+        let long = [b"FIRST\n".as_slice(), &vec![b'x'; 500_000], b"\nLAST\n"].concat();
+        let v = read(&long, b"err\n", false);
+        let out = v["stdout"].as_str().unwrap();
+        assert!(out.starts_with("FIRST\n") && out.ends_with("\nLAST\n"));
+        let lost = (long.len() - OUTPUT_STREAM_BYTES) as u64;
+        assert_eq!(v["stdout_omitted_bytes"], lost);
+        assert!(out.contains(&format!("\n[... {lost} bytes omitted ...]\n")));
+        assert_eq!(v["stderr"], "err\n");
+        assert!(v.get("stderr_omitted_bytes").is_none());
+    }
+
+    #[test]
+    fn text_that_grows_when_written_as_json_still_fits_and_keeps_both_ends() {
+        let hostile = [b"FIRST".as_slice(), &[1u8; 400_000], b"LAST"].concat();
+        let v = read(&hostile, &hostile, false);
+        for name in ["stdout", "stderr"] {
+            let text = v[name].as_str().unwrap();
+            assert!(text.starts_with("FIRST") && text.ends_with("LAST"));
+        }
+        read(&[0xff; 300_000], &[0xff; 300_000], true);
+    }
+
+    #[test]
+    fn output_lost_before_it_came_here_is_said_in_both_streams_and_in_the_record() {
+        let v = read(b"half", b"", true);
+        assert_eq!(v["incomplete"], true);
+        assert_eq!(v["stdout"], format!("half\n{INCOMPLETE_NOTE}\n"));
+        assert_eq!(v["stderr"], format!("{INCOMPLETE_NOTE}\n"));
+    }
+
+    #[test]
+    fn the_test_service_is_where_a_reader_that_knows_no_services_looks() {
+        let of = |stdout| Printed {
+            stdout,
+            ..Printed::default()
+        };
+        let db = Printed {
+            incomplete: true,
+            ..of(b"db\n")
+        };
+        let text = output_json(of(b"test\n"), &[("db", db), ("web", of(b"web\n"))]);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((&v["stdout"], &v["stderr"]), (&"test\n".into(), &"".into()));
+        assert!(v.get(INCOMPLETE_KEY).is_none(), "only db lost output");
+        assert_eq!(v["services"][0]["name"], "db");
+        assert_eq!(v["services"][0]["incomplete"], true);
+        assert_eq!(
+            v["services"][1],
+            serde_json::json!({"name": "web", "stdout": "web\n", "stderr": ""})
+        );
+    }
+
+    #[test]
+    fn many_loud_services_fit_and_each_keeps_its_last_line() {
+        let loud = [vec![1u8; 200_000], b"LAST\n".to_vec()].concat();
+        let printed = Printed {
+            stdout: &loud,
+            stderr: &loud,
+            incomplete: false,
+        };
+        let text = output_json(printed, &[("s", printed); MAX_SERVICES]);
+        assert!(text.len() <= MAX_OUTPUT_JSON_BYTES);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        for one in v["services"].as_array().unwrap().iter().chain([&v]) {
+            assert!(one["stdout"].as_str().unwrap().ends_with("LAST\n"));
+        }
+    }
+
+    #[test]
+    fn failing_trials_the_first_ones_and_a_sample_keep_their_detail() {
+        use ReportedVerdict::{Infra, Pass, Violation};
+        assert!(keeps_detail(31, 7, Pass, false));
+        assert!(!keeps_detail(32, 7, Pass, false));
+        assert!(keeps_detail(32, 200, Pass, false));
+        assert!(keeps_detail(32, 7, Pass, true));
+        assert!(keeps_detail(999, 7, Violation, false) && keeps_detail(999, 7, Infra, false));
+    }
+}
