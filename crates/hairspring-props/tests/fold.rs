@@ -194,6 +194,23 @@ fn duplicate_assert_for_one_process_is_summed_and_counted() {
 }
 
 #[test]
+fn a_failure_after_the_largest_count_of_passes_is_still_a_failure() {
+    let t = fold(
+        &[
+            hello("p1"),
+            catalog("p1", "x.id", AssertKind::Always),
+            ev(r#"{"v":1,"kind":"assert","proc":"p1","id":"x.id","hits":18446744073709551615,"trues":18446744073709551615,"falses":0}"#),
+            ev(r#"{"v":1,"kind":"assert","proc":"p1","id":"x.id","hits":1,"trues":0,"falses":1}"#),
+        ]
+        .concat(),
+    );
+    let p = &t.properties[0];
+    assert_eq!(p.falses, 1);
+    assert_eq!(p.trues.checked_add(p.falses), Some(p.hits));
+    assert_eq!(t.verdict().len(), 1);
+}
+
+#[test]
 fn duplicate_hello_work_and_end_are_dropped_and_counted() {
     let out = [
         hello("p1"),
