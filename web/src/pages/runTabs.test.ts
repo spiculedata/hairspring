@@ -40,7 +40,7 @@ describe('runTabPath', () => {
 
 describe('RUN_TABS', () => {
   it('lists the sections in the order of the design', () => {
-    expect(RUN_TABS.map((t) => t.label)).toEqual(['Properties', 'Seeds and trials', 'Failures', 'Activity']);
+    expect(RUN_TABS.map((t) => t.label)).toEqual(['Properties', 'Seeds and trials', 'Output', 'Failures', 'Activity']);
   });
 });
 

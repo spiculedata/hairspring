@@ -260,3 +260,24 @@ fn the_outcome_of_a_run_that_stopped_carries_the_log_too() {
     let out = tally.with_partial_properties(hairspring_engine::report::RunOutcome::passed(1, 1, 1));
     assert_eq!(out.trial_log.len(), 1);
 }
+
+/// The reader knows a stream that lost its beginning by its length alone, so it has to know the lengths used here.
+#[test]
+fn a_reader_of_the_record_can_tell_that_the_beginning_of_a_stream_was_dropped() {
+    use hairspring_engine::output_record::{self, Gap, KEPT_END_BYTES, STREAMS};
+    assert_eq!(KEPT_END_BYTES, OUTPUT_TAIL_BYTES);
+    // Escaped, the second fills the record sooner, so its end is halved; the third cannot be cut just anywhere.
+    for unit in ["x", "\u{1}", "\u{1f600}"] {
+        let mut tally = Tally::new(None);
+        let mut t = trial(report("a.id", "always", 3, 0));
+        t.stdout = format!("needle{}", unit.repeat(OUTPUT_TAIL_BYTES * 2));
+        t.stderr = t.stdout.clone();
+        pass(&mut tally, 0, 7, &t);
+        let text = rows(&tally)[0].output.clone().unwrap();
+        assert!(!text.contains("needle"));
+        let read = |stream| output_record::read(text.as_bytes(), &[stream]).unwrap();
+        for stream in STREAMS {
+            assert_eq!(read(stream).gap, Some(Gap::Cut), "{unit:?} {stream}");
+        }
+    }
+}

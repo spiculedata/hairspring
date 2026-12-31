@@ -100,4 +100,20 @@ describe('Tabs', () => {
     render(<Harness />);
     expect(screen.getByRole('tabpanel').tabIndex).toBe(0);
   });
+
+  it('scrolls its own row, not the page, until the chosen tab is in view', () => {
+    const rect = (left: number, right: number) => ({ left, right }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.getAttribute('role') === 'tablist') return rect(0, 300);
+      return /^Three/.test(this.textContent ?? '') ? rect(280, 380) : rect(10, 90);
+    });
+    const page = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+    render(<Harness />);
+    const row = screen.getByRole('tablist');
+    expect(row.scrollLeft).toBe(0);
+    fireEvent.click(tab(/^Three/));
+    expect(row.scrollLeft).toBe(80);
+    expect(page).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
 });

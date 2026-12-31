@@ -59,6 +59,7 @@ export function useHash(): string {
 
 const MAX_SEED_DIGITS = 20;
 const MAX_SEQ_DIGITS = 19;
+const MAX_LINE_DIGITS = 9;
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isDigits = (s: string, max: number): boolean => s.length > 0 && s.length <= max && /^\d+$/.test(s);
@@ -84,6 +85,40 @@ export function seedPath(runId: string, seed: string): string | undefined {
 /** The failure page of a run's trial by its sequence number. */
 export function trialPath(runId: string, seq: number): string | undefined {
   return RUN_ID.test(runId) && Number.isSafeInteger(seq) && seq >= 0 ? `/runs/${runId}/trials/${seq}` : undefined;
+}
+
+const STREAM_NAMES = ['stdout', 'stderr'] as const;
+type OutputStream = (typeof STREAM_NAMES)[number];
+
+/** A line of a trial's kept output, by its number in its stream (from 1). */
+export interface OutputLine {
+  readonly stream: OutputStream;
+  readonly line: number;
+  /** The number of the service that printed it, in a guest that runs several; left out for the test service. */
+  readonly service?: number;
+}
+
+/** The most services a trial's record can name, as in the server. */
+const MAX_SERVICES = 32;
+const isServiceNumber = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= MAX_SERVICES;
+
+/** The page of a trial, opened at a line of its output. */
+export function outputLinePath(runId: string, seq: number, stream: OutputStream, line: number, service?: number): string | undefined {
+  const trial = trialPath(runId, seq);
+  const isPlace = Number.isSafeInteger(line) && line > 0 && (service === undefined || isServiceNumber(service));
+  if (trial === undefined || !isPlace) return undefined;
+  return `${trial}?stream=${stream}&line=${line}${service === undefined ? '' : `&service=${service}`}`;
+}
+
+/** The output line a trial page's query string names, or undefined if it does not name one. */
+export function outputLineFromSearch(search: string): OutputLine | undefined {
+  const p = new URLSearchParams(search);
+  const stream = STREAM_NAMES.find((s) => s === p.get('stream'));
+  const line = p.get('line') ?? '';
+  if (stream === undefined || !isDigits(line, MAX_LINE_DIGITS) || Number(line) === 0) return undefined;
+  const service = p.get('service');
+  if (service === null) return { stream, line: Number(line) };
+  return isDigits(service, MAX_LINE_DIGITS) && isServiceNumber(Number(service)) ? { stream, line: Number(line), service: Number(service) } : undefined;
 }
 
 export const isRunId = (s: string): boolean => RUN_ID.test(s);

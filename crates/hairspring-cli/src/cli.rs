@@ -49,6 +49,8 @@ pub enum Command {
     Results(ResultsArgs),
     /// Show one stored run.
     Show(ShowArgs),
+    /// Search what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
+    SearchOutput(SearchOutputArgs),
     /// Inspect or export stored bundles.
     Bundle {
         #[command(subcommand)]
@@ -64,7 +66,7 @@ pub enum Command {
     Mcp,
     /// Create an API token for the server (printed once).
     Token(crate::commands::token::TokenArgs),
-    /// Experimental: look at a Docker Compose project.
+    /// Experimental: look at a Docker Compose project, or pack it into one file.
     #[cfg(feature = "compose")]
     Compose {
         #[command(subcommand)]
@@ -221,6 +223,58 @@ pub struct ShowArgs {
     /// A run id (run_...).
     pub id: String,
     /// Print NDJSON: the run, one line per property, then `{"_next":null}`.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The verdicts `search-output --verdict` can name: the same words as the `verdict` filter of the HTTP API.
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum VerdictArg {
+    Pass,
+    Violation,
+    Inconclusive,
+    Cut,
+    Unusable,
+    Infra,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum StreamArg {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Only output that was kept can be searched. Most passing trials keep none, a long stream loses its middle or its beginning, and some backends keep no output at all; the summary says how many trials that leaves open. A trial counts as not having the text only when all of its output was read. Lines that start with `hermit:` are dropped before anything is kept, and leave no trace.\n\nLines are listed by trial in judging order, then standard output before standard error, then by line number. That is the order each stream was recorded in; there is no time order between the two streams, or between threads or processes that write to one. Control characters are shown as \\u{1B}, and TEXT can have them in that form.\n\nExit codes:\n  0 the text is in some trial's output, or everything asked for was read and none of it has the text. With --verdict, --seed or --stream that says nothing about the other trials or the other stream\n  2 error\n  3 no line has the text, but not everything could be read: nothing is concluded. A run that was cancelled or ended in an error always counts as not read in full"
+)]
+pub struct SearchOutputArgs {
+    /// A run id (run_...).
+    pub id: String,
+    /// The text to look for within a line: plain text, not a pattern (1 to 200 characters).
+    pub text: String,
+    /// Take upper and lower case letters as the same.
+    #[arg(short, long)]
+    pub ignore_case: bool,
+    /// Only trials with this verdict.
+    #[arg(long, value_enum)]
+    pub verdict: Option<VerdictArg>,
+    /// Only this output stream (default: both).
+    #[arg(long, value_enum)]
+    pub stream: Option<StreamArg>,
+    /// Only the trial that ran this seed.
+    #[arg(long)]
+    pub seed: Option<u64>,
+    /// Lines shown before and after each match, 0 to 5.
+    #[arg(short = 'C', long, default_value_t = hairspring_service::DEFAULT_CONTEXT_LINES as u8, value_parser = clap::value_parser!(u8).range(0..=hairspring_service::MAX_CONTEXT_LINES as i64))]
+    pub context: u8,
+    /// Most matching lines to print.
+    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: u32,
+    /// List the seeds that have the text, those that do not and those that cannot be told, instead of the lines.
+    #[arg(long)]
+    pub seeds: bool,
+    /// Print NDJSON: a summary, one line per matching line (or per trial with --seeds), then a control line.
     #[arg(long)]
     pub json: bool,
 }

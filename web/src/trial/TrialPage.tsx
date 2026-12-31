@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Crumbs } from '../components/Crumbs';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { useReportMissing } from '../PageStatus';
-import { runPath } from '../router';
+import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
 import { trialApi } from './api';
 import { FailingNeighbours } from './FailingNeighbours';
 import { TrialActions } from './TrialActions';
+import { outputPart } from './outputPart';
 import { TrialView } from './TrialView';
 import { downloadOutput, useOutputTails, useRunContext, useRunTarget, useTrialDetail } from './useTrial';
 import type { StreamName } from './types';
@@ -22,7 +23,13 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const context = useRunContext(runId);
   const target = useRunTarget(runId);
   const strip = useStrip(runId, false);
-  const tails = useOutputTails(runId, seq, detail.data?.output_streams ?? []);
+  const search = useSearch();
+  const line = outputLineFromSearch(search);
+  const [service, setService] = useState(line?.service ?? 0);
+  // A link to a line of another service shows that service.
+  useEffect(() => setService(outputLineFromSearch(search)?.service ?? 0), [search]);
+  const part = detail.data === undefined ? undefined : outputPart(detail.data, service);
+  const tails = useOutputTails(runId, seq, part?.output_streams ?? [], service);
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
 
@@ -31,7 +38,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   if (!detail.data) return <Loading what="trial" title="Trial" />;
   const onDownload = (stream: StreamName) => {
     setDownloadError(undefined);
-    downloadOutput(runId, seq, stream).catch((e: unknown) => setDownloadError(e instanceof Error ? e.message : String(e)));
+    downloadOutput(runId, seq, stream, service).catch((e: unknown) => setDownloadError(e instanceof Error ? e.message : String(e)));
   };
   return (
     <>
@@ -41,6 +48,9 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         context={context}
         tails={tails}
         onDownload={onDownload}
+        line={line}
+        service={service}
+        onService={setService}
         actions={
           <>
             <Trace runId={runId} model={strip} here={seq} />

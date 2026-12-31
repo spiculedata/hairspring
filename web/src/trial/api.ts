@@ -4,7 +4,8 @@ import { isTrialDetail, isTrialPage, type StreamName, type TrialDetailResponse, 
 const runBase = (runId: string): string => `/api/runs/${encodeURIComponent(runId)}`;
 
 export const trialUrl = (runId: string, seq: number): string => `${runBase(runId)}/trials/${seq}`;
-export const outputUrl = (runId: string, seq: number, stream: StreamName): string => `${trialUrl(runId, seq)}/output/${stream}`;
+export const outputUrl = (runId: string, seq: number, stream: StreamName, service = 0): string =>
+  `${trialUrl(runId, seq)}/output/${stream}${service === 0 ? '' : `?service=${service}`}`;
 /** One trial by its exact seed. The seed is a decimal string the route has already checked. */
 export const trialBySeedUrl = (runId: string, seed: string): string => `${runBase(runId)}/trials?seed=${encodeURIComponent(seed)}&limit=1`;
 
@@ -34,6 +35,6 @@ export const trialApi = {
     return body.trials[0];
   },
 
-  output: (runId: string, seq: number, stream: StreamName, signal?: AbortSignal): Promise<string> =>
-    requestText(outputUrl(runId, seq, stream), { signal }),
+  output: (runId: string, seq: number, stream: StreamName, service = 0, signal?: AbortSignal): Promise<string> =>
+    requestText(outputUrl(runId, seq, stream, service), { signal }),
 };

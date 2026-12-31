@@ -14,6 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use hairspring_engine::output_record::MAX_SERVICES;
 use hairspring_mcp::validate;
 use hairspring_service::{PropertyQuery, Role, SeedQuery, StripQuery, TrialQuery};
 use serde::Serialize;
@@ -23,7 +24,7 @@ use std::collections::BTreeMap;
 /// The query string as text, so the service (not the extractor) decides what each value may be.
 pub(crate) type Params = BTreeMap<String, String>;
 
-fn read_run_id(caller: &Caller, id: &str) -> Result<(), ApiError> {
+pub(crate) fn read_run_id(caller: &Caller, id: &str) -> Result<(), ApiError> {
     caller.need(Role::Read)?;
     if validate::run_id(id) {
         Ok(())
@@ -63,7 +64,7 @@ fn json<T: Serialize>(v: Option<T>) -> Result<Json<Value>, ApiError> {
 }
 
 /// A list in the form the caller asked for (`Accept`); a missing run is a 404 either way.
-fn listing<T: Serialize>(
+pub(crate) fn listing<T: Serialize>(
     headers: &HeaderMap,
     v: Option<T>,
     items_key: &str,
@@ -147,17 +148,36 @@ pub async fn trial(
     json(blocking(move || s.svc.trial_detail(&id, seq)).await?)
 }
 
+/// The `service` parameter: a service's number in the trial's record. 0, the default, is the test service.
+fn service_number(p: &Params) -> Result<usize, ApiError> {
+    let Some(text) = param(p, "service") else {
+        return Ok(0);
+    };
+    let digits = (1..=2).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    digits
+        .then(|| text.parse().ok())
+        .flatten()
+        .filter(|n| *n <= MAX_SERVICES)
+        .ok_or_else(|| ApiError::bad_request("`service` is not valid"))
+}
+
 /// A stream of a trial's kept output as a plain-text download. The file name is built from the run id, the sequence
-/// number and the stream name, all of which this function has checked; nothing from the program under test is in it.
+/// number, the service number and the stream name, all of which this function has checked; nothing from the program under test is in it.
 pub async fn trial_output(
     State(s): State<AppState>,
     caller: Caller,
     Path((id, seq, stream)): Path<(String, String, String)>,
+    ApiQuery(p): ApiQuery<Params>,
 ) -> Result<Response, ApiError> {
     read_run_id(&caller, &id)?;
     let seq: u64 = path_number(&seq, 19)?;
-    let (run, name) = (id.clone(), stream.clone());
-    let text = blocking(move || s.svc.trial_output(&id, seq, &stream))
+    let service = service_number(&p)?;
+    let run = id.clone();
+    let name = match service {
+        0 => stream.clone(),
+        n => format!("service{n}-{stream}"),
+    };
+    let text = blocking(move || s.svc.trial_service_output(&id, seq, service, &stream))
         .await?
         .ok_or_else(ApiError::not_found)?;
     Ok((

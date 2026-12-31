@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { comparePath, failurePath, matchRoute, seedPath, startPath, trialPath } from './router';
+import { comparePath, failurePath, matchRoute, outputLineFromSearch, outputLinePath, seedPath, startPath, trialPath } from './router';
 
 describe('the failures list route', () => {
   it('matches /failures, with or without a trailing slash, apart from one failure', () => {
@@ -71,6 +71,26 @@ describe('glossary route', () => {
   it('matches /glossary exactly', () => {
     expect(matchRoute('/glossary')).toEqual({ name: 'glossary' });
     expect(matchRoute('/glossary/seed')).toEqual({ name: 'notfound' });
+  });
+});
+
+describe('a line of a trial\'s output', () => {
+  it('has an address that reads back as the same line', () => {
+    const path = outputLinePath('run_1', 3, 'stderr', 12);
+    expect(path).toBe('/runs/run_1/trials/3?stream=stderr&line=12');
+    expect(outputLineFromSearch('?stream=stderr&line=12')).toEqual({ stream: 'stderr', line: 12 });
+    expect(outputLinePath('run_1', 3, 'stderr', 12, 2)).toBe('/runs/run_1/trials/3?stream=stderr&line=12&service=2');
+    expect(outputLineFromSearch('?stream=stderr&line=12&service=2')).toEqual({ stream: 'stderr', line: 12, service: 2 });
+  });
+
+  it('is not built or read from anything else', () => {
+    expect(outputLinePath('../x', 3, 'stdout', 1)).toBeUndefined();
+    expect(outputLinePath('run_1', 3, 'stdout', 0)).toBeUndefined();
+    expect(outputLinePath('run_1', 3, 'stdout', 1, 0)).toBeUndefined();
+    expect(outputLinePath('run_1', 3, 'stdout', 1, 33)).toBeUndefined();
+    for (const bad of ['?stream=stdout&line=1&service=0', '?stream=stdout&line=1&service=33', '?stream=stdout&line=1&service=db', '', '?line=1', '?stream=x&line=1', '?stream=stdout', '?stream=stdout&line=0', '?stream=stdout&line=-1', '?stream=stdout&line=1e3', '?stream=stdout&line=9999999999']) {
+      expect(outputLineFromSearch(bad), bad).toBeUndefined();
+    }
   });
 });
 

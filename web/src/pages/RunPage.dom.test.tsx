@@ -77,11 +77,12 @@ describe('RunPage tabs', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('offers the four sections in order and starts on Properties', async () => {
+  it('offers the five sections in order and starts on Properties', async () => {
     await mount('');
     expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s*[\d,]+$/, ''))).toEqual([
       'Properties',
       'Seeds and trials',
+      'Output',
       'Failures',
       'Activity',
     ]);
@@ -213,6 +214,15 @@ describe('RunPage tabs', () => {
     render(<RunPage id="run_1" seeds />);
     fireEvent.click(await screen.findByRole('tab', { name: /^Seeds/ }));
     expect(window.location.pathname + window.location.search).toBe('/runs/run_1/seeds?verdict=violation');
+  });
+
+  it('keeps the search of the output when the tab that is open is pressed again', async () => {
+    const address = '?tab=output&q=lost&stream=stderr&verdict=violation';
+    await mount(address);
+    expect(tab(/^Output/).getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByLabelText('Text in a line') as HTMLInputElement).value).toBe('lost');
+    fireEvent.click(tab(/^Output/));
+    expect(window.location.search).toBe(address);
   });
 
   it('moves between tabs with the arrow keys', async () => {

@@ -243,13 +243,28 @@ fn a_kept_save_outlives_a_run_that_was_cancelled() {
     assert_eq!(prepares(&rig), 1);
 }
 
+/// The built image of the run in progress.
+fn image_of(rig: &Rig) -> std::path::PathBuf {
+    let dir = rig.host.state_dir.join("images");
+    let mut found = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    found.next().unwrap()
+}
+
 #[test]
 fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
-    let rig = keeping("ks-swap", 2);
+    a_file_that_changes_during_the_prepare("ks-swap", |rig| rig.host.kernel.clone());
+}
+
+#[test]
+fn an_image_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had() {
+    a_file_that_changes_during_the_prepare("ks-swap-image", image_of);
+}
+
+fn a_file_that_changes_during_the_prepare(name: &str, file: fn(&Rig) -> std::path::PathBuf) {
+    let rig = keeping(name, 2);
     rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
     let spec = user_spec(&rig, 2);
     let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
-    let kernel = rig.host.kernel.clone();
     let out = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             let until = Instant::now() + Duration::from_secs(20);
@@ -261,7 +276,7 @@ fn an_input_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had(
                 assert!(Instant::now() < until, "the run never named its input");
                 std::thread::yield_now();
             }
-            std::fs::write(&kernel, b"another kernel").unwrap();
+            std::fs::write(file(&rig), b"another file").unwrap();
         });
         let out = backend
             .run(

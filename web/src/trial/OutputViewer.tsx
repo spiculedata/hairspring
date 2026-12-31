@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { findLines, prepareTail } from './output';
-import { OutputPanel, type TailState } from './OutputTail';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { OutputLine } from '../router';
+import { findLines } from './output';
+import { OutputPanel, shownPart, type TailState } from './OutputTail';
 import type { StreamName } from './types';
 
 interface Props {
@@ -8,6 +9,8 @@ interface Props {
   streams: readonly StreamName[];
   tails: Partial<Record<StreamName, TailState>>;
   omittedBytes: Record<StreamName, number>;
+  /** The line the page was opened at: its stream is shown first, and the line is marked and brought into view. */
+  target?: OutputLine;
   onDownload: (stream: StreamName) => void;
 }
 
@@ -27,9 +30,9 @@ function matchText(count: number): string {
   return `${count} matching ${count === 1 ? 'line' : 'lines'}`;
 }
 
-function hitsFor(state: TailState | undefined, query: string): ReadonlySet<number> {
+function hitsFor(state: TailState | undefined, query: string, line: number | undefined): ReadonlySet<number> {
   if (state?.status !== 'ready' || query === '') return NO_HITS;
-  return new Set(findLines(prepareTail(state.text).lines, query));
+  return new Set(findLines(shownPart(state.text, line).lines, query));
 }
 
 /**
@@ -37,8 +40,13 @@ function hitsFor(state: TailState | undefined, query: string): ReadonlySet<numbe
  * lines it matches. Every panel stays in the page and the others are hidden, so nothing about a stream is lost by
  * looking at the other. The find text is only ever compared with the lines, never shown as markup.
  */
-export function OutputViewer({ streams, tails, omittedBytes, onDownload }: Props) {
-  const [active, setActive] = useState<StreamName>(streams[0] ?? 'stdout');
+export function OutputViewer({ streams, tails, omittedBytes, target, onDownload }: Props) {
+  const [active, setActive] = useState<StreamName>(target?.stream ?? streams[0] ?? 'stdout');
+  const lineOf = (s: StreamName) => (target?.stream === s ? target.line : undefined);
+  const opened = target?.stream;
+  useEffect(() => {
+    if (opened !== undefined) setActive(opened);
+  }, [opened, target?.line]);
   const [query, setQuery] = useState('');
   const [onlyHits, setOnlyHits] = useState(false);
   const base = useId();
@@ -51,7 +59,7 @@ export function OutputViewer({ streams, tails, omittedBytes, onDownload }: Props
     setActive(stream);
     tabRefs.current.get(stream)?.focus();
   };
-  const hitSets = useMemo(() => new Map(streams.map((s) => [s, hitsFor(tails[s], query)])), [streams, tails, query]);
+  const hitSets = useMemo(() => new Map(streams.map((s) => [s, hitsFor(tails[s], query, target?.stream === s ? target.line : undefined)])), [streams, tails, query, target?.stream, target?.line]);
   const activeHits = hitSets.get(active) ?? NO_HITS;
   return (
     <div className="output-viewer">
@@ -76,7 +84,7 @@ export function OutputViewer({ streams, tails, omittedBytes, onDownload }: Props
       </div>
       {streams.map((s) => (
         <div key={s} role="tabpanel" id={`${base}-panel-${s}`} aria-labelledby={`${base}-tab-${s}`} hidden={s !== active}>
-          <OutputPanel stream={s} state={tails[s] ?? { status: 'absent' }} omittedBytes={omittedBytes[s]} hits={hitSets.get(s) ?? NO_HITS} onlyHits={onlyHits} onDownload={onDownload} />
+          <OutputPanel stream={s} state={tails[s] ?? { status: 'absent' }} omittedBytes={omittedBytes[s]} hits={hitSets.get(s) ?? NO_HITS} onlyHits={onlyHits} target={lineOf(s)} onDownload={onDownload} />
         </div>
       ))}
     </div>
