@@ -75,6 +75,9 @@ describe('pairSeeds', () => {
     expect(pairOf(many, many)).toEqual({ match: 'cannot_tell', why: 'names_unknown' });
     expect(pairOf(failed({ digest_unreadable: true }), failed())).toEqual({ match: 'cannot_tell', why: 'names_unknown' });
     expect(pairOf({ ...unnamed('x'), digest_capped: true }, unnamed('x'))).toEqual({ match: 'cannot_tell', why: 'names_unknown' });
+    for (const other of [unnamed('x'), failed()]) {
+      expect(pairOf({ ...unnamed('x'), refused: true }, other)).toEqual({ match: 'cannot_tell', why: 'names_unknown' });
+    }
   });
 
   it('still says different when only one failed, whatever is known about its properties', () => {

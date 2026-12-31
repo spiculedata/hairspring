@@ -607,13 +607,9 @@ fn a_seed_that_hangs_beside_others_never_leaves_a_pass_when_the_time_of_the_run_
 
 /// A sweep that found seed 1, and its bundle and run id.
 fn swept(rig: &Rig) -> (PathBuf, String) {
-    swept_with(rig, &[])
-}
-
-fn swept_with(rig: &Rig, env: &[(&str, &str)]) -> (PathBuf, String) {
     let o = rig
-        .spawn(&["test", "t", "--sweep", "--seeds", "1..3"], env)
-        .wait_with_output()
+        .command(&["test", "t", "--sweep", "--seeds", "1..3"])
+        .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let listing = text(&rig.command(&["results", "--limit", "1"]).output().unwrap());
@@ -644,22 +640,6 @@ fn a_finding_is_confirmed_by_its_run_id_and_the_checks_are_stored() {
     assert!(said.contains("3 passed, 0 failed"), "{said}");
     let shown = text(&rig.command(&["show", &run_id]).output().unwrap());
     assert!(shown.contains("verified"), "{shown}");
-}
-
-#[test]
-fn a_finding_of_three_seeds_at_once_is_replayed_and_confirmed_one_at_a_time() {
-    let rig = Rig::new("confirm3", &["user exit_odd"], 20);
-    with_memory(&rig);
-    let (bundle, run_id) = swept_with(&rig, &THREE_AT_ONCE);
-    let bundle = bundle.display().to_string();
-    let run = |args: &[&str]| rig.spawn(args, &THREE_AT_ONCE).wait_with_output().unwrap();
-    let o = run(&["replay", &bundle]);
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    let o = run(&["confirm", &run_id, "--strict-verify"]);
-    let said = text(&o);
-    assert_eq!(o.status.code(), Some(1), "{said}");
-    assert!(said.contains("finding: verified"), "{said}");
-    assert!(vms(&rig).is_empty(), "{:?}", vms(&rig));
 }
 
 #[test]
@@ -825,4 +805,32 @@ fn a_guests_huge_numbers_and_invisible_text_lose_no_row_and_hide_no_finding() {
         assert_eq!((run.state, run.error), (RunState::Failed, None), "{name}");
         assert_eq!(store.count_trials(&run.id).unwrap(), 3, "{name}");
     }
+}
+
+/// Three seeds at once, what each of them printed, and a confirmation under the same setting.
+#[test]
+fn a_finding_made_beside_other_seeds_has_its_output_and_can_be_confirmed() {
+    use hairspring_store::{SqliteStore, Store};
+    let rig = Rig::new("three-confirm", &["user exit_odd"], 20);
+    with_memory(&rig);
+    std::fs::write(rig.root.join("fake/events"), "O a needle\n").unwrap();
+    let ask = |args: &[&str]| rig.command(args).envs(THREE_AT_ONCE).output().unwrap();
+    let swept = ask(&["test", "t", "--sweep", "--seeds", "1..4"]);
+    assert_eq!(swept.status.code(), Some(1), "{}", text(&swept));
+    assert_eq!(seeds_of(&rig.bundles()), vec![1, 3], "{}", text(&swept));
+    let store = SqliteStore::open(&rig.root.join(".hairspring/hairspring.db")).unwrap();
+    let run = store.list_runs(1).unwrap().remove(0);
+    drop(store);
+    let found = ask(&["search-output", &run.id, "a needle"]);
+    assert_eq!(found.status.code(), Some(0), "{}", text(&found));
+    assert_eq!(
+        text(&found).matches("a needle").count(),
+        3,
+        "{}",
+        text(&found)
+    );
+    let confirmed = ask(&["confirm", &run.id, "--strict-verify"]);
+    let said = text(&confirmed);
+    assert_eq!(confirmed.status.code(), Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
 }

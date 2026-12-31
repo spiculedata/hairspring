@@ -122,9 +122,8 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// The guest is a whole Linux machine, so a program may start others. Every other flag stays `false`.
-    /// `snapshot_branch` does too, although a run can be asked for from a point of a trial ([`Self::takes_branches`]): that is
-    /// experimental and set for each target (`branch_points`), and this flag would state it for the backend.
+    /// The guest is a whole Linux machine, so a program may start others, and every seed starts from one saved state. Every
+    /// other flag stays `false` until the feature is there: no caller can ask for a branch.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             replay: true,
@@ -236,7 +235,7 @@ mod tests {
         let info = b.info();
         assert_eq!(info.id, "dhyve");
         assert_eq!(info.display_name, "dhyve (experimental)");
-        let can_do = Capabilities {
+        let what_it_has = Capabilities {
             replay: true,
             confirm: true,
             strict_verify: true,
@@ -244,7 +243,7 @@ mod tests {
             shared_start: true,
             ..Capabilities::default()
         };
-        assert_eq!(info.capabilities, can_do);
+        assert_eq!(info.capabilities, what_it_has);
         assert_eq!(info.limits.max_parallelism, Some(1));
         assert_eq!(info.limits.max_trial_seconds, Some(100));
         assert_eq!(info.limits.default_confirm_seconds, Some(1_800));

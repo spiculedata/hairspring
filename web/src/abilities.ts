@@ -41,6 +41,10 @@ export const noReplayText = (backend: string): string =>
 export const noConfirmText = (backend: string): string =>
   `The ${backend} backend has no confirmation checks, so this failure cannot be confirmed here.`;
 
+const OF_A_BRANCH = 'This seed ran from a chosen moment of an earlier trial, so its bundle cannot be';
+/** A finding of a branch has this field in its bundle; its backend refuses to replay or confirm it. */
+const isOfABranch = (bundle: string | undefined): boolean => bundle !== undefined && /^param\.branch_of=/m.test(bundle);
+
 export interface Refusals {
   /** Why there is no replay; undefined when there is one, or when that is not known. */
   readonly replay?: string;
@@ -79,7 +83,8 @@ export function useBranchPoints(targetName: string | undefined): boolean {
   return targets?.find((t) => t.name === targetName)?.dhyve?.branch_points === true;
 }
 
-export function useRefusals(targetName: string | undefined): Refusals {
+export function useRefusals(targetName: string | undefined, bundle?: string): Refusals {
   const targets = usePolling(api.targets, 3_600_000, () => true);
+  if (isOfABranch(bundle)) return { replay: `${OF_A_BRANCH} replayed.`, confirm: `${OF_A_BRANCH} confirmed.` };
   return refusalsOf(targets.data?.find((t) => t.name === targetName));
 }

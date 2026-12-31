@@ -18,7 +18,6 @@ use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
 use crate::run::{input_now, set_up_target, Machine, NotSetUp, BRANCH_OF, MAX_TRIAL_SECS};
 use crate::session::Session;
-use crate::user_judge::safe_chars;
 use checks::Checks;
 use compare::{host_of, Host};
 use hairspring_core::bundle::Bundle;
@@ -36,6 +35,7 @@ const NEW_START_HIT: &str =
 const NEW_START_MISS: &str = "The new start is not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed.";
 const START_NOT_KNOWN: &str = "The bundle does not hold the hash of the saved start, so it is not known whether the new start is the recorded one.";
 const ONE_SESSION_NAME: &str = "HAIRSPRING_DHYVE_STAMP is set, and with a fixed session name only one start can be made, so the control could not have one of its own; nothing was run. Unset it to use a control";
+const OF_A_BRANCH: &str = "the finding is of a seed that ran from a chosen moment of an earlier trial, and a bundle of such a seed cannot be replayed or confirmed; nothing was run";
 const OLDER_BUNDLE: &str = "the bundle is from an older build and does not hold how the failure ended, so any failure of the seed counts";
 
 /// How a start compares with the one the finding was found from.
@@ -119,10 +119,11 @@ impl<'a> Case<'a> {
             let text = format!("{why}; nothing was run");
             return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
         }
-        if let Some(of) = bundle.params.get(BRANCH_OF).map(|of| safe_chars(of)) {
-            // Its seed is another run from the ordinary start, so a miss there would say nothing and a hit would be another failure.
-            let text = format!("the finding is from a branch ({of}): its seed starts at a chosen moment of that trial, and going there again is not part of a replay or a confirmation yet; nothing was run");
-            return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
+        // Its seed started from a save that no prepare makes, so a run from the usual start would say nothing of it.
+        if bundle.params.contains_key(BRANCH_OF) {
+            return Err(NotOpened::Refused(EngineError::InvalidRequest(
+                OF_A_BRANCH.to_string(),
+            )));
         }
         let machine = machine_for(session, spec, pace)?;
         let input = input_now(&machine.session, machine.ready);

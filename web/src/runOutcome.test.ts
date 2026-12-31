@@ -39,8 +39,8 @@ describe('runOutcome for a passed run whose completion is known', () => {
     expect(passed(5, { kind: 'time_or_step_limited', trials_run: 5, trials_budget: 0 }).label).toBe('No failure seen');
   });
 
-  it('says "Stopped early" for ended early, digest allowance used up and aborted', () => {
-    for (const kind of ['ended_early', 'digest_allowance_used_up', 'aborted'] as const) {
+  it('says "Stopped early" for ended early, digest allowance used up, refused rows and aborted', () => {
+    for (const kind of ['ended_early', 'digest_allowance_used_up', 'rows_refused', 'aborted'] as const) {
       expect(passed(5, { kind })).toMatchObject({ label: 'Stopped early', scope: '5 trials', tone: 'idle' });
     }
   });

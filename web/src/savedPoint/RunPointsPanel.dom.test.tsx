@@ -24,10 +24,7 @@ describe('RunPointsPanel', () => {
   beforeEach(() => {
     resetMeForTests();
     vi.spyOn(api, 'me').mockResolvedValue({ role: 'run', open_mode: false, can: { read: true, run: true, admin: false }, roles: ['read', 'run', 'admin'] });
-    vi.spyOn(api, 'targets').mockResolvedValue([
-      targetOn('dhyve', true),
-      targetOn('sim', false),
-    ]);
+    vi.spyOn(api, 'targets').mockResolvedValue([targetOn('sim', false), targetOn('dhyve', true)]);
     vi.spyOn(seedsApi, 'strip').mockResolvedValue(stripPage({ codes: 'e', first_seq: 0, scanned_trials: 1 }));
     vi.spyOn(seedsApi, 'trials').mockResolvedValue({ run_id: 'run_1', trials: [seedRow({ seq: 0, seed: '1' })], next_cursor: null, scanned_trials: 1 });
   });
@@ -45,10 +42,12 @@ describe('RunPointsPanel', () => {
     expect(screen.queryByText('Points inside a trial')).toBeNull();
   });
 
-  it('asks nothing for a backend without saved points', async () => {
+  it('asks and draws nothing for a backend whose seeds do not share a start', async () => {
     const asked = answer(points([]));
-    mount('sim');
+    const { container } = mount('sim');
     await waitFor(() => expect(api.targets).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(container.textContent).toBe('');
     expect(asked).not.toHaveBeenCalled();
   });
 

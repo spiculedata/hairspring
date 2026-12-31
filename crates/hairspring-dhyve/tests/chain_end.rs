@@ -61,7 +61,7 @@ impl Drop for Pair {
 
 #[test]
 fn every_row_of_the_table_has_its_label_and_its_one_end_code() {
-    let rows: [(ChainEnd, Option<&str>, &str); 17] = [
+    let rows: [(ChainEnd, Option<&str>, &str); 18] = [
         (ChainEnd::StartRule, None, "END:WCAP"),
         (
             ChainEnd::CapReached,
@@ -101,6 +101,11 @@ fn every_row_of_the_table_has_its_label_and_its_one_end_code() {
         (
             ChainEnd::ShutdownFailed,
             Some("CHAIN-INFRA:shutdown failed"),
+            "END:CHAIN-FAIL",
+        ),
+        (
+            ChainEnd::WrongStop,
+            Some("CHAIN-INFRA:stopped at the wrong count"),
             "END:CHAIN-FAIL",
         ),
         (

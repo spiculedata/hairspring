@@ -4,7 +4,7 @@
 //!
 //! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
 //! is judged from the program's framed output. A target with none runs the program built into the guest image.
-use crate::branch::{took_seed, NoPoint, Reached, Saves, Walk, Way};
+use crate::branch::{took_seed, NoPoint, Walk, Way};
 use crate::ending::Ending;
 use crate::error::InfraError;
 use crate::fwcfg::{Inputs, GUEST_JOB};
@@ -196,10 +196,7 @@ fn bundle_params(
     params
 }
 
-/// Said when several seeds at once were asked for and the run is a branch.
-const BRANCH_ONE_AT_A_TIME: &str = "the seeds of a branch run one at a time";
-
-/// The bundle's name for the run and trial a branch starts from.
+/// The bundle field that only a finding of a branch has.
 pub(crate) const BRANCH_OF: &str = "branch_of";
 
 /// What a finding of a branch says of where its seed started.
@@ -307,15 +304,23 @@ pub(crate) struct Machine {
     pub user: Option<UserRun>,
     /// The program is saved once it says `ready`.
     pub ready: bool,
-    pub timeout_secs: u64,
-    /// The program's launcher looks at its seed again, so every VM is given the number of its look.
+    /// The launcher looks at its seed again while the program runs.
     pub branch_points: bool,
+    pub timeout_secs: u64,
 }
 
 impl Machine {
-    /// The input files of a VM that runs from this target's ordinary start.
+    /// What a VM of this target is given for `seed`, when it starts where every seed starts.
     pub(crate) fn inputs(&self, seed: u64) -> Inputs {
-        inputs_for(self.branch_points, seed)
+        first_inputs(self.branch_points, seed)
+    }
+}
+
+fn first_inputs(branch_points: bool, seed: u64) -> Inputs {
+    let inputs = Inputs::new(seed, GUEST_JOB);
+    match branch_points {
+        true => inputs.with_look(0),
+        false => inputs,
     }
 }
 
@@ -396,8 +401,8 @@ pub(crate) fn set_up_target(
         session: base.with_trial_cap(Duration::from_secs(timeout_secs)),
         user,
         ready,
-        timeout_secs,
         branch_points: spec.kind.branch_points(),
+        timeout_secs,
     })
 }
 
@@ -473,8 +478,9 @@ fn run_prepared(
     );
     let outcome = RunOutcome {
         saved_point,
-        ..with_properties(outcome)
+        ..outcome
     };
+    let outcome = with_properties(outcome);
     // Beside the result, whatever it is: a finding stays a finding, and the warning says what a pass would not have shown.
     let branch = outcome.saved_point.as_ref().and_then(|p| p.branch.as_ref());
     let devices = branch.filter(|b| !b.same_devices).map(|_| OTHER_DEVICES);
@@ -564,16 +570,6 @@ pub(crate) fn prepare_stoppable(
         .map_err(|e| (e, cancelled.get()))
 }
 
-/// The input files of a VM for `seed`, the same for a run and for a check of its finding.
-pub(crate) fn inputs_for(branch_points: bool, seed: u64) -> Inputs {
-    let inputs = Inputs::new(seed, GUEST_JOB);
-    if branch_points {
-        inputs.with_look(0)
-    } else {
-        inputs
-    }
-}
-
 /// The input of the run, from the files as they are now.
 pub(crate) fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
     input_with(session, ready, None)
@@ -629,7 +625,7 @@ fn run_loop(
     let tally = Tally::default();
     // A branch starts from the machine its first run made ready, so it is made ready under that run's seed.
     let first_seed = req.branch.as_ref().map_or(req.seed, |b| b.run_seed);
-    let inputs = inputs_for(spec.kind.branch_points(), first_seed);
+    let inputs = first_inputs(spec.kind.branch_points(), first_seed);
     let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
     let input = input_with(session, ready, user.and_then(UserRun::image_sha256));
@@ -639,8 +635,12 @@ fn run_loop(
             session.say(note.clone());
         }
     }
-    if let Err(e) = session.start_several() {
-        return tally.errored(e.to_string(), started);
+    if req.branch.is_none() {
+        if let Err(e) = session.start_several() {
+            return tally.errored(e.to_string(), started);
+        }
+    } else if session.seeds_at_once() > 1 {
+        session.say("the seeds of a branch run one at a time".to_string());
     }
     let text = "getting the virtual machine ready (this takes minutes when it has to start from the beginning)";
     if let Some(end) = report_set_up(req, started, progress, text, Some(input.short())) {
@@ -797,9 +797,6 @@ fn run_loop(
                 return tally.errored(format!("no seed was run from the point: {why}"), started)
             }
         }
-        if session.seeds_at_once() > 1 {
-            session.say(BRANCH_ONE_AT_A_TIME.to_string());
-        }
         // The kept save has been restored and judged; what the seeds of a branch do says nothing of it.
         if let Some(held) = &mut held {
             held.judged();
@@ -809,6 +806,7 @@ fn run_loop(
         session,
         spec,
         req,
+        branched: from_point.is_some(),
         user: user.is_some(),
         ready,
         timeout_secs,
@@ -820,14 +818,27 @@ fn run_loop(
         streak: InfraStreak::default(),
         seeds,
         held,
-        from_point,
         trials_started: Instant::now(),
         wall: Duration::from_secs(budget.wall_secs),
     };
-    // The session of a chosen moment has a save, a numbering and a limit of its own, which a group does not know.
-    let at_once = match count.from_point {
+    // The seeds of a branch run one at a time.
+    let at_once = match &from_point {
         Some(_) => 1,
         None => u64::from(session.seeds_at_once()),
+    };
+    let start = match &from_point {
+        Some((p, _)) => SeedStart {
+            session: &p.session,
+            prepared: &p.base,
+            inputs: inputs.with_look(p.next_look()),
+            limit: Some(p.limit),
+        },
+        None => SeedStart {
+            session,
+            prepared: &prepared,
+            inputs,
+            limit: None,
+        },
     };
     let mut ordinal = 0;
     while ordinal < budget.max_trials {
@@ -845,30 +856,55 @@ fn run_loop(
         let ordinal32 = u32::try_from(ordinal).unwrap_or(u32::MAX);
         ordinal += seeds.len() as u64;
         if let [seed] = seeds[..] {
-            let began = Instant::now();
-            let inputs = inputs.with_seed(seed);
-            let trial = if let Some((p, _)) = &count.from_point {
-                let inputs = inputs.with_look(p.next_look());
-                p.session
-                    .restore_at(&p.base, p.first_run, ordinal32, inputs, p.limit)
-            } else if at_once > 1 {
-                session.restore_alone(&prepared, ordinal32, inputs)
-            } else {
-                session.restore_trial(&prepared, ordinal32, inputs)
+            let mut began = Instant::now();
+            let inputs = start.inputs.with_seed(seed);
+            let mut trial = match &from_point {
+                Some((p, _)) => {
+                    p.session
+                        .restore_at(&p.base, p.first_run, ordinal32, inputs, p.limit)
+                }
+                None if at_once > 1 => session.restore_alone(&prepared, ordinal32, inputs),
+                None => session.restore_trial(&prepared, ordinal32, inputs),
             };
-            match count.one(seed, trial, began, None) {
+            let mut cancelled = false;
+            if let Some(why) = wrong_stop_of(&trial) {
+                if count.may_go_again(progress, &mut cancelled) {
+                    began = Instant::now();
+                    trial = count.once_more(&start, seed, trial, &why);
+                }
+            }
+            let stop = count.one(seed, trial, began, None);
+            match stop.or_else(|| cancelled.then(|| Stop::Sweep(CANCELLED.to_string()))) {
                 Some(Stop::Now(outcome)) => return *outcome,
                 Some(Stop::Sweep(text)) => return count.end(Some(text)),
                 None => continue,
             }
         }
-        match count_group(&mut count, &prepared, ordinal32, inputs, &seeds, progress) {
+        match count_group(&mut count, &start, ordinal32, &seeds, progress) {
             Some(Stop::Now(outcome)) => return *outcome,
             Some(Stop::Sweep(text)) => return count.end(Some(text)),
             None => {}
         }
     }
     count.end(None)
+}
+
+/// Where the seeds of a run start: the run's save, or the point of a branch.
+struct SeedStart<'a> {
+    session: &'a Session,
+    prepared: &'a crate::prepare::Prepared,
+    /// What each seed is given, but for its number.
+    inputs: Inputs,
+    /// The absolute branch limit, when it is not the target's own.
+    limit: Option<u64>,
+}
+
+impl SeedStart<'_> {
+    /// Runs `seed` a second time, under a name of its own.
+    fn again(&self, seed: u64) -> Result<TrialRun, InfraError> {
+        self.session
+            .restore_again(self.prepared, self.inputs.with_seed(seed), self.limit)
+    }
 }
 
 /// Why no trial is started after this one.
@@ -901,18 +937,17 @@ impl Drop for Uncounted<'_> {
 /// be the hang that is looked for. It is counted as inconclusive, so that the run is no pass, and the run names it.
 fn count_group(
     count: &mut Count,
-    prepared: &crate::prepare::Prepared,
+    start: &SeedStart,
     first: u32,
-    inputs: Inputs,
     seeds: &[u64],
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Option<Stop> {
     let session = count.session;
     let group_began = Instant::now();
-    let all: Vec<Inputs> = seeds.iter().map(|s| inputs.with_seed(*s)).collect();
+    let all: Vec<Inputs> = seeds.iter().map(|s| start.inputs.with_seed(*s)).collect();
     let mut left = Uncounted {
         session,
-        runs: session.restore_group(prepared, first, &all).into(),
+        runs: session.restore_group(start.prepared, first, &all).into(),
     };
     let group_took = group_began.elapsed();
     let mut stop: Option<Stop> = None;
@@ -928,7 +963,7 @@ fn count_group(
         let before = |took| began.checked_sub(took).unwrap_or(began);
         let mut no_second_go = None;
         match &run {
-            Ok(trial) if trial.ended == Ended::Cap => {
+            Ok(trial) if trial.ended == Ended::Cap && trial.wrong_stop.is_none() => {
                 // Its time ran while it shared the host with others, so alone it may well end in time.
                 let why = if cancelled || stop.is_some() {
                     Some("the run ended")
@@ -952,12 +987,18 @@ fn count_group(
                     session.say(format!(
                         "seed {seed} ran out of time beside other seeds; it is run again alone, and only that counts"
                     ));
-                    run = session.restore_again(prepared, inputs.with_seed(*seed));
+                    run = start.again(*seed);
                 }
             }
             Ok(trial) => began = before(trial.elapsed),
             // An error does not say how long its seed took. It is no more than the group did.
             Err(_) => began = before(group_took),
+        }
+        if let Some(why) = wrong_stop_of(&run) {
+            if !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled) {
+                began = Instant::now();
+                run = count.once_more(start, *seed, run, &why);
+            }
         }
         match count.one(*seed, run, began, no_second_go) {
             Some(Stop::Now(outcome)) => return Some(Stop::Now(outcome)),
@@ -968,6 +1009,11 @@ fn count_group(
     }
     let was_cancelled = || Stop::Sweep(CANCELLED.to_string());
     stop.or_else(|| cancelled.then(was_cancelled))
+}
+
+/// Why nothing of `trial` may be used, when its VM did not stop where it was told to.
+fn wrong_stop_of(trial: &Result<TrialRun, InfraError>) -> Option<InfraError> {
+    trial.as_ref().ok()?.wrong_stop.clone()
 }
 
 /// The judgement of a trial that ran out of time beside others and was not run again alone, for `why`. What its own judgement says of
@@ -993,6 +1039,8 @@ struct Count<'a> {
     session: &'a Session,
     spec: &'a TargetSpec,
     req: &'a RunRequest,
+    /// The seeds start at a chosen moment of an earlier trial.
+    branched: bool,
     user: bool,
     ready: bool,
     timeout_secs: u64,
@@ -1006,8 +1054,6 @@ struct Count<'a> {
     streak: InfraStreak,
     seeds: &'a mut SeedTally,
     held: Option<crate::kept::InUse<'a>>,
-    /// The chosen moment the seeds of a branch start from, and its files, which go when the run ends.
-    from_point: Option<(Box<Reached>, Saves)>,
     trials_started: Instant,
     wall: Duration,
 }
@@ -1030,6 +1076,37 @@ impl Count<'_> {
             message: format!("trial {}{how}", self.tally.trials + 1),
             input_id: None,
         })
+    }
+
+    /// Whether a seed whose VM did not stop where it was told to gets its second trial now. A session whose stamp is given has no
+    /// name for one. `cancelled` is set when the run was asked to stop.
+    fn may_go_again(
+        &self,
+        progress: &mut dyn FnMut(Progress) -> bool,
+        cancelled: &mut bool,
+    ) -> bool {
+        if self.session.host.session_stamp.is_some() || self.time_is_used() {
+            return false;
+        }
+        *cancelled = !self.say_next(progress, ", once more");
+        !*cancelled
+    }
+
+    /// The second and last trial of such a seed, from the same start; `first` gave no answer, for `why`, and only its logs are kept.
+    fn once_more(
+        &self,
+        start: &SeedStart,
+        seed: u64,
+        first: Result<TrialRun, InfraError>,
+        why: &InfraError,
+    ) -> Result<TrialRun, InfraError> {
+        if let Ok(first) = &first {
+            self.session.clean_trial(first, true);
+        }
+        self.session.say(format!(
+            "seed {seed}: {why}. It is run once more, and only that counts"
+        ));
+        start.again(seed)
     }
 
     /// The end of the run after its last trial, or for `why`.
@@ -1082,13 +1159,12 @@ impl Count<'_> {
             Some(why) => Ok(ran_out_beside_others(why, judged)),
             None => judged,
         };
-        let judged = judged.and_then(|j| match &self.from_point {
+        let judged = match self.branched {
             // What was printed before the point is the first trial's; a guest that did not take the seed only repeats it.
-            Some(_) => took_seed(&trial, seed).map(|()| j),
-            None => Ok(j),
-        });
-        let of_save = self.from_point.is_none();
-        if let Some(held) = self.held.as_mut().filter(|_| of_save) {
+            true => judged.and_then(|j| took_seed(&trial, seed).map(|()| j)),
+            false => judged,
+        };
+        if let Some(held) = self.held.as_mut().filter(|_| !self.branched) {
             match &judged {
                 Ok(j) if !j.started => held.failed(),
                 Ok(j) => match j.verdict {
@@ -1125,7 +1201,6 @@ impl Count<'_> {
             self.seeds.add(&judged, trial.serial.as_ref());
         }
         let (kind, reason) = reported(&judged.verdict);
-        let elapsed_ms = began.elapsed().as_millis() as u64;
         let evidence = Evidence {
             judged: &judged,
             serial: trial.serial.as_ref(),
@@ -1136,7 +1211,7 @@ impl Count<'_> {
             seed,
             kind,
             &reason,
-            elapsed_ms,
+            began.elapsed().as_millis() as u64,
             &evidence,
         );
         self.tally.log.push(TrialReport {

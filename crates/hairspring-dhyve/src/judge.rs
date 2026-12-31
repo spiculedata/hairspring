@@ -2,9 +2,11 @@
 //! finding about the program. What is left is declared as facts for the engine's verdict ladder, which decides.
 use crate::director::{ControlError, ResumeResult};
 use crate::error::{InfraError, InfraKind};
+use crate::runlog::LogEnd;
 use crate::serial::Serial;
 use crate::session::Ended;
 use crate::trial::TrialRun;
+use crate::user_judge::marks_of;
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_engine::verdict::{is_marker_line, judge, TrialFacts, Verdict};
 use hairspring_props::limits::EVENT_PREFIX;
@@ -62,6 +64,10 @@ pub(crate) fn unusable(serial: &Serial, props: &TrialProps) -> Option<String> {
 /// The infrastructure failure the control channel and the VM's end show, if any. A user program may use up the branch
 /// limit, which ends the VM: that is not a fault of the host, and `limit` says the log showed that end whole.
 pub(crate) fn infra_of(run: &TrialRun, limit: bool) -> Option<InfraError> {
+    // Said first: whatever else went wrong, this is why nothing of the trial may be used.
+    if let Some(e) = &run.wrong_stop {
+        return Some(e.clone());
+    }
     let c = &run.control;
     if !c.connected {
         return Some(InfraError::bare(InfraKind::NoConnect));
@@ -97,10 +103,27 @@ pub(crate) fn infra_of(run: &TrialRun, limit: bool) -> Option<InfraError> {
             format!("stop kind {}", stop.kind),
         ));
     }
-    match &run.serial {
-        Some(s) if !s.lines.is_empty() => None,
-        _ => Some(InfraError::bare(InfraKind::SerialMissing)),
+    let serial = match &run.serial {
+        Some(s) if !s.lines.is_empty() => s,
+        _ => return Some(InfraError::bare(InfraKind::SerialMissing)),
+    };
+    // The guest's init powers the machine off when the program could not be started. That is an error too, and says more.
+    if marks_of(&serial.lines).launch_failure.is_some() {
+        return None;
     }
+    abnormal_end(run, serial)
+}
+
+/// The error of a VM that ended by itself and in no normal way (see [`LogEnd`]). What its guest wrote before that is no evidence
+/// about the program, a finding no more than a pass.
+fn abnormal_end(run: &TrialRun, serial: &Serial) -> Option<InfraError> {
+    if !matches!(run.ended, Ended::Exited(_)) || run.log_end != LogEnd::Other {
+        return None;
+    }
+    Some(InfraError::bare(match serial.exit {
+        Some(_) => InfraKind::ExitReportMismatch,
+        None => InfraKind::NoExitStatus,
+    }))
 }
 
 /// Judges `run`. `timeout_secs` is the time the trial was allowed, for the text of a hang.
@@ -116,6 +139,9 @@ pub fn judge_trial(
         .serial
         .as_ref()
         .ok_or_else(|| InfraError::bare(InfraKind::SerialMissing))?;
+    if let Some(e) = abnormal_end(run, serial) {
+        return Err(e);
+    }
     let timed_out = serial.exit.is_none() && run.ended == Ended::Cap;
     if serial.exit.is_none() && !timed_out {
         return Err(InfraError::bare(InfraKind::NoExitStatus));

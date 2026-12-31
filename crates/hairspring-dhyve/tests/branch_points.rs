@@ -3,10 +3,12 @@
 //! from a save can be told from one that did not.
 mod common;
 use common::{quick, tiny_bounds, user_spec, Rig};
+use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::DhyveBackend;
-use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::backend::{Backend, Progress, ReplayOptions, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
+use hairspring_engine::confirm::ConfirmRequest;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
@@ -115,6 +117,17 @@ fn error_of(out: &RunOutcome) -> String {
     out.error.clone().unwrap()
 }
 
+const LIMIT: &str = "deterministic.max_branches";
+
+/// What each of `starts` was given for `key`.
+fn given_for(starts: &[Vec<String>], key: &str) -> Vec<String> {
+    let value = |w: &Vec<String>| {
+        w.iter()
+            .find_map(|x| x.strip_prefix(&format!("{key}=")).map(String::from))
+    };
+    starts.iter().map(|w| value(w).unwrap()).collect()
+}
+
 /// The folders of single runs that are still there, by name.
 fn run_folders(rig: &Rig) -> Vec<String> {
     let entries = |dir: std::path::PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -185,10 +198,8 @@ fn other_seeds_run_from_the_point_after_the_trial_was_repeated_and_checked() {
     );
     assert!(said.iter().any(|m| m.contains("repeating the trial")));
     let bundle = &out.failure.unwrap().bundle;
-    assert!(
-        bundle.contains("branch_of=run_a/1") || bundle.contains("run_a/1"),
-        "{bundle}"
-    );
+    let bundle = Bundle::decode(bundle).unwrap();
+    assert_eq!(bundle.params["branch_of"], "run_a/1");
     nothing_left(&rig);
 }
 
@@ -205,18 +216,9 @@ fn a_seed_from_the_point_is_judged_on_the_whole_output_and_keeps_the_limit_of_th
         2,
     );
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
-    let words = rig.start_words();
-    let value = |w: &[String], k: &str| {
-        w.iter()
-            .find_map(|x| x.strip_prefix(&format!("{k}=")).map(String::from))
-    };
-    let starts = &words[before + 1..];
-    let limits: Vec<_> = starts
-        .iter()
-        .map(|w| value(w, "deterministic.max_branches").unwrap())
-        .collect();
+    let starts = &rig.start_words()[before + 1..];
     assert_eq!(
-        limits,
+        given_for(starts, LIMIT),
         [
             "4000395000",
             "400000",
@@ -225,10 +227,7 @@ fn a_seed_from_the_point_is_judged_on_the_whole_output_and_keeps_the_limit_of_th
             "4000395000"
         ]
     );
-    let kinds: Vec<_> = starts
-        .iter()
-        .map(|w| value(w, "dhyve.director.restore.kind").unwrap())
-        .collect();
+    let kinds = given_for(starts, "dhyve.director.restore.kind");
     assert_eq!(kinds, ["ready", "ready", "fence", "fence", "fence"]);
 }
 
@@ -588,6 +587,89 @@ fn a_seed_the_launcher_did_not_take_is_an_error_of_that_seed_and_never_a_pass() 
     }
 }
 
+const WRONG_STOP: &str = "did not stop at the count it was told to";
+
+#[test]
+fn a_seed_from_the_point_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_more_from_the_point(
+) {
+    let rig = rig("bp-wrong-seed");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    let before = rig.trials().len();
+    // The prepare, the three runs of the check, then the seeds.
+    let good = "timeline exit_odd";
+    let mut starts = vec!["user timeline"];
+    starts.extend([good; 4]);
+    starts.extend(["timeline exit_odd wrong_stop", good]);
+    from_now(&rig, &starts);
+    let asked = RunRequest::new("demo", 200).with_branch(request);
+    let out = run(&rig, &spec, asked, 3);
+    use ReportedVerdict::{Pass, Violation};
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    assert_eq!(verdicts, [(200, Pass), (201, Violation), (202, Pass)]);
+    let trials = rig.trials()[before + 3..].to_vec();
+    let from: Vec<&str> = trials
+        .iter()
+        .map(|l| l.split(" name=").next().unwrap())
+        .collect();
+    assert_eq!(
+        from,
+        [
+            "seed=200 from=400000 look=1",
+            "seed=201 from=400000 look=1",
+            "seed=201 from=400000 look=1",
+            "seed=202 from=400000 look=1",
+        ]
+    );
+    let mut names: Vec<&str> = trials
+        .iter()
+        .map(|l| l.split(" name=").nth(1).unwrap())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 4, "each start has a name of its own");
+    let words = rig.start_words();
+    let seeds = given_for(&words[words.len() - 4..], LIMIT);
+    assert_eq!(seeds, ["4000395000"; 4], "the limit of the first trial");
+    nothing_left(&rig);
+}
+
+#[test]
+fn a_seed_from_the_point_whose_vm_did_so_twice_is_an_error_of_that_seed() {
+    let rig = rig("bp-wrong-twice");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    let bad = "timeline exit_odd wrong_stop";
+    let starts = ["user timeline", "timeline", "timeline", "timeline", bad];
+    from_now(&rig, &starts);
+    let asked = RunRequest::new("demo", 201).with_branch(request);
+    let out = run(&rig, &spec, asked, 1);
+    assert_eq!(out.trial_log.len(), 1);
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Infra);
+    assert!(out.trial_log[0].reason.contains(WRONG_STOP), "{out:?}");
+    assert!(out.failure.is_none());
+}
+
+#[test]
+fn nothing_runs_from_the_point_when_a_run_of_the_check_did_not_stop_where_it_was_told_to() {
+    // The repeat, and the run on from the save: each is otherwise as it should be.
+    for (name, good) in [("bp-wrong-repeat", 0), ("bp-wrong-control", 2)] {
+        let rig = rig(name);
+        let spec = spec(&rig);
+        let (_, request) = parent(&rig, &spec);
+        let mut starts = vec!["user timeline"];
+        starts.extend(vec!["timeline"; good]);
+        starts.push("timeline wrong_stop");
+        from_now(&rig, &starts);
+        let count = rig.start_words().len();
+        let asked = RunRequest::new("demo", 200).with_branch(request);
+        let text = error_of(&run(&rig, &spec, asked, 2));
+        assert!(text.contains(WRONG_STOP), "{name}: {text}");
+        assert_eq!(rig.start_words().len(), count + 2 + good, "{name}: no seed");
+        nothing_left(&rig);
+    }
+}
+
 #[test]
 fn a_module_that_cannot_save_at_a_chosen_moment_is_refused_and_the_lines_can_still_be_listed() {
     let rig = rig("bp-module");
@@ -770,4 +852,174 @@ fn an_image_whose_launcher_does_not_look_again_is_refused_before_any_start() {
     let text = out.error.unwrap();
     assert!(text.contains("build_image.sh --branch-points"), "{text}");
     assert!(rig.start_words().is_empty());
+}
+
+fn replay(rig: &Rig, spec: &TargetSpec, bundle: &Bundle) -> Result<bool, String> {
+    // The rig's host does not say what module it has, which is a changed environment.
+    let options = ReplayOptions {
+        allow_environment_change: true,
+    };
+    DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
+        .replay_with(spec, bundle, options)
+        .map(|out| out.reproduced)
+        .map_err(|e| e.to_string())
+}
+
+/// The input files a VM was given, without its name.
+fn given(line: &str) -> String {
+    line.split(" name=").next().unwrap().to_string()
+}
+
+#[test]
+fn a_finding_of_a_branch_is_not_replayed_or_confirmed_from_the_usual_start() {
+    let rig = rig("bp-no-replay");
+    let spec = spec(&rig);
+    let (_, request) = parent(&rig, &spec);
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let out = run(
+        &rig,
+        &spec,
+        RunRequest::new("demo", 200).with_branch(request),
+        2,
+    );
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(bundle.params["branch_of"], "run_a/1");
+    // The machine was made ready for the run that was branched from, whose first seed is 101, and the finding's own seed is 201.
+    assert_eq!(bundle.params["prepare_seed"], "101");
+    assert_eq!(bundle.seed, 201);
+    let before = rig.start_words().len();
+    let text = replay(&rig, &spec, &bundle).unwrap_err();
+    assert!(text.contains("chosen moment"), "{text}");
+    let text = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
+        .confirm(
+            &spec,
+            None,
+            &bundle,
+            &ConfirmRequest::default(),
+            &mut |_| true,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("chosen moment"), "{text}");
+    assert_eq!(rig.start_words().len(), before, "nothing was started");
+}
+
+#[test]
+fn a_replay_of_a_target_with_branch_points_gives_the_guest_what_the_trial_had() {
+    let rig = rig("bp-replay");
+    let spec = spec(&rig);
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let out = run(&rig, &spec, RunRequest::new("demo", 101), 1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let first = given(rig.trials().last().unwrap());
+    assert!(first.contains("look=0"), "{first}");
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert_eq!(replay(&rig, &spec, &bundle), Ok(true));
+    assert_eq!(given(rig.trials().last().unwrap()), first);
+    // The run's prepare and trial, then the replay's: the guest of each has the number to look at.
+    let starts = rig.start_words();
+    let looks = |w: &Vec<String>| w.iter().any(|x| x.contains("opt/hs/look"));
+    assert_eq!(starts.len(), 4);
+    assert!(starts.iter().all(looks), "{starts:?}");
+    nothing_left(&rig);
+}
+
+#[test]
+fn a_confirmation_of_a_target_with_branch_points_gives_every_guest_what_the_runs_had() {
+    let rig = rig("bp-confirm");
+    let spec = spec(&rig);
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let out = run(&rig, &spec, RunRequest::new("demo", 101), 1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    // Of each start: the seed and the job it read, and the names of the input files it was given.
+    let read = |rig: &Rig| -> Vec<(String, Vec<String>)> {
+        let names = |w: &Vec<String>| -> Vec<String> {
+            let files = w.iter().filter(|x| x.contains("opt/hs/"));
+            files.map(|x| x.split(',').next().unwrap().into()).collect()
+        };
+        let numbers = rig.starts().into_iter();
+        let numbers = numbers.map(|l| l.split_once(' ').unwrap().1.to_string());
+        numbers.zip(rig.start_words().iter().map(names)).collect()
+    };
+    let of_run = read(&rig);
+    assert_eq!(of_run.len(), 2, "a prepare and a trial: {of_run:?}");
+    let looks =
+        |(_, files): &(String, Vec<String>)| files.iter().any(|f| f.contains("opt/hs/look"));
+    assert!(of_run.iter().all(looks), "{of_run:?}");
+    let first = given(rig.trials().last().unwrap());
+    assert!(first.contains("look=0"), "{first}");
+    from_now(&rig, &["user timeline", "timeline exit_odd"]);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    // The rig's host does not say what module it has, which is a changed environment.
+    let request = ConfirmRequest {
+        allow_environment_change: true,
+        ..ConfirmRequest::default()
+    };
+    let checks = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
+        .confirm(&spec, None, &bundle, &request, &mut |_| true)
+        .unwrap();
+    // The confirmation prepares once, runs the seed three times and replays it once.
+    let starts = &read(&rig)[2..];
+    assert_eq!(starts.len(), 5, "{starts:?}\n{checks:#?}");
+    assert_eq!(starts[0], of_run[0], "the prepare");
+    assert!(starts[1..].iter().all(|s| *s == of_run[1]), "{starts:?}");
+    let trials = rig.trials();
+    assert_eq!(trials.len(), 5, "{trials:?}");
+    assert!(trials.iter().all(|t| given(t) == first), "{trials:?}");
+    nothing_left(&rig);
+}
+
+/// What the stand-in host says of its memory: enough for three VMs.
+fn enough_memory(rig: &Rig) {
+    for (name, value) in [
+        ("hw.pagesize", "4096"),
+        ("vm.stats.vm.v_free_count", "8388608"),
+        ("vm.stats.vm.v_inactive_count", "0"),
+    ] {
+        std::fs::write(rig.fake.join(format!("sysctl-{name}")), value).unwrap();
+    }
+}
+
+#[test]
+fn a_trial_that_ran_beside_others_can_be_branched_from_and_the_seeds_of_the_branch_run_one_by_one()
+{
+    let mut rig = rig("bp-several");
+    let spec = spec(&rig);
+    let alone: Vec<_> = parent(&rig, &spec)
+        .0
+        .trial_log
+        .into_iter()
+        .map(|t| (t.seed, t.behaviour_hash))
+        .collect();
+    enough_memory(&rig);
+    rig.host.seeds_at_once = 3;
+    from_now(&rig, &["user timeline"]);
+    let (together, request) = parent(&rig, &spec);
+    let together: Vec<_> = together
+        .trial_log
+        .into_iter()
+        .map(|t| (t.seed, t.behaviour_hash))
+        .collect();
+    assert!(together.iter().all(|(_, b)| b.is_some()), "{together:?}");
+    assert_eq!(together, alone);
+    let before = rig.trials().len();
+    let out = run(
+        &rig,
+        &spec,
+        RunRequest::new("demo", 200).with_branch(request.clone()),
+        3,
+    );
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(out.saved_point.unwrap().answers(&request));
+    let from: Vec<String> = rig.trials()[before..].iter().map(|l| given(l)).collect();
+    assert_eq!(
+        from[3..],
+        [
+            "seed=200 from=400000 look=1",
+            "seed=201 from=400000 look=1",
+            "seed=202 from=400000 look=1",
+        ]
+    );
+    nothing_left(&rig);
 }
