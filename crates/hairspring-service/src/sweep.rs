@@ -126,8 +126,18 @@ impl Service {
     pub(crate) fn counts_from_rows(&self, run: &RunRecord) -> Result<Option<SweepSummary>> {
         let mut summary = SweepSummary::default();
         let mut timed_out = Vec::new();
+        // A trial that was not stored as sent answers nothing: whatever its worker called it, only a violation counts.
+        let refused = self.refused_rows(&run.id)?;
         self.scan_strip_rows(&run.id, None, |row| {
-            summary = std::mem::take(&mut summary).with_trial(reported(row.verdict), row.seed);
+            let verdict = match row.verdict {
+                TrialVerdict::Pass | TrialVerdict::Cut
+                    if refused.binary_search(&row.seq).is_ok() =>
+                {
+                    ReportedVerdict::Unusable
+                }
+                other => reported(other),
+            };
+            summary = std::mem::take(&mut summary).with_trial(verdict, row.seed);
             if row.verdict == TrialVerdict::Inconclusive {
                 timed_out.push(row.seq);
             }

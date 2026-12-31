@@ -553,6 +553,10 @@ impl Store for SqliteStore {
         self.read(|c| trials::count_trials(c, run_id))
     }
 
+    fn trials_with_reason_start(&self, run_id: &str, start: &str) -> Result<Vec<u64>> {
+        self.read(|c| trials::trials_with_reason_start(c, run_id, start))
+    }
+
     fn get_trial(&self, run_id: &str, seq: u64) -> Result<Option<TrialRecord>> {
         self.read(|c| trials::get_trial(c, run_id, seq))
     }

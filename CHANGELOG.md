@@ -45,6 +45,9 @@
 
 ### Fixed
 
+- One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
+  marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
+  never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_CORE` now decides which host core runs a dhyve guest's processor. Before, it held only
   the VM program's process, and the guest ran on host core 0. By default the guest now runs on core 1. Every dhyve input id changes
   once, so saves kept by an earlier build are not used, and a kept save is used only on the core it was made on.

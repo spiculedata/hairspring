@@ -2,9 +2,11 @@
 //!
 //! A worker is a separate process, possibly remote and possibly compromised, and the text in its records is later shown
 //! to people and to AI agents. Every field is therefore re-checked here against the protocol's own limits, the digest
-//! is decoded and checked against the catalog the server holds, and a batch is stored all or nothing.
-use crate::digest_cap::{is_capped_reason, stand_in};
+//! is decoded and checked against the catalog the server holds, and a batch is stored all or nothing. A record that breaks
+//! a rule is stored as a marked stand-in (`refused_row`); one whose number or seed is wrong refuses the batch.
+use crate::digest_cap::stand_in;
 use crate::query::is_schedule_fingerprint;
+use crate::refused_row::{is_refused_reason, reason_rule};
 use crate::sweep::RowRules;
 use crate::types::IngestReceipt;
 use crate::{Result, Service, ServiceError};
@@ -13,11 +15,10 @@ use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_props::limits::MAX_IDS_PER_RUN;
 use hairspring_props::record::{TrialRecord, MAX_DETAIL_BYTES};
 use hairspring_props::trial::failure_basis;
-use hairspring_props::valid::is_plain_text;
 use hairspring_props::{CatalogRow, CatalogUpdate, RunCatalog, TrialDigest};
 use hairspring_store::{
     CatalogRowRecord, IngestOutcome, Job, NewTrial, RunRecord, TrialBatch, TrialVerdict,
-    MAX_BATCH_BYTES, MAX_KEPT_OUTPUT_BYTES, MAX_TRIALS_PER_BATCH, MAX_TRIAL_REASON_CHARS,
+    MAX_BATCH_BYTES, MAX_KEPT_OUTPUT_BYTES, MAX_TRIALS_PER_BATCH,
 };
 
 /// Longest behaviour hash or schedule fingerprint a worker may send, in characters.
@@ -157,60 +158,79 @@ struct Checked {
     rows: Vec<CatalogRowRecord>,
 }
 
-/// `rules` come from the job: a record numbered at or past the number of trials the run was started with is not one of
-/// its trials, and in a sweep a record's seed is fixed by its number.
-fn check_report(
-    r: &TrialReport,
-    catalog: RunCatalog,
-    rules: RowRules,
-) -> Result<(Checked, RunCatalog)> {
-    let label = |what: &str| invalid(format!("trial {}: {what}", r.seq));
+/// Refuses a record that does not belong to the run: one numbered at or past the number of trials the run was started
+/// with, or, in a sweep, one whose seed is not the one its number fixes. `rules` come from the job. Nothing could be
+/// stored in its place, so it refuses the batch.
+fn check_place(r: &TrialReport, rules: RowRules) -> Result<()> {
     if r.seq >= rules.limit.min(MAX_TRIALS_CAP) {
-        return Err(label(
-            "sequence number is past the trials this run was started with",
-        ));
+        return Err(invalid(format!(
+            "trial {}: sequence number is past the trials this run was started with",
+            r.seq
+        )));
     }
     if rules.seed_of(r.seq).is_some_and(|seed| seed != r.seed) {
-        return Err(label("seed is not the one this run gives that trial"));
+        return Err(invalid(format!(
+            "trial {}: seed is not the one this run gives that trial",
+            r.seq
+        )));
     }
-    if r.reason.chars().count() > MAX_TRIAL_REASON_CHARS || !is_plain_text(&r.reason, usize::MAX) {
-        return Err(label(
-            "reason is too long or has control or format characters",
-        ));
-    }
-    if is_capped_reason(&r.reason) {
-        return Err(label("reason starts with text only the server writes"));
-    }
-    hash_field(&r.behaviour_hash, "behaviour hash").map_err(|e| label(&e.to_string()))?;
-    fingerprint_field(&r.schedule_fp).map_err(|e| label(&e.to_string()))?;
+    Ok(())
+}
+
+/// What is stored for a record that broke a rule. A pass that its own digest denies is not stored as one.
+fn refused(r: &TrialReport, rule: &str) -> NewTrial {
+    let denied = TrialDigest::decode(&r.digest).is_ok_and(|d| !consistent(r.verdict, &d));
+    let verdict = match denied {
+        true => TrialVerdict::Unusable,
+        false => verdict(r.verdict),
+    };
+    crate::refused_row::stand_in(r.seq, r.seed, verdict, &r.reason, rule)
+}
+
+/// The rule a record breaks, or the row to store and the catalog after it (`None` when it is as it was). `catalog` is
+/// left as it is, so nothing of a refused record stays in it.
+fn check_report(
+    r: &TrialReport,
+    catalog: &RunCatalog,
+) -> std::result::Result<(Checked, Option<RunCatalog>), String> {
+    let text = |e: ServiceError| match e {
+        ServiceError::InvalidRequest(why) => why,
+        other => other.to_string(),
+    };
+    reason_rule(&r.reason)?;
+    hash_field(&r.behaviour_hash, "behaviour hash").map_err(text)?;
+    fingerprint_field(&r.schedule_fp).map_err(text)?;
     let limit = i64::MAX as u64;
     if r.syscalls > limit || r.work_ops > limit || r.elapsed_ms > limit {
-        return Err(label("a counter is out of range"));
+        return Err("a counter is out of range".into());
     }
-    let digest = TrialDigest::decode(&r.digest).map_err(|e| label(&e.to_string()))?;
+    let digest = TrialDigest::decode(&r.digest).map_err(|e| e.to_string())?;
     if digest.flags.excluded && (!digest.entries.is_empty() || !r.catalog.is_empty()) {
-        return Err(label("an excluded trial carries no ids"));
+        return Err("an excluded trial carries no ids".into());
     }
     if !consistent(r.verdict, &digest) {
-        return Err(label("the verdict contradicts the digest"));
-    }
-    let catalog = apply_updates(catalog, &r.catalog).map_err(|e| label(&e.to_string()))?;
-    let max_idx = digest.entries.iter().map(|e| e.idx).max();
-    if max_idx.is_some_and(|m| m as usize >= catalog.len()) {
-        return Err(label(
-            "the digest refers to an id the catalog does not hold",
-        ));
+        return Err("the verdict contradicts the digest".into());
     }
     r.detail
         .as_deref()
         .map(check_detail)
         .transpose()
-        .map_err(|e| label(&e.to_string()))?;
+        .map_err(text)?;
     r.output
         .as_deref()
         .map(check_output)
         .transpose()
-        .map_err(|e| label(&e.to_string()))?;
+        .map_err(text)?;
+    let changes = r.catalog.iter().any(|u| catalog.get(u.idx) != Some(&u.row));
+    let next = changes
+        .then(|| apply_updates(catalog.clone(), &r.catalog))
+        .transpose()
+        .map_err(text)?;
+    let ids = next.as_ref().unwrap_or(catalog).len();
+    let max_idx = digest.entries.iter().map(|e| e.idx).max();
+    if max_idx.is_some_and(|m| m as usize >= ids) {
+        return Err("the digest refers to an id the catalog does not hold".into());
+    }
     let f = digest.flags;
     let rated = !f.excluded && !f.inconclusive && !f.degraded && !f.report_missing;
     let trial = NewTrial {
@@ -238,7 +258,7 @@ fn check_report(
         on_digest_cap: None,
     };
     let rows = r.catalog.iter().map(row_record).collect();
-    Ok((Checked { trial, rows }, catalog))
+    Ok((Checked { trial, rows }, next))
 }
 
 fn size_of(r: &TrialReport) -> usize {
@@ -292,7 +312,7 @@ impl Service {
     }
 
     /// Stores a batch of trial records from the worker holding the job's lease, all or nothing. Sending a batch
-    /// again changes nothing.
+    /// again changes nothing. A record that breaks a rule is stored as a stand-in and counted in the receipt.
     ///
     /// This form is for code running inside the process (the embedded workers and the in-process path of
     /// [`Service::complete`]), which holds the job's lease directly and has no network caller to authenticate. It
@@ -361,11 +381,20 @@ impl Service {
         let mut catalog = self.catalog_for(&run, &job)?;
         let rules = crate::sweep::row_rules(&job.payload_json);
         let (mut trials, mut rows) = (Vec::with_capacity(reports.len()), Vec::new());
+        let mut refused_rows = 0;
         for r in reports {
-            let (checked, next) = check_report(r, catalog, rules)?;
-            catalog = next;
-            rows.extend(checked.rows);
-            trials.push(checked.trial);
+            check_place(r, rules)?;
+            match check_report(r, &catalog) {
+                Ok((checked, next)) => {
+                    catalog = next.unwrap_or(catalog);
+                    rows.extend(checked.rows);
+                    trials.push(checked.trial);
+                }
+                Err(rule) => {
+                    refused_rows += 1;
+                    trials.push(refused(r, &rule));
+                }
+            }
         }
         // Stand-ins are built up front only when this batch could pass the run's digest allowance by what is known
         // now. Otherwise the store, which decides under the run's lock, asks for them (`NeedsStandIn`) and the batch is
@@ -398,6 +427,7 @@ impl Service {
                 Ok(IngestReceipt {
                     inserted,
                     duplicates,
+                    refused: refused_rows,
                 })
             }
             IngestOutcome::NotLeased => Err(invalid("job is not leased by this worker")),
@@ -432,7 +462,11 @@ fn with_stand_ins(trials: Vec<NewTrial>) -> Vec<NewTrial> {
     trials
         .into_iter()
         .map(|t| NewTrial {
-            on_digest_cap: Some(Box::new(stand_in(&t))),
+            // A refused row's digest is the excluded one already, and its reason must stay as it is.
+            on_digest_cap: Some(Box::new(match is_refused_reason(&t.reason) {
+                true => t.clone(),
+                false => stand_in(&t),
+            })),
             ..t
         })
         .collect()
