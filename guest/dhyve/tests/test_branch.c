@@ -17,6 +17,7 @@ static int g_dir_reads;
 static long long g_now;
 static int g_iopl;
 static char g_said[256];
+static unsigned g_moved; /* a machine that was given one more file may have the others under other keys */
 
 void say(const char *line)
 {
@@ -35,6 +36,13 @@ static void f_outw(unsigned short v, unsigned short port)
 	g_selects++;
 	g_from = NULL;
 	g_len = 0;
+	if (v == 0x21 && g_moved) {
+		g_from = (const unsigned char *)"00000000000000000002";
+		g_len = 20;
+		return;
+	}
+	if (v > 0x21)
+		v = (unsigned short)(v - g_moved);
 	if (v == 0x19) {
 		g_from = g_dir;
 		g_len = sizeof(g_dir);
@@ -146,6 +154,19 @@ int main(void)
 	/* a machine saved before its first look notices all the same */
 	CHECK(hs_branch_start(&b, &OPS, "42") == 0);
 	CHECK(hs_branch_look(&b, text) == 1 && b.number == 3);
+
+	/* the keys found before the save are not those of the restored machine */
+	g_moved = 1;
+	entry(1, 0x22, "opt/hs/seed");
+	entry(2, 0x23, "opt/hs/look");
+	strcpy(g_seed, "00000000000000000077");
+	strcpy(g_look, "00000000000000000005");
+	g_now += HS_BRANCH_LOOK_NS;
+	CHECK(hs_branch_look(&b, text) == 1 && b.number == 5 && b.seed == 77 && strcmp(text, "77") == 0);
+	strcpy(g_look, "00000000000000000003");
+	strcpy(g_seed, "00000000000000000000");
+	g_now += HS_BRANCH_LOOK_NS;
+	CHECK(hs_branch_look(&b, text) == 1);
 
 	/* what is not a number is an error and leaves what is in use alone */
 	strcpy(g_look, "0000000000000000004x");

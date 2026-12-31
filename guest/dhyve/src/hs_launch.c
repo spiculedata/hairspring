@@ -10,6 +10,7 @@
  * and the one HS_EXIT <code> <signal> last. The exit status of hs-launch is the program's (128 + signal when killed),
  * 125 for its own failure and 126 for a program that did not start; init passes it to hsctl3 exit.
  * HS_BRANCH <seed> when branch points are built in (HS_BRANCH_POINTS, off by default) and a new seed was taken (hs_branch.h).
+ * Such an image also runs one command, or reads one file, when the restored machine was asked to (hs_ask_run.h).
  * Features: HS_RNG_PHASE (1a: random stream and start phase) and HS_PREEMPT (1b: seeded preemption), both default on. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -59,6 +60,7 @@
 #define HS_BRANCH_POINTS 0
 #endif
 #if HS_BRANCH_POINTS
+#include "hs_ask_run.h"
 #include "hs_branch.h"
 #include "hsctl3_real.h"
 #endif
@@ -524,6 +526,12 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 
 			if (fresh < 0)
 				return ready_fail("branch", EIO);
+			if (fresh > 0) {
+				int asked;
+
+				if (hs_ask_serve(&hs_real_ops, &pp, g_envp, g_cwd_buf, &orig, &asked))
+					return asked;
+			}
 			if (fresh > 0) { /* every seeded part starts again from the new seed, in the order of a start */
 				hs_rng_seed(&rng, look.seed);
 				hs_plan_prelude(&rng, &pre);
