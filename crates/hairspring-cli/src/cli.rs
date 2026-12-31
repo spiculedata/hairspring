@@ -139,6 +139,20 @@ pub struct TestArgs {
     /// The seeds a sweep runs, as FIRST..END with END left out (for example 100..200 is 100 trials).
     #[arg(long, requires = "sweep", conflicts_with_all = ["seed", "trials"])]
     pub seeds: Option<SeedRange>,
+    /// Experimental: go on over new seeds until this much time is spent, for example 90s, 30m, 8h or 2d (at most 30d). Each
+    /// new way of failing is shown as it is found. Runs of up to 10000 seeds follow each other, each stored on its own.
+    /// One target; the seeds go on from --seed.
+    #[arg(
+        long = "for",
+        value_name = "TIME",
+        requires = "sweep",
+        value_parser = crate::seed_range::parse_time,
+        conflicts_with_all = ["seeds", "trials", "budget_secs", "confirm", "format"]
+    )]
+    pub run_for: Option<std::time::Duration>,
+    /// Experimental: with --for, stop as soon as this many different ways of failing were found.
+    #[arg(long, requires = "run_for", value_parser = clap::value_parser!(u64).range(1..))]
+    pub stop_after: Option<u64>,
     /// After the sweep, run the confirmation pipeline on every failure row it stored (the defaults of `hairspring
     /// confirm`) and print the results. Needs --sweep and text output; the exit status stays the sweep's. Command line
     /// only: servers and workers do not do this.

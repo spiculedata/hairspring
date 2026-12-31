@@ -47,7 +47,7 @@ pub(super) fn write_bundle(dir: &Path, target: &str, text: &str) -> CmdResult<st
 
 /// Writes a bundle file for each failure of the outcome (a sweep has one for each property's first failing seed), the
 /// lowest seed first, and returns their paths.
-fn write_failure_bundles(
+pub(super) fn write_failure_bundles(
     dir: &Path,
     target: &str,
     outcome: &RunOutcome,
@@ -227,6 +227,9 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     refuse_confirm_without_backend_support(ctx, args, &names)?;
     refuse_unwritable_bundle_dir(ctx, args, &names)?;
+    if let Some(time) = args.run_for {
+        return super::run_on::run(ctx, args, &names, time, out, err);
+    }
     let svc = ctx.service()?;
     if let Err(e) = interrupt::install_sigint_handler() {
         writeln!(

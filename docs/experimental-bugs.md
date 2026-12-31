@@ -90,3 +90,45 @@ shared first, each with the first trial and the place where it was printed. Trea
   most trials and counts them all. When it stopped at a limit it says which.
 
 Trials are stored as they are judged, so the command can be used while a run goes on, and after a run that was cancelled or crashed.
+
+## Going on for a set time
+
+`--for` makes a sweep go on over new seeds until the time is spent, and shows each new way of failing when it is found:
+
+```bash
+hairspring test shop --sweep --for 8h
+hairspring test shop --sweep --for 30m --stop-after 3 --seed 1
+```
+
+For the demo `lock-lease`, `hairspring test lock-lease --sweep --for 5m --stop-after 1 --seed 7` prints something like
+
+```text
+hairspring: sweeping lock-lease from seed 7 for 5m
+  run run_0123456789abcdef, seeds from 7
+  new after 0s: seed 7: invariant violated after # steps
+hairspring: enough different ways of failing were found: 433 trials in 0s
+  1 way of failing in 433 failing trials
+  output read of 0 of 433 failing trials (433 not kept)
+  output read of 0 of 0 passing trials
+  no output of a passing trial could be read, so no line is called new, and trials that only ended with the same exit code are not told apart
+
+1. 433 trials, seeds 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 423 more
+   invariant violated after # steps
+   for example: invariant violated after 418 steps
+   run the first again: hairspring test lock-lease --sweep --seeds 7..8
+
+A group failed in the same way. That is not proof of one bug.
+Bundles are in .hairspring/bundles.
+```
+
+- The time has a unit: `90s`, `30m`, `8h` or `2d`, at most `30d`. It takes one target.
+- One stored run holds at most 10,000 trials, so a long search is several runs that follow each other, with no seed run twice. Each can be
+  read with `hairspring show` and `hairspring bugs`; the summary at the end covers them all.
+- Every minute a line says how many trials ran, how many ways of failing there are, and how long ago the last new one was found. A search
+  that finds nothing new for a long time may need another test more than it needs more time.
+- `--stop-after N` ends it once N different ways of failing were found. The run it was in is then stored as cancelled.
+- Ctrl-C ends it, keeps everything judged and prints the summary.
+- Each run starts its target afresh, and the time a backend needs before the first trial of a run (a prepare on `dhyve`) is not cut short, so the command can take longer than the time given.
+- It exits 1 if anything failed, 0 if nothing did, 3 if nothing failed and some trials gave no answer, 2 on an error and 130 on Ctrl-C or when its run was cancelled.
+
+It takes seeds in order. It does not learn from what it sees.
