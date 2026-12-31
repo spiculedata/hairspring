@@ -117,15 +117,15 @@ fn error_of(out: &RunOutcome) -> String {
     out.error.clone().unwrap()
 }
 
-/// The absolute branch limit that each of `starts` was given.
-fn limits(starts: &[Vec<String>]) -> Vec<String> {
-    let limit = |w: &Vec<String>| {
-        w.iter().find_map(|x| {
-            x.strip_prefix("deterministic.max_branches=")
-                .map(String::from)
-        })
+const LIMIT: &str = "deterministic.max_branches";
+
+/// What each of `starts` was given for `key`.
+fn given_for(starts: &[Vec<String>], key: &str) -> Vec<String> {
+    let value = |w: &Vec<String>| {
+        w.iter()
+            .find_map(|x| x.strip_prefix(&format!("{key}=")).map(String::from))
     };
-    starts.iter().map(|w| limit(w).unwrap()).collect()
+    starts.iter().map(|w| value(w).unwrap()).collect()
 }
 
 /// The folders of single runs that are still there, by name.
@@ -216,9 +216,9 @@ fn a_seed_from_the_point_is_judged_on_the_whole_output_and_keeps_the_limit_of_th
         2,
     );
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
-    let limits = limits(&rig.start_words()[before + 1..]);
+    let starts = &rig.start_words()[before + 1..];
     assert_eq!(
-        limits,
+        given_for(starts, LIMIT),
         [
             "4000395000",
             "400000",
@@ -227,10 +227,7 @@ fn a_seed_from_the_point_is_judged_on_the_whole_output_and_keeps_the_limit_of_th
             "4000395000"
         ]
     );
-    let kinds: Vec<_> = starts
-        .iter()
-        .map(|w| value(w, "dhyve.director.restore.kind").unwrap())
-        .collect();
+    let kinds = given_for(starts, "dhyve.director.restore.kind");
     assert_eq!(kinds, ["ready", "ready", "fence", "fence", "fence"]);
 }
 
@@ -632,7 +629,7 @@ fn a_seed_from_the_point_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_
     names.dedup();
     assert_eq!(names.len(), 4, "each start has a name of its own");
     let words = rig.start_words();
-    let seeds = limits(&words[words.len() - 4..]);
+    let seeds = given_for(&words[words.len() - 4..], LIMIT);
     assert_eq!(seeds, ["4000395000"; 4], "the limit of the first trial");
     nothing_left(&rig);
 }
