@@ -7,6 +7,7 @@ use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+use hairspring_engine::confirm::{CheckStatus, ConfirmRequest};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
@@ -279,4 +280,149 @@ fn the_input_id_changes_with_the_pack_and_with_the_guest_image() {
     .unwrap();
     shop.rig.reset();
     assert_ne!(input_id(&shop), second);
+}
+
+/// Free memory for several guests, and what a machine that is set up says of itself.
+fn known_host(rig: &Rig) {
+    let module = rig.root.join("vmm.ko");
+    std::fs::write(&module, b"module").unwrap();
+    rig.ctl(&[&format!("kld_path={}", module.display())]);
+    for (name, value) in [
+        ("hw.model", "A CPU"),
+        ("kern.osrelease", "15.2"),
+        ("kern.boottime", "{ sec = 1 }"),
+        ("hw.pagesize", "4096"),
+        ("vm.stats.vm.v_free_count", "16777216"),
+        ("vm.stats.vm.v_inactive_count", "0"),
+    ] {
+        std::fs::write(rig.fake.join(format!("sysctl-{name}")), value).unwrap();
+    }
+}
+
+#[test]
+fn a_finding_of_a_project_is_replayed_and_confirmed_with_a_fixed_project_as_control() {
+    let shop = shop("cb-confirm");
+    known_host(&shop.rig);
+    let (starts, fails) = ("user", "user exit=1");
+    shop.rig.modes(&[starts, fails]);
+    shop.rig
+        .events(&["O0 busy", "HS_SVC 2 check", "O2 order 17 was paid twice"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    assert!(bundle.params.contains_key("output_sha256"));
+
+    shop.rig.forget_calls();
+    let replay = backend.replay(&shop.spec, &bundle).unwrap();
+    assert!(replay.reproduced, "{replay:?}");
+
+    shop.rig.forget_calls();
+    shop.rig
+        .modes(&[starts, fails, fails, fails, fails, starts]);
+    let fixed_file = shop.rig.root.join("fixed.hspack");
+    let fixed_pack = TestPack::shop().change_service(1, |web| web.env.push("FIXED=1".into()));
+    std::fs::write(&fixed_file, fixed_pack.bytes()).unwrap();
+    let mut fixed = shop.spec.clone();
+    fixed.name = "fixed".into();
+    if let TargetKind::Compose { pack, .. } = &mut fixed.kind {
+        *pack = fixed_file.display().to_string();
+    }
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        strict_verify: true,
+        ..ConfirmRequest::default()
+    };
+    let checks = backend
+        .confirm(&shop.spec, Some(&fixed), &bundle, &req, &mut |_| true)
+        .unwrap();
+    assert_eq!(checks.len(), 4);
+    for check in &checks {
+        assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    }
+
+    // Another pack is another program.
+    std::fs::write(shop.rig.root.join("shop.hspack"), fixed_pack.bytes()).unwrap();
+    let refused = backend.replay(&shop.spec, &bundle).unwrap_err().to_string();
+    assert!(
+        refused.contains("the Compose project's pack changed"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_project_runs_several_seeds_at_once_with_the_results_of_one_at_a_time() {
+    let sweep = |name: &str, at_once: u32| {
+        let mut shop = shop(name);
+        known_host(&shop.rig);
+        shop.rig.host.seeds_at_once = at_once;
+        shop.rig.events(&["O0 the last row", "HS_SVC_END 0 1"]);
+        let request = RunRequest::new("shop", 1).with_mode(RunMode::Sweep);
+        let out = shop.run_as(&shop.backend(), request, 4);
+        let rows = out.trial_log.into_iter();
+        rows.map(|t| (t.seq, t.seed, t.verdict, t.reason, t.output))
+            .collect::<Vec<_>>()
+    };
+    let one = sweep("cb-one", 1);
+    assert_eq!(one.len(), 4);
+    assert_eq!(one, sweep("cb-three", 3));
+}
+
+#[test]
+fn a_seed_whose_machine_did_not_stop_where_it_was_told_to_is_run_once_more_and_only_that_counts() {
+    let shop = shop("cb-wrong-once");
+    shop.rig.events(&["HS_SVC 2 check", "O2 paid"]);
+    // What the first go printed before the machine said so must not be used, so it fails and the second one does not.
+    shop.rig
+        .modes(&["user", "user", "user exit=1 wrong_stop", "user", "user"]);
+    let backend = shop.backend();
+    let sweep = RunRequest::new("shop", 100).with_mode(RunMode::Sweep);
+    let out = shop.run_as(&backend, sweep, 3);
+    let rows: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    let passed = |seed| (seed, ReportedVerdict::Pass);
+    assert_eq!(rows, [passed(100), passed(101), passed(102)]);
+    assert!(out.failure.is_none());
+    assert_eq!(shop.rig.start_words().len(), 5, "one start more");
+    let said = backend.notices().join("\n");
+    assert!(
+        said.contains("seed 101: the machine did not stop at the count it was told to")
+            && said.contains("It is run once more"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_seed_without_an_end_that_can_be_believed_is_an_error_whatever_its_services_said() {
+    for (name, seeds, starts) in [
+        ("cb-wrong-twice", &["user exit=1 wrong_stop"; 2][..], 3),
+        ("cb-odd-status", &["user exit=1 vm_status=1"][..], 2),
+        ("cb-odd-halt", &["user exit_halt"][..], 2),
+    ] {
+        let shop = shop(name);
+        shop.rig.modes(&[&["user"], seeds, &["user"]].concat());
+        shop.rig
+            .events(&["HS_SVC 2 check", "O0 lost", "HS_SVC_END 0 1"]);
+        let out = shop.run(1);
+        assert_eq!(out.status, RunStatus::Error, "{name}");
+        assert!(out.failure.is_none(), "{name}");
+        assert_eq!(shop.rig.start_words().len(), starts, "{name}");
+    }
+}
+
+#[test]
+fn services_that_began_before_their_machine_was_set_up_are_started_again() {
+    let shop = shop("cb-early");
+    shop.rig.modes(&["user began_early", "user", "user"]);
+    shop.rig.events(&["HS_SVC 2 check"]);
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(shop.rig.start_words().len(), 3, "two starts and one seed");
+
+    shop.rig.reset();
+    shop.rig.modes(&["user began_early"]);
+    let said = shop.error();
+    assert!(
+        said.contains("the machine began before it was set up"),
+        "{said}"
+    );
+    assert_eq!(shop.rig.start_words().len(), 3, "three starts and no seed");
 }

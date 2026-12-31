@@ -19,8 +19,8 @@ use hairspring_store::{
 
 const NO_TARGET_REFUSAL: &str =
     "this server has no configuration for the failure's target, so it cannot confirm it";
-const NOT_PROCESS_REFUSAL: &str =
-    "only a failure of a process target can be confirmed, and this one is not";
+const NOT_A_PROGRAM_REFUSAL: &str =
+    "only a failure of a process or compose target can be confirmed, and this one is neither";
 const BUNDLE_TARGET_REFUSAL: &str =
     "the failure's bundle is for a different target, so it cannot be confirmed";
 const BUNDLE_UNREADABLE_REFUSAL: &str =
@@ -142,7 +142,7 @@ impl Service {
     }
 
     /// Whether this engine could confirm the stored failure `failure_id`: the id is well formed, the failure exists and
-    /// its target is a configured `process` target. Nothing runs. The refusals are fixed words that do not repeat the
+    /// its target is a configured `process` or `compose` target. Nothing runs. The refusals are fixed words that do not repeat the
     /// target's name, so a caller can be answered with them as they are.
     pub fn check_confirmable(&self, engine: &Engine, failure_id: &str) -> Result<()> {
         checked_failure_id(failure_id)?;
@@ -153,9 +153,12 @@ impl Service {
         let Some(spec) = engine.config().targets.get(&failure.target) else {
             return Err(ServiceError::InvalidRequest(NO_TARGET_REFUSAL.to_string()));
         };
-        if !matches!(spec.kind, TargetKind::Process { .. }) {
+        if !matches!(
+            spec.kind,
+            TargetKind::Process { .. } | TargetKind::Compose { .. }
+        ) {
             return Err(ServiceError::InvalidRequest(
-                NOT_PROCESS_REFUSAL.to_string(),
+                NOT_A_PROGRAM_REFUSAL.to_string(),
             ));
         }
         // `confirm_failure` reruns the bundle's own target, not the failure's, so the two must be the same one: a

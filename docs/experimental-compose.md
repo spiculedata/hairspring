@@ -212,8 +212,10 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 | `trial_timeout_secs` | how long one seed may take, at most 100, which is also the default |
 | `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
 
-Any other key of a target is refused by its name, because the file already says what each service runs. `--confirm` and `hairspring replay` aren't
-available on this backend; to look at a finding again, run its seed again.
+Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
+with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md). Both need the pack as it was. A control is another target of
+`kind = "compose"` with a pack of the fixed project. `--confirm` on a sweep is refused.
 
 **What happens**
 

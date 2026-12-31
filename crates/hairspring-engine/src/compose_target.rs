@@ -53,7 +53,7 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
     if let Some(key) = foreign_key(&raw) {
         return Err(refuse(match key {
             "checkpoint_at" => "`checkpoint_at` is not a choice for kind = \"compose\": every seed starts from the services once they are ready".into(),
-            "parallelism" => "the `dhyve` backend runs one trial at a time, so `parallelism` must be 1".into(),
+            "parallelism" => "`parallelism` is not used by the `dhyve` backend, so it must be 1".into(),
             _ => format!("`{key}` is not used by kind = \"compose\"; the pack holds what each service runs"),
         }));
     }
