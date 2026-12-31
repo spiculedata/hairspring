@@ -513,48 +513,71 @@ impl<'c> Checks<'c> {
 
 /// A setting of the machine or of the guest that the control does not share with the target, by name.
 fn other_setting(target: &TargetSpec, control: &TargetSpec) -> Option<&'static str> {
-    match (&target.kind, &control.kind) {
-        (
-            TargetKind::Process {
-                env: a_env,
-                memory_mib: a_memory,
-                branch_limit: a_limit,
-                ..
-            },
-            TargetKind::Process {
-                env: b_env,
-                memory_mib: b_memory,
-                branch_limit: b_limit,
-                ..
-            },
-        ) => [
-            ("guest environment", a_env != b_env),
-            ("memory", a_memory != b_memory),
-            ("branch limit", a_limit != b_limit),
+    if target.kind.name() != control.kind.name() {
+        return Some("kind");
+    }
+    let (Some(a), Some(b)) = (
+        shared_settings(&target.kind),
+        shared_settings(&control.kind),
+    ) else {
+        return Some("kind");
+    };
+    a.into_iter()
+        .zip(b)
+        .find_map(|(a, b)| (a != b).then_some(a.0))
+}
+
+/// The settings a control must share with the target, each with its name and value. The pattern names every field and has no `..`, so a
+/// new setting does not compile until it is either compared here or put with those that may differ.
+fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
+    match kind {
+        TargetKind::Process {
+            env,
+            memory_mib,
+            branch_limit,
+            checkpoint_at,
+            branch_points,
+            // Another backend is refused before this.
+            backend: _,
+            // The program, which is what a fixed build changes.
+            command: _,
+            cwd: _,
+            rootfs: _,
+            // A time that is used up is no answer, never a pass.
+            trial_timeout_secs: _,
+            ready_timeout_secs: _,
+            // Not used by this backend; a config that sets one for it is refused.
+            hermit_args: _,
+            scheduler: _,
+            hang_is_violation: _,
+            parallelism: _,
+            pass_env: _,
+        } => Some(vec![
+            ("guest environment", format!("{env:?}")),
+            ("memory", format!("{memory_mib:?}")),
+            ("branch limit", format!("{branch_limit:?}")),
             (
                 "saved point",
-                target.kind.checkpoint_at() != control.kind.checkpoint_at(),
+                format!("{:?}", checkpoint_at.unwrap_or_default()),
             ),
-        ]
-        .into_iter()
-        .find_map(|(name, differs)| differs.then_some(name)),
-        (
-            TargetKind::Compose {
-                memory_mib: a_memory,
-                branch_limit: a_limit,
-                ..
-            },
-            TargetKind::Compose {
-                memory_mib: b_memory,
-                branch_limit: b_limit,
-                ..
-            },
-        ) => [
-            ("memory", a_memory != b_memory),
-            ("branch limit", a_limit != b_limit),
-        ]
-        .into_iter()
-        .find_map(|(name, differs)| differs.then_some(name)),
-        _ => Some("kind"),
+            ("`branch_points` setting", branch_points.to_string()),
+        ]),
+        TargetKind::Compose {
+            memory_mib,
+            branch_limit,
+            branch_points,
+            // Another backend is refused before this.
+            backend: _,
+            // The project, which is what a fixed build changes.
+            pack: _,
+            // A time that is used up is no answer, never a pass.
+            trial_timeout_secs: _,
+            ready_timeout_secs: _,
+        } => Some(vec![
+            ("memory", format!("{memory_mib:?}")),
+            ("branch limit", format!("{branch_limit:?}")),
+            ("`branch_points` setting", branch_points.to_string()),
+        ]),
+        TargetKind::Sim { .. } | TargetKind::Wasm { .. } => None,
     }
 }
