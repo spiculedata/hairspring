@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 /// The query string as text, so the service (not the extractor) decides what each value may be.
 pub(crate) type Params = BTreeMap<String, String>;
 
-fn read_run_id(caller: &Caller, id: &str) -> Result<(), ApiError> {
+pub(crate) fn read_run_id(caller: &Caller, id: &str) -> Result<(), ApiError> {
     caller.need(Role::Read)?;
     if validate::run_id(id) {
         Ok(())
@@ -63,7 +63,7 @@ fn json<T: Serialize>(v: Option<T>) -> Result<Json<Value>, ApiError> {
 }
 
 /// A list in the form the caller asked for (`Accept`); a missing run is a 404 either way.
-fn listing<T: Serialize>(
+pub(crate) fn listing<T: Serialize>(
     headers: &HeaderMap,
     v: Option<T>,
     items_key: &str,

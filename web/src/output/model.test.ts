@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { hitsPage, read, runFacts, seedsPage, trial } from './fixtures';
+import { addSeeds, readEverything, trialsWith } from './model';
+import { answerSentence, gapSentences, NOT_FINISHED, whyText } from './outputWording';
+import { outputApiUrl, outputSearchPath, queryFromSearch } from './query';
+import { isHitsPage, isSeedsPage } from './types';
+
+const nothing = (over: Parameters<typeof seedsPage>[0] = {}) =>
+  addSeeds(undefined, seedsPage({ trials: [trial(), trial({ seq: 1 })], read: read({ trials: 2, searched: 2, not_kept: 0 }), run: runFacts({ trials_run: 2, trials_stored: 2 }), ...over }));
+
+describe('the search in the address', () => {
+  it('reads back as it was written, with text that has its own meaning in an address', () => {
+    const q = { text: 'a&b=c #%+<x>', ignoreCase: true, verdict: 'violation', stream: 'stderr' as const };
+    const path = outputSearchPath('run_1', q);
+    expect(path.startsWith('/runs/run_1?tab=output&')).toBe(true);
+    expect(queryFromSearch(path.slice(path.indexOf('?')))).toEqual(q);
+  });
+
+  it('leaves out a filter it does not know', () => {
+    expect(queryFromSearch('?q=a&verdict=zzz&stream=..%2Fx&case=1')).toEqual({ text: 'a', ignoreCase: false, verdict: undefined, stream: undefined });
+  });
+
+  it('is sent with every piece encoded', () => {
+    expect(outputApiUrl('a/b', 'seeds', { text: 'x&limit=9', ignoreCase: true }, { limit: 5, cursor: '3-0-1' })).toBe(
+      '/api/runs/a%2Fb/output/seeds?q=x%26limit%3D9&limit=5&ignore_case=true&cursor=3-0-1',
+    );
+  });
+});
+
+describe('adding pages up', () => {
+  it('keeps every trial and adds what each page read', () => {
+    const first = addSeeds(undefined, seedsPage({ next_cursor: '2' }));
+    const both = addSeeds(first, seedsPage({ trials: [trial({ seq: 3, group: 'failed' })], read: read({ trials: 1, searched: 1, not_kept: 0 }) }));
+    expect(first.cursor).toBe('2');
+    expect(both.cursor).toBeUndefined();
+    expect(both.read).toEqual(read({ trials: 4, searched: 3 }));
+    expect(both.trials).toHaveLength(4);
+    expect(trialsWith(both, 'failed', 'absent').map((t) => t.seq)).toEqual([3]);
+  });
+});
+
+describe('what an answer says', () => {
+  it('says no trial has the text only when all of a finished run was read', () => {
+    expect(readEverything(nothing())).toBe(true);
+    expect(answerSentence(nothing())).toBe('No trial has the text. All output of 2 trials was read.');
+    const unread = [
+      nothing({ read: read({ trials: 2, searched: 1, not_kept: 1 }) }),
+      nothing({ read: read({ trials: 2, searched: 1, searched_in_part: 1, not_kept: 0 }) }),
+      nothing({ run: runFacts({ trials_run: 5, trials_stored: 2 }) }),
+      nothing({ run: runFacts({ finished: false, trials_run: 2, trials_stored: 2 }) }),
+      nothing({ next_cursor: '1' }),
+    ];
+    for (const s of unread) {
+      expect(readEverything(s)).toBe(false);
+      expect(answerSentence(s)).not.toMatch(/No trial has/);
+      expect(answerSentence(s)).toMatch(/not everything could be read|stopped/);
+    }
+    expect(answerSentence(nothing({ trials: [], read: read({ trials: 0, searched: 0, not_kept: 0 }) }))).toMatch(/nothing was searched/);
+  });
+
+  it('says that nothing was searched when no trial kept output', () => {
+    const s = nothing({ read: read({ trials: 2, searched: 0, not_kept: 2 }) });
+    expect(answerSentence(s)).toBe('None of the output of 2 trials could be read, so nothing was searched.');
+  });
+
+  it('names each thing that was not read', () => {
+    const all = nothing({
+      read: read({ trials: 9, searched: 1, searched_in_part: 2, not_kept: 1, over_allowance: 3, unreadable: 2 }),
+      run: runFacts({ finished: false, trials_run: 12, trials_stored: 9 }),
+    });
+    const said = gapSentences(all);
+    expect(said).toHaveLength(6);
+    expect(said[0]).toBe('1 trial: kept no output.');
+    expect(said[4]).toBe('3 trials: ran but are not stored.');
+    expect(said[5]).toBe(NOT_FINISHED);
+    expect(gapSentences(nothing())).toEqual([]);
+  });
+
+  it('does not pass over a reason it does not know', () => {
+    expect(whyText('something_new')).toBe('not all of its output was read');
+  });
+});
+
+describe('the shape of an answer', () => {
+  it('is checked before it is used', () => {
+    expect(isHitsPage(hitsPage())).toBe(true);
+    expect(isSeedsPage(seedsPage())).toBe(true);
+    expect(isHitsPage(seedsPage())).toBe(false);
+    expect(isHitsPage({ ...hitsPage(), hits: [{ seq: 1 }] })).toBe(false);
+    expect(isSeedsPage({ ...seedsPage(), trials: [{ ...trial(), text: 'maybe' }] })).toBe(false);
+    expect(isSeedsPage({ ...seedsPage(), read: {} })).toBe(false);
+    for (const v of [null, [], 'x', {}]) expect(isSeedsPage(v)).toBe(false);
+  });
+});

@@ -10,6 +10,7 @@ mod error;
 mod limits;
 mod ndjson;
 mod organisation;
+mod output_api;
 mod ratelimit;
 mod read_api;
 mod sse;
@@ -194,6 +195,8 @@ pub struct AppState {
     pub replays: ReplaySlots,
     /// Confirmations started from the API: the cap, and which failures have one running.
     pub confirms: Confirmations,
+    /// Searches of kept output running now.
+    pub output_searches: Arc<tokio::sync::Semaphore>,
     /// Time allowed for reading a request body.
     pub body_read_timeout: Duration,
     /// The checked organisation name, if one is configured.
@@ -407,6 +410,8 @@ fn router(state: AppState) -> Router {
             "/api/runs/{id}/trials/{seq}/output/{stream}",
             get(read_api::trial_output),
         )
+        .route("/api/runs/{id}/output/search", get(output_api::search))
+        .route("/api/runs/{id}/output/seeds", get(output_api::seeds))
         .route("/api/runs/{id}/strip", get(read_api::strip))
         .route("/api/runs/{id}/coverage", get(read_api::coverage))
         .route("/api/search", get(api::search))
@@ -525,6 +530,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         caller_streams: Arc::new(CallerStreams::new(config.max_sse_streams_per_caller)),
         replays,
         confirms: Confirmations::new(config.max_confirmations),
+        output_searches: Arc::new(tokio::sync::Semaphore::new(output_api::MAX_SEARCHES)),
         body_read_timeout: config.body_read_timeout,
         organisation: config.organisation_name()?,
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
@@ -618,6 +624,7 @@ mod tests {
             limiter: Arc::new(RateLimiter::with_window(LIMIT, window)),
             register_limiter: Arc::new(RateLimiter::new(0)),
             register_retry_after_secs: 1,
+            output_searches: Arc::new(tokio::sync::Semaphore::new(output_api::MAX_SEARCHES)),
             sse_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             caller_streams: Arc::new(CallerStreams::new(1)),
             replays: ReplaySlots::new(1),

@@ -9,6 +9,7 @@ import { CoveragePanel } from '../coverage/CoveragePanel';
 import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
 import { PropertyOverviewPanel } from '../explorer/PropertyOverviewPanel';
 import { usePropertyOverview } from '../explorer/usePropertyOverview';
+import { OutputSearchPanel } from '../output/OutputSearchPanel';
 import { useReportMissing } from '../PageStatus';
 import { navigate, useSearch } from '../router';
 import { RunPanel } from '../runPanel/RunPanel';
@@ -103,6 +104,11 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
               <SavedPointPanel runId={run.id} backend={run.backend} live={live} />
             </ErrorBoundary>
           </>
+        )}
+        {tab === 'output' && (
+          <ErrorBoundary label="Output search">
+            <OutputSearchPanel runId={run.id} />
+          </ErrorBoundary>
         )}
         {tab === 'failures' && (
           <>

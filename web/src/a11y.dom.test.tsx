@@ -13,6 +13,7 @@ import { navigate } from './router';
 import { failingRow, seedRow } from './seeds/fixtures';
 import { SeedExplorerView } from './seeds/SeedExplorerView';
 import { appendStripPage, EMPTY_STRIP } from './seeds/strip';
+import { hitsPage, seedsPage } from './output/fixtures';
 import { OutputViewer } from './trial/OutputViewer';
 import type { FailureDetail, FailureSummary, Run } from './types';
 
@@ -101,6 +102,8 @@ function serve() {
   return vi.fn(async (url: string) => {
     const u = String(url);
     if (u.includes('/events')) return pending();
+    if (u.includes('/output/seeds')) return json(seedsPage());
+    if (u.includes('/output/search')) return json(hitsPage());
     if (u.includes('/runs/run_missing')) return json({ error: 'not found' }, 404);
     if (u.startsWith('/api/failures/f_missing')) return json({ error: 'not found' }, 404);
     if (u.startsWith('/api/runs/run_1/trials?seed=')) return json({ trials: [] });
@@ -198,6 +201,12 @@ describe('axe-core over the main pages', () => {
     );
     for (const button of screen.getAllByRole('button')) fireEvent.click(button);
     expect(screen.getAllByRole('group')).toHaveLength(2);
+    expect(await violations()).toEqual([]);
+  });
+
+  it('the Output tab of a run with an answer', async () => {
+    mount('/runs/run_1?tab=output&q=lost');
+    await screen.findByText('1 matching line');
     expect(await violations()).toEqual([]);
   });
 

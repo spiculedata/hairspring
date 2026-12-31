@@ -1,6 +1,7 @@
+import { useEffect, useRef } from 'react';
 import { GuestText } from '../components/GuestText';
-import { outputOmitted, outputTrimmed } from '../wording';
-import { OUTPUT_LINE_CHARS, prepareTail } from './output';
+import { lineNotKept, OUTPUT_ORDER_NOTE, outputOmitted, outputTrimmed } from '../wording';
+import { OUTPUT_LINE_CHARS, prepareAt, prepareTail, type PreparedTail } from './output';
 import type { StreamName } from './types';
 
 const ERROR_CHARS = 300;
@@ -20,28 +21,47 @@ interface Props {
   hits: ReadonlySet<number>;
   /** Show only the matched lines, each keeping its own number. */
   onlyHits: boolean;
+  /** The line the page was opened at, by its number in the kept text. */
+  target?: number;
   onDownload: (stream: StreamName) => void;
 }
 
-function Lines({ stream, lines, hits, onlyHits }: { stream: StreamName; lines: readonly string[]; hits: ReadonlySet<number>; onlyHits: boolean }) {
+/** The part of a stream's text that is shown: around the line the page was opened at, or else its end. */
+export function shownPart(text: string, target: number | undefined): PreparedTail {
+  return target === undefined ? prepareTail(text) : prepareAt(text, target);
+}
+
+type BodyProps = Pick<Props, 'stream' | 'state' | 'hits' | 'onlyHits' | 'target'>;
+
+function Lines({ stream, tail, hits, onlyHits, target }: Omit<BodyProps, 'state'> & { tail: PreparedTail }) {
+  const box = useRef<HTMLPreElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  // Opened at a line: bring it into view, and put the keyboard in the box that scrolls it.
+  useEffect(() => {
+    if (target === undefined || line.current === null) return;
+    line.current.scrollIntoView?.({ block: 'center' });
+    box.current?.focus({ preventScroll: true });
+  }, [target, stream]);
   return (
-    <pre className="output-tail" tabIndex={0} role="group" aria-label={`${stream} tail`}>
-      {lines.map((line, i) =>
-        onlyHits && !hits.has(i) ? null : (
-          <span key={i} className={hits.has(i) ? 'out-line out-hit' : 'out-line'}>
+    <pre ref={box} className="output-tail" tabIndex={0} role="group" aria-label={`${stream} tail`}>
+      {tail.lines.map((text, i) => {
+        const number = tail.firstLine + i;
+        const isTarget = number === target;
+        return onlyHits && !hits.has(i) ? null : (
+          <span key={i} ref={isTarget ? line : undefined} aria-current={isTarget ? 'location' : undefined} className={hits.has(i) || isTarget ? 'out-line out-hit' : 'out-line'}>
             <span className="ln" aria-hidden="true">
-              {i + 1}
+              {number}
             </span>
-            <GuestText text={line} max={OUTPUT_LINE_CHARS} expandable={false} />
+            <GuestText text={text} max={OUTPUT_LINE_CHARS} expandable={false} />
             {'\n'}
           </span>
-        ),
-      )}
+        );
+      })}
     </pre>
   );
 }
 
-function Body({ stream, state, hits, onlyHits }: Pick<Props, 'stream' | 'state' | 'hits' | 'onlyHits'>) {
+function Body({ state, target, ...rest }: BodyProps) {
   if (state.status === 'loading') return <p className="muted">Loading output…</p>;
   if (state.status === 'absent') return <p className="muted">Nothing was kept for this stream.</p>;
   if (state.status === 'error') {
@@ -51,24 +71,27 @@ function Body({ stream, state, hits, onlyHits }: Pick<Props, 'stream' | 'state' 
       </p>
     );
   }
-  const tail = prepareTail(state.text);
+  const tail = shownPart(state.text, target);
   if (tail.lines.length === 0 && tail.charsDropped === 0) return <p className="muted">This stream was empty.</p>;
+  const isTrimmed = tail.charsDropped > 0 || tail.linesDropped > 0 || tail.linesAfter > 0;
+  const isMissing = target !== undefined && target >= tail.firstLine + tail.lines.length;
   return (
     <>
-      {(tail.charsDropped > 0 || tail.linesDropped > 0) && <p className="muted">{outputTrimmed(tail.charsDropped, tail.linesDropped)}</p>}
-      <p className="muted">Line numbers count from the first line shown here.</p>
-      <Lines stream={stream} lines={tail.lines} hits={hits} onlyHits={onlyHits} />
+      {isMissing && <p role="alert">{lineNotKept(target)}</p>}
+      {isTrimmed && <p className="muted">{outputTrimmed(tail.charsDropped, tail.linesDropped, tail.linesAfter)}</p>}
+      <p className="muted">{OUTPUT_ORDER_NOTE}</p>
+      <Lines tail={tail} target={target} {...rest} />
     </>
   );
 }
 
 /** One kept output stream: escaped text only, bounded, with what was cut said aloud and a download for the rest. */
-export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, onDownload }: Props) {
+export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, target, onDownload }: Props) {
   return (
     <div className="output-stream">
       <p className="muted">{stream} (escaped, last 64 KiB at most)</p>
       {omittedBytes > 0 && <p className="muted">{outputOmitted(omittedBytes)}.</p>}
-      <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} />
+      <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} target={target} />
       <button type="button" className="secondary" onClick={() => onDownload(stream)}>
         {`Download ${stream}`}
       </button>

@@ -4,7 +4,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { useReportMissing } from '../PageStatus';
-import { runPath } from '../router';
+import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
@@ -23,6 +23,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const target = useRunTarget(runId);
   const strip = useStrip(runId, false);
   const tails = useOutputTails(runId, seq, detail.data?.output_streams ?? []);
+  const line = outputLineFromSearch(useSearch());
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
 
@@ -41,6 +42,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         context={context}
         tails={tails}
         onDownload={onDownload}
+        line={line}
         actions={
           <>
             <Trace runId={runId} codes={strip.strip.codes} here={seq} />

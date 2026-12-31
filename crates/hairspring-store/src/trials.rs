@@ -180,6 +180,22 @@ pub struct TrialStripRow {
     pub report_missing: bool,
 }
 
+/// The part of a trial a search of its kept output needs: what decides its class, and where its output is. No digest, no
+/// text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrialOutputRow {
+    pub seq: u64,
+    /// The scheduling seed, as a bit pattern like the stored column.
+    pub seed: u64,
+    pub verdict: TrialVerdict,
+    pub rated: bool,
+    pub degraded: bool,
+    pub report_missing: bool,
+    pub kept: KeptState,
+    /// The blob that holds the kept output; `None` when the trial kept none.
+    pub output_ref: Option<String>,
+}
+
 /// What an ingest request did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IngestOutcome {

@@ -1,0 +1,64 @@
+/** Every phrase the Output tab writes itself. */
+import { formatCount, plural } from '../wording';
+import { countOf, notStored, readEverything, type SeedsSoFar } from './model';
+import type { TextState, TrialGroup } from './types';
+
+export const OUTPUT_INTRO =
+  "Searches what this run's trials wrote to standard output and standard error, as far as it was kept. Most passing trials keep no output, and a long stream loses part of it.";
+export const ORDER_NOTE =
+  'Lines are listed by trial, then standard output before standard error, then by line number. Each stream is in the order it was recorded; no time order between the two streams, or between threads or processes that share one, is recorded.';
+export const NOT_FINISHED = 'The run has not finished, so more trials can follow. Search again to include them.';
+
+export const GROUPS: readonly TrialGroup[] = ['failed', 'passed', 'other'];
+export const TEXT_STATES: readonly TextState[] = ['present', 'absent', 'unknown'];
+
+const GROUP_LABELS: Record<TrialGroup, string> = { failed: 'Failed', passed: 'Held', other: 'Other' };
+const TEXT_LABELS: Record<TextState, string> = { present: 'Has the text', absent: 'Does not have it', unknown: 'Cannot tell' };
+const WHY: Record<string, string> = {
+  not_kept: 'no output was kept',
+  over_allowance: "output dropped, the run's allowance was used up",
+  unreadable: 'stored output cannot be read',
+  stream_missing: 'only one stream was kept',
+  cut: 'part of the output was cut',
+};
+
+export const groupLabel = (g: TrialGroup): string => GROUP_LABELS[g];
+export const textLabel = (t: TextState): string => TEXT_LABELS[t];
+/** Why it cannot be told for a trial; a reason this browser does not know still says that something was not read. */
+export const whyText = (why: string | null): string => (why === null ? '' : (WHY[why] ?? 'not all of its output was read'));
+
+const trialsText = (n: number): string => plural(n, 'trial', 'trials');
+
+/** What was not read, one sentence each; empty when everything was. */
+export function gapSentences(s: SeedsSoFar): string[] {
+  const { read, run } = s;
+  const gaps: ReadonlyArray<readonly [number, string]> = [
+    [read.not_kept, 'kept no output'],
+    [read.over_allowance, "had output that was dropped, because the run's allowance was used up"],
+    [read.searched_in_part, 'could be searched only in part, because some of the output was cut or not kept'],
+    [read.unreadable, 'have stored output that cannot be read'],
+    [notStored(run), 'ran but are not stored'],
+  ];
+  const said = gaps.filter(([n]) => n > 0).map(([n, what]) => `${trialsText(n)}: ${what}.`);
+  return run.finished ? said : [...said, NOT_FINISHED];
+}
+
+/** The answer in one sentence. It says "no" for the run only when all of the run was read. */
+export function answerSentence(s: SeedsSoFar): string {
+  const present = countOf(s, 'present');
+  const looked = trialsText(s.read.trials);
+  if (s.cursor !== undefined) return `The search stopped after ${looked}, before the end of the run. ${formatCount(present)} of them have the text so far.`;
+  if (s.read.trials === 0) return 'No stored trial fits, so nothing was searched.';
+  if (s.read.searched + s.read.searched_in_part === 0) return `None of the output of ${looked} could be read, so nothing was searched.`;
+  if (present > 0) return `${formatCount(present)} of ${looked} have the text.`;
+  if (readEverything(s)) return `No trial has the text. All output of ${looked} was read.`;
+  return `No line that was read has the text, but not everything could be read. Of ${looked}, ${formatCount(s.read.searched)} were read whole.`;
+}
+
+export const seedsListed = (shown: number, total: number): string => `The first ${formatCount(shown)} of ${formatCount(total)} are listed.`;
+
+export function hitsShown(shown: number, more: boolean): string {
+  return more ? `The first ${plural(shown, 'matching line', 'matching lines')}` : plural(shown, 'matching line', 'matching lines');
+}
+
+export const timesInLine = (n: number): string => (n > 1 ? `, ${formatCount(n)} times in the line` : '');
