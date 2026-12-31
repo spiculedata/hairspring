@@ -1,4 +1,4 @@
-import { faultDone } from '../timeline/timelineWording';
+import { faultDone, faultPlanned } from '../timeline/timelineWording';
 import { formatCount } from '../wording';
 import type { ServiceFact } from './model';
 
@@ -10,13 +10,9 @@ export const NO_FAULT = 'none';
 export const TABLE_LABEL = 'Services of the trial';
 export const TABLE_HINT = 'Scroll to see more of the table.';
 
-const KINDS: Readonly<Record<string, string>> = {
-  kill: 'kill a service', restart: 'restart a service', pause: 'pause a service', cut: 'cut a network link', delay: 'slow a network link', loss: 'lose packets',
-};
-
 /** The faults a target's runs can have, in words; undefined when it has none. */
 export function faultKindsText(kinds: readonly string[] | undefined): string | undefined {
-  return kinds === undefined || kinds.length === 0 ? undefined : kinds.map((k) => KINDS[k] ?? k).join(', ');
+  return kinds === undefined || kinds.length === 0 ? undefined : kinds.map((k) => faultPlanned(k) ?? k).join(', ');
 }
 
 /** What was done to a service, with a count when it was done more than once. */

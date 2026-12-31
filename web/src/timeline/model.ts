@@ -18,7 +18,8 @@ export interface FaultSpan {
   readonly number: number;
   /** From the plan, or the word of its first event. */
   readonly kind: string;
-  readonly service: string;
+  /** Absent for a fault of the whole machine. */
+  readonly service?: string;
   readonly network?: string;
   readonly from: number;
   /** Undefined while no event says that it ended. */
@@ -39,6 +40,8 @@ export interface Lane {
 
 export interface Timeline {
   readonly lanes: readonly Lane[];
+  /** The faults of the whole machine. */
+  readonly machine: readonly FaultSpan[];
   /** The time of the last event, up to which anything is known. */
   readonly last: number;
   /** Where the drawing ends. */
@@ -54,7 +57,7 @@ function spansOf(events: readonly TrialEvent[], plan: FaultPlan | undefined): Fa
   const spans = new Map<number, FaultSpan>();
   for (const e of events) {
     const step = stepOf(e);
-    if (e.fault === undefined || e.service === undefined) continue;
+    if (e.fault === undefined) continue;
     const held = spans.get(e.fault);
     if (step === 'begins' && held === undefined) {
       spans.set(e.fault, { number: e.fault, kind: kinds.get(e.fault) ?? e.kind, service: e.service, network: e.network, from: e.at_ns });
@@ -100,6 +103,7 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
   });
   return {
     lanes,
+    machine: spans.filter((s) => s.service === undefined),
     last,
     end: Math.max(last, 1),
     quiet: between(list, (e) => e.kind === 'quiet' || e.kind === 'over', (e) => e.kind === 'go'),
@@ -110,16 +114,24 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
 
 /** The faults that no event ends, the kills, which have no end, and the time from the end of the last fault to the last event. */
 export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; readonly killed: readonly FaultSpan[]; readonly since?: number } {
-  const all = t.lanes.flatMap((l) => l.faults);
+  const all = [...t.lanes.flatMap((l) => l.faults), ...t.machine];
   const ended = all.flatMap((f) => (f.to === undefined ? [] : [f.to]));
   const open = all.filter((f) => f.to === undefined);
   return { active: open.filter((f) => f.kind !== KILL), killed: open.filter((f) => f.kind === KILL), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
 }
 
-/** The planned faults that no event tells of, not even that they were left out. Not known, so empty, when later events were lost. */
-export function notMet(events: TrialEvents, plan: FaultPlan | undefined): readonly PlannedFault[] {
-  const met = new Set(events.list.map((e) => e.fault));
-  return plan === undefined || events.lost > 0 ? [] : plan.planned.filter((f) => !met.has(f.number));
+/** `unkept` and `lost`: not known, as no events or not all were kept. `unmet`: all were kept and none is of this fault. */
+export type Became = { readonly kind: 'over'; readonly at: number } | { readonly kind: 'unkept' | 'skipped' | 'lost' | 'unmet' | 'killed' | 'on' };
+
+export function becameOf(fault: PlannedFault, events: TrialEvents | undefined): Became {
+  if (events === undefined) return { kind: 'unkept' };
+  const own = events.list.filter((e) => e.fault === fault.number);
+  if (own.some((e) => stepOf(e) === 'skipped')) return { kind: 'skipped' };
+  const end = own.find((e) => stepOf(e) === 'ends');
+  if (end !== undefined) return { kind: 'over', at: end.at_ns };
+  if (events.lost > 0) return { kind: 'lost' };
+  if (own.length === 0) return { kind: 'unmet' };
+  return { kind: fault.kind === KILL ? 'killed' : 'on' };
 }
 
 /** The services whose last word is that they ended by themselves, each with its exit code when the event has one. */
@@ -146,9 +158,10 @@ export function ticksOf(end: number): number[] {
 
 export const percent = (ns: number, end: number): number => (Math.min(Math.max(ns, 0), end) / end) * 100;
 
-/** Seconds with as many digits as `step` needs, or three. */
+/** Seconds with this many digits, cut and not rounded, as the command line prints them. */
 export function seconds(ns: number, digits = 3): string {
-  return `${(ns / NS_PER_S).toFixed(digits)} s`;
+  const unit = NS_PER_S / 10 ** digits;
+  return `${(Math.floor(ns / unit) / 10 ** digits).toFixed(digits)} s`;
 }
 
 export const tickDigits = (step: number): number => Math.min(6, Math.max(0, -Math.floor(Math.log10(step / NS_PER_S) + 1e-9)));

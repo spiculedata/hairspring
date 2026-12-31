@@ -1,6 +1,6 @@
 import { GuestText } from '../components/GuestText';
 import { percent, seconds, tickDigits, ticksOf, type Away, type FaultSpan, type Lane, type Timeline } from './model';
-import { faultDone, isSlowed } from './timelineWording';
+import { faultDone, isSlowed, MACHINE } from './timelineWording';
 
 const NAME_CHARS = 40;
 const NETWORK_CHARS = 24;
@@ -41,7 +41,7 @@ function Fault({ fault, room, end }: { fault: FaultSpan; room: number; end: numb
   );
 }
 
-function Track({ lane, end }: { lane: Lane; end: number }) {
+function Track({ lane, end }: { lane: Pick<Lane, 'faults' | 'away'>; end: number }) {
   return (
     <span className="tl-track">
       <span className="tl-line" />
@@ -87,6 +87,12 @@ export function TimelineChart({ timeline: t }: { timeline: Timeline }) {
             <Track lane={lane} end={t.end} />
           </div>
         ))}
+        {t.machine.length > 0 && (
+          <div className="tl-lane">
+            <span className="tl-name">{MACHINE}</span>
+            <Track lane={{ faults: t.machine, away: [] }} end={t.end} />
+          </div>
+        )}
       </div>
     </div>
   );

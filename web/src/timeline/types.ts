@@ -26,13 +26,14 @@ export interface PlannedFault {
   /** Absent for a fault of the whole machine. */
   readonly service?: string;
   readonly network?: string;
-  /** How strong it is, in a unit of its kind: microseconds for a delay, packets in a thousand for a loss. */
+  /** How strong it is, in a unit of its kind: microseconds for a delay, packets in a thousand for a loss, milliseconds for a clock (below 0 for back). */
   readonly amount?: number;
   readonly start_ns: number;
   readonly length_ns: number;
 }
 
 export interface FaultPlan {
+  /** Every planned fault begins and ends in this time. What the guest did can come a little later. */
   readonly window_ns: number;
   readonly planned: readonly PlannedFault[];
 }

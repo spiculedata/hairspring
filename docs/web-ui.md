@@ -312,8 +312,9 @@ whose trial was not repeated and checked has no result from its point: the page 
 says that its seeds start there only once that check is stored.
 
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
-slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. Where a slowed or lossy network begins, it says how strong that was planned to be, when the plan has it. The sentence above it says how many of the planned faults were
-carried out, whether one was still going on at the last event, and which planned fault no event tells of. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
+slowed or lost packets, or whose clock was wrong, and in the shaded time no fault begins. A fault of the whole machine, such as a wrong clock, has a line of its own. The sentence above the drawing says how many of the planned faults were
+carried out, and whether one was still going on at the last event. **Planned faults** under it lists what the seed planned: when, for how long, how strong, and what became of it. A planned fault that no event tells of
+is taken to have come after the end of the trial; when events were lost, or none were kept, the page says that it is not known. The last table has every event in order. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
 **Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
 That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
 

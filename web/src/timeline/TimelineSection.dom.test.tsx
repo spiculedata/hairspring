@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import axe from 'axe-core';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { detail } from '../trial/fixtures';
 import { TrialView } from '../trial/TrialView';
@@ -10,6 +10,9 @@ import { TimelineSection } from './TimelineSection';
 import { isFaultPlan } from './types';
 
 const text = (): string => document.body.textContent ?? '';
+/** The cells of each row of the table with this name. */
+const rowsOf = (name: string): string[][] =>
+  within(screen.getByRole('table', { name })).getAllByRole('row').map((r) => [...r.children].map((c) => c.textContent ?? ''));
 
 describe('TimelineSection', () => {
   afterEach(cleanup);
@@ -17,7 +20,7 @@ describe('TimelineSection', () => {
   it('says what was carried out and how long before the last event it was over, and holds every event in a table', async () => {
     const { container } = render(<TimelineSection events={SHOP_EVENTS} faults={SHOP_PLAN} services={['web', 'orders', 'queue', 'db']} />);
     expect(text()).toContain('3 of 3 planned faults were carried out. No fault was going on at the last event; the last one had ended 1.610 s before.');
-    expect(screen.getAllByRole('row')).toHaveLength(SHOP_EVENTS.list.length + 1);
+    expect(rowsOf('Events of the trial')).toHaveLength(SHOP_EVENTS.list.length + 1);
     expect(screen.getByText('Fault 1 begins')).toBeTruthy();
     expect(container.querySelectorAll('.tl-lane')).toHaveLength(5);
     expect([...container.querySelectorAll('.tl-label')].map((l) => l.textContent)).toContain('1: cut off on back');
@@ -29,7 +32,10 @@ describe('TimelineSection', () => {
     const list = events([[0, 'start', 'tests'], [1000, 'stop', 'db', { fault: 1, detail: 'on:1' }], [2000, 'healthy', 'web']]);
     render(<TimelineSection events={list} faults={{ window_ns: 5e9, planned: [planned(1, 'kill', 'db', 1000, 0), planned(2, 'pause', 'web', 3900, 800)] }} services={[]} />);
     expect(text()).toContain('1 of 2 planned faults was carried out. Fault 1 was a kill, so its service stayed away.');
-    expect(text()).toContain('No event tells of fault 2, planned for 3.900 s.');
+    expect(rowsOf('Planned faults').slice(1)).toEqual([
+      ['1', 'kill a service', 'db', '1.000 s', '–', '–', 'Not started again'],
+      ['2', 'pause a service', 'web', '3.900 s', '0.800 s', '–', 'No event of it: the trial is taken to have ended by then'],
+    ]);
     expect(text()).not.toContain('No event says that fault 1 ended');
   });
 
@@ -39,7 +45,7 @@ describe('TimelineSection', () => {
     expect(text()).not.toContain('seed');
   });
 
-  it('says how strong a slowed or lossy network was, where the fault begins', () => {
+  it('says how strong a slowed or lossy network was planned to be', () => {
     const plan = { ...SHOP_PLAN, planned: SHOP_PLAN.planned.map((f) => (f.kind === 'delay' ? { ...f, amount: 12_500 } : f)) };
     render(<TimelineSection events={SHOP_EVENTS} faults={plan} services={[]} />);
     expect(screen.getAllByText(/12\.500 ms late/)).toHaveLength(1);
@@ -49,13 +55,16 @@ describe('TimelineSection', () => {
     expect(screen.getAllByText(/23\.5% dropped/)).toHaveLength(1);
   });
 
-  it('reads a planned fault of the whole machine, which names no service, and counts it', () => {
+  it('gives a fault of the whole machine, which names no service, a line of its own', () => {
     const { service: _, ...whole } = planned(1, 'clock', '', 10, 0);
     const plan = { window_ns: 5e9, planned: [{ ...whole, amount: -5000 }] };
     expect(isFaultPlan(plan)).toBe(true);
     const { container } = render(<TimelineSection events={events([[0, 'go'], [10, 'clock', undefined, { fault: 1, detail: 'on:1' }]])} faults={plan} services={['db']} />);
-    expect(text()).toContain('1 of 1 planned fault was carried out.');
-    expect(container.querySelectorAll('.tl-lane')).toHaveLength(1);
+    expect(text()).toContain('1 of 1 planned fault was carried out. No event says that fault 1 ended.');
+    expect([...container.querySelectorAll('.tl-name')].map((l) => l.textContent)).toEqual(['db', 'whole machine']);
+    expect(container.querySelectorAll('.tl-slowed')).toHaveLength(1);
+    expect(rowsOf('Planned faults')[1]).toEqual(['1', 'set the clock wrong', 'whole machine', '0.010 s', '0.000 s', '5.000 s back', 'Still on when the trial ended']);
+    expect(text()).toContain('Clock set wrong');
     expect(isFaultPlan({ window_ns: 5e9, planned: [{ ...whole, amount: 'x' }] })).toBe(false);
   });
 
@@ -63,7 +72,8 @@ describe('TimelineSection', () => {
     const { container } = render(<TimelineSection events={events([[0, 'go'], [5e9, 'over']])} faults={{ window_ns: 5e9, planned: [] }} services={[]} />);
     expect(container.querySelector('.tl')).toBeNull();
     expect(text()).not.toContain('A gap is a service');
-    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(rowsOf('Events of the trial')).toHaveLength(3);
+    expect(screen.queryByRole('table', { name: 'Planned faults' })).toBeNull();
   });
 
   it('writes a label out only where it ends before the next fault of its service', () => {
@@ -90,9 +100,16 @@ describe('TimelineSection', () => {
     expect(text()).not.toMatch(/All \d+ events/);
   });
 
-  it('says so when a trial had faults and its events were not kept', () => {
+  it('lists the plan with the time in which faults can happen, and what became of each', () => {
+    render(<TimelineSection events={SHOP_EVENTS} faults={SHOP_PLAN} services={[]} />);
+    expect(text()).toContain('Faults can happen in the first 5.000 s of the test.');
+    expect(rowsOf('Planned faults')[1]).toEqual(['1', 'cut a network link', 'queue on back', '1.200 s', '0.850 s', '–', 'Over at 2.050 s']);
+  });
+
+  it('says so when a trial had faults and its events were not kept, and still lists the plan', () => {
     render(<TimelineSection faults={SHOP_PLAN} services={[]} />);
     expect(text()).toContain('its events were not kept');
+    expect(rowsOf('Planned faults')[1]?.at(-1)).toBe('Not known: no events were kept');
     expect(document.querySelector('.tl')).toBeNull();
   });
 

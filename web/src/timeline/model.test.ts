@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { events, planned, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
-import { atTheEnd, notMet, ownEnds, percent, seconds, stepOf, tickDigits, ticksOf, timelineOf } from './model';
+import { atTheEnd, becameOf, ownEnds, percent, seconds, stepOf, tickDigits, ticksOf, timelineOf } from './model';
 import { isFaultPlan, isTrialEvents } from './types';
 
 const lane = (t: ReturnType<typeof timelineOf>, service: string) => t.lanes.find((l) => l.service === service);
@@ -54,13 +54,29 @@ describe('a kill', () => {
   });
 });
 
-describe('a planned fault that no event tells of', () => {
-  it('is named, unless later events were lost', () => {
-    const plan = { window_ns: 1, planned: [planned(1, 'pause', 'b', 5, 5), planned(2, 'cut', 'c', 6, 1, 'n'), planned(3, 'pause', 'b', 90, 5)] };
-    const list = events([[5, 'pause', 'b', { fault: 1, detail: 'on:1' }], [6, 'cut', 'c', { network: 'n', fault: 2, detail: 'skip:2' }]]);
-    expect(notMet(list, plan).map((f) => f.number)).toEqual([3]);
-    expect(notMet({ ...list, lost: 1 }, plan)).toEqual([]);
-    expect(notMet(list, undefined)).toEqual([]);
+describe('what became of a planned fault', () => {
+  const pause = planned(1, 'pause', 'b', 5, 5);
+  const plan = [pause, planned(2, 'cut', 'c', 6, 1, 'n'), planned(3, 'pause', 'b', 90, 5), planned(4, 'kill', 'd', 7, 0)];
+  const list = events([
+    [5, 'pause', 'b', { fault: 1, detail: 'on:1' }], [6, 'cut', 'c', { network: 'n', fault: 2, detail: 'skip:2' }], [7, 'stop', 'd', { fault: 4, detail: 'on:4' }],
+  ]);
+  const all = (e: Parameters<typeof becameOf>[1]) => plan.map((f) => becameOf(f, e).kind);
+
+  it('is told apart by its events, and is not known where some were lost', () => {
+    expect(all(list)).toEqual(['on', 'skipped', 'unmet', 'killed']);
+    expect(all({ ...list, lost: 1 })).toEqual(['lost', 'skipped', 'lost', 'lost']);
+    expect(all(undefined)).toEqual(['unkept', 'unkept', 'unkept', 'unkept']);
+    const over = events([[5, 'pause', 'b', { fault: 1, detail: 'on:1' }], [9, 'resume', 'b', { fault: 1, detail: 'off:1' }]], 3);
+    expect(becameOf(pause, over)).toEqual({ kind: 'over', at: 9e6 });
+  });
+});
+
+describe('a fault of the whole machine', () => {
+  it('is on no lane of a service, and counts at the end', () => {
+    const t = timelineOf(events([[0, 'start', 'a'], [5, 'clock', undefined, { fault: 1, detail: 'on:1' }]]), undefined, []);
+    expect(t.lanes.map((l) => l.service)).toEqual(['a']);
+    expect(t.machine).toMatchObject([{ number: 1, kind: 'clock', from: 5e6 }]);
+    expect(atTheEnd(t).active.map((f) => f.number)).toEqual([1]);
   });
 });
 
@@ -69,6 +85,7 @@ describe('the axis', () => {
     expect(ticksOf(6.31e9).map((t) => t / 1e9)).toEqual([0, 1, 2, 3, 4, 5, 6]);
     for (const end of [1, 17, 999, 1.2e6, 3.3e9, 6e11]) expect(ticksOf(end).length).toBeLessThanOrEqual(9);
     expect(seconds(1.5e9, tickDigits(5e8))).toBe('1.5 s');
+    expect(seconds(1_204_999_999)).toBe('1.204 s'); // cut, as the command line prints it
     expect(tickDigits(1e9)).toBe(0);
     expect(percent(20, 10)).toBe(100);
   });
