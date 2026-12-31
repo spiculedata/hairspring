@@ -261,7 +261,9 @@ pub(crate) fn replay(
     if !case.recorded.says_how_it_ended() {
         warnings.push(OLDER_BUNDLE.to_string());
     }
-    let outcome = match start.run(case.seed) {
+    let ran = start.run(case.seed, &mut pace);
+    warnings.extend(ran.second_go);
+    let outcome = match ran.seen {
         Seen::NoAnswer(why) => ReplayOutcome::new(false, Vec::new())
             .with_inconclusive(format!("the seed gave no answer: {why}")),
         Seen::Ended(end) => match case.recorded.mismatch(&end) {

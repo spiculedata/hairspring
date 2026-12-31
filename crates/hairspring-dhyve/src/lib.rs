@@ -55,6 +55,7 @@ mod run;
 pub mod runlog;
 pub mod safe_open;
 mod seal;
+mod second_go;
 pub mod serial;
 pub mod session;
 pub mod shape;

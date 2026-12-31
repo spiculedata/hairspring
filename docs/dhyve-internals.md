@@ -88,7 +88,8 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   stop at the count it was told to; this trial gives no answer". The status alone decides. The counts in brackets are added when the VM's log has them. The seed is run
   once more under a new VM name, after its group if it ran beside others, and only that counts. If it ends in the same way again, the seed is an error like any
   other of the host. There is no second trial with `HAIRSPRING_DHYVE_STAMP`, after the run's time budget is used, or when the run was told to
-  stop. A prepare, and a chained or crash-point slice, that ends by status 6 gives the same error and is not repeated.
+  stop. The seed's run in a replay or a confirmation has the same one second trial, by the same step (`second_go.rs`), and its answer says so. Such a trial
+  counts neither for nor against a kept save. A prepare, and a chained or crash-point slice, that ends by status 6 gives the same error and is not repeated.
 - **A pass needs an end that agrees with the exit report.** When a guest exits in the normal way, the
   log ends with the guest's exit call (`VMEXIT reason=VMCALL(26)`, `VMCALL_EXIT: code=<n>`) and the three hashes, and `n` is
   the reported code (128 plus the signal for a signal). An exit report on any other end, or with another status, is not

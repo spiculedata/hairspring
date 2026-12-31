@@ -1,6 +1,6 @@
 //! The four checks of one confirmation, each run once and in their order.
 use super::pace::{Pace, Stop};
-use super::start::{Seen, Start};
+use super::start::{Ran, Seen, Start};
 use super::{
     machine_for, Case, Host, NotOpened, StartIs, NEW_START_HIT, OLDER_BUNDLE, START_NOT_KNOWN,
 };
@@ -21,6 +21,9 @@ const NOTHING_TO_COMPARE: &str =
 const DID_NOT_FAIL: &str = "the seed did not fail";
 const SAME_PROGRAM: &str = "the control is the same program as the target, with the same input, so it is not a control; nothing was run for it";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
+/// Why a seed of the check had a second go (the first time), and how many had one.
+const SECOND_GO: &str = "second_go";
+const SECOND_GOES: &str = "second_goes";
 const NO_FINAL_STATE: &str = "the log of a VM did not end with its final state";
 const MACHINE: &str =
     "the CPU model and the FreeBSD release are as recorded; the bundle does not say which machine it was";
@@ -60,7 +63,19 @@ struct Tally {
     /// How the seed failed when it failed in another way than it should have. Counted as inconclusive.
     other_failure: Option<String>,
     no_answer: Option<String>,
+    second_go: Option<String>,
+    second_goes: u32,
     stopped: Option<Stop>,
+}
+
+/// States in the record of a check that runs of the seed had a second go, and why the first of them had.
+fn with_second_goes(result: CheckResult, why: Option<String>, number: u32) -> CheckResult {
+    match why {
+        Some(why) => result
+            .with_detail(SECOND_GO, why)
+            .with_detail(SECOND_GOES, number.to_string()),
+        None => result,
+    }
 }
 
 fn now_ms() -> i64 {
@@ -121,7 +136,12 @@ fn run_seed(
         if tally.stopped.is_some() {
             break;
         }
-        match start.run(seed) {
+        let Ran { seen, second_go } = start.run(seed, pace);
+        if let Some(why) = second_go {
+            tally.second_goes += 1;
+            tally.second_go.get_or_insert(why);
+        }
+        match seen {
             Seen::Ended(end) => match judge(end) {
                 Judged::Passed => tally.passed += 1,
                 Judged::Failed(why) => {
@@ -304,7 +324,7 @@ impl<'c> Checks<'c> {
         if let Some(stop) = tally.stopped {
             result = result.with_detail("stopped", stop.text());
         }
-        Ok(result)
+        Ok(with_second_goes(result, tally.second_go, tally.second_goes))
     }
 
     pub(super) fn reruns(&mut self, pace: &mut Pace) -> Result<CheckResult, Stop> {
@@ -394,7 +414,7 @@ impl<'c> Checks<'c> {
         if let Some(stop) = tally.stopped {
             result = result.with_detail("stopped", stop.text());
         }
-        Ok(result)
+        Ok(with_second_goes(result, tally.second_go, tally.second_goes))
     }
 
     /// Compares the ends of the runs above with each other and with the bundle. Only a bundle that does not hold its own end needs one
@@ -425,6 +445,7 @@ impl<'c> Checks<'c> {
             }
         }
         let mut second_start = false;
+        let mut second_go = None;
         if case.recorded.state.is_none() {
             second_start = true;
             let mut start = match Start::fresh(&case.machine, case.prepare_seed, pace)? {
@@ -434,16 +455,20 @@ impl<'c> Checks<'c> {
             if let Some(result) = not_the_start(self, case.start_is(&start)) {
                 return Ok(result);
             }
-            let seen = start.run(case.seed);
+            let ran = start.run(case.seed, pace);
+            second_go = ran.second_go;
             pace.ran("strict verify");
-            match seen {
+            match ran.seen {
                 Seen::Ended(end)
                     if case.recorded.mismatch(&end).is_none()
                         && end.unlike(&self.ends[0]).is_none() =>
                 {
                     self.ends.push(end)
                 }
-                _ => return Ok(self.inconclusive(kind, started, NOTHING_TO_COMPARE)),
+                _ => {
+                    let result = self.inconclusive(kind, started, NOTHING_TO_COMPARE);
+                    return Ok(with_second_goes(result, second_go, 1));
+                }
             }
         }
         let recorded = case.recorded.state.iter().map(Some);
@@ -451,7 +476,8 @@ impl<'c> Checks<'c> {
             .chain(self.ends.iter().map(|e| e.state.as_ref()))
             .collect();
         let Some(states) = states else {
-            return Ok(self.inconclusive(kind, started, NO_FINAL_STATE));
+            let result = self.inconclusive(kind, started, NO_FINAL_STATE);
+            return Ok(with_second_goes(result, second_go, 1));
         };
         let mut differs: Vec<&str> = Vec::new();
         for pair in states.windows(2) {
@@ -504,7 +530,7 @@ impl<'c> Checks<'c> {
                 result = result.with_detail("inconclusive", note);
             }
         }
-        Ok(result)
+        Ok(with_second_goes(result, second_go, 1))
     }
 }
 

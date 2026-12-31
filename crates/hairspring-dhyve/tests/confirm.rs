@@ -310,27 +310,201 @@ fn a_seed_that_gives_no_answer_shows_nothing() {
     assert!(out.inconclusive.is_some(), "{out:?}");
 }
 
+const WRONG: &str = "user wrong_stop";
+/// What is said of a second go. The sweep says the same.
+const ONCE_MORE: &str = "seed 100: the machine did not stop at the count it was told to; this trial gives no answer (told 1000, stopped at 1007). It is run once more, and only that counts";
+
 #[test]
-fn a_machine_that_did_not_stop_where_it_was_told_to_gives_no_answer_and_the_user_may_run_it_again()
-{
-    let rig = known("cf-wrong-stop");
+fn a_replay_gives_a_machine_that_did_not_stop_where_it_was_told_to_one_second_go_and_says_so() {
+    let rig = known("cf-wrong-replay");
     let spec = user_spec(&rig, 2);
     let bundle = found(&rig, &spec);
-    rig.modes(&[CLEAN, "user wrong_stop"]);
+    rig.modes(&[CLEAN, WRONG, FAILS]);
+    let b = backend(&rig);
+    let out = try_replay(&b, &spec, &bundle, false).unwrap();
+    assert!(out.reproduced && out.inconclusive.is_none(), "{out:?}");
+    assert_eq!(out.warnings, [ONCE_MORE], "the answer states it");
+    assert!(b.notices().iter().any(|l| l == ONCE_MORE));
+    let started = rig.starts();
+    assert_eq!(started.len(), 3, "{started:?}");
+    assert!(started[2].contains("seed=100 "), "{started:?}");
+
+    // The second go is the one that counts, also when it does not fail.
+    rig.forget_calls();
+    rig.modes(&[CLEAN, WRONG, CLEAN]);
+    let out = replay(&rig, &spec, &bundle, false);
+    assert!(!out.reproduced && out.inconclusive.is_none(), "{out:?}");
+    assert_eq!(out.warnings, [ONCE_MORE]);
+}
+
+#[test]
+fn a_second_wrong_stop_gives_no_answer_and_there_is_no_third_go() {
+    let rig = known("cf-wrong-twice");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, WRONG, WRONG, FAILS]);
     let out = replay(&rig, &spec, &bundle, false);
     assert!(!out.reproduced && out.other_failure.is_none(), "{out:?}");
     let why = out.inconclusive.unwrap();
     assert!(why.contains("did not stop at the count"), "{why}");
     assert!(why.ends_with("You can simply run it again"), "{why}");
-    assert_eq!(starts(&rig), 2, "the seed is not run again by itself");
+    assert_eq!(out.warnings, [ONCE_MORE]);
+    assert_eq!(starts(&rig), 3, "the prepare and two goes");
 
     rig.forget_calls();
-    rig.modes(&[CLEAN, FAILS, "user wrong_stop", FAILS, FAILS]);
+    rig.modes(&[CLEAN, FAILS, WRONG, WRONG, FAILS, FAILS]);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     let rerun = of(&checks, CheckKind::SameSeedRerun);
     assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:#?}");
+    assert_eq!((rerun.counts.passed, rerun.counts.inconclusive), (2, 1));
     let why = &rerun.detail["inconclusive"];
     assert!(why.contains("You can simply run it again"), "{why}");
+    assert_eq!(rerun.detail["second_go"], ONCE_MORE);
+    assert_eq!(starts(&rig), 6);
+}
+
+#[test]
+fn every_check_of_a_confirmation_has_the_second_go_and_its_record_says_so() {
+    let rig = known("cf-wrong-confirm");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[
+        CLEAN, FAILS, WRONG, FAILS, WRONG, FAILS, // the prepare and three reruns
+        WRONG, FAILS, // the replay
+        CLEAN, CLEAN, WRONG, CLEAN, CLEAN, // the control's prepare and its three runs
+    ]);
+    let control = fixed(&rig);
+    let req = ConfirmRequest {
+        strict_verify: true,
+        ..with_control()
+    };
+    let checks = confirm_on(&backend(&rig), &spec, Some(&control), &bundle, req).unwrap();
+    assert!(
+        checks.iter().all(|c| c.status == CheckStatus::Pass),
+        "{checks:#?}"
+    );
+    assert_eq!(starts(&rig), 13);
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.counts.passed, 3, "a second go is no run of its own");
+    assert_eq!(rerun.detail["second_go"], ONCE_MORE);
+    assert_eq!(rerun.detail["second_goes"], "2");
+    for kind in [CheckKind::BundleReplay, CheckKind::FixedControl] {
+        assert_eq!(of(&checks, kind).detail["second_go"], ONCE_MORE);
+        assert_eq!(of(&checks, kind).detail["second_goes"], "1");
+    }
+    assert!(!of(&checks, CheckKind::StrictVerify)
+        .detail
+        .contains_key("second_go"));
+}
+
+#[test]
+fn a_strict_verify_that_makes_a_start_of_its_own_has_the_second_go_too() {
+    let rig = known("cf-wrong-strict");
+    let spec = user_spec(&rig, 2);
+    let old = without(&found(&rig, &spec), &NEW_FIELDS);
+    // The prepare, three reruns and the replay; then the second prepare and its run.
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN, WRONG, FAILS]);
+    let checks = confirm(&rig, &spec, &old, strict());
+    let verify = of(&checks, CheckKind::StrictVerify);
+    assert_eq!(verify.status, CheckStatus::Pass, "{verify:#?}");
+    assert_eq!(verify.detail["second_go"], ONCE_MORE);
+
+    rig.forget_calls();
+    rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN, WRONG, WRONG]);
+    let checks = confirm(&rig, &spec, &old, strict());
+    let verify = of(&checks, CheckKind::StrictVerify);
+    assert_eq!(verify.status, CheckStatus::Inconclusive, "{verify:#?}");
+    assert_eq!(verify.detail["second_go"], ONCE_MORE);
+}
+
+#[test]
+fn both_goes_have_the_same_branch_limit_and_count_in_the_time() {
+    let rig = known("cf-wrong-limits");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, WRONG, FAILS]);
+    replay(&rig, &spec, &bundle, false);
+    let limits: Vec<String> = rig
+        .start_words()
+        .iter()
+        .skip(1)
+        .map(|words| {
+            let limit = |w: &&String| w.contains("deterministic.max_branches=");
+            words.iter().find(limit).unwrap().clone()
+        })
+        .collect();
+    assert_eq!(limits.len(), 2);
+    assert_eq!(limits[0], limits[1]);
+
+    // The first go uses up the time of the whole confirmation: there is no second.
+    rig.forget_calls();
+    rig.modes(&[CLEAN, "user guest_ms=1200 wrong_stop", FAILS]);
+    let req = ConfirmRequest {
+        wall_secs: Some(1),
+        ..ConfirmRequest::default()
+    };
+    let checks = confirm(&rig, &spec, &bundle, req);
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:#?}");
+    assert!(!rerun.detail.contains_key("second_go"), "{rerun:#?}");
+    assert_eq!(starts(&rig), 2);
+}
+
+#[test]
+fn a_stop_or_a_fixed_session_name_leaves_no_second_go() {
+    let mut rig = known("cf-wrong-stop");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&[CLEAN, WRONG, FAILS]);
+    let mut asked = false;
+    let checks = backend(&rig)
+        .confirm(
+            &spec,
+            None,
+            &bundle,
+            &ConfirmRequest::default(),
+            &mut |p: Progress| {
+                asked |= p.message.contains("once more");
+                !p.message.contains("once more")
+            },
+        )
+        .unwrap();
+    assert!(asked, "the caller is asked before the second go");
+    assert_eq!(starts(&rig), 2);
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.detail["stopped"], "cancelled");
+    assert!(!rerun.detail.contains_key("second_go"), "{rerun:#?}");
+
+    rig.forget_calls();
+    rig.host.session_stamp = Some(Stamp::parse("20261201T0540Z").unwrap());
+    let out = replay(&rig, &spec, &bundle, false);
+    assert!(out.inconclusive.is_some() && out.warnings.is_empty());
+    assert_eq!(starts(&rig), 2);
+}
+
+#[test]
+fn a_confirmation_whose_every_run_stopped_at_a_wrong_count_leaves_the_findings_own_save() {
+    let mut rig = known("cf-wrong-kept");
+    rig.host.keep_saves = 2;
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    // Three reruns of two goes each from the kept save, then the replay.
+    rig.modes(&[WRONG, WRONG, WRONG, WRONG, WRONG, WRONG, CLEAN, FAILS]);
+    let b = backend(&rig);
+    let checks = confirm_on(&b, &spec, None, &bundle, ConfirmRequest::default()).unwrap();
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.counts.inconclusive, 3, "{rerun:#?}");
+    assert!(
+        !b.notices().iter().any(|l| l.contains("removed")),
+        "{:?}",
+        b.notices()
+    );
+    rig.forget_calls();
+    rig.modes(&[FAILS, FAILS, FAILS, CLEAN, FAILS]);
+    let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    assert_eq!(rerun.detail["save"], "recorded", "{rerun:#?}");
+    assert_eq!(finding_status(&checks), FindingStatus::Confirmed);
 }
 
 #[test]

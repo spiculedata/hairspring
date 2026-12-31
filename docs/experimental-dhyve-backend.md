@@ -477,8 +477,15 @@ and the files of a save that was being written are removed.
 - *The bundle does not hold the hash of its save* (`prepare: not known`): a seed that does not fail shows nothing, and `strict_verify` is inconclusive.
 
 A seed that does not fail from the recorded start on the recorded host is a real miss: `not_reproducible`. A trial that gives no answer (a
-hang, a host error) shows nothing. If the reason is that the machine did not stop at the count it was told to, you can simply run the command again; until
-you do, a confirmed finding may be shown as a candidate. The bundle gives the CPU model and the release, not which machine it was.
+hang, a host error) shows nothing.
+
+**A machine that did not stop at the count it was told to.** As in a sweep, such a run of the seed is made once more, and only the second counts.
+A replay says so in a warning, and a confirmation in the check's record: `second_go` says why, and `second_goes` how many of its runs had one.
+Both starts have the same branch limit, and the time of both counts in the time of the confirmation. If the second ends in the same way, the
+run gives no answer. There is no second one when that time is used up, after Ctrl-C, or with `HAIRSPRING_DHYVE_STAMP` set. Without an answer you can simply run the
+command again; until you do, a confirmed finding may be shown as a candidate.
+
+The bundle gives the CPU model and the release, not which machine it was.
 
 **What the bundle holds for this,** since the version that can replay: `failure_kind`, `failure_sha256` (of the failure's text), `exit_code` or
 `signal`, `final_regs`, `final_mem`, `final_devices`, `final_branches`, `output_sha256`, `prepare_seed` and `trial_timeout_secs`. They are not part of
@@ -957,8 +964,8 @@ records `checkpoint_kept` as `reused` (or `made`, for the command that made the 
   48 GiB. Old saves are removed only after a new prepare has finished, so when a command says there is not enough free space,
   look in `<state>/kept/` too.
 - **A save that does not work.** When host errors, or a program that could not be started, kept a run from judging even one seed from a kept save, the save is removed and
-  the next run prepares again. When no seed gave an answer (every one hung, say), the save is left and the run names its
-  directory, because the program itself may be the cause.
+  the next run prepares again. A machine that did not stop at the count it was told to is no reason to
+  remove it. When no seed gave an answer (every one hung, say), the save is left and the run names its directory, because the program itself may be the cause.
 - **`ready_timeout_secs` is for a prepare.** A run from a kept save does not wait for `ready`, so a shorter time set since then
   is not tried.
 - **Removing them.** They are in `<state>/kept/`, one directory for each input id. When no command is running, any of them can

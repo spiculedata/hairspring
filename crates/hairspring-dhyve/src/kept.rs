@@ -11,7 +11,8 @@
 //! the time the host was started are those it was made with, and all three files are what they were (each restore checks the files
 //! again, as always). Anything else is said, and the run prepares as if nothing had been kept. The id is worked out again after
 //! the prepare, so that a file replaced meanwhile cannot put a save under the id of another input. A save from which a run could
-//! not judge a single seed because of host errors is removed. Finding, adding and removing are done under the host lock.
+//! not judge a single seed because of host errors is removed; a machine that did not stop where it was told to is no such error.
+//! Finding, adding and removing are done under the host lock.
 use crate::checkpoint::{CheckpointRecord, RestoreKeys};
 use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::Inputs;
@@ -71,6 +72,14 @@ impl InUse<'_> {
     /// A trial that was started from the save ended in an error of the host.
     pub(crate) fn failed(&mut self) {
         self.failed = true;
+    }
+
+    /// A trial from the save could not be judged, for `why`. A machine that did not stop where it was told to says nothing of the
+    /// save, whose files are checked before every restore: such a trial counts neither for it nor against it.
+    pub(crate) fn errored(&mut self, why: &InfraError) {
+        if why.kind != InfraKind::WrongStop {
+            self.failed();
+        }
     }
 
     /// A trial from the save gave no answer, such as a hang. That can be the program's own doing.
