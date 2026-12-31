@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { Loading, LoadFailed, NotFound } from '../components/Notices';
-import { filtersFromSearch, filtersToSearch, propertyOf, type SeedFilters } from './filters';
-import { useReportMissing } from '../PageStatus';
 import { replaceAddress } from '../router';
 import { usePolling } from '../usePolling';
+import { filtersFromSearch, propertyOf, seedsPath, type SeedFilters } from './filters';
 import { SeedExplorerView, type SeedContext } from './SeedExplorerView';
 import { usePropertyLabel, usePropertySearch } from './useProperties';
 import { useSeedTrials } from './useSeedTrials';
-import { useStrip } from './useStrip';
+import type { StripModel } from './useStrip';
 
-const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
 const RUN_POLL_MS = 2000;
 
 function useRunHeader(runId: string, live: boolean): SeedContext | undefined {
@@ -22,36 +19,36 @@ function useRunHeader(runId: string, live: boolean): SeedContext | undefined {
     : { stoppedAtFirstFailure: header.stopped_at_first_failure, completionLabel: header.completion_label, excluded: header.excluded };
 }
 
-function Loaded({ id }: { id: string }) {
-  const detail = usePolling(() => api.run(id), RUN_POLL_MS, (d) => TERMINAL.has(d.run.state));
-  const run = detail.data?.run;
-  const live = run === undefined || !TERMINAL.has(run.state);
-  const context = useRunHeader(id, live);
+interface Props {
+  readonly runId: string;
+  readonly live: boolean;
+  readonly firstFailingSeed: string | null | undefined;
+  /** The run's strip, which the run page has loaded already. */
+  readonly strip: StripModel;
+}
+
+function Loaded({ runId, live, firstFailingSeed, strip }: Props) {
+  const context = useRunHeader(runId, live);
   const [filters, setFilters] = useState<SeedFilters>(() => filtersFromSearch(window.location.search));
   const [fpText, setFpText] = useState(filters.fp ?? '');
   const [searchText, setSearchText] = useState('');
-  const strip = useStrip(id, live);
-  const trials = useSeedTrials(id, filters, live);
-  const search = usePropertySearch(id, searchText);
-  const propertyLabel = usePropertyLabel(id, propertyOf(filters)?.idx);
+  const trials = useSeedTrials(runId, filters, live);
+  const search = usePropertySearch(runId, searchText);
+  const propertyLabel = usePropertyLabel(runId, propertyOf(filters)?.idx);
 
-  // The address mirrors the filters, so a view can be shared or reloaded. It is rewritten in place, not pushed.
+  // The address mirrors the filters, so a view can be shared or reloaded. It is rewritten in place, not pushed, and is
+  // the explorer's own address also when the tab was opened as `?tab=seeds`.
   useEffect(() => {
-    replaceAddress(`${window.location.pathname}${filtersToSearch(filters)}`);
-  }, [filters]);
+    const path = seedsPath(runId, filters);
+    if (path !== undefined) replaceAddress(path);
+  }, [runId, filters]);
 
-  useReportMissing(detail.notFound);
   const onOpen = useCallback((trial: number) => setFilters((f) => ({ ...f, from: trial })), []);
-
-  if (detail.notFound) return <NotFound what="run" />;
-  if (detail.error && !run) return <LoadFailed what="this run" message={detail.error} network={detail.networkError} />;
-  if (!run) return <Loading what="seeds" />;
   return (
     <SeedExplorerView
-      runId={id}
-      target={run.target}
+      runId={runId}
       context={context}
-      firstFailingSeed={detail.data?.properties?.first_failing_seed}
+      firstFailingSeed={firstFailingSeed}
       live={live}
       strip={strip}
       filters={filters}
@@ -64,11 +61,11 @@ function Loaded({ id }: { id: string }) {
   );
 }
 
-/** The seed explorer for one run: its strip of judged trials, filters, and a windowed table of trials. */
-export function SeedsPage({ id }: { id: string }) {
+/** The seed explorer of one run, which the run page shows in its Seeds tab: strip of judged trials, filters, and a windowed table. */
+export function SeedExplorer(props: Props) {
   return (
     <ErrorBoundary label="Seed explorer">
-      <Loaded id={id} />
+      <Loaded {...props} />
     </ErrorBoundary>
   );
 }

@@ -2,8 +2,9 @@
 .badge-confirm { color: var(--confirm); background: var(--confirm-bg); border-color: var(--confirm-line); }
 .badge-confirm::before { content: '◆' / ''; }
 .ladder { list-style: none; margin: .75rem 0; padding: 0; display: grid; gap: .35rem; }
-.ladder li { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: baseline; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: 6px; }
-.ladder li.ladder-current { border-color: var(--confirm-line); background: var(--confirm-bg); }
+.ladder li { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: baseline; padding: .4rem .6rem; border-left: var(--post) solid var(--border); }
+/* The post: the step the failure has reached. */
+.ladder li.ladder-current { border-left-color: var(--confirm); background: var(--confirm-bg); }
 .ladder-mark { font-size: .8rem; color: var(--text-muted); }
 .ladder-current .ladder-mark { color: var(--confirm); font-weight: 600; }
 .checks { font-size: .9rem; }

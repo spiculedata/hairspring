@@ -20,10 +20,15 @@ const run = (over: Partial<Run> = {}): Run => ({
 });
 
 describe('RunsTable', () => {
-  it('marks the Steps column optional in its header and every row, so a phone can drop it', () => {
+  it('marks the Trials and Steps columns optional in their headers and every row, so a phone can drop them', () => {
     const html = renderToString(<RunsTable runs={[run(), run({ id: 'run_b' })]} />);
-    expect(html.match(/class="num opt"/g)).toHaveLength(3);
+    expect(html.match(/class="num opt"/g)).toHaveLength(6);
     expect(html).toContain('class="runs"');
+  });
+
+  it('names a run by its target and its id in one link', () => {
+    const html = renderToString(<RunsTable runs={[run()]} />);
+    expect(html).toMatch(/<a href="\/runs\/run_0123456789abcdef"[^>]*>.*pubsub-atomic.*run_0123456789abcdef.*<\/a>/);
   });
 
   it('keeps the step count reachable on a phone, as a small note under the id', () => {
@@ -49,12 +54,13 @@ describe('the Runs table on a phone, from the stylesheet', () => {
   const css = readSource('styles.css');
   const phone = css.slice(css.indexOf('@media (max-width: 40rem)'));
 
-  it('hides the optional column and lets long ids and badges wrap, so the page never scrolls sideways', () => {
+  it('hides the optional columns, and an id stays on one line under its target', () => {
     expect(phone).toMatch(/table\.runs \.opt\s*\{\s*display:\s*none/);
-    expect(phone).toMatch(/table\.runs td:first-child\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.record-id \{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.record-target \{[^}]*overflow-wrap:\s*anywhere/);
   });
 
-  it('never breaks a word inside a badge or any other cell but the id: only the id column may break anywhere', () => {
+  it('never breaks a word inside a badge or a cell: only the name of a target may break anywhere', () => {
     expect(phone).not.toMatch(/table\.runs td\s*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(css).toMatch(/\.badge \{[^}]*white-space:\s*nowrap/);
   });

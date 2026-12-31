@@ -12,22 +12,22 @@ import { WorkersPage } from './workers/WorkersPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { RunPage } from './pages/RunPage';
 import { Runs } from './pages/Runs';
+import { StartPage } from './pages/StartPage';
 import { MissingPageContext } from './PageStatus';
 import { pageTitle } from './pageTitle';
-import { matchRoute, usePath, useSearch } from './router';
-import { SeedsPage } from './seeds/SeedsPage';
+import { matchRoute, usePath } from './router';
 import { useOrganisation } from './shell/useOrganisation';
 import { SeedPage, TrialPage } from './trial/TrialPage';
 import { useDocumentTitle } from './useDocumentTitle';
 
 export function App() {
   const path = usePath();
-  const search = useSearch();
   const organisation = useOrganisation();
   const [needsToken, setNeedsToken] = useState(false);
   const [epoch, setEpoch] = useState(0);
   useEffect(() => onUnauthorized(() => setNeedsToken(true)), []);
   const route = matchRoute(path);
+  const isRun = route.name === 'run' || route.name === 'seeds';
   const validTrial = route.name !== 'trial' || Number.isSafeInteger(Number(route.seq));
   // A page that finds its run, trial or failure missing says so for this path; the title then says the page does not exist.
   const [missingPath, setMissingPath] = useState<string>();
@@ -52,11 +52,12 @@ export function App() {
   return (
     <Layout path={path} announcement={title} organisation={organisation}>
       <MissingPageContext.Provider value={reportMissing}>
-      <div key={`${path}${route.name === 'seeds' ? search : ''}:${epoch}`}>
+      {/* A run's page and its seeds are one page with tabs, so moving between them keeps what is loaded. */}
+      <div key={`${isRun ? `run ${route.id}` : path}:${epoch}`}>
         {route.name === 'overview' && <OverviewPage />}
         {route.name === 'runs' && <Runs />}
-        {route.name === 'run' && <RunPage id={route.id} />}
-        {route.name === 'seeds' && <SeedsPage id={route.id} />}
+        {route.name === 'start' && <StartPage />}
+        {isRun && <RunPage id={route.id} seeds={route.name === 'seeds'} />}
         {route.name === 'failures' && <FailuresPage />}
         {route.name === 'failure' && <FailurePage id={route.id} />}
         {route.name === 'trial' &&

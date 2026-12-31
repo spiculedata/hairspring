@@ -13,6 +13,6 @@ describe('links to the run list', () => {
   });
 
   it('the run page links back to /runs', () => {
-    expect(readSource('pages/RunPage.tsx')).toContain('<Link to="/runs">← Runs</Link>');
+    expect(readSource('pages/RunHeader.tsx')).toContain("{ label: 'Runs', to: '/runs' }");
   });
 });

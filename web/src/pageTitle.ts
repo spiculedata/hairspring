@@ -8,6 +8,8 @@ function heading(route: Route): string {
       return 'Overview';
     case 'runs':
       return 'Runs';
+    case 'start':
+      return 'Start a run';
     case 'run':
       return `Run ${route.id}`;
     case 'seeds':

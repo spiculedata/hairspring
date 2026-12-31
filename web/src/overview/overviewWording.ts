@@ -1,4 +1,6 @@
+import { relativeTime } from '../format';
 import { formatCount, plural } from '../wording';
+import type { LastDay } from './overviewModel';
 
 /** Every phrase the Overview page generates. Commands are quoted from docs/quickstart.md and the README. */
 
@@ -7,6 +9,9 @@ export const ATTENTION_HEADING = 'Needs attention';
 export const ATTENTION_RUNS_HEADING = 'Failed or errored runs';
 export const ATTENTION_FAILURES_HEADING = 'Newest failures';
 export const RECENT_RUNS_HEADING = 'Recent runs';
+/** Used when some of the newest runs are already listed under Needs attention. */
+export const OTHER_RECENT_RUNS_HEADING = 'Other recent runs';
+export const NO_OTHER_RECENT_RUNS = 'The newest runs are all listed above.';
 export const WORKERS_HEADING = 'Workers';
 export const ALL_RUNS_LINK = 'All runs';
 export const ALL_FAILURES_LINK = 'All failures';
@@ -20,6 +25,13 @@ export const GLOSSARY_HINT_AFTER = ' defines each one.';
 /** Said only when both lists loaded and neither has an entry. It states what was looked at, not that anything is fine. */
 export const attentionNone = (runsLooked: number): string =>
   `None of the latest ${plural(runsLooked, 'run', 'runs')} failed or errored, and no failures are stored.`;
+/** The first words of the page when something failed: how much of it is new, and what the newest is. */
+export function lastDayText({ failed, atLeast, newest }: LastDay, now: number): string | undefined {
+  if (newest === undefined) return undefined;
+  const ago = relativeTime(newest.created_at, now);
+  if (failed === 0) return `No run of the last 24 hours failed or errored. The newest that did is ${newest.target}, ${ago}.`;
+  return `${atLeast ? 'At least ' : ''}${plural(failed, 'run', 'runs')} of the last 24 hours failed or errored. The newest is ${newest.target}, ${ago}.`;
+}
 export const NO_ATTENTION_RUNS = 'No failed or errored run among the latest runs.';
 export const NO_ATTENTION_FAILURES = 'No failures stored.';
 
@@ -48,12 +60,12 @@ export const GUIDE_STEP_LIST = 'See which targets the command line knows, includ
 export const GUIDE_STEP_INIT = 'To test your own program, write a starter configuration file, then add a target to it.';
 export const GUIDE_STEP_RUN = 'Run a target from hairspring targets with a seed. The server\'s list and the command line\'s may differ. A violation prints the steps and where the bundle was written.';
 export const GUIDE_STEP_REPLAY = 'Replay a bundle to run the recorded steps again.';
-export const GUIDE_STEP_BROWSER = 'Or start a run from the browser: the Runs page has a form for it.';
+export const GUIDE_STEP_BROWSER = 'Or start a run from the browser: the Start a run page has a form for it.';
 export const GUIDE_NOT_A_RESULT = 'Whether a run finds anything depends on the target and the seed. A run that finds nothing says only that those trials did not fail.';
 export const GUIDE_PROCESS_NOTE =
   'The process backend, which runs an unmodified program, needs Linux on x86-64 with Hermit installed. docs/quickstart.md in the repository covers it. docs/support-matrix.md says which languages have passed the acceptance test, and on what.';
 export const lastGoodLoad = (what: string): string => `Showing the last successful load of ${what}.`;
-export const GUIDE_RUNS_LINK = 'Open the Runs page';
+export const GUIDE_RUNS_LINK = 'Start a run';
 
 export const CMD_TARGETS = 'hairspring targets';
 export const CMD_INIT = 'hairspring init';

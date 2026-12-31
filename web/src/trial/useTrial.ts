@@ -35,6 +35,22 @@ export function useRunContext(runId: string): RunContext | undefined {
   return context;
 }
 
+/** The name of the run's target, for the way back to the run. A failed lookup leaves it out: the page is complete without. */
+export function useRunTarget(runId: string): string | undefined {
+  const [target, setTarget] = useState<string>();
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .run(runId)
+      .then((d) => {
+        if (!ctl.signal.aborted) setTarget(d.run.target);
+      })
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, [runId]);
+  return target;
+}
+
 type Tails = Partial<Record<StreamName, TailState>>;
 
 /** Loads each kept stream of a trial once, keeping a failure of one stream from hiding the other. */

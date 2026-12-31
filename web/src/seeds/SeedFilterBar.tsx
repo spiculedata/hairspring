@@ -142,6 +142,7 @@ export function SeedFilterBar(props: Props) {
         </label>
         {hasFilters(filters) && (
           <button
+            className="secondary"
             type="button"
             onClick={() => {
               onFpText('');

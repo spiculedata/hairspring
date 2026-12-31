@@ -32,7 +32,7 @@ export function CopyButtons({ items }: { items: readonly CopyItem[] }) {
   return (
     <>
       {items.map((item) => (
-        <button key={item.label} type="button" onClick={() => void writeToClipboard(item.text).then(setState)}>
+        <button key={item.label} type="button" className="secondary" onClick={() => void writeToClipboard(item.text).then(setState)}>
           {item.label}
         </button>
       ))}

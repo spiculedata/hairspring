@@ -218,7 +218,7 @@ pub struct ClaimOutput {
 
 const NOT_DECLARED: &str =
     "label not declared: the arm has no knowledge list, so it is incomplete and makes no claim";
-const NOTHING_RATED: &str = "no rated trials, so there is nothing to claim";
+const NOTHING_RATED: &str = "no trial was rated for properties, so there is nothing to claim";
 const SINGLE_RUN: &str = "a failure with no confirming replay is a candidate, not a claim";
 
 /// The word in brackets after "Reproduced". Only a confirmed or verified state reaches it.

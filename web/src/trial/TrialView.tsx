@@ -23,11 +23,13 @@ export type { RunContext };
 
 export interface TrialViewProps {
   detail: TrialDetailResponse;
+  /** The target of the run, for the way back to it; left out until it has loaded. */
+  target?: string;
   context: RunContext | undefined;
   tails: Partial<Record<StreamName, TailState>>;
   onDownload: (stream: StreamName) => void;
   /** The output line the address names. */
-  target?: OutputLine;
+  line?: OutputLine;
   /** Whose output is shown, in a guest that runs several services; 0 is the test service. */
   service?: number;
   onService?: (service: number) => void;
@@ -41,7 +43,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, context, tails, onDownload, target, service = 0, onService, actions }: TrialViewProps) {
+export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -55,11 +57,11 @@ export function TrialView({ detail, context, tails, onDownload, target, service 
   });
   const services = detail.output_services ?? [];
   const part = outputPart(detail, service);
-  const line = (target?.service ?? 0) === service ? target : undefined;
-  const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || line?.stream === s);
+  const shownLine = (line?.service ?? 0) === service ? line : undefined;
+  const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || shownLine?.stream === s);
   return (
     <>
-      <TrialHeader runId={detail.run_id} trial={trial} context={context} />
+      <TrialHeader runId={detail.run_id} target={target} trial={trial} context={context} />
       {actions}
       {lead !== undefined && <p className="note caveat">{lead}</p>}
       <TrialNav items={navItems(hasDetail)} />
@@ -77,7 +79,7 @@ export function TrialView({ detail, context, tails, onDownload, target, service 
         {services.length > 0 && onService !== undefined && <ServicePicker services={services} service={service} onService={onService} />}
         {part.output_incomplete === true && <p className="note">{OUTPUT_LOST}</p>}
         {streams.length > 0 ? (
-          <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={line} onDownload={onDownload} />
+          <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={shownLine} onDownload={onDownload} />
         ) : (
           <p className="muted">
             {trial.kept === 'dropped_cap'

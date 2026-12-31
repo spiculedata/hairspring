@@ -93,7 +93,7 @@ export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, targe
       <p className="muted">{stream} (escaped, 64 KiB kept at most)</p>
       {omittedBytes > 0 && <p className="muted">{outputOmitted(omittedBytes)}.</p>}
       <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} target={target} />
-      <button type="button" onClick={() => onDownload(stream)}>
+      <button type="button" className="secondary" onClick={() => onDownload(stream)}>
         {`Download ${stream}`}
       </button>
     </div>

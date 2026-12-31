@@ -35,11 +35,13 @@ describe('FailurePage bundle', () => {
     expect(await screen.findByRole('button', { name: 'Copy bundle' })).toBeTruthy();
   });
 
-  it('links back to the run it came from, worded as the other run-level pages word it', async () => {
+  it('leads back to the run it came from, by the name of its target', async () => {
     vi.spyOn(api, 'failure').mockResolvedValue(failure);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
     render(<FailurePage id="f_abc" />);
-    const back = await screen.findByRole('link', { name: '← Run' });
+    const trail = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    const back = trail.querySelectorAll('a')[1];
+    expect(back.textContent).toBe(failure.record.target);
     expect(back.getAttribute('href')).toBe('/runs/run_1');
   });
 });
