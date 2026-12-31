@@ -133,6 +133,13 @@ export async function requestText(path: string, init: RequestInit = {}): Promise
   return res.text();
 }
 
+/** The bytes of a file, with the same token and error handling as `request`. */
+export async function requestBlob(path: string): Promise<Blob> {
+  const res = await fetch(path, { headers: headers(false) });
+  if (!res.ok) throw await failure(res);
+  return res.blob();
+}
+
 /** The properties URL for a run: each filter is encoded, so a prefix cannot add or override a parameter. */
 export function propertiesUrl(runId: string, query: PropertyQuery): string {
   const params = new URLSearchParams();

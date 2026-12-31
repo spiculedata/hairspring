@@ -17,7 +17,9 @@ export type StatusBadgeProps =
   /** What a worker is doing, as the server works it out. */
   | { readonly kind: 'workerState'; readonly state: string }
   /** Whether an administrator has marked a worker trusted. */
-  | { readonly kind: 'workerTrust'; readonly trusted: boolean };
+  | { readonly kind: 'workerTrust'; readonly trusted: boolean }
+  /** The label of an experiment, which is no result: a colour and a mark that no status has. */
+  | { readonly kind: 'experiment' };
 
 interface BadgeView {
   readonly label: string;
@@ -44,6 +46,8 @@ function viewOf(props: StatusBadgeProps): BadgeView {
       return { ...workerStateEntry(props.state), title: `Server state: ${props.state}` };
     case 'workerTrust':
       return workerTrustEntry(props.trusted);
+    case 'experiment':
+      return { label: 'Experiment', tone: 'experiment' };
   }
 }
 

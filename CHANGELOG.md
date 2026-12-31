@@ -10,7 +10,8 @@
 
 - Experimental, off by default: the web UI shows the ways a run failed, once each, in its **Failures** tab; the points inside a trial by the
   output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
-  its seed again without the faults; and a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
+  its seed again without the faults; for an admin, where the server allows it, a command run or a file read in a copy of a trial's machine; and
+  a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,

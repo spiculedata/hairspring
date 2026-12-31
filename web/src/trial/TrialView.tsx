@@ -37,6 +37,8 @@ export interface TrialViewProps {
   onService?: (service: number) => void;
   /** Shown under the header: links and copy buttons, which need the browser and are left out of a plain render. */
   actions?: ReactNode;
+  /** The section of experiments with this trial, for a caller who may make them. */
+  experiments?: ReactNode;
 }
 
 const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
@@ -45,7 +47,7 @@ const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions }: TrialViewProps) {
+export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, actions, experiments }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -67,7 +69,7 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
       <TrialHeader runId={detail.run_id} target={target} trial={trial} context={context} />
       {actions}
       {lead !== undefined && <p className="note caveat">{lead}</p>}
-      <TrialNav items={navItems(hasDetail, happened)} />
+      <TrialNav items={navItems(hasDetail, happened, experiments !== undefined)} />
       <TimelineSection {...happenings} services={services.map((s) => s.guest.name)} />
       {hasDetail ? (
         <>
@@ -99,6 +101,7 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
         </p>
         <p className="muted">{RAW_EVENTS_NOTE}</p>
       </section>
+      {experiments}
       <AboutSection caveats={rest} labelNotDeclared={context?.labelNotDeclared} />
     </>
   );

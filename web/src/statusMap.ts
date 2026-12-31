@@ -10,7 +10,7 @@ import { REPLAY_DID_NOT_FAIL, REPLAY_FAILED_AGAIN, REPLAY_FAILED_OTHERWISE, REPL
  * "passed" is not in the run table on purpose: a run's pass word is shown by `runOutcome`, which needs the trial count
  * and the completion before it may say "No failure seen".
  */
-export type Tone = 'good' | 'bad' | 'busy' | 'idle' | 'gap' | 'confirm';
+export type Tone = 'good' | 'bad' | 'busy' | 'idle' | 'gap' | 'confirm' | 'experiment';
 
 export interface StatusEntry {
   readonly label: string;

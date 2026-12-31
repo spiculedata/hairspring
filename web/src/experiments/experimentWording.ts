@@ -1,0 +1,88 @@
+import { ApiError } from '../api';
+import { formatCount, plural } from '../wording';
+import { MAX_LISTED, type ExperimentEnd, type ExperimentState } from './experimentsApi';
+
+export const TITLE = 'Experiments';
+export const LEAD =
+  'Run one command, or read one file, in a copy of this trial’s machine at a moment you choose. The stored trial and its verdict do not change.';
+export const RECORD_NOTE =
+  'An experiment is a record of its own: who asked, when, for what and how it ended. It is not a run, a trial or a failure, and it is in no count and no rate.';
+export const FORM_SUMMARY = 'Run a command or read a file';
+export const FORM_LABEL = 'Start an experiment';
+export const WHAT_LEGEND = 'What to do';
+export const DO_COMMAND = 'Run a command';
+export const DO_COPY = 'Read a file';
+export const PROGRAM_LABEL = 'Program';
+export const PROGRAM_HINT = 'For example /bin/ls. It runs as root, beside the program under test. No shell reads it.';
+export const ARGS_LABEL = 'Arguments, one on each line';
+export const ARGS_HINT = 'A line is one argument, with its spaces. Empty lines are left out. For a shell, run /bin/sh with -c on the first line and the command on the second.';
+export const PATH_LABEL = 'Path of the file in the guest';
+export const pathHint = (maxBytes: number): string => `One regular file of at most ${sizeOf(maxBytes)}. You can save it afterwards; this page does not open it.`;
+export const TIME_LABEL = 'Time limit in milliseconds of guest time';
+export const OUTPUT_LABEL = 'Output limit in KiB';
+export const NO_SECRETS = 'Do not type a password or a key: what you type is stored as it is, every admin can read it, and it stays when the run is removed.';
+export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials.';
+export const START = 'Start the experiment';
+export const STARTING = 'Starting…';
+export const STARTED = 'Started. Its record is the first one below.';
+export const CHECKING = 'Asking the server whether this trial can be used…';
+export const LIST_LABEL = 'Experiments with this trial';
+export const NONE = 'No experiment has been made with this trial.';
+export const NOT_ENABLED = 'This server starts no experiment now: they are switched off, or it has no workers of its own. Earlier records can still be read.';
+export const CANNOT_USE = 'No experiment can be made with this trial:';
+export const LIST_CUT = `The server lists the newest ${MAX_LISTED} experiments of a run, so older ones of this trial may be missing.`;
+export const COMMAND_TITLE = 'Command';
+export const FILE_TITLE = 'File';
+export const SHOW_ANSWER = 'Show the output';
+export const SHOW_FILE = 'Get the file';
+export const HIDE_ANSWER = 'Hide it';
+export const ASKING_ANSWER = 'Asking for the answer…';
+export const NOW = 'Now';
+export const HOW_ENDED = 'How it ended';
+export const NOT_DONE = 'Not done:';
+export const NO_ANSWER = 'It gave no answer:';
+export const RUNNING = 'Running. The trial is run again up to the moment first.';
+export const SAVE_FILE = 'Save the file';
+export const NO_OUTPUT = 'The command wrote nothing.';
+export const MORE_LINES = 'Show more lines';
+export const UNTRUSTED = 'What follows is what the guest said.';
+export const INTERRUPTED = 'No end was recorded, for example because the server was stopped. What it did is not known.';
+export const UNKNOWN_END = 'It ended, but this page cannot read how. Reload the page: the server may have been updated.';
+
+export const STATE_WORDS: Readonly<Record<ExperimentState, string>> = { running: 'Running', ended: 'Ended', interrupted: 'Interrupted' };
+export const STREAM_WORDS = { out: 'out', err: 'err' } as const;
+
+export function sizeOf(bytes: number): string {
+  const MIB = 1024 * 1024;
+  if (bytes >= MIB && bytes % MIB === 0) return `${bytes / MIB} MiB`;
+  return plural(bytes, 'byte', 'bytes');
+}
+
+export const keptFor = (secs: number): string =>
+  `What a command prints and what a file holds are never stored. The server keeps the last few for about ${plural(Math.max(1, Math.round(secs / 60)), 'minute', 'minutes')}.`;
+
+export const GONE = 'The server no longer keeps the answer. It is never stored, so only the record is left.';
+
+type Done = Extract<ExperimentEnd, { kind: 'done' }>;
+
+/** How a command ended. The code is only told, never judged. */
+export function commandEnd(end: Done): string {
+  const how = end.signal > 0 ? `Ended by signal ${end.signal}` : `Exit code ${end.code}, the command’s own`;
+  return [
+    end.late ? `Stopped at its time limit (${how.charAt(0).toLowerCase()}${how.slice(1)})` : how,
+    end.cut ? 'it wrote more than the output limit, and the rest is missing' : `${plural(end.bytes, 'byte', 'bytes')} of output`,
+  ].join('; ');
+}
+
+export const fileEnd = (end: Done): string => (end.bytes === 0 ? 'The file is empty.' : `Read whole: ${plural(end.bytes, 'byte', 'bytes')}.`);
+
+export const linesShown = (shown: number, all: number): string => `The first ${formatCount(shown)} of ${plural(all, 'line', 'lines')} are shown.`;
+
+export function refusalText(e: unknown): string {
+  if (!(e instanceof ApiError)) return `Could not reach the server: ${e instanceof Error ? e.message : String(e)}`;
+  if (e.status === 429) {
+    const wait = e.retryAfterMs === undefined ? 'Try again shortly' : `Try again in about ${plural(Math.max(1, Math.ceil(e.retryAfterMs / 1000)), 'second', 'seconds')}`;
+    return `Not started, and not queued: ${e.message.replace(/; try again shortly$/, '')}. ${wait}.`;
+  }
+  return `Not started: ${e.message}`;
+}

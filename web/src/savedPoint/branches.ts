@@ -48,7 +48,7 @@ export const MAX_LINE_CHARS = 200;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function isAt(v: unknown): v is PointAt {
+export function isAt(v: unknown): v is PointAt {
   if (!isObject(v)) return false;
   return typeof v.branches === 'number' || (isObject(v.after_line) && typeof v.after_line.text === 'string' && typeof v.after_line.occurrence === 'number');
 }
@@ -132,27 +132,36 @@ export type BranchErrors = Partial<Record<BranchField, string>>;
 export type BranchFormResult = { readonly ok: true; readonly body: StartBranchBody } | { readonly ok: false; readonly errors: BranchErrors };
 
 /** A whole number from `min` to `max` that JSON carries exactly, or undefined. */
-function whole(text: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
+export function whole(text: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
   const t = text.trim().replaceAll(',', '');
   const n = Number(t);
   return /^\d+$/.test(t) && Number.isSafeInteger(n) && n >= min && n <= max ? n : undefined;
 }
 
+export type MomentInput = Pick<BranchFormInput, 'by' | 'text' | 'occurrence' | 'count'>;
+export type MomentErrors = Partial<Record<'text' | 'occurrence' | 'count', string>>;
+
+/** The moment of a trial that a form names, or what is wrong with it. */
+export function buildMoment(input: MomentInput): { readonly at?: PointAt; readonly errors: MomentErrors } {
+  if (input.by === 'count') {
+    const branches = whole(input.count, 1);
+    return branches === undefined ? { errors: { count: 'The count must be a whole number, 1 or more' } } : { at: { branches }, errors: {} };
+  }
+  const errors: MomentErrors = {};
+  const occurrence = whole(input.occurrence, 1, 0xffff_ffff);
+  if (input.text.trim() === '' || [...input.text].length > MAX_LINE_CHARS) errors.text = `Give 1 to ${MAX_LINE_CHARS} characters of an output line`;
+  if (occurrence === undefined) errors.occurrence = 'This must be a whole number, 1 or more';
+  if (errors.text !== undefined || occurrence === undefined) return { errors };
+  return { at: { after_line: { text: input.text, occurrence } }, errors };
+}
+
 export function buildStartBranch(input: BranchFormInput): BranchFormResult {
-  const errors: BranchErrors = {};
   const trial = whole(input.trial, 0);
   const seeds = whole(input.seeds, 1, MAX_BRANCH_SEEDS);
-  const count = whole(input.count, 1);
-  const occurrence = whole(input.occurrence, 1, 0xffff_ffff);
+  const moment = buildMoment(input);
+  const errors: BranchErrors = { ...moment.errors };
   if (trial === undefined) errors.trial = 'Give the number of a trial of this run; the first is 0';
   if (seeds === undefined) errors.seeds = 'Seeds must be between 1 and 1,000';
-  if (input.by === 'count') {
-    if (count === undefined) errors.count = 'The count must be a whole number, 1 or more';
-  } else {
-    if (input.text.trim() === '' || [...input.text].length > MAX_LINE_CHARS) errors.text = `Give 1 to ${MAX_LINE_CHARS} characters of an output line`;
-    if (occurrence === undefined) errors.occurrence = 'This must be a whole number, 1 or more';
-  }
-  if (Object.keys(errors).length > 0 || trial === undefined || seeds === undefined) return { ok: false, errors };
-  const at: PointAt = input.by === 'count' ? { branches: count ?? 0 } : { after_line: { text: input.text, occurrence: occurrence ?? 1 } };
-  return { ok: true, body: { trial, at, seeds } };
+  if (moment.at === undefined || trial === undefined || seeds === undefined) return { ok: false, errors };
+  return { ok: true, body: { trial, at: moment.at, seeds } };
 }
