@@ -556,7 +556,8 @@ many minutes, and stopping the server is the only way to end it early.
 An experiment never goes beside a dhyve run of the server's own workers. While such a run is going, or any dhyve run waits in the queue, `POST` answers `409` with
 `"code":"exec_host_busy"` and nothing is recorded. The queue is that of the results database: when several servers share one, a run that waits for another
 server or for a remote worker blocks an experiment here too. While an experiment runs, a worker that takes such a run waits with it (it shows as `running`).
-A run that still waits when the server is stopped is not started and goes back to the queue; this counts as one of the three times a run is taken up. A run of another
+A run that still waits when the server is stopped is not started and goes back to the queue; this counts as one of the three times a run is taken up. It still reads
+`running`, and so does not count as waiting: after a restart an experiment may start before it, and the run then waits. A run of another
 backend waits only when no worker is left for it. This covers the workers and experiments of this one server only. A replay or a confirmation, another server or a
 `hairspring` command on the same machine still share the backend's lock with them: whichever waits too long for it ends with an error, and a sweep ends early and says so.
 
