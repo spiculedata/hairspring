@@ -83,6 +83,9 @@
 
 ### Fixed
 
+- One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
+  marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
+  never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.
