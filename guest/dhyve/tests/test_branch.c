@@ -6,9 +6,10 @@
 #include <string.h>
 #include <unistd.h>
 
-/* ---- a stand-in fw_cfg device with two files ---- */
+/* ---- a stand-in fw_cfg device with three files ---- */
 static char g_seed[21];
-static unsigned char g_dir[4 + 2 * 64];
+static char g_look[21];
+static unsigned char g_dir[4 + 3 * 64];
 static const unsigned char *g_from;
 static size_t g_len;
 static int g_selects;
@@ -40,6 +41,9 @@ static void f_outw(unsigned short v, unsigned short port)
 		g_dir_reads++;
 	} else if (v == 0x21) {
 		g_from = (const unsigned char *)g_seed;
+		g_len = 20;
+	} else if (v == 0x22) {
+		g_from = (const unsigned char *)g_look;
 		g_len = 20;
 	}
 }
@@ -91,10 +95,12 @@ int main(void)
 	hs_branch b;
 	char text[HS_BRANCH_SEED_TEXT] = "42";
 
-	g_dir[3] = 2;
-	entry(0, 0x20, "opt/hs/seeds"); /* a longer name is another field */
+	g_dir[3] = 3;
+	entry(0, 0x20, "opt/hs/looks"); /* a longer name is another field */
 	entry(1, 0x21, "opt/hs/seed");
+	entry(2, 0x22, "opt/hs/look");
 	strcpy(g_seed, "00000000000000000042");
+	strcpy(g_look, "00000000000000000000");
 	wanted_reads_the_file();
 
 	CHECK(hs_branch_start(&b, &OPS, "x") == -1);
@@ -102,35 +108,55 @@ int main(void)
 	CHECK(hs_branch_start(&b, &OPS, "42") == -1);
 	g_iopl = 0;
 	CHECK(hs_branch_start(&b, &OPS, "00000000000000000042") == 0);
-	CHECK(b.seed == 42);
+	CHECK(b.seed == 42 && b.number == 0);
 
-	/* the same seed says nothing, and the directory is walked once */
+	/* the same number says nothing, and the directory is walked once */
 	CHECK(hs_branch_look(&b, text) == 0);
 	g_now += HS_BRANCH_LOOK_NS;
 	CHECK(hs_branch_look(&b, text) == 0);
 	CHECK(g_dir_reads == 1 && g_selects == 3 && g_said[0] == '\0');
 
-	/* a new seed is not looked for too early, then taken once */
+	/* another number is not looked for too early, then taken once, with the seed there is */
 	strcpy(g_seed, "18446744073709551615");
+	strcpy(g_look, "00000000000000000001");
 	CHECK(hs_branch_look(&b, text) == 0 && g_selects == 3);
 	g_now += HS_BRANCH_LOOK_NS;
 	CHECK(hs_branch_look(&b, text) == 1);
-	CHECK(b.seed == UINT64_MAX && strcmp(text, "18446744073709551615") == 0);
+	CHECK(b.seed == UINT64_MAX && b.number == 1 && strcmp(text, "18446744073709551615") == 0);
 	CHECK(strcmp(g_said, "HS_BRANCH 18446744073709551615\n") == 0);
 	g_now += HS_BRANCH_LOOK_NS;
 	CHECK(hs_branch_look(&b, text) == 0);
 	CHECK(strcmp(g_said, "HS_BRANCH 18446744073709551615\n") == 0);
 
-	/* and another one after it: a branch of a branch */
+	/* a branch of a branch, which has the same seed: it is told by its number alone */
+	g_said[0] = '\0';
+	strcpy(g_look, "00000000000000000002");
+	g_now += HS_BRANCH_LOOK_NS;
+	CHECK(hs_branch_look(&b, text) == 1 && b.seed == UINT64_MAX);
+	CHECK(strcmp(g_said, "HS_BRANCH 18446744073709551615\n") == 0);
+
+	/* another seed under the old number is not taken */
 	strcpy(g_seed, "00000000000000000000");
+	g_now += HS_BRANCH_LOOK_NS;
+	CHECK(hs_branch_look(&b, text) == 0 && b.seed == UINT64_MAX);
+	strcpy(g_look, "00000000000000000003");
 	g_now += HS_BRANCH_LOOK_NS;
 	CHECK(hs_branch_look(&b, text) == 1 && b.seed == 0 && strcmp(text, "0") == 0);
 
-	/* what is not a seed is an error and leaves the seed in use alone */
-	strcpy(g_seed, "0000000000000000004x");
+	/* a machine saved before its first look notices all the same */
+	CHECK(hs_branch_start(&b, &OPS, "42") == 0);
+	CHECK(hs_branch_look(&b, text) == 1 && b.number == 3);
+
+	/* what is not a number is an error and leaves what is in use alone */
+	strcpy(g_look, "0000000000000000004x");
 	g_now += HS_BRANCH_LOOK_NS;
-	CHECK(hs_branch_look(&b, text) == -1 && b.seed == 0 && strcmp(text, "0") == 0);
-	g_dir[3] = 1;
+	CHECK(hs_branch_look(&b, text) == -1 && b.number == 3 && b.seed == 0);
+	strcpy(g_look, "00000000000000000004");
+	strcpy(g_seed, "0000000000000000004x");
+	CHECK(hs_branch_look(&b, text) == 0);
+	g_now += HS_BRANCH_LOOK_NS;
+	CHECK(hs_branch_look(&b, text) == -1 && b.number == 3 && strcmp(text, "0") == 0);
+	g_dir[3] = 2;
 	CHECK(hs_branch_start(&b, &OPS, "1") == 0);
 	CHECK(hs_branch_look(&b, text) == -1); /* no such field */
 	TEST_DONE("branch");
