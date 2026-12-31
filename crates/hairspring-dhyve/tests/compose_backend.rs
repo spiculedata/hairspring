@@ -95,6 +95,16 @@ fn a_target_lists_its_services_before_any_run_and_nothing_of_what_they_hold() {
     assert_eq!(backend.services(&shop.spec), None);
 }
 
+#[test]
+fn a_target_with_a_very_long_network_name_lists_no_services() {
+    for (bytes, listed) in [(128, true), (129, false)] {
+        let pack = TestPack::shop().network(&"n".repeat(bytes));
+        let shop = shop_with(&format!("cmp-net-{bytes}"), &pack);
+        let services = shop.backend().services(&shop.spec);
+        assert_eq!(services.is_some(), listed, "{bytes}");
+    }
+}
+
 fn params(out: &RunOutcome) -> std::collections::BTreeMap<String, String> {
     let failure = out.failure.as_ref().unwrap();
     Bundle::decode(&failure.bundle).unwrap().params

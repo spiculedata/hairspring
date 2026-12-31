@@ -83,8 +83,11 @@ fn member<R: Read>(
     };
     use_it(&mut hashed)?;
     std::io::copy(&mut hashed, &mut std::io::sink()).map_err(io)?;
-    let sha256 = hex(hashed.hash);
-    if (hashed.bytes, sha256.as_str()) != (listed.size, listed.sha256.as_str()) {
+    is_listed(listed, hashed.bytes, hashed.hash)
+}
+
+fn is_listed(listed: &Member, bytes: u64, hash: Sha256) -> Result<(), String> {
+    if (bytes, hex(hash).as_str()) != (listed.size, listed.sha256.as_str()) {
         return Err(format!(
             "{} in it is not what the manifest says",
             listed.name
@@ -216,11 +219,10 @@ fn start<R: Read>(pack: &mut tar::Reader<R>) -> Result<Start, String> {
     let manifest = Manifest::parse(&manifest)?;
     let counts = count_members(&manifest)?;
     let listed = manifest.members.first().ok_or("it has no plan")?;
-    let mut text = String::new();
-    member(pack, listed, |data| {
-        let mut data = data.take(MAX_PLAN_BYTES as u64 + 1);
-        data.read_to_string(&mut text).map(|_| ()).map_err(io)
-    })?;
+    // Refused by its size: a listing reads this too, and must not read all of a file that says it is a long plan.
+    let text = small(pack, &listed.name, MAX_PLAN_BYTES as u64)?;
+    is_listed(listed, text.len() as u64, Sha256::new_with_prefix(&text))?;
+    let text = String::from_utf8(text).map_err(|_| "its plan is not text")?;
     let plan = Plan::parse(&text).map_err(|why| format!("its plan cannot be used: {why}"))?;
     compare(&manifest, &plan, counts)?;
     Ok(Start {

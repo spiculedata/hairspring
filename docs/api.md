@@ -143,7 +143,7 @@ Role `read`. The targets this server's configuration and built-in registry defin
 
   They come from the plan in the pack, read for each answer; the pack's other files are not read, so this is no check of the pack. No
   image, command, variable or path is listed. `services` is left out when this server cannot tell: it has no backend for the target, or cannot
-  read the pack where it runs. The names are untrusted text.
+  read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
 
 The MCP `list_targets` tool returns the same fields.
 
