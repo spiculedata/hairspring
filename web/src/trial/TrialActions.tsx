@@ -42,16 +42,21 @@ interface Props {
   target?: string;
 }
 
+/** The way to the form that runs other seeds from inside this trial, for a target that can. */
+function FromAMoment({ runId, seq, target }: { runId: string; seq: number; target: string }) {
+  const to = branchFormPath(runId, seq);
+  return useBranchPoints(target) && to !== undefined ? <Link className="button secondary" to={to}>{FROM_A_MOMENT}</Link> : null;
+}
+
 /** What a reader can do from a trial: go to the run's bundle failure, copy the link, copy a summary with no program output. */
 export function TrialActions({ runId, trial, context, target }: Props) {
   const failureId = useRunFailureId(runId);
   const failureHref = failureId === undefined ? undefined : failurePath(failureId);
-  const branchForm = useBranchPoints(target) ? branchFormPath(runId, trial.seq) : undefined;
   const link = (): string => new URL(trialPath(runId, trial.seq) ?? window.location.pathname, window.location.href).href;
   return (
     <div className="row trial-actions">
       {failureHref !== undefined && <Link className="button" to={failureHref}>{LINK_TEXT}</Link>}
-      {branchForm !== undefined && <Link className="button secondary" to={branchForm}>{FROM_A_MOMENT}</Link>}
+      {target !== undefined && <FromAMoment runId={runId} seq={trial.seq} target={target} />}
       <CopyButtons
         items={[
           { label: 'Copy link', text: link },

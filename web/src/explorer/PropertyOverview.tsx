@@ -1,5 +1,5 @@
 import type { PropertyPage, PropertyQuery, PropertyRow } from '../types';
-import { loadMore, propertiesTitle } from '../wording';
+import { loadMore, NOTHING_REPORTED, propertiesTitle } from '../wording';
 import { PropertyFilters } from './PropertyFilters';
 import { PropertyTable } from './PropertyTable';
 import { RunSummary } from './RunSummary';
@@ -24,8 +24,14 @@ export function PropertyOverviewView({ page, rows, query, onQuery, onLoadMore, l
     <section aria-labelledby="properties-title">
       <RunSummary page={page} />
       <h2 id="properties-title">{propertiesTitle(allProperties)}</h2>
-      <PropertyFilters query={query} onQuery={onQuery} />
-      <PropertyTable properties={rows} total={page.total} runId={page.run_id} />
+      {allProperties === 0 ? (
+        <p className="muted">{NOTHING_REPORTED}</p>
+      ) : (
+        <>
+          <PropertyFilters query={query} onQuery={onQuery} />
+          <PropertyTable properties={rows} total={page.total} runId={page.run_id} />
+        </>
+      )}
       {onLoadMore && (
         <p>
           <button type="button" className="secondary" onClick={onLoadMore} disabled={loadingMore}>

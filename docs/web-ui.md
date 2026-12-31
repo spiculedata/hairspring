@@ -76,9 +76,9 @@ The list refreshes by itself every few seconds, and **Load more** adds older row
 
 ### 3. Read a run
 
-![A run page for pubsub-buggy: Failed, a trace of 20 marks that all failed, the buttons Open the failure and Open the first failing trial, a panel of what the run shows and does not show, five tabs and an empty property table.](images/ui/run-properties-light.png)
+![A run page for pubsub-buggy: Failed, a trace of 20 marks that all failed, the buttons Open the failure and Open the first failing trial, a panel of what the run shows and does not show, five tabs, and under Properties a line that says that no trial reported a property.](images/ui/run-properties-light.png)
 
-*A run page, Properties tab. Simulation data: no named properties, so the table is empty.*
+*A run page, Properties tab. Simulation data: no trial reports a property, so there is no table, and the run opens on its Failures tab.*
 
 **The trace** under the title has one mark for each judged trial, in the order they were judged. A trial that did not fail is a
 short grey mark on the line. A failure is a tall red one, with a round head where there is room. A trial with no clear result
@@ -262,7 +262,9 @@ A run page shows the run's title and state, its facts, its trace, what to do nex
 **Output** (a [search of what the trials wrote](#searching-a-runs-output)),
 **Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
 arrive). The chosen tab is kept in the address as `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
-is the plain address `/runs/<run id>`, which also opens on it. An address with an unknown tab name opens Properties.
+is the plain address `/runs/<run id>`, which also opens on it. A failed run of which no trial reported a property opens on **Failures** instead, which
+is then the first tab, and Properties is `?tab=properties`. An address with an unknown tab name opens the first tab. Filters are shown only when there is
+something to filter.
 Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
 has an address of its own, `/runs/<run id>/seeds`, which also holds its filters; `?tab=seeds` leads there too. The selected tab is marked by a bold label and a thicker

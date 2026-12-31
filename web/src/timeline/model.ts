@@ -63,16 +63,16 @@ function spansOf(events: readonly TrialEvent[], plan: FaultPlan | undefined): Fa
 
 /** The times between an event that `opens` and the next that `closes`. */
 function between(events: readonly TrialEvent[], opens: (e: TrialEvent) => boolean, closes: (e: TrialEvent) => boolean): Away[] {
-  const found: Away[] = [];
+  const times: Away[] = [];
   let from: number | undefined;
   for (const e of events) {
     if (from === undefined && opens(e)) from = e.at_ns;
     else if (from !== undefined && closes(e)) {
-      found.push({ from, to: e.at_ns });
+      times.push({ from, to: e.at_ns });
       from = undefined;
     }
   }
-  return from === undefined ? found : [...found, { from }];
+  return from === undefined ? times : [...times, { from }];
 }
 
 /** The test service is the one whose start is the first event, so it comes first; then the services with output of their own, then any other. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RUN_TAB, RUN_TABS, runTabFromSearch, runTabPath, runTabSearch } from './runTabs';
+import { DEFAULT_RUN_TAB, firstRunTab, RUN_TABS, runTabsFrom, runTabFromSearch, runTabPath, runTabSearch } from './runTabs';
 
 describe('runTabFromSearch', () => {
   it('reads each tab from ?tab=', () => {
@@ -41,5 +41,22 @@ describe('runTabPath', () => {
 describe('RUN_TABS', () => {
   it('lists the sections in the order of the design', () => {
     expect(RUN_TABS.map((t) => t.label)).toEqual(['Properties', 'Seeds and trials', 'Output', 'Failures', 'Activity']);
+  });
+});
+
+describe('the first tab', () => {
+  it('is Failures for a failed run without any property, and Properties otherwise', () => {
+    expect(firstRunTab({ failed: true, page: { counts_by_status: {} } })).toBe('failures');
+    expect(firstRunTab({ failed: true, page: { counts_by_status: { violation: 0 } } })).toBe('failures');
+    expect(firstRunTab({ failed: true, page: { counts_by_status: { pass: 2 } } })).toBe('properties');
+    expect(firstRunTab({ failed: false, page: { counts_by_status: {} } })).toBe('properties');
+    expect(firstRunTab({ failed: true, page: undefined })).toBe('properties');
+  });
+
+  it('stands in front, has the plain address, and leaves every other tab reachable', () => {
+    expect(runTabsFrom('failures').map((t) => t.id)[0]).toBe('failures');
+    expect(new Set(runTabsFrom('failures'))).toEqual(new Set(RUN_TABS));
+    expect(runTabPath('run_1', 'failures', 'failures')).toBe('/runs/run_1');
+    for (const { id } of RUN_TABS) expect(runTabFromSearch(runTabSearch(id, 'failures'), 'failures')).toBe(id);
   });
 });

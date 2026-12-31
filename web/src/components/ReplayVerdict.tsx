@@ -4,7 +4,7 @@ import { REPLAY_CAVEAT, REPLAY_NO_ANSWER_CAVEAT, REPLAY_OTHERWISE_CAVEAT } from 
 import { GuestText } from './GuestText';
 import { StatusBadge } from './StatusBadge';
 
-type Replay = Pick<ReplayResult, 'reproduced' | 'inconclusive' | 'other_failure'>;
+type Replay = Omit<ReplayResult, 'steps'>;
 
 const CAVEATS: Readonly<Record<ReplayAnswer, string>> = {
   failedAgain: REPLAY_CAVEAT,

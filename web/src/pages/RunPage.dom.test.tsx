@@ -138,6 +138,21 @@ describe('RunPage tabs', () => {
     expect(screen.getByText('Seed')).toBeTruthy();
   });
 
+  it('opens a failed run that reported no property on its failures, with no filters over nothing', async () => {
+    const empty = { ...page(), counts_by_status: {}, properties: [], total: 0 };
+    const others = serve({ run: { ...run, state: 'failed' }, failures: [failure] });
+    window.history.replaceState({}, '', '/runs/run_1');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/properties') ? json(empty) : others(url))));
+    render(<RunPage id="run_1" />);
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs[0]?.textContent).toContain('Failures');
+    expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tab(/Properties/));
+    expect(window.location.search).toBe('?tab=properties');
+    expect(await screen.findByText(/No trial of this run reported a property/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Filter by id prefix/)).toBeNull();
+  });
+
   it('shows the activity log only on the Activity tab', async () => {
     await mount('?tab=activity');
     expect(screen.getByRole('heading', { level: 2, name: 'Activity' })).toBeTruthy();

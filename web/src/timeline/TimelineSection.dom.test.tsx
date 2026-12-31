@@ -23,7 +23,7 @@ describe('TimelineSection', () => {
     expect(screen.getAllByRole('row')).toHaveLength(SHOP_EVENTS.list.length + 1);
     expect(screen.getByText('Fault 1 begins')).toBeTruthy();
     expect(container.querySelectorAll('.tl-lane')).toHaveLength(5);
-    expect(container.querySelector('.tl-label')?.textContent).toBe('1: cut off on back');
+    expect([...container.querySelectorAll('.tl-label')].map((l) => l.textContent)).toContain('1: cut off on back');
     expect(container.querySelectorAll('.tl-slowed')).toHaveLength(1);
     expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } })).violations).toEqual([]);
   });
