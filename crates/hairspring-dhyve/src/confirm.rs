@@ -1,0 +1,288 @@
+//! Replay and confirmation of a finding of this backend.
+//!
+//! | check | what runs |
+//! |---|---|
+//! | `same_seed_rerun` | the seed again, several times, from one save: the finding's own if it was kept, else a fresh one |
+//! | `bundle_replay`, and a replay on its own | a prepare from the beginning, never a kept save, and the seed once |
+//! | `fixed_control` | the control target from a start of its own, the seed as often as the reruns |
+//! | `strict_verify` | nothing more: the ends of the first two are compared with each other and with the bundle |
+//!
+//! What ran is compared with the bundle before the first VM starts (`compare`). When the same input gives a start whose memory is not
+//! the recorded one, a seed that still fails is the finding again and one that does not shows nothing: it is another run.
+mod checks;
+mod compare;
+mod pace;
+mod start;
+
+use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
+use crate::input_id::InputId;
+use crate::run::{input_now, set_up_target, Machine, NotSetUp, MAX_TRIAL_SECS};
+use crate::session::Session;
+use checks::Checks;
+use compare::{host_of, Host};
+use hairspring_core::bundle::Bundle;
+use hairspring_engine::backend::{Progress, ReplayOptions};
+use hairspring_engine::config::TargetSpec;
+use hairspring_engine::confirm::{CheckKind, CheckResult, CheckStatus, ConfirmRequest};
+use hairspring_engine::report::ReplayOutcome;
+use hairspring_engine::EngineError;
+use pace::{Pace, Stop};
+use start::{Seen, Start};
+use std::time::Duration;
+
+const NEW_START_HIT: &str =
+    "The new start is not the recorded one, and the seed fails the same way from it.";
+const NEW_START_MISS: &str = "The new start is not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed.";
+const START_NOT_KNOWN: &str = "The bundle does not hold the hash of the saved start, so it is not known whether the new start is the recorded one.";
+const ONE_SESSION_NAME: &str = "HAIRSPRING_DHYVE_STAMP is set, and with a fixed session name only one start can be made, so the control could not have one of its own; nothing was run. Unset it to use a control";
+const OLDER_BUNDLE: &str = "the bundle is from an older build and does not hold how the failure ended, so any failure of the seed counts";
+
+/// How a start compares with the one the finding was found from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartIs {
+    Recorded,
+    Other,
+    /// The bundle does not say.
+    NotKnown,
+}
+
+impl StartIs {
+    fn text(self) -> &'static str {
+        match self {
+            StartIs::Recorded => "same",
+            StartIs::Other => "differs",
+            StartIs::NotKnown => "not known",
+        }
+    }
+
+    /// What to say when the seed failed from it as recorded.
+    fn hit_note(self) -> Option<&'static str> {
+        match self {
+            StartIs::Recorded => None,
+            StartIs::Other => Some(NEW_START_HIT),
+            StartIs::NotKnown => Some(START_NOT_KNOWN),
+        }
+    }
+}
+
+/// A finding, and its target made ready to run it again.
+pub(crate) struct Case<'a> {
+    bundle: &'a Bundle,
+    spec: &'a TargetSpec,
+    machine: Machine,
+    input: InputId,
+    host: Host,
+    recorded: Recorded,
+    seed: u64,
+    prepare_seed: u64,
+}
+
+enum NotOpened {
+    Stopped(Stop),
+    Refused(EngineError),
+}
+
+/// Builds what the target runs, and compares it with what the bundle ran. No VM starts.
+fn machine_for(
+    session: &Session,
+    spec: &TargetSpec,
+    pace: &mut Pace,
+) -> Result<Machine, NotOpened> {
+    set_up_target(session, spec, &mut |text| pace.next(text).is_ok()).map_err(|e| match e {
+        NotSetUp::Kind(e) => NotOpened::Refused(e),
+        NotSetUp::Stopped => NotOpened::Stopped(pace.stop().unwrap_or(Stop::Cancelled)),
+        NotSetUp::Failed(text) => NotOpened::Refused(EngineError::Backend(text)),
+    })
+}
+
+/// What the prepare of the finding was given. A bundle of an older build does not say: the prepare of a save that was kept never
+/// had a seed of the run, and any other had the run's first seed, which is the finding's own unless a sweep had gone past it.
+fn prepare_seed_of(bundle: &Bundle) -> u64 {
+    let number = |name: &str| bundle.params.get(name).and_then(|v| v.parse().ok());
+    number(PREPARE_SEED).unwrap_or(if bundle.params.contains_key("checkpoint_kept") {
+        crate::kept::PREPARE_SEED
+    } else {
+        bundle.seed
+    })
+}
+
+impl<'a> Case<'a> {
+    fn open(
+        session: &Session,
+        spec: &'a TargetSpec,
+        bundle: &'a Bundle,
+        allow_environment_change: bool,
+        pace: &mut Pace,
+    ) -> Result<Case<'a>, NotOpened> {
+        if let Some(why) = damaged(bundle) {
+            let text = format!("{why}; nothing was run");
+            return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
+        }
+        let machine = machine_for(session, spec, pace)?;
+        let input = input_now(&machine.session, machine.ready);
+        let host = host_of(bundle, &input, allow_environment_change).map_err(NotOpened::Refused)?;
+        // The recorded limit, so that a seed is not cut sooner than it was.
+        let recorded_secs = bundle
+            .params
+            .get(TRIAL_TIMEOUT)
+            .and_then(|v| v.parse().ok());
+        let timeout_secs = recorded_secs
+            .unwrap_or(machine.timeout_secs)
+            .clamp(1, MAX_TRIAL_SECS);
+        machine.session.say(input.start_line());
+        Ok(Case {
+            bundle,
+            spec,
+            machine: Machine {
+                session: machine
+                    .session
+                    .with_trial_cap(Duration::from_secs(timeout_secs)),
+                timeout_secs,
+                ..machine
+            },
+            input,
+            host,
+            recorded: Recorded::of(bundle),
+            seed: bundle.seed,
+            prepare_seed: prepare_seed_of(bundle),
+        })
+    }
+
+    /// Compares the memory of `start` with that of the save the finding was found from.
+    fn start_is(&self, start: &Start) -> StartIs {
+        let hashes = self.bundle.params.get("checkpoint_sha256");
+        match hashes.and_then(|hashes| hashes.split(',').next()) {
+            None | Some("") => StartIs::NotKnown,
+            Some(memory) if memory == start.memory() => StartIs::Recorded,
+            Some(_) => StartIs::Other,
+        }
+    }
+
+    /// Why a seed that does not fail from a start shows nothing, if it shows nothing.
+    fn open_miss(&self, start: StartIs) -> Option<String> {
+        let start = match start {
+            StartIs::Recorded => None,
+            StartIs::Other => Some(NEW_START_MISS.to_string()),
+            StartIs::NotKnown => Some(format!(
+                "{START_NOT_KNOWN} A seed that does not fail shows nothing then."
+            )),
+        };
+        match (start, self.host.note()) {
+            (Some(start), Some(host)) => Some(format!("{start} {host}")),
+            (start, host) => start.or(host),
+        }
+    }
+}
+
+/// The kinds of check `req` asks for, in the order they run.
+fn asked(control: Option<&TargetSpec>, req: &ConfirmRequest) -> Vec<CheckKind> {
+    let mut kinds = vec![CheckKind::SameSeedRerun, CheckKind::BundleReplay];
+    if control.is_some() {
+        kinds.push(CheckKind::FixedControl);
+    }
+    if req.strict_verify {
+        kinds.push(CheckKind::StrictVerify);
+    }
+    kinds
+}
+
+fn skipped(kind: CheckKind, stop: Stop) -> CheckResult {
+    CheckResult::new(kind, CheckStatus::Skipped).with_detail("skipped", stop.text())
+}
+
+pub(crate) fn confirm(
+    session: &Session,
+    spec: &TargetSpec,
+    control: Option<&TargetSpec>,
+    bundle: &Bundle,
+    req: &ConfirmRequest,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Vec<CheckResult>, EngineError> {
+    if control.is_some_and(|c| c.kind.backend_id() != crate::BACKEND_ID) {
+        return Err(EngineError::InvalidRequest(
+            "the control target runs on another backend, so it is not a control".to_string(),
+        ));
+    }
+    if control.is_some() && session.host.session_stamp.is_some() {
+        return Err(EngineError::InvalidRequest(ONE_SESSION_NAME.to_string()));
+    }
+    let mut pace = Pace::new(Some(req.wall()), progress);
+    let kinds = asked(control, req);
+    let case = match Case::open(
+        session,
+        spec,
+        bundle,
+        req.allow_environment_change,
+        &mut pace,
+    ) {
+        Ok(case) => case,
+        Err(NotOpened::Refused(e)) => return Err(e),
+        Err(NotOpened::Stopped(stop)) => {
+            return Ok(kinds.into_iter().map(|k| skipped(k, stop)).collect())
+        }
+    };
+    let mut checks = Checks::new(&case, session, req.reruns);
+    let results = kinds.into_iter().map(|kind| {
+        if let Some(stop) = pace.stop() {
+            return checks.skipped(kind, stop);
+        }
+        let done = match (kind, control) {
+            (CheckKind::SameSeedRerun, _) => checks.reruns(&mut pace),
+            (CheckKind::BundleReplay, _) => checks.replay(&mut pace),
+            (CheckKind::FixedControl, Some(control)) => checks.control(control, &mut pace),
+            _ => checks.strict_verify(&mut pace),
+        };
+        done.unwrap_or_else(|stop| checks.skipped(kind, stop))
+    });
+    Ok(results.map(CheckResult::bounded).collect())
+}
+
+/// Replays `bundle` once from a prepare of its own.
+pub(crate) fn replay(
+    session: &Session,
+    spec: &TargetSpec,
+    bundle: &Bundle,
+    options: ReplayOptions,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<ReplayOutcome, EngineError> {
+    let cancelled = |stop: Stop| EngineError::Backend(stop.text().to_string());
+    let mut pace = Pace::new(None, progress);
+    let allow = options.allow_environment_change;
+    let case = Case::open(session, spec, bundle, allow, &mut pace).map_err(|e| match e {
+        NotOpened::Refused(e) => e,
+        NotOpened::Stopped(stop) => cancelled(stop),
+    })?;
+    let mut start = Start::fresh(&case.machine, case.prepare_seed, &mut pace)
+        .map_err(cancelled)?
+        .map_err(EngineError::Backend)?;
+    let start_is = case.start_is(&start);
+    let mut warnings: Vec<String> = Vec::new();
+    warnings.extend(case.host.note());
+    if !case.recorded.says_how_it_ended() {
+        warnings.push(OLDER_BUNDLE.to_string());
+    }
+    let outcome = match start.run(case.seed) {
+        Seen::NoAnswer(why) => ReplayOutcome::new(false, Vec::new())
+            .with_inconclusive(format!("the seed gave no answer: {why}")),
+        Seen::Ended(end) => match case.recorded.mismatch(&end) {
+            None => {
+                warnings.extend(start_is.hit_note().map(String::from));
+                ReplayOutcome::new(true, Vec::new())
+            }
+            Some(miss) => {
+                let missed = ReplayOutcome::new(false, Vec::new());
+                let missed = match case.open_miss(start_is) {
+                    Some(open) => missed.with_inconclusive(open),
+                    None => missed,
+                };
+                match miss {
+                    Miss::NoFailure => missed,
+                    Miss::Other(how) => missed.with_other_failure(how),
+                }
+            }
+        },
+    };
+    Ok(outcome
+        .with_environment_changed(matches!(case.host, Host::Changed(_)))
+        .with_warnings(warnings))
+}

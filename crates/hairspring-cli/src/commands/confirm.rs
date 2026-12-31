@@ -249,7 +249,7 @@ pub(super) fn write_interrupted(err: &mut dyn Write, stored: bool) -> CmdResult<
     };
     writeln!(
         err,
-        "hairspring: interrupted; any check still running was stopped and its Hermit processes were killed ({kept})"
+        "hairspring: interrupted; any check still running was stopped and what it had started was ended ({kept})"
     )?;
     Ok(crate::EXIT_INTERRUPTED)
 }
@@ -263,7 +263,7 @@ pub fn run(
     if let Err(e) = interrupt::install_sigint_handler() {
         writeln!(
             err,
-            "warning: cannot catch Ctrl-C ({e}); it will end hairspring without stopping Hermit"
+            "warning: cannot catch Ctrl-C ({e}); it will end hairspring without ending what a check has started"
         )?;
     }
     let req = request(args);
