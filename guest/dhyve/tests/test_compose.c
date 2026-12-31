@@ -128,25 +128,33 @@ static void memory(void)
 	{
 		const long long S = 1000000000LL;
 		hs_memory_watch w;
-		long long kills;
+		long long own;
+		long long guests;
 
+#define LOOK(l, k, at) (a.limit = (l), a.kills = (k), hs_memory_look(&w, &a, (at), &own, &guests))
 		memset(&w, 0, sizeof(w));
-		a.limit = a.kills = 0;
-		CHECK(hs_memory_look(&w, &a, 5 * S, &kills) == 0);
-		a.kills = 1;
-		CHECK(hs_memory_look(&w, &a, 6 * S, &kills) == 'g' && kills == 1);
-		a.limit = 1; /* both counts at once */
-		a.kills = 3;
-		CHECK(hs_memory_look(&w, &a, 7 * S, &kills) == 'l' && kills == 2);
-		a.limit = 2; /* the look fell between the two */
-		CHECK(hs_memory_look(&w, &a, 8 * S, &kills) == 0);
-		a.kills = 4;
-		CHECK(hs_memory_look(&w, &a, 8 * S + S / 10, &kills) == 'l' && kills == 1);
-		CHECK(hs_memory_look(&w, &a, 9 * S, &kills) == 0);
-		a.limit = 3; /* met, and nothing was killed for it; much later the guest is short */
-		CHECK(hs_memory_look(&w, &a, 10 * S, &kills) == 0);
-		a.kills = 5;
-		CHECK(hs_memory_look(&w, &a, 20 * S, &kills) == 'g' && kills == 1);
+		LOOK(0, 0, 5 * S);
+		CHECK(own == 0 && guests == 0);
+		LOOK(0, 1, 6 * S);
+		CHECK(own == 0 && guests == 1);
+		LOOK(2, 3, 7 * S); /* both counts at once */
+		CHECK(own == 2 && guests == 0);
+		LOOK(3, 5, 8 * S); /* one for its limit, one that the guest took, in the same look */
+		CHECK(own == 1 && guests == 1);
+		LOOK(4, 5, 9 * S); /* the look fell between the two */
+		CHECK(own == 0 && guests == 0);
+		LOOK(4, 6, 9 * S + S / 10);
+		CHECK(own == 1 && guests == 0);
+		LOOK(4, 7, 9 * S + S / 5); /* a moment later, but that limit has had its kill */
+		CHECK(own == 0 && guests == 1);
+		LOOK(5, 7, 10 * S); /* met, and nothing was killed for it; much later the guest is short */
+		LOOK(5, 8, 20 * S);
+		CHECK(own == 0 && guests == 1);
+#undef LOOK
+		CHECK(hs_kmsg_guest_kill("3,812,9000,-;Out of memory: Killed process 71 (eat) total-vm:1kB\n"));
+		CHECK(!hs_kmsg_guest_kill("3,812,9000,-;Memory cgroup out of memory: Killed process 71 (Out of memory) total-vm:1kB\n"));
+		CHECK(!hs_kmsg_guest_kill("12,812,9000,-;Out of memory: Killed process 71\n")); /* a program wrote it */
+		CHECK(!hs_kmsg_guest_kill("Out of memory") && !hs_kmsg_guest_kill("") && !hs_kmsg_guest_kill("3,1"));
 	}
 }
 

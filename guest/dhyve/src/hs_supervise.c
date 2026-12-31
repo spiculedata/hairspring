@@ -22,7 +22,9 @@
  *   HS_CUT <n>                                the output of service n is cut from here on
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, or n/network> <detail>    after the save: start, end, stop, cut, heal
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
- *   HS_OOM, HS_EXIT <code> <signal>           as in hs-launch; HS_EXIT is the test service's and comes last */
+ *   HS_OOM                                    something was killed because the whole guest was short of memory: said when it is seen, before
+ *                                             the HS_SVC_END that it led to. It counts more than any HS_SVC_OOM line
+ *   HS_EXIT <code> <signal>                   as in hs-launch; it is the test service's and comes last */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -93,6 +95,7 @@ typedef struct {
 	hs_memory_watch memory;
 	int events_fd;    /* its memory.events when it has a limit of its own, else -1: becomes ready at a kill */
 	int ooms_said;
+	long long own_kills; /* its processes that were killed for its own limit */
 	unsigned failures;
 	pid_t check; /* a health check that is running, or 0 */
 	int check_fd;
@@ -118,6 +121,7 @@ static unsigned char g_cut[HS_PLAN_SERVICES][HS_PLAN_NETWORKS]; /* cables that a
 static unsigned long long g_seq;
 static int g_vmstat = -1;
 static long long g_oom_before;
+static int g_kmsg = -1;             /* the kernel's log, read from the start of the services on */
 static long long g_limit_kills; /* kills since then that were for a service's own limit */
 
 static long long now_ns(void)
@@ -386,6 +390,7 @@ static void read_check(service *s)
 }
 
 static void look_at_memory(int n);
+static void say_if_short(void);
 
 /* Waits up to ns for output, for a process to end or for a memory kill, and reads what is there. 1 when there was something to read. */
 static int pump(long long ns)
@@ -420,6 +425,7 @@ static int pump(long long ns)
 		if (pf[k].revents != 0) {
 			if (who[k].i == 3) { /* at once: the service may remove its files in a moment */
 				look_at_memory(who[k].n);
+				say_if_short();
 				continue;
 			}
 			got = 1;
@@ -467,7 +473,13 @@ static unsigned long long file_bytes(int n)
 	return files >= 0 ? (unsigned long long)files : g_plan.services[n].memory;
 }
 
-/* What a service's cgroup says about kills since the last look: says it, once for each look. */
+static void say_oom(int n, const char *line)
+{
+	if (g_svc[n].ooms_said++ < OOMS_SAID)
+		say(line);
+}
+
+/* What a service's cgroup says about kills since the last look: says it, one line of each kind for each look. */
 static void look_at_memory(int n)
 {
 	char path[64];
@@ -475,8 +487,8 @@ static void look_at_memory(int n)
 	char line[96];
 	hs_memory now;
 	size_t got;
-	long long kills;
-	int verdict;
+	long long own;
+	long long guests;
 
 	if (!g_svc[n].prepared)
 		return;
@@ -493,30 +505,71 @@ static void look_at_memory(int n)
 	text[got] = '\0';
 	if (hs_memory_parse(text, &now) != 0)
 		return;
-	verdict = hs_memory_look(&g_svc[n].memory, &now, now_ns(), &kills);
-	if (verdict != 0) {
-		if (verdict == 'l')
-			g_limit_kills += kills;
-		if (verdict == 'l')
-			(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d limit %llu %llu", n, file_bytes(n), g_plan.services[n].memory);
-		else
-			(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d guest", n);
-		if (g_svc[n].ooms_said++ < OOMS_SAID)
-			say(line);
+	hs_memory_look(&g_svc[n].memory, &now, now_ns(), &own, &guests);
+	g_limit_kills += own;
+	g_svc[n].own_kills += own;
+	if (own != 0) {
+		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d limit %llu %llu", n, file_bytes(n), g_plan.services[n].memory);
+		say_oom(n, line);
+	}
+	if (guests != 0) {
+		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d guest", n);
+		say_oom(n, line);
 	}
 }
 
-/* Something was killed because the whole guest was short of memory. The kernel's count has every kill in it, so those for a service's
- * own limit are looked up first. */
+/* Reads on in the kernel's log. 1 when it has said, now or before, that it killed for want of memory in the whole guest, or when records
+ * were lost and it may have. */
+static int kernel_said_short(void)
+{
+	static int said;
+	char record[8192];
+	ssize_t n;
+
+	for (;;) {
+		n = read(g_kmsg, record, sizeof(record) - 1);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && errno == EPIPE) { /* overwritten before it was read; the next read goes on after the gap */
+			said = 1;
+			continue;
+		}
+		if (n < 0 && errno != EAGAIN)
+			said = 1;
+		if (n <= 0)
+			return said;
+		record[n] = '\0';
+		said |= hs_kmsg_guest_kill(record);
+	}
+}
+
+/* Something was killed because the whole guest was short of memory. Two witnesses, and one is enough: the kernel's count has more kills in
+ * it than services met limits of their own (which are looked up first), or its log says so. The counts alone are not
+ * enough: the kernel often counts the limit more than once for one kill, and when the guest takes a process of that service just then it
+ * looks like another of its own. (The service's line can say `limit` for it; for the host HS_OOM counts more.) In doubt the
+ * answer is yes: no verdict, never a pass. */
 static int guest_was_short(void)
 {
 	long long now = hs_read_oom(g_vmstat);
 	int n;
 
-	if (g_oom_before >= 0 && now > g_oom_before)
-		for (n = 0; n < g_plan.nservices; n++)
-			look_at_memory(n);
-	return g_oom_before >= 0 && now - g_oom_before > g_limit_kills;
+	if (g_oom_before < 0 || now == g_oom_before)
+		return 0;
+	for (n = 0; n < g_plan.nservices; n++)
+		look_at_memory(n);
+	return kernel_said_short() || now < 0 || now - g_oom_before > g_limit_kills;
+}
+
+/* HS_OOM, once in a trial, and as soon as it is known: a trial whose time runs out does not come to its end, and the host must not take a
+ * service that the guest killed for one that failed. */
+static void say_if_short(void)
+{
+	static int said;
+
+	if (!g_trial || said || !guest_was_short())
+		return;
+	said = 1;
+	say("HS_OOM");
 }
 
 /* ---- giving up ---- */
@@ -933,6 +986,7 @@ static int service_ended(int n, int status)
 	finish_output(s);
 	never_pick_helpers();
 	look_at_memory(n);
+	say_if_short();
 	(void)snprintf(text, sizeof(text), "HS_SVC_END %d %d", n, code);
 	say(text);
 	(void)snprintf(text, sizeof(text), "%d", code);
@@ -1026,9 +1080,24 @@ static int set_up_guest(void)
 	for (n = 0; n < g_plan.nnetworks; n++)
 		if (hs_net_bridge(n) != 0)
 			return report_fail("network", errno);
-	if (mkdir(HS_RUN, 0755) != 0)
+	if (mkdir(HS_RUN, 0755) != 0 || hs_box_shared() != 0)
 		return report_fail("run-folder", errno);
 	return 0;
+}
+
+/* A box could not be set up. When its process went without a word it may have been for memory: what a volume starts with is copied by the
+ * service's own process, and counts against its limit. */
+static int box_failed(int n, hs_word *w)
+{
+	if (strcmp(w->stage, "box") == 0) {
+		if (guest_was_short())
+			return stop_run("oom-before-ready", 0);
+		if (g_svc[n].own_kills != 0) {
+			(void)snprintf(w->stage, sizeof(w->stage), "setup-memory");
+			w->err = ENOMEM;
+		}
+	}
+	return stop_run_for(n, w->stage, "service-setup", w->err);
 }
 
 static int start_or_fail(int n)
@@ -1036,7 +1105,7 @@ static int start_or_fail(int n)
 	hs_word w;
 
 	if (set_up_box(n, &w) != 0)
-		return stop_run_for(n, w.stage, "service-setup", w.err);
+		return box_failed(n, &w);
 	if (start_program(n, "", &w) != 0)
 		return stop_run_for(n, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
 	if (g_plan.services[n].has_health && hs_agenda_add(&g_agenda, now_ns() + HEALTH_EVERY_NS, DO_HEALTH, n) != 0)
@@ -1144,7 +1213,7 @@ static int reach_ready(void)
 	int rc;
 
 	if (set_up_box(g_plan.test, &w) != 0)
-		return stop_run_for(g_plan.test, w.stage, "service-setup", w.err);
+		return box_failed(g_plan.test, &w);
 	(void)pump(0);
 	rc = reap(&done, &status);
 	if (rc != 0)
@@ -1288,8 +1357,7 @@ static int trial(unsigned off)
 	kill_all();
 	for (n = 0; n < g_plan.nservices; n++)
 		look_at_memory(n);
-	if (guest_was_short())
-		say("HS_OOM");
+	say_if_short();
 	if (WIFSIGNALED(status))
 		sig = WTERMSIG(status);
 	else
@@ -1329,7 +1397,12 @@ static int run_mode(unsigned off)
 	g_own_pids = open("/proc/self/ns/pid", O_RDONLY | O_CLOEXEC);
 	if (g_vmstat < 0 || g_own_pids < 0)
 		return report_fail("proc", errno);
+	g_kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (g_kmsg < 0 || lseek(g_kmsg, 0, SEEK_END) < 0)
+		return report_fail("kernel-log", errno);
 	g_oom_before = hs_read_oom(g_vmstat);
+	if (g_oom_before < 0)
+		return report_fail("proc", EIO);
 	if (write_word("/proc/self/oom_score_adj", "-1000") != 0) /* a memory kill takes a service, never the one who reports it */
 		return report_fail("oom-score", errno);
 	rc = set_up_guest();

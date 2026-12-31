@@ -167,20 +167,31 @@ long long hs_memory_files(const char *text)
 
 #define LIMIT_KEPT_NS 1000000000LL
 
-int hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *kills)
+void hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *own, long long *guests)
 {
-	int verdict;
+	long long kills = now->kills - w->seen.kills;
 
-	if (now->limit != w->limit) {
-		w->limit = now->limit;
+	if (now_ns - w->limit_ns > LIMIT_KEPT_NS)
+		w->unspent = 0;
+	if (now->limit > w->seen.limit) {
+		w->unspent += now->limit - w->seen.limit;
 		w->limit_ns = now_ns;
 	}
-	*kills = now->kills - w->at_kill.kills;
-	if (*kills <= 0)
-		return 0;
-	verdict = now->limit > w->at_kill.limit && now_ns - w->limit_ns <= LIMIT_KEPT_NS ? 'l' : 'g';
-	w->at_kill = *now;
-	return verdict;
+	w->seen = *now;
+	*own = kills <= 0 ? 0 : kills < w->unspent ? kills : w->unspent;
+	*guests = kills <= 0 ? 0 : kills - *own;
+	w->unspent -= *own;
+}
+
+int hs_kmsg_guest_kill(const char *record)
+{
+	static const char SAYS[] = "Out of memory";
+	const char *text = strchr(record, ';');
+	char *end;
+	unsigned long level = strtoul(record, &end, 10);
+
+	/* `level,number,time,flags;text`. The kernel's own have a level below 8; what a program writes there never does. */
+	return text != NULL && end != record && *end == ',' && level < 8 && strncmp(text + 1, SAYS, sizeof(SAYS) - 1) == 0;
 }
 
 int hs_agenda_add(hs_agenda *a, long long when_ns, int kind, int arg)

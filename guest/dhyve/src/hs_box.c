@@ -180,6 +180,16 @@ static int own_files(const hs_plan *p, int n)
 	return 0;
 }
 
+#define CONTROLLERS "/sys/fs/cgroup/cgroup.controllers"
+#define CONTROLLERS_SAID HS_RUN "/controllers"
+
+/* What a box reads as its cgroup.controllers. The guest has `memory` and `pids` only (see the supervisor), but a Java machine takes no
+ * notice of a memory limit unless `cpuset` and `cpu` are named too. Their own files are not there, which reads as no limit: true. */
+int hs_box_shared(void)
+{
+	return write_text(CONTROLLERS_SAID, "cpuset cpu memory pids\n");
+}
+
 int hs_box_prepare(const hs_plan *p, int n, hs_word *w)
 {
 	const hs_service *s = &p->services[n];
@@ -334,6 +344,7 @@ typedef struct {
 
 static source g_sources[HS_PLAN_MOUNTS];
 static int g_own[3];
+static int g_controllers;
 static const char *const OWN_FROM[3] = {"hosts", "hostname", "resolv"};
 static const char *const OWN_TO[3] = {"/etc/hosts", "/etc/hostname", "/etc/resolv.conf"};
 
@@ -344,6 +355,9 @@ static void open_sources(const hs_box *b)
 	char path[128];
 	int i;
 
+	g_controllers = tree_fd(CONTROLLERS_SAID);
+	if (g_controllers < 0)
+		give_up(b, "box-source");
 	for (i = 0; i < 3; i++) {
 		(void)snprintf(path, sizeof(path), HS_RUN "/s%d/%s", b->n, OWN_FROM[i]);
 		g_own[i] = tree_fd(path);
@@ -440,7 +454,7 @@ static void mount_all(const hs_box *b)
 		if (i < s->nmounts)
 			(void)close(g_own[k]);
 		else if (attach(g_own[k], OWN_TO[k], 0) != 0)
-			give_up(b, "box-names");
+			give_up(b, errno == EROFS ? "etc-readonly" : "box-names"); /* a read-only mount on /etc without a file to put it on */
 	}
 	for (i = 0; i < s->nmounts; i++) /* last: a mount below one of these needs its folder made first */
 		if (s->mounts[i].kind == HS_MOUNT_TMPFS && s->mounts[i].readonly && make_readonly(AT_FDCWD, s->mounts[i].path) != 0)
@@ -450,7 +464,7 @@ static void mount_all(const hs_box *b)
 /* As in a container: the kernel's settings can be read, not changed. */
 static int protect_proc(void)
 {
-	static const char *const PATHS[] = {"/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus", "/proc/fs"};
+	static const char *const PATHS[] = {"/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus", "/proc/fs", "/proc/dynamic_debug/control"};
 	size_t i;
 
 	for (i = 0; i < sizeof(PATHS) / sizeof(PATHS[0]); i++) {
@@ -744,8 +758,9 @@ void hs_box_child(const hs_box *b)
 		errno = f.err;
 		give_up(b, f.stage);
 	}
-	/* Its own part of the cgroup tree and nothing above it, read only: programs such as a Java machine read their limit there. */
-	if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL) != 0)
+	/* Its own part of the cgroup tree and nothing above it, read only: programs such as a Java machine read their memory limit there. */
+	if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL) != 0 ||
+	    attach(g_controllers, CONTROLLERS, 1) != 0)
 		give_up(b, "cgroup-mount");
 	if (!had_tmp && rmdir("/tmp") != 0) /* an image without /tmp has none in a container either */
 		give_up(b, "tmp");

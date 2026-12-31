@@ -57,15 +57,20 @@ int hs_memory_parse(const char *text, hs_memory *m);
 
 /* What has been seen of one service's kills. Starts as zeros. */
 typedef struct {
-	hs_memory at_kill;  /* the counts at the last kill that was seen */
-	long long limit;    /* the last count of `oom` */
-	long long limit_ns; /* and when it was first seen */
+	hs_memory seen;
+	long long unspent;  /* times it met its limit for which no kill has been seen yet */
+	long long limit_ns; /* when the last of those was seen */
 } hs_memory_watch;
 
-/* Takes in one look. What was killed since the last one: 0 nothing, 'g' the whole guest was short of memory, 'l' the service met its
- * own limit; *kills is how many. The kernel counts the limit first and the kill a moment later, and a look can fall between the two:
- * so a limit that was met is kept in mind, but not for long, because now and then nothing needs to be killed for it. */
-int hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *kills);
+/* Takes in one look: how many of its processes were killed since the last one for its own limit, and how many because the whole guest
+ * was short. No more are its own than the times it met its limit. The kernel counts the limit first and the kill a moment later, and a
+ * look can fall between the two, so a limit that was met is kept in mind; but not for long, for now and then nothing is killed for it. */
+void hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *own, long long *guests);
+
+/* A record of the kernel's log (what one read of /dev/kmsg gives): 1 when it says that a process was killed because the whole guest was
+ * short of memory. The kernel writes one for each such kill, however many there are. A program cannot write one that counts. */
+int hs_kmsg_guest_kill(const char *record);
+
 /* The bytes of files in the text of a cgroup's memory.stat, or -1 when they are not there. Every file of a guest is in memory. */
 long long hs_memory_files(const char *text);
 

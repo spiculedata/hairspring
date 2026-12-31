@@ -4,15 +4,17 @@ FUNCTION ONLY. QEMU shows that boxes, networks, order, health checks and reports
 whether a run repeats: time here is the computer's own, there is no save and no restore, and the trial simply goes on after HS_READY.
 
   qemu_compose.py --image-dir DIR --kernel VMLINUZ --qemu QEMU --base BASE.cpio --scratch SCRATCH [--only CASE,...] [--jobs N]
-                  [--postgres ROOTFS.tar]
+                  [--postgres ROOTFS.tar] [--java ROOTFS.tar,...] [--go GO]
 DIR is the output of build_image.sh run with --compose and --test-programs. BASE is the base archive the image was built from (its
 busybox goes into the test images). --jobs: boots side by side, 1 to 4. --postgres: `docker export` of a linux/amd64 postgres image;
-without it the case with a real database is skipped, and says so."""
+without it the case with a real database is skipped, and says so. The same for --java (images with Java in /opt/java/openjdk)
+and --go (a Go compiler)."""
 import argparse
 import concurrent.futures
 import json
 import os
 import re
+import subprocess
 import sys
 import tarfile
 
@@ -235,7 +237,7 @@ def memory_kill_of_the_whole_guest(a):
     ]), [a.image], off="preempt", memory="384M", timeout=400)
     c = r["console"]
     return (ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 guest"] and c.our("HS_SVC_END") == ["HS_SVC_END 0 137"]
-            and c.our(after=True)[-2] == "HS_OOM"), r
+            and c.our("HS_OOM") == ["HS_OOM"] and c.at("HS_OOM") < c.at("HS_SVC_END 0 137")), r
 
 
 @case
@@ -290,6 +292,115 @@ def its_own_limit_before_the_save_is_no_shortage(a):
     ]), [a.image], timeout=400)
     c = r["console"]
     return ended(c, 0) and limit_kill(c, 32 << 20, files=False), r
+
+
+@case
+def a_shortage_is_said_before_the_trial_ends(a):
+    # the test never ends and the trial's time runs out: the service that the guest killed must not look like one that failed
+    r = boot(a, "oom-no-end", plan([], [
+        service("svc", sh("while [ ! -e /v/go ]; do sleep 1; done; exec /hs-compose-case eat 4000"), mounts=["volume v /v rw"]),
+        service("check", sh("touch /v/go; " + FOREVER), test=True, mounts=["volume v /v rw"]),
+    ]), [a.image], timeout=90)
+    c = r["console"]
+    return (r["timed_out"] and c.our("HS_OOM") == ["HS_OOM"] and c.our("HS_SVC_END") == ["HS_SVC_END 0 137"]
+            and 0 < c.at("HS_OOM") < c.at("HS_SVC_END 0 137")), dict(r, out=c.our("HS_", after=True))
+
+
+def limit_then_guest(a, name, ms):
+    """Service 0 loses one process to its own limit, and `ms` later one to a shortage of the whole guest while it is within its limit.
+    HS_OOM has to be there: without it this is a pass or a finding. The second HS_SVC_OOM line may say `limit` when the kills are close:
+    the kernel often counts the limit more than once for one kill, and then only its log knows better."""
+    v = ["volume v /v rw"]
+    r = boot(a, name, plan([], [
+        service("victim", ["/hs-compose-case", "victim", str(ms)], mounts=v, memory=24 << 20),
+        service("press", ["/hs-compose-case", "press"], mounts=v),
+        service("check", sh("touch /v/go; n=0; while [ ! -e /v/killed ] && [ $n -lt 150 ]; do sleep 1; n=$((n+1)); done; sleep 1; echo fine"), test=True, mounts=v),
+    ]), [a.image], timeout=400, off="preempt")
+    c = r["console"]
+    out = c.of(0)
+    apart = int(out[1].split()[-1]) if len(out) == 2 else -1
+    ok = (ended(c, 0) and out[:1] == ["first 9"] and len(out) == 2 and out[1].startswith("second 9 ") and c.of(2) == ["fine"]
+          and c.our("HS_OOM") == ["HS_OOM"] and c.our("HS_SVC_OOM 0 limit"))
+    return ok, dict(r, out=[out, c.our("HS_SVC_OOM"), c.our("HS_OOM")]), apart
+
+
+@case
+def a_shortage_of_the_guest_after_an_own_limit(a):
+    ok, r, apart = limit_then_guest(a, "limit-guest", 3000)
+    return ok and apart >= 3000 and "HS_SVC_OOM 0 guest" in r["console"].our("HS_SVC_OOM"), r
+
+
+@case
+def a_shortage_within_a_second_of_an_own_limit(a):
+    for i in range(8):  # on a busy computer the guest is sometimes too slow for this
+        ok, r, apart = limit_then_guest(a, f"limit-guest-now{i}", 0)
+        if not ok or 0 <= apart < 1000:
+            return ok, r
+    return False, dict(r, error="the two kills were never within a second")
+
+
+@case
+def a_volume_that_does_not_fit_the_limit(a):
+    # what a volume starts with is copied by the service's own process, and counts
+    img = busybox_image(a.busybox).file("data/big", b"x" * (40 << 20))
+    r = boot(a, "limit-volume", plan([], [
+        service("small", sh(FOREVER), mounts=["volume v /data rw"], memory=16 << 20),
+        service("check", ["true"], test=True),
+    ]), [img], timeout=300)
+    c = r["console"]
+    return no_start(c, "service-setup 12") and c.our("HS_SVC_FAIL") == ["HS_SVC_FAIL 0 setup-memory 12"], dict(r, out=c.our("HS_"))
+
+
+@case
+def a_read_only_etc_without_a_hosts_file(a):
+    r = boot(a, "etc-readonly", plan([], [service("check", ["true"], test=True, mounts=["bind 0 /etc ro"])]), [a.image], binds=[Tree().file("passwd", "")])
+    c = r["console"]
+    return no_start(c, "service-setup 30") and c.our("HS_SVC_FAIL") == ["HS_SVC_FAIL 0 etc-readonly 30"], dict(r, out=c.our("HS_"))
+
+
+@case
+def kernel_settings_cannot_be_changed(a):
+    files = "/proc/sys/kernel/core_pattern /proc/sysrq-trigger /proc/dynamic_debug/control /sys/fs/cgroup/cgroup.controllers"
+    r = boot(a, "proc", plan([], [service("check", sh("for f in " + files + "; do [ -e $f ] || echo no $f; (echo > $f) 2>&1 | sed 's/.*: //'; done; cat /sys/fs/cgroup/cgroup.controllers"), test=True)]), [a.image])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["Read-only file system"] * 4 + ["cpuset cpu memory pids"], dict(r, out=c.of(0))
+
+
+# ---- ordinary programs that ask the kernel for much ----
+
+@case
+def go_programs_of_64_and_32_bits(a):
+    if not a.go:
+        return None, {"error": "no --go compiler given"}
+    img = busybox_image(a.busybox)
+    for arch in ("amd64", "386"):
+        out = os.path.join(a.scratch, "go-" + arch)
+        subprocess.run([a.go, "build", "-trimpath", "-o", out, os.path.join(HERE, "..", "programs", "hs_go_case.go")], check=True, cwd=a.scratch,
+                       env=dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0", GOTOOLCHAIN="local", GOFLAGS="-p=4"))
+        with open(out, "rb") as f:
+            img.file("go-" + arch, f.read(), 0o755)
+    r = boot(a, "go", plan([], [service("check", sh("/go-amd64 && /go-386"), test=True)]), [img], timeout=300)
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == [w for g in ("amd64", "386") for w in (f"{g} threads 140 child", f"{g} http ok <nil>")], dict(r, out=c.of(0) + c.of(0, "E"))
+
+
+@case
+def java_sees_the_limit(a):
+    # the limit is 1 GiB in a guest of 3 GiB: a Java machine that takes no notice makes its heap a quarter of the guest and is killed
+    if not a.java:
+        return None, {"error": "no --java image given"}
+    seen = []
+    for i, tar in enumerate(a.java.split(",")):
+        cmd = ("$(ls -d /opt/java/openjdk/bin/java) -XshowSettings:all -version 2>&1 | "
+               "grep -E '^openjdk|Max. Heap|Memory Limit|Effective CPU|Provider'")
+        r = boot(a, f"java{i}", plan([], [service("check", sh(cmd), test=True, memory=1 << 30)]), [image_from_tar(tar)], timeout=600, memory="3072M", off="preempt")
+        c = r["console"]
+        out = c.of(0)
+        heap = [l.split(":")[-1].strip() for l in out if "Max. Heap" in l]
+        cpus = [l.split(":")[-1].strip() for l in out if "Effective CPU" in l]
+        seen.append(ended(c, 0) and len(heap) == 1 and heap[0].endswith("M") and float(heap[0][:-1]) <= 256 and cpus == ["1"])
+        print("java", i, json.dumps(out), flush=True)
+    return all(seen), dict(r, out=[seen, heap, cpus])
 
 
 # ---- a service that tries to get out, or to speak for the supervisor ----
@@ -695,6 +806,8 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--jobs", type=int, default=1, choices=range(1, 5))
     ap.add_argument("--postgres", default="")
+    ap.add_argument("--java", default="")
+    ap.add_argument("--go", default="")
     a = ap.parse_args()
     a.image_dir, a.kernel, a.qemu, a.base, a.scratch = (os.path.abspath(x) for x in (a.image_dir, a.kernel, a.qemu, a.base, a.scratch))
     os.makedirs(a.scratch, exist_ok=True)

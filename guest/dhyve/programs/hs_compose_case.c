@@ -191,6 +191,103 @@ static void __attribute__((noreturn)) fill(void)
 		(void)pause();
 }
 
+static void take_one_mib(void)
+{
+	void *p = mmap(NULL, 1u << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (p != MAP_FAILED)
+		memset(p, 1, 1u << 20);
+}
+
+static void put(const char *path)
+{
+	int fd = open(path, O_WRONLY | O_CREAT, 0666);
+
+	if (fd >= 0)
+		(void)close(fd);
+}
+
+static void wait_for(const char *path)
+{
+	while (access(path, F_OK) != 0)
+		(void)usleep(10000);
+}
+
+/* Has two children: one holds 8 MiB, the other takes more until it is killed for the service's own limit. `ms` later the first becomes the
+ * guest's first choice. With `press`. */
+static void __attribute__((noreturn)) victim(int ms)
+{
+	long long first;
+	int status = 0;
+	pid_t holds;
+	pid_t takes;
+	int i;
+
+	wait_for("/v/go");
+	holds = fork();
+	if (holds == 0) {
+		int fd = open("/proc/self/oom_score_adj", O_WRONLY);
+
+		for (i = 0; i < 8; i++)
+			take_one_mib();
+		put("/v/holds");
+		wait_for("/v/first");
+		(void)usleep((useconds_t)ms * 1000u);
+		if (fd < 0 || write(fd, "1000", 4) != 4)
+			_exit(1);
+		put("/v/held");
+		for (;;)
+			(void)pause();
+	}
+	wait_for("/v/holds");
+	wait_for("/v/near");
+	takes = fork();
+	if (takes == 0)
+		for (;;)
+			take_one_mib();
+	(void)waitpid(takes, &status, 0);
+	first = now_ms();
+	put("/v/first");
+	printf("first %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+	(void)fflush(stdout);
+	(void)waitpid(holds, &status, 0);
+	printf("second %d after %lld\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0, now_ms() - first);
+	(void)fflush(stdout);
+	put("/v/killed");
+	for (;;)
+		(void)pause();
+}
+
+static long available_mib(void)
+{
+	char line[128];
+	long kib = -1;
+	FILE *f = fopen("/proc/meminfo", "r");
+
+	while (f != NULL && fgets(line, sizeof(line), f) != NULL)
+		if (sscanf(line, "MemAvailable: %ld", &kib) == 1)
+			break;
+	if (f != NULL)
+		(void)fclose(f);
+	return kib / 1024;
+}
+
+/* Leaves the guest just enough for `victim`, and takes the rest when that holds its part. */
+static void __attribute__((noreturn)) press(void)
+{
+	wait_for("/v/holds");
+	while (available_mib() > 30)
+		take_one_mib();
+	put("/v/near");
+	wait_for("/v/held");
+	while (access("/v/killed", F_OK) != 0)
+		take_one_mib();
+	printf("pressed\n");
+	(void)fflush(stdout);
+	for (;;)
+		(void)pause();
+}
+
 static int eat(size_t mib)
 {
 	size_t i;
@@ -228,6 +325,10 @@ int main(int argc, char **argv)
 		return 0;
 	if (argc == 2 && strcmp(argv[1], "crash") == 0)
 		*(volatile int *)0 = 1;
+	if (argc == 3 && strcmp(argv[1], "victim") == 0)
+		victim(v);
+	if (argc == 2 && strcmp(argv[1], "press") == 0)
+		press();
 	if (argc == 3 && strcmp(argv[1], "eat") == 0)
 		return eat((size_t)v);
 	return 2;
