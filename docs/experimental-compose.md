@@ -189,6 +189,8 @@ file gets its name only once it is whole.
 - `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
   `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
 - Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`, or at or below `/run/hairspring`.
+- A service with something read-only mounted at `/run` needs an empty folder `hairspring` in it, because the guest puts the seed at
+  `/run/hairspring/seed`. Without one the start is refused, and the error says so.
 
 **The most there can be:** 32 services, 16 networks, 4096 arguments and variables in all, 512 mounts, secrets and configs in all,
 64 groups for a user, 256 `extra_hosts` in all, and files that fit in 3072 MiB of memory.
