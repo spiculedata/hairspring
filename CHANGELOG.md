@@ -31,8 +31,8 @@
 - Experimental, off by default: other seeds can be run from a chosen moment of a finished trial of a dhyve target with
   `branch_points = true`. `hairspring branch RUN --trial N --at COUNT` (or `--after-line TEXT`) repeats the trial, checks that it is the same run, saves
   the machine at that point and runs `--seeds` others from there, as a run of its own; `GET` and `POST /api/runs/{id}/points`
-  do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points`, and with the VM module in use today the command
-  is refused with an error that says so. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
+  do the same over HTTP. It needs a guest image built with `build_image.sh --branch-points` and a VM module that this version can use to save
+  at a chosen moment; none is released yet, and without one the command is refused with an error that says so. Not yet shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`. Without the
   setting nothing changes: images, input ids and results stay as they are.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.

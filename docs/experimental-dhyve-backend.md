@@ -686,9 +686,9 @@ hand when no run is going on.
 
 - A guest image whose launcher takes a new seed: build it with `guest/dhyve/build_image.sh --branch-points`. The guest kit does not have it,
   and a run of such a target with another image is refused before a VM starts.
-- A VM module that this version can use to save at a chosen moment. The module in use today is not one: with it the command makes the machine
+- A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
   ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
-  and ordinary runs work with either.
+  and ordinary runs do not need it.
 - A single program with a `rootfs`. A Compose project (`kind = "compose"`) cannot be branched from yet, and the setting is refused there.
 - The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
   its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
