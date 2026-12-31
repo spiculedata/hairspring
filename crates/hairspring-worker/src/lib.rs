@@ -278,6 +278,7 @@ fn execute(
         budget: job.budget,
         mode: job.mode,
         finding_sink: None,
+        branch: job.branch.clone(),
     };
     inputs::report(api, engine, worker_id, secret, job);
     let interrupted = Cell::new(false);

@@ -26,7 +26,7 @@ export function FailurePage({ id }: { id: string }) {
   const [replay, setReplay] = useState<ReplayResult>();
   const [replayError, setReplayError] = useState<string>();
   useReportMissing(detail.notFound);
-  const refusals = useRefusals(detail.data?.record.target);
+  const refusals = useRefusals(detail.data?.record.target, detail.data?.bundle);
 
   if (detail.notFound) return <NotFound what="failure" />;
   if (detail.error) return <LoadFailed what="this failure" message={detail.error} network={detail.networkError} retries={false} />;

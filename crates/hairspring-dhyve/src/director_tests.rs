@@ -44,6 +44,7 @@ impl Env {
             mode,
             run_log: self.log(),
             restore: (mode == Mode::Restore).then(|| RestoreScanKeys {
+                kind: crate::wire::Kind::Ready,
                 stop_seq: 3,
                 branch_count: 1000,
                 vtime_ns: 5,

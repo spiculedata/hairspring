@@ -72,6 +72,7 @@ fn engine_with_wall(
             branch_limit: None,
             checkpoint_at: None,
             ready_timeout_secs: None,
+            branch_points: false,
             backend: None,
         },
         budget: Budget {

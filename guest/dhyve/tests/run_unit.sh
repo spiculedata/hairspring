@@ -8,7 +8,7 @@ OUT=${TMPDIR:-/tmp}/hs-unit.$$
 mkdir -p "$OUT"
 trap 'rm -rf "$OUT"' EXIT
 fail=0
-for t in frame rng args tree ready autogroup fields; do
+for t in frame rng args tree ready autogroup fields branch; do
 	case "$t" in
 	frame) srcs="$HERE/../src/hs_frame.c" ;;
 	rng) srcs="$HERE/../src/hs_rng.c" ;;
@@ -17,9 +17,10 @@ for t in frame rng args tree ready autogroup fields; do
 	ready) srcs="$HERE/../src/hs_ready.c" ;;
 	autogroup) srcs="$HERE/../src/hs_autogroup.c" ;;
 	fields) srcs="$HERE/../src/hs_fields.c $HERE/../src/hs_ready.c" ;;
+	branch) srcs="$HERE/../src/hs_branch.c $HERE/../src/hs_ready.c $HERE/../src/hs_rng.c" ;;
 	esac
 	libs=""
-	[ "$t" = rng ] && libs="-lm"
+	{ [ "$t" = rng ] || [ "$t" = branch ]; } && libs="-lm"
 	$CC -std=c11 -O1 -Wall -Wextra -Werror -o "$OUT/test_$t" "$HERE/test_$t.c" $srcs $libs
 	if [ "$t" = tree ]; then
 		"$OUT/test_$t" "$HERE/tree_fixtures.txt" || fail=1

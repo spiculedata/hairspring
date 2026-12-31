@@ -3,6 +3,7 @@
 //! to people and to AI agents, so every field is bounded and stripped of control characters.
 use crate::{ServiceError, MAX_BUNDLE_BYTES};
 use hairspring_core::bundle::Bundle;
+use hairspring_engine::branch::{is_input_id, BranchReceipt, SavedPoint, MAX_BRANCH_LEVELS};
 use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome, RunStatus, Step};
 use hairspring_engine::sweep::MAX_FAILURE_ROWS;
 
@@ -213,6 +214,28 @@ pub fn check_more_failures(outcome: &RunOutcome, is_sweep: bool) -> Result<(), S
     Ok(())
 }
 
+/// What a worker says of the save its seeds started from, or `None` when it is not in the form such a record has. The
+/// lines of a repeated trial are never part of a stored result.
+pub fn saved_point(point: &SavedPoint) -> Option<SavedPoint> {
+    let whole_id = point.input_id.len() == MAX_INPUT_ID_CHARS && is_input_id(&point.input_id);
+    let receipt_ok = point.branch.as_ref().is_none_or(|b| {
+        input_id(&b.run_id).is_some()
+            && (1..=MAX_BRANCH_LEVELS).contains(&b.steps.len())
+            && b.steps.iter().all(|s| {
+                s.behaviour.len() <= MAX_INPUT_ID_CHARS
+                    && s.behaviour.bytes().all(|c| c.is_ascii_alphanumeric())
+            })
+    });
+    (whole_id && receipt_ok).then(|| SavedPoint {
+        branch: point.branch.as_ref().map(|b| BranchReceipt {
+            line: b.line.as_deref().map(public_text),
+            ..b.clone()
+        }),
+        lines: Vec::new(),
+        ..point.clone()
+    })
+}
+
 /// Returns a bounded, sanitised copy of `outcome`, or an error if it breaks the limits.
 pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, ServiceError> {
     if outcome.inconclusive > outcome.trials || outcome.distinct_schedules > outcome.trials {
@@ -274,6 +297,7 @@ pub fn outcome(outcome: &RunOutcome, run_target: &str) -> Result<RunOutcome, Ser
         sweep: None,
         // The server works the seed coverage out from the rows it holds, as it does the summary.
         coverage: None,
+        saved_point: outcome.saved_point.as_ref().and_then(saved_point),
         ..outcome.clone().without_properties()
     })
 }
@@ -291,6 +315,44 @@ mod tests {
         assert_eq!(public_text("a\nb\u{202E}c"), "a b c");
         let exact = "x".repeat(MAX_MESSAGE_CHARS);
         assert_eq!(public_text(&exact), exact);
+    }
+
+    #[test]
+    fn a_saved_point_that_is_not_in_its_form_is_not_kept() {
+        use hairspring_engine::branch::ReachedStep;
+        let good = SavedPoint {
+            input_id: "ab".repeat(32),
+            save_count: 9,
+            branch: Some(BranchReceipt {
+                run_id: "run_0123".into(),
+                trial: 0,
+                checked: true,
+                same_devices: true,
+                steps: vec![ReachedStep {
+                    seed: 1,
+                    branches: 5,
+                    behaviour: "b1".into(),
+                }],
+                line: Some("a\nb".into()),
+            }),
+            lines: vec![],
+        };
+        let kept = saved_point(&good).unwrap();
+        assert_eq!(kept.branch.unwrap().line.as_deref(), Some("a b"));
+        let without = |change: fn(&mut BranchReceipt)| {
+            let mut bad = good.clone();
+            change(bad.branch.as_mut().unwrap());
+            saved_point(&bad)
+        };
+        assert_eq!(without(|b| b.run_id = "run 1\u{202e}".into()), None);
+        assert_eq!(without(|b| b.run_id = String::new()), None);
+        assert_eq!(without(|b| b.steps.clear()), None);
+        assert_eq!(without(|b| b.steps[0].behaviour = "b 1".into()), None);
+        let short = SavedPoint {
+            input_id: "abab".into(),
+            ..good.clone()
+        };
+        assert_eq!(saved_point(&short), None);
     }
 
     #[test]

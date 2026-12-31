@@ -50,6 +50,16 @@ describe('FailurePage and what the backend can do', () => {
     expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy();
   });
 
+  it('offers neither for a finding of a branch, whatever the backend can do', async () => {
+    vi.spyOn(api, 'failure').mockResolvedValue({ ...failure, bundle: 'hairspring-bundle v2\nparam.branch_of=run_a/1\nseed=5\n' });
+    vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true, confirm: true }))]);
+    render(<FailurePage id="f_abc" />);
+    expect(await screen.findByText(/its bundle cannot be replayed/)).toBeTruthy();
+    expect(await screen.findByText(/its bundle cannot be confirmed/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
+    expect(document.body.textContent).not.toContain('hairspring confirm');
+  });
+
   it('says a slow confirmation takes minutes, and does not name Hermit, where the backend states its own limit', async () => {
     vi.spyOn(api, 'targets').mockResolvedValue([{ ...target(can({ replay: true, confirm: true })), confirm_wall_secs: 1800 }]);
     render(<FailurePage id="f_abc" />);
