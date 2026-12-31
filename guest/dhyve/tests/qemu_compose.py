@@ -248,6 +248,12 @@ def memory_kill_before_the_save(a):
     return no_start(c, "oom-before-ready 0") and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 guest"], r
 
 
+def limit_kill(c, limit, files):
+    """One kill for the own limit of service 0, with files above a tenth of the limit or not."""
+    ooms = [l.split() for l in c.our("HS_SVC_OOM")]
+    return len(ooms) == 1 and ooms[0][:3] == ["HS_SVC_OOM", "0", "limit"] and int(ooms[0][4]) == limit and (int(ooms[0][3]) * 10 > limit) == files and int(ooms[0][3]) >= 0
+
+
 @case
 def memory_kill_by_the_services_own_limit(a):
     # the guest has plenty: only the service's process goes, the service and the test go on, and the service can read its limit
@@ -260,19 +266,20 @@ def memory_kill_by_the_services_own_limit(a):
     ]), [a.image], timeout=400)
     c = r["console"]
     return (ended(c, 0) and c.of(0, after=True) == ["child gone"] and c.of(0, after=False) == [str(limit), "0::/"] and c.of(1) == ["max", "ro"]
-            and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"] and not c.our("HS_OOM") and not c.our("HS_SVC_END")), dict(r, out=[c.of(0, after=False), c.of(0), c.of(1)])
+            and limit_kill(c, limit, files=False) and not c.our("HS_OOM") and not c.our("HS_SVC_END")), dict(r, out=[c.of(0, after=False), c.of(0), c.of(1)])
 
 
 @case
 def files_count_against_the_limit(a):
-    # all files are in memory here: what a service writes counts, and unlike on a disk nothing can be written back to make room
+    # all files are in memory here: what a service writes counts, and unlike on a disk nothing can be written back to make room. The
+    # line says how much it was at the kill, although the service removes the file right after.
     r = boot(a, "limit-files", plan([], [
-        service("small", sh("dd if=/dev/zero of=/f bs=1M count=100 2>/dev/null; echo dd $?; touch /done; " + FOREVER), memory=32 << 20,
+        service("small", sh("dd if=/dev/zero of=/f bs=1M count=100 2>/dev/null; echo dd $?; rm /f; touch /done; " + FOREVER), memory=32 << 20,
                 health=(1000, 60, 0, ["test", "-e", "/done"])),
         service("check", ["true"], test=True),
     ]), [a.image], timeout=400)
     c = r["console"]
-    return ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"] and c.of(0) == ["dd 137"], dict(r, out=c.of(0))
+    return ended(c, 0) and limit_kill(c, 32 << 20, files=True) and c.of(0) == ["dd 137"], dict(r, out=[c.of(0), c.our("HS_SVC_OOM")])
 
 
 @case
@@ -282,7 +289,7 @@ def its_own_limit_before_the_save_is_no_shortage(a):
         service("check", ["true"], test=True),
     ]), [a.image], timeout=400)
     c = r["console"]
-    return ended(c, 0) and c.our("HS_SVC_OOM") == ["HS_SVC_OOM 0 limit"], r
+    return ended(c, 0) and limit_kill(c, 32 << 20, files=False), r
 
 
 # ---- a service that tries to get out, or to speak for the supervisor ----

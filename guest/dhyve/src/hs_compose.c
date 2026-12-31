@@ -158,11 +158,29 @@ int hs_memory_parse(const char *text, hs_memory *m)
 	return count_after(text, "oom", &m->limit) != 0 || count_after(text, "oom_kill", &m->kills) != 0 ? -1 : 0;
 }
 
-int hs_memory_verdict(const hs_memory *before, const hs_memory *now)
+long long hs_memory_files(const char *text)
 {
-	if (now->kills <= before->kills)
+	long long bytes;
+
+	return count_after(text, "file", &bytes) == 0 ? bytes : -1;
+}
+
+#define LIMIT_KEPT_NS 1000000000LL
+
+int hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *kills)
+{
+	int verdict;
+
+	if (now->limit != w->limit) {
+		w->limit = now->limit;
+		w->limit_ns = now_ns;
+	}
+	*kills = now->kills - w->at_kill.kills;
+	if (*kills <= 0)
 		return 0;
-	return now->limit > before->limit ? 'l' : 'g';
+	verdict = now->limit > w->at_kill.limit && now_ns - w->limit_ns <= LIMIT_KEPT_NS ? 'l' : 'g';
+	w->at_kill = *now;
+	return verdict;
 }
 
 int hs_agenda_add(hs_agenda *a, long long when_ns, int kind, int arg)

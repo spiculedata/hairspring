@@ -15,7 +15,10 @@
  *   HS_SVC_WAIT <n>                           before the save, once a minute: the start still waits for this one
  *   HS_SVC_END <n> <code>                     a service ended by itself (128 + signal when killed); never the test service, never one
  *                                             that the supervisor stopped
- *   HS_SVC_OOM <n> guest|limit                a process of it was killed for memory: the whole guest's, or its own limit
+ *   HS_SVC_OOM <n> guest                      a process of it was killed because the whole guest was short of memory
+ *   HS_SVC_OOM <n> limit <files> <limit>      a process of it was killed for the service's own limit; in bytes, its files at that moment
+ *                                             (they are in memory here and count, unlike on a disk) and the limit. Files that
+ *                                             could not be read are given as the limit, which the host takes for "not the service's doing"
  *   HS_CUT <n>                                the output of service n is cut from here on
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, or n/network> <detail>    after the save: start, end, stop, cut, heal
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
@@ -72,6 +75,7 @@
 #define PIPE_ROUNDS 5          /* of those, at an end: more than the largest pipe a service can make (1 MiB) */
 #define WAIT_SAID_NS (60000 * MS)
 #define HEALTH_KEEP 2048       /* the end of a health check's output, shown when the service never becomes healthy */
+#define OOMS_SAID 10           /* lines about memory kills of one service: one that starts killed workers again would fill the console */
 #define HEALTH_TIMED_OUT 124
 #define HEALTH_NOT_STARTED 125
 
@@ -86,7 +90,9 @@ typedef struct {
 	int fd[2];
 	hs_lines lines[2];
 	long long started_ns;
-	hs_memory memory; /* at the last look */
+	hs_memory_watch memory;
+	int events_fd;    /* its memory.events when it has a limit of its own, else -1: becomes ready at a kill */
+	int ooms_said;
 	unsigned failures;
 	pid_t check; /* a health check that is running, or 0 */
 	int check_fd;
@@ -379,14 +385,16 @@ static void read_check(service *s)
 	}
 }
 
-/* Waits up to ns for output or for a process to end, and reads what is there. 1 when there was something to read. */
+static void look_at_memory(int n);
+
+/* Waits up to ns for output, for a process to end or for a memory kill, and reads what is there. 1 when there was something to read. */
 static int pump(long long ns)
 {
-	struct pollfd pf[HS_PLAN_SERVICES * 3];
+	struct pollfd pf[HS_PLAN_SERVICES * 4];
 	struct {
 		int n;
-		int i; /* 0 output, 1 errors, 2 health check */
-	} who[HS_PLAN_SERVICES * 3];
+		int i; /* 0 output, 1 errors, 2 health check, 3 memory kills */
+	} who[HS_PLAN_SERVICES * 4];
 	struct timespec ts = {(time_t)(ns / 1000000000LL), (long)(ns % 1000000000LL)};
 	nfds_t count = 0;
 	nfds_t k;
@@ -395,13 +403,13 @@ static int pump(long long ns)
 	int i;
 
 	for (n = 0; n < g_plan.nservices; n++)
-		for (i = 0; i < 3; i++) {
-			int fd = i < 2 ? g_svc[n].fd[i] : g_svc[n].check_fd;
+		for (i = 0; i < 4; i++) {
+			int fd = i < 2 ? g_svc[n].fd[i] : i == 2 ? g_svc[n].check_fd : g_svc[n].events_fd;
 
 			if (fd < 0)
 				continue;
 			pf[count].fd = fd;
-			pf[count].events = POLLIN;
+			pf[count].events = i < 3 ? POLLIN : POLLPRI;
 			pf[count].revents = 0;
 			who[count].n = n;
 			who[count++].i = i;
@@ -410,6 +418,10 @@ static int pump(long long ns)
 		return 0;
 	for (k = 0; k < count; k++)
 		if (pf[k].revents != 0) {
+			if (who[k].i == 3) { /* at once: the service may remove its files in a moment */
+				look_at_memory(who[k].n);
+				continue;
+			}
 			got = 1;
 			if (who[k].i < 2)
 				read_output(&g_svc[who[k].n], who[k].i);
@@ -439,32 +451,59 @@ static void finish_output(service *s)
 
 /* ---- memory kills ---- */
 
+/* The bytes of its files now. When they cannot be read: as many as its limit, so that nobody blames the service on a guess. */
+static unsigned long long file_bytes(int n)
+{
+	static char text[16384];
+	char path[64];
+	size_t got;
+	long long files = -1;
+
+	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/memory.stat", n);
+	if (read_text(path, text, sizeof(text) - 1, &got) == 0) {
+		text[got] = '\0';
+		files = hs_memory_files(text);
+	}
+	return files >= 0 ? (unsigned long long)files : g_plan.services[n].memory;
+}
+
 /* What a service's cgroup says about kills since the last look: says it, once for each look. */
 static void look_at_memory(int n)
 {
 	char path[64];
 	char text[512];
-	char line[64];
+	char line[96];
 	hs_memory now;
 	size_t got;
+	long long kills;
 	int verdict;
 
 	if (!g_svc[n].prepared)
 		return;
 	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/memory.events", n);
-	if (read_text(path, text, sizeof(text) - 1, &got) != 0)
+	if (g_svc[n].events_fd >= 0) { /* a read of this one also makes it wait for the next event */
+		ssize_t r = pread(g_svc[n].events_fd, text, sizeof(text) - 1, 0);
+
+		if (r < 0)
+			return;
+		got = (size_t)r;
+	} else if (read_text(path, text, sizeof(text) - 1, &got) != 0) {
 		return;
+	}
 	text[got] = '\0';
 	if (hs_memory_parse(text, &now) != 0)
 		return;
-	verdict = hs_memory_verdict(&g_svc[n].memory, &now);
+	verdict = hs_memory_look(&g_svc[n].memory, &now, now_ns(), &kills);
 	if (verdict != 0) {
 		if (verdict == 'l')
-			g_limit_kills += now.kills - g_svc[n].memory.kills;
-		(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d %s", n, verdict == 'l' ? "limit" : "guest");
-		say(line);
+			g_limit_kills += kills;
+		if (verdict == 'l')
+			(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d limit %llu %llu", n, file_bytes(n), g_plan.services[n].memory);
+		else
+			(void)snprintf(line, sizeof(line), "HS_SVC_OOM %d guest", n);
+		if (g_svc[n].ooms_said++ < OOMS_SAID)
+			say(line);
 	}
-	g_svc[n].memory = now;
 }
 
 /* Something was killed because the whole guest was short of memory. The kernel's count has every kill in it, so those for a service's
@@ -619,7 +658,11 @@ static int set_up_box(int n, hs_word *w)
 
 			(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/memory.max", n);
 			(void)snprintf(bytes, sizeof(bytes), "%llu", g_plan.services[n].memory);
-			if (write_word(path, bytes) != 0) {
+			if (write_word(path, bytes) == 0) {
+				(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/memory.events", n);
+				s->events_fd = open(path, O_RDONLY | O_CLOEXEC);
+			}
+			if (s->events_fd < 0) {
 				(void)snprintf(w->stage, sizeof(w->stage), "memory");
 				w->err = errno;
 				return -1;
@@ -1273,7 +1316,7 @@ static int run_mode(unsigned off)
 	if (rc != 0)
 		return rc;
 	for (n = 0; n < HS_PLAN_SERVICES; n++)
-		g_svc[n].fd[0] = g_svc[n].fd[1] = g_svc[n].check_fd = -1;
+		g_svc[n].fd[0] = g_svc[n].fd[1] = g_svc[n].check_fd = g_svc[n].events_fd = -1;
 	hs_share_init(&g_share, g_plan.nservices, g_plan.test);
 	if (hs_autogroup_off(HS_AUTOGROUP_PATH) != 0)
 		return report_fail("autogroup", errno);

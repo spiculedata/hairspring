@@ -120,19 +120,34 @@ static void shares(void)
 static void memory(void)
 {
 	hs_memory a;
-	hs_memory b;
 
 	CHECK(hs_memory_parse("low 0\nhigh 0\nmax 4\noom 1\noom_kill 2\noom_group_kill 0\n", &a) == 0 && a.limit == 1 && a.kills == 2);
 	CHECK(hs_memory_parse("low 0\noom_kill 2\n", &a) != 0 && hs_memory_parse("", &a) != 0);
-	a.limit = a.kills = 0;
-	b = a;
-	CHECK(hs_memory_verdict(&a, &b) == 0);
-	b.kills = 1;
-	CHECK(hs_memory_verdict(&a, &b) == 'g');
-	b.limit = 1;
-	CHECK(hs_memory_verdict(&a, &b) == 'l');
-	b.kills = 0;
-	CHECK(hs_memory_verdict(&a, &b) == 0);
+	CHECK(hs_memory_files("anon 10\nfile 104857600\nkernel 5\nfile_mapped 7\n") == 104857600 && hs_memory_files("file 0\n") == 0);
+	CHECK(hs_memory_files("anon 10\nfile_mapped 7\n") == -1 && hs_memory_files("") == -1);
+	{
+		const long long S = 1000000000LL;
+		hs_memory_watch w;
+		long long kills;
+
+		memset(&w, 0, sizeof(w));
+		a.limit = a.kills = 0;
+		CHECK(hs_memory_look(&w, &a, 5 * S, &kills) == 0);
+		a.kills = 1;
+		CHECK(hs_memory_look(&w, &a, 6 * S, &kills) == 'g' && kills == 1);
+		a.limit = 1; /* both counts at once */
+		a.kills = 3;
+		CHECK(hs_memory_look(&w, &a, 7 * S, &kills) == 'l' && kills == 2);
+		a.limit = 2; /* the look fell between the two */
+		CHECK(hs_memory_look(&w, &a, 8 * S, &kills) == 0);
+		a.kills = 4;
+		CHECK(hs_memory_look(&w, &a, 8 * S + S / 10, &kills) == 'l' && kills == 1);
+		CHECK(hs_memory_look(&w, &a, 9 * S, &kills) == 0);
+		a.limit = 3; /* met, and nothing was killed for it; much later the guest is short */
+		CHECK(hs_memory_look(&w, &a, 10 * S, &kills) == 0);
+		a.kills = 5;
+		CHECK(hs_memory_look(&w, &a, 20 * S, &kills) == 'g' && kills == 1);
+	}
 }
 
 static void agenda(void)

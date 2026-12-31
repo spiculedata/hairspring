@@ -54,8 +54,20 @@ typedef struct {
 
 /* The text of a cgroup's memory.events. 0, or -1 when a count is not there. */
 int hs_memory_parse(const char *text, hs_memory *m);
-/* What was killed since: 0 nothing, 'g' the whole guest was short of memory, 'l' the service met its own limit. */
-int hs_memory_verdict(const hs_memory *before, const hs_memory *now);
+
+/* What has been seen of one service's kills. Starts as zeros. */
+typedef struct {
+	hs_memory at_kill;  /* the counts at the last kill that was seen */
+	long long limit;    /* the last count of `oom` */
+	long long limit_ns; /* and when it was first seen */
+} hs_memory_watch;
+
+/* Takes in one look. What was killed since the last one: 0 nothing, 'g' the whole guest was short of memory, 'l' the service met its
+ * own limit; *kills is how many. The kernel counts the limit first and the kill a moment later, and a look can fall between the two:
+ * so a limit that was met is kept in mind, but not for long, because now and then nothing needs to be killed for it. */
+int hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, long long *kills);
+/* The bytes of files in the text of a cgroup's memory.stat, or -1 when they are not there. Every file of a guest is in memory. */
+long long hs_memory_files(const char *text);
 
 /* ---- what to do at a later moment ---- */
 
