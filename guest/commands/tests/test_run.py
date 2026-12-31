@@ -150,10 +150,11 @@ class NewSeed(unittest.TestCase):
             seed = os.path.join(d, "seed")
             with open(seed, "w") as f:
                 f.write("7\n")
-            change = f"if [ $HAIRSPRING_START -gt 40 ]; then echo 8 > {seed}.n; mv {seed}.n {seed}; fi; echo saw $HAIRSPRING_SEED"
-            code, out, _ = run("--for", "1500ms", "--parallel", change, "--anytime", "true", seed=5,
-                               env={"HAIRSPRING_SEED_FILE": seed})
-            self.assertEqual(code, 0, out)
+            # `$$`: copies of the command run side by side, and with one new file for all the seed file could be empty for a moment.
+            change = f"if [ $HAIRSPRING_START -gt 40 ]; then echo 8 > {seed}.$$; mv {seed}.$$ {seed}; fi; echo saw $HAIRSPRING_SEED"
+            code, out, err = run("--for", "1500ms", "--parallel", change, "--anytime", "true", seed=5,
+                                    env={"HAIRSPRING_SEED_FILE": seed})
+            self.assertEqual(code, 0, out + err)
             self.assertIn("seed 7,", out)
             before, after = out.split("a new seed: 8")
             self.assertIn("saw 7", before)
