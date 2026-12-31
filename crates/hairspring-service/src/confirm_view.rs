@@ -2,7 +2,7 @@
 //! `guest`, which is untrusted like every other text that starts outside this process.
 use crate::{Result, ServiceError};
 use hairspring_engine::confirm::{
-    standing, CheckCounts, CheckKind, CheckResult, CheckStatus, FindingStatus,
+    answer_of, standing, CheckCounts, CheckKind, CheckResult, CheckStatus, FindingStatus,
 };
 use hairspring_store::CheckRecord;
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,23 @@ pub struct FailureChecks {
     /// The checks of that confirmation ran in the environment the bundle recorded, and it still matched.
     pub environment_pinned: bool,
     pub checks: Vec<CheckView>,
+}
+
+impl FailureChecks {
+    /// What the newest confirmation shows taken alone, whatever the earlier ones left. `None` when a check of it gave no
+    /// answer, did not run or is of a kind this build does not know.
+    pub fn answer_of_newest(&self) -> Option<FindingStatus> {
+        let newest = &self.checks.last()?.confirmation_id;
+        let own = self.checks.iter().filter(|c| c.confirmation_id == *newest);
+        let results: Option<Vec<CheckResult>> = own
+            .map(|c| {
+                let result =
+                    CheckResult::new(CheckKind::parse(&c.kind)?, CheckStatus::parse(&c.status)?);
+                Some(result.with_detail_fields(c.guest.detail.clone()))
+            })
+            .collect();
+        answer_of(&results?)
+    }
 }
 
 /// A failure's standing in one line, for lists and the run page.

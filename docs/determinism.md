@@ -434,12 +434,15 @@ environment carries `HERMIT_LOG`, cannot be confirmed (a clear error, nothing ru
 path.
 
 **The finding.** Its state is derived from the stored checks alone, and from ONE confirmation: the newest that
-finished (nothing skipped), or, when none did, the newest that got an answer before it was cut, with its skipped checks
-counting for nothing. A confirmation in which a check is `inconclusive` is passed over when its other checks show nothing
+finished (nothing skipped), or, when none finished with an answer, the newest that got one before it was cut, with its
+skipped checks counting for nothing. A confirmation in which a check is `inconclusive` is passed over when its other checks show nothing
 against the finding so far and nothing beyond it. A rerun or a replay that missed, or a control that failed, always counts
 against a finding on the ladder. After `not_reproducible` only a rerun or a replay that shows the failure counts, and after
 `control_failed` only a miss or a control that passed. A confirmation that is passed over is stored and listed;
-`hairspring confirm` then says that it changed nothing, shows its checks and exits 3, whatever the finding is. Checks
+`hairspring confirm` then says that it changed nothing and shows its checks. The exit code comes from the checks of the
+confirmation just made and from nothing before it: 1 when they confirm or verify the failure, 0 when they say
+`not_reproducible`, else 3. It is also 3 when one of them gave no answer or did not run, for example a strict verify that
+was asked for and could not run, whatever the finding is. Checks
 taken at different times are never mixed, so an old strict verify does not lift a newer confirmation to `verified`, a
 newer cancelled confirmation does not revert a finished one, and "under the recorded environment" needs the reruns
 and the replay of that same confirmation (the same identity, unchanged).

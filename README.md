@@ -148,7 +148,7 @@ hairspring serve                             # web UI, REST API and MCP at http:
 | 0 | The failure did **not** come back on the machine it was recorded on |
 | 1 | The failure came back |
 | 2 | An error |
-| 3 | Inconclusive: the failure did not come back but the environment has changed, or a check could not run. This does not mean the bug is fixed |
+| 3 | Inconclusive: the failure did not come back but the environment has changed, or a check could not run or gave no answer. This does not mean the bug is fixed |
 
 ### What PASSED, FAILED and INCONCLUSIVE mean
 

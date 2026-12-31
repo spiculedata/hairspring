@@ -1,5 +1,6 @@
 //! The text `hairspring confirm` prints for one confirmation: a line per check with its command and notes, the finding,
 //! and what the environment says about it.
+use hairspring_engine::confirm::FindingStatus;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
@@ -16,14 +17,32 @@ pub(super) struct CheckLine {
 
 const ENVIRONMENT_DIFFERS: &str = "environment differs";
 
-/// The exit code of a finding: 1 when it repeats, 0 when it did not on the environment it was recorded in, 3 for every
-/// state that shows nothing about whether the bug is fixed.
-pub(super) fn exit_code(finding: &str) -> i32 {
-    match finding {
-        "confirmed" | "verified" => crate::EXIT_VIOLATION,
-        "not_reproducible" => crate::EXIT_OK,
+/// The exit code of a confirmation, from what its own checks show and nothing before them: 1 when the failure repeats, 0
+/// when it did not on the environment it was recorded in, 3 when that says nothing about whether the bug is fixed, or when a
+/// check gave no answer or did not run (`None`).
+pub(super) fn exit_code(answer: Option<FindingStatus>) -> i32 {
+    match answer {
+        Some(FindingStatus::Confirmed | FindingStatus::Verified) => crate::EXIT_VIOLATION,
+        Some(FindingStatus::NotReproducible) => crate::EXIT_OK,
         _ => crate::EXIT_INCONCLUSIVE,
     }
+}
+
+/// Said when `finding` alone would make a reader expect another exit code than the 3 of a check without an answer.
+pub(super) fn write_no_answer(
+    out: &mut dyn Write,
+    answer: Option<FindingStatus>,
+    finding: &str,
+) -> io::Result<()> {
+    let alone = FindingStatus::parse(finding);
+    if answer.is_none() && exit_code(alone) != crate::EXIT_INCONCLUSIVE {
+        writeln!(
+            out,
+            "a check of this confirmation gave no answer or did not run, so it exits {}",
+            crate::EXIT_INCONCLUSIVE
+        )?;
+    }
+    Ok(())
 }
 
 fn explanation(finding: &str) -> &'static str {

@@ -146,6 +146,14 @@ fn has_answer(checks: &[CheckResult]) -> bool {
     any(checks, CheckStatus::Pass) || any(checks, CheckStatus::Fail)
 }
 
+/// What one confirmation shows taken alone, whatever came before it. `None` when a check of it gave no answer or did not
+/// run, or when it has no checks: then it is not the whole answer that was asked for.
+pub fn answer_of(checks: &[CheckResult]) -> Option<FindingStatus> {
+    let is_whole =
+        !checks.is_empty() && finished(checks) && !any(checks, CheckStatus::Inconclusive);
+    is_whole.then(|| finding_status(checks))
+}
+
 /// Whether one of the checks answers against `before` or beyond it. Asked only of a confirmation in which another check
 /// gave no answer, which must not change the finding by what it lacks.
 fn says_more(before: FindingStatus, checks: &[CheckResult]) -> bool {
@@ -187,16 +195,16 @@ fn rung(status: FindingStatus) -> u8 {
 /// that gave no answer never takes a finding back.
 ///
 /// A confirmation that did not finish (cancelled, or out of time) cannot revert an earlier finished one, with one
-/// exception: a check of it that ran and failed (a real miss, whatever was skipped after it) counts. When none finished,
-/// the newest that got an answer before it was cut is read, with its skipped checks counting for nothing. When none gave
-/// an answer, the finding is a candidate, and the confirmation named is the newest that finished, or the newest.
+/// exception: a check of it that ran and failed (a real miss, whatever was skipped after it) counts. When none finished
+/// with an answer, the newest that got one before it was cut is read, with its skipped checks counting for nothing. When none gave
+/// an answer at all, the finding is a candidate, and the confirmation named is the newest that finished, or the newest.
 ///
 /// A confirmation that ran nothing (a bundle from another backend: its checks say `ran` is `false`) is not read at all:
 /// it cannot replace an earlier confirmation, lift it or withdraw it. When it is all there is, the finding is a candidate and no confirmation counts towards it.
 pub fn standing(confirmations: &[Vec<CheckResult>]) -> Standing {
     let ran = |i: &usize| !ran_nothing(&confirmations[*i]);
     let mut decides: Option<usize> = None;
-    // Whether the one that decides is more than a cut one that was read because there was no other.
+    // Whether one that counts was seen. Until then the finding is only that of a cut one, read because there was no other.
     let mut is_firm = false;
     for i in (0..confirmations.len()).filter(ran) {
         let checks = &confirmations[i];
@@ -209,8 +217,9 @@ pub fn standing(confirmations: &[Vec<CheckResult>]) -> Standing {
             .is_none_or(|d| is_whole || says_more(finding_status(&confirmations[d]), checks));
         if is_news && (counts || !is_firm) {
             decides = Some(i);
-            is_firm = counts;
         }
+        // Also when it was passed over: it let the finding stand, so a cut one that comes later cannot replace it.
+        is_firm |= counts;
     }
     let newest = || {
         let mut tried = (0..confirmations.len()).filter(ran).rev();

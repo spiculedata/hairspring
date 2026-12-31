@@ -304,7 +304,11 @@ fn the_lines_shown_are_those_of_the_confirmation_the_finding_comes_from() {
     std::fs::write(p.dir.join("sleep"), "").unwrap();
     let o = p.run(&["confirm", &p.run_id, "--wall-secs", "1"]);
     let out = text(&o);
-    assert_eq!(o.status.code(), Some(1), "{out}");
+    assert_eq!(
+        o.status.code(),
+        Some(3),
+        "what it was asked was not answered: {out}"
+    );
     assert!(out.contains("finding: confirmed"), "{out}");
     assert!(out.contains("3 passed, 0 failed, 0 inconclusive"), "{out}");
     assert!(!out.contains("skipped"), "{out}");
@@ -349,13 +353,19 @@ fn the_help_lists_the_exit_codes() {
 #[test]
 fn a_strict_verify_that_cannot_run_here_is_recorded_not_assumed() {
     let p = project("verify");
-    let o = p.run(&["confirm", &p.run_id, "--strict-verify"]);
-    let out = text(&o);
-    assert!(
-        out.contains("strict_verify") && out.contains("inconclusive"),
-        "{out}"
-    );
-    assert!(!out.contains("finding: verified"), "{out}");
+    // The same results give the same exit code, whatever came before, also for a bundle that is not stored.
+    let file = edited_bundle(&p, "same.txt", |b| b);
+    for input in [&p.run_id, &p.run_id, &file] {
+        let o = p.run(&["confirm", input, "--strict-verify"]);
+        let out = text(&o);
+        assert_eq!(o.status.code(), Some(3), "{out}");
+        assert!(
+            out.contains("strict_verify") && out.contains("inconclusive"),
+            "{out}"
+        );
+        assert!(out.contains("finding: confirmed"), "{out}");
+        assert!(out.contains("so it exits 3"), "{out}");
+    }
 }
 
 /// Plants a failure and a run that holds it straight in the project's store, as older or forged data could: both are

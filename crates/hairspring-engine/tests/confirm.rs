@@ -657,3 +657,194 @@ fn checks_that_ran_nothing_never_read_as_passes_whatever_their_status_says() {
     assert_eq!(s.status, FindingStatus::Candidate);
     assert_eq!(s.confirmation, None);
 }
+
+/// The marks of one confirmation: rerun, replay, control and strict verify. `+` passed, `-` failed, `?` inconclusive,
+/// `s` skipped (the confirmation was cut), `.` not asked for.
+type Marks = [char; 4];
+
+fn of_marks(marks: &Marks) -> Vec<CheckResult> {
+    let kinds = [
+        CheckKind::SameSeedRerun,
+        CheckKind::BundleReplay,
+        CheckKind::FixedControl,
+        CheckKind::StrictVerify,
+    ];
+    let asked = kinds.into_iter().zip(marks).filter(|(_, m)| **m != '.');
+    let checks = asked.map(|(kind, mark)| match mark {
+        '+' => check(kind, CheckStatus::Pass),
+        '-' => check(kind, CheckStatus::Fail),
+        '?' => check(kind, CheckStatus::Inconclusive),
+        _ => skipped(kind),
+    });
+    checks.collect()
+}
+
+fn is_cut(m: &Marks) -> bool {
+    m.contains(&'s')
+}
+
+fn is_answered(m: &Marks) -> bool {
+    m.contains(&'+') || m.contains(&'-')
+}
+
+/// What one confirmation shows taken alone, as docs/determinism.md says it.
+fn shown_alone([rerun, replay, control, strict]: Marks) -> FindingStatus {
+    match (rerun, replay) {
+        ('-', _) | (_, '-') => FindingStatus::NotReproducible,
+        ('+', _) if control == '-' => FindingStatus::ControlFailed,
+        ('+', '+') if strict == '+' => FindingStatus::Verified,
+        ('+', '+') => FindingStatus::Confirmed,
+        ('+', _) => FindingStatus::RerunRepeated,
+        _ => FindingStatus::Candidate,
+    }
+}
+
+fn height(status: FindingStatus) -> Option<usize> {
+    [
+        FindingStatus::Candidate,
+        FindingStatus::RerunRepeated,
+        FindingStatus::Confirmed,
+        FindingStatus::Verified,
+    ]
+    .iter()
+    .position(|s| *s == status)
+}
+
+/// The rule a second time, in words: what `newest` makes of the finding that the `earlier` confirmations leave.
+fn finding_in_words(history: &[Marks]) -> FindingStatus {
+    let Some((newest, earlier)) = history.split_last() else {
+        return FindingStatus::Candidate;
+    };
+    let before = finding_in_words(earlier);
+    // No answer: nothing changes.
+    if !is_answered(newest) {
+        return before;
+    }
+    // The first answer is all there is to go by.
+    if !earlier.iter().any(is_answered) {
+        return shown_alone(*newest);
+    }
+    let [rerun, replay, control, strict] = *newest;
+    let speaks_against = newest.contains(&'-');
+    // One that was cut counts for what it saw go wrong. Else it cannot stand against one that finished, or against such a miss.
+    let stands = |m: &Marks| is_answered(m) && (!is_cut(m) || m.contains(&'-'));
+    if is_cut(newest) && !speaks_against && earlier.iter().any(stands) {
+        return before;
+    }
+    // Every check that ran gave an answer: it decides.
+    if !newest.contains(&'?') {
+        return shown_alone(*newest);
+    }
+    // Some gave none: only an answer that speaks against the finding, or goes beyond it, changes it.
+    let missed = rerun == '-' || replay == '-';
+    let changes = match before {
+        FindingStatus::NotReproducible => rerun == '+' || replay == '+',
+        FindingStatus::ControlFailed => missed || control == '+',
+        _ => {
+            missed
+                || control == '-'
+                || (before == FindingStatus::Verified && strict == '-')
+                || height(shown_alone(*newest)) > height(before)
+        }
+    };
+    if changes {
+        shown_alone(*newest)
+    } else {
+        before
+    }
+}
+
+fn check_history(history: &[Marks]) {
+    let sets: Vec<Vec<CheckResult>> = history.iter().map(of_marks).collect();
+    let found = standing(&sets).status;
+    assert_eq!(found, finding_in_words(history), "{history:?}");
+    // Said without the rule: a newest one that was cut or lacks an answer, and saw nothing go wrong, never lowers a finding
+    // when one that finished with an answer came before it.
+    let (newest, earlier) = history.split_last().unwrap();
+    let finished = |m: &Marks| !is_cut(m) && is_answered(m);
+    let is_partial = is_cut(newest) || newest.contains(&'?');
+    if is_partial && !newest.contains(&'-') && earlier.iter().any(finished) {
+        let before = standing(&sets[..earlier.len()]).status;
+        if height(before).is_some() {
+            assert!(height(found) >= height(before), "{history:?}: {before:?}");
+        }
+        if is_cut(newest) || !is_answered(newest) {
+            assert_eq!(found, before, "{history:?}");
+        }
+    }
+}
+
+fn every_history(of: &[Marks], length: usize, history: &mut Vec<Marks>, seen: &mut usize) {
+    if !history.is_empty() {
+        check_history(history);
+        *seen += 1;
+    }
+    if history.len() < length {
+        for marks in of {
+            history.push(*marks);
+            every_history(of, length, history, seen);
+            history.pop();
+        }
+    }
+}
+
+/// Every history of up to four confirmations, from one of each sort: finished, cut, without an answer, against.
+#[test]
+fn no_history_of_four_confirmations_breaks_the_rule() {
+    let sorts = [
+        "++..", "+...", "++.+", "+++.", "+++-", // finished
+        "-+..", "+-..", "++-.", // finished and against
+        "????", "?+..", "+?..", "++?.", "++.?", "?+-.", "-?..",
+        "+?+.", // an answer is missing
+        "+s..", "++s.", "++.s", "s+..", "ssss", "-s..", "++-s", "?s..", "+?s.", // cut
+    ];
+    let sorts = sorts.map(|s| <Marks>::try_from(s.chars().collect::<Vec<_>>()).unwrap());
+    let mut seen = 0;
+    every_history(&sorts, 4, &mut Vec::new(), &mut seen);
+    assert_eq!(
+        seen,
+        25 + 25_usize.pow(2) + 25_usize.pow(3) + 25_usize.pow(4)
+    );
+}
+
+/// Every history of two confirmations over every combination of marks.
+#[test]
+fn no_pair_of_confirmations_breaks_the_rule() {
+    let mut all = Vec::new();
+    for n in 0..5_usize.pow(4) {
+        let mark = |place: u32| ['+', '-', '?', 's', '.'][n / 5_usize.pow(place) % 5];
+        all.push([mark(0), mark(1), mark(2), mark(3)]);
+    }
+    all.retain(|m| *m != ['.'; 4]);
+    let mut seen = 0;
+    every_history(&all, 2, &mut Vec::new(), &mut seen);
+    assert_eq!(seen, 624 + 624 * 624);
+}
+
+/// The finding of a cut confirmation that a finished one was passed over for stands as firmly as that one's own would.
+#[test]
+fn a_cut_confirmation_does_not_lower_a_finding_that_a_passed_over_one_left() {
+    let cut = of_marks(&['+', '+', 's', '.']);
+    let passed_over = of_marks(&['+', '+', '?', '.']);
+    for newer in [['+', 's', '.', '.'], ['s', '+', '.', '.']] {
+        let s = standing(&[cut.clone(), passed_over.clone(), of_marks(&newer)]);
+        assert_eq!(s.status, FindingStatus::Confirmed, "{newer:?}");
+    }
+}
+
+/// What a confirmation shows alone is known only when every check of it gave an answer.
+#[test]
+fn a_confirmation_has_an_answer_of_its_own_only_when_every_check_gave_one() {
+    use hairspring_engine::confirm::answer_of;
+    let answer = |s: &str| {
+        let marks = <Marks>::try_from(s.chars().collect::<Vec<_>>()).unwrap();
+        answer_of(&of_marks(&marks))
+    };
+    assert_eq!(answer("++.."), Some(FindingStatus::Confirmed));
+    assert_eq!(answer("++.+"), Some(FindingStatus::Verified));
+    assert_eq!(answer("--.."), Some(FindingStatus::NotReproducible));
+    assert_eq!(answer("++-."), Some(FindingStatus::ControlFailed));
+    for lacking in ["++.?", "++?.", "++.s", "-?..", "????", "...."] {
+        assert_eq!(answer(lacking), None, "{lacking}");
+    }
+}
