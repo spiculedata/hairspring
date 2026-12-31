@@ -30,6 +30,9 @@
   by the support matrix; see `docs/experimental-bugs.md`.
 - Experimental: `hairspring test TARGET --sweep --for 8h` goes on over new seeds until the time is spent and shows each new way of
   failing when it is found; `--stop-after N` ends it after N of them. See `docs/experimental-bugs.md`.
+- Experimental: `hs-run` and `hs-choose` (`guest/commands`), two small static programs for x86-64 Linux. `hs-run` runs the test commands you already have in an
+  order, at moments and side by side as the trial's seed decides; `hs-choose` lets a script pick its inputs from the same seed. Tried in plain Docker
+  only. See `docs/experimental-commands.md`.
 - Experimental, off by default: `HAIRSPRING_DHYVE_KEEP_SAVES=N` makes the dhyve backend keep up to N saves, so that a later
   command with the same input starts its seeds at once and does not prepare again. Tried on one real machine
   with one 3 GiB target: a second command with the same input started from the kept save and gave the same results, and a save with
