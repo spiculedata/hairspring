@@ -166,8 +166,9 @@ file gets its name only once it is whole.
 - Devices and FIFOs are left out, and sockets in a mounted folder, with a notice.
 - File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to listen
   on a port below 1024.
-- A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
-  be able to write to them.
+- A mounted folder is copied as it is now, with everything in it. On Linux the files
+  keep their owners. On a Mac, Docker shows every service your files as its own, so your files in a mounted folder get the user of the first
+  service that can write to it, or of the first that mounts it. You get a notice for each other service that isn't root and has another user.
 - A secret or config from a file keeps the mode of that file, as with Docker Compose; a `mode` in the Compose file has no effect on it, with a notice.
   One from a variable has the mode 0444, or its `mode`. Both belong to root unless `uid` or `gid` say otherwise. You get a notice when that
   means that the service may not read it. One can be up to 1 MiB.

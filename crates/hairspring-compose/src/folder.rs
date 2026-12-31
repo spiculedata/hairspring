@@ -72,6 +72,24 @@ impl Listing {
         Kind::File { size: found.len() }
     }
 
+    /// Gives what belongs to `user`, and a folder that Docker would make, to another owner.
+    pub(crate) fn give(&mut self, user: u32, uid: u32, gid: u32) {
+        for node in &mut self.nodes {
+            // Only a folder that is not there has no path.
+            if node.meta.uid == user || node.path.as_os_str().is_empty() {
+                (node.meta.uid, node.meta.gid) = (uid, gid);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn owners(&self) -> Vec<(u32, u32)> {
+        self.nodes
+            .iter()
+            .map(|n| (n.meta.uid, n.meta.gid))
+            .collect()
+    }
+
     fn add(&mut self, path: PathBuf, name: Vec<u8>, room: &mut Room) -> Result<bool, String> {
         let failed = |e| unreadable(&path, &e);
         if name.len() > MAX_NAME_BYTES {

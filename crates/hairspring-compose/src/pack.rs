@@ -7,6 +7,7 @@ use crate::export::{self, Contents};
 use crate::folder::{self, Listing};
 use crate::image::{self, Image, Wanted};
 use crate::near::near;
+use crate::owners::give_to_services;
 use crate::parts::Packer;
 use crate::report::clean;
 use crate::room::{self, Count, Room};
@@ -19,6 +20,7 @@ use hairspring_pack::manifest::{Manifest, ServiceImage};
 use hairspring_pack::plan::{self, Plan};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -287,7 +289,7 @@ pub fn pack(
     let images = find_images(order, stop)?;
     let mut built = services::build(order.project, &project_dir, order.test, &images)?;
     let mut room = Room::default();
-    let listings = list_binds(&built.binds, &mut room, stop)?;
+    let mut listings = list_binds(&built.binds, &mut room, stop)?;
     let work = Work::new(&folder).map_err(io("cannot make a folder beside the pack"))?;
     let images = by_number(&images);
     let mut exported = Vec::new();
@@ -298,6 +300,15 @@ pub fn pack(
         exported.push(export_image(image, number, &work, &mut room, stop)?);
     }
     find_users(&mut built, &exported)?;
+    if cfg!(target_os = "macos") {
+        // The folder that this command has just made belongs to the user who runs it.
+        let user = work.path("").metadata();
+        let user = user
+            .map_err(io("cannot look at the folder beside the pack"))?
+            .uid();
+        let given = give_to_services(&built.plan, &built.binds, &mut listings, user, &project_dir);
+        built.notices.extend(given);
+    }
     let unreadable = unreadable_files(&built.plan, &built.files);
     built.notices.extend(unreadable);
     built
