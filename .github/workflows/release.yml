@@ -313,7 +313,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/kit"
           docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/kit:/out" "$ALPINE_IMAGE" \
-            sh -ec "apk add --no-cache $ALPINE_PACKAGES > /dev/null; sh /src/guest/dhyve/build_kit.sh --cc gcc --out /out/k"
+            sh -ec "apk add --no-cache $ALPINE_PACKAGES > /dev/null; sh /src/guest/dhyve/build_kit.sh --cc gcc --compose --out /out/k"
       # The archive must be the one the image pins in get_guest_image.sh were made from.
       - name: Check the archive against the pinned size and SHA-256
         run: |
@@ -337,6 +337,11 @@ jobs:
             echo "- toolchain: $ALPINE_IMAGE with $ALPINE_PACKAGES"
             echo "- archive: $(cat dist/hairspring-dhyve-guest-kit.tar.gz.sha256)"
           } >> "$GITHUB_STEP_SUMMARY"
+      # A second, separate archive for targets of kind = "compose". Attached only when get_guest_image.sh has pins for it.
+      - name: Stage the Compose kit if it is pinned
+        run: |
+          sh scripts/stage-compose-kit.sh "$RUNNER_TEMP/kit/k/hairspring-dhyve-compose-kit.tar.gz" dist > staged.txt
+          { echo "### Compose kit (experimental)"; cat staged.txt; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: asset-guest-kit
@@ -388,14 +393,21 @@ jobs:
             echo "\`hairspring-dhyve-guest-kit.tar.gz\` (with its \`.sha256\`) holds the guest programs that the dhyve guest-image"
             echo "script downloads, and \`hairspring-src.tar.gz\` (with its \`.sha256\`) is the source of this commit, which holds the"
             echo "FreeBSD set-up scripts. See docs/experimental-dhyve-backend.md and packaging/dhyve/README.md."
+            if [ -f dist/hairspring-dhyve-compose-kit.tar.gz ]; then
+              echo "\`hairspring-dhyve-compose-kit.tar.gz\` (with its \`.sha256\`) is what that script downloads as well with \`--compose\`."
+            fi
             echo
             echo "\`hairspring --version\` on these binaries prints \`(${COMMIT:0:7} <commit date>)\` after the version."
             echo
             echo "\`scripts/install.sh --version ${TAG}\` downloads the right asset, verifies it and installs it."
             echo "The \`process\` backend needs Linux x86-64 and a separately built Hermit; see docs/quickstart.md."
           } > notes.md
+          compose=()
+          if [ -f dist/hairspring-dhyve-compose-kit.tar.gz ]; then
+            compose=(dist/hairspring-dhyve-compose-kit.tar.gz dist/hairspring-dhyve-compose-kit.tar.gz.sha256)
+          fi
           gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md \
             dist/hairspring-linux-x86_64 dist/hairspring-macos-arm64 dist/SHA256SUMS \
             dist/hairspring-freebsd-x86_64 dist/hairspring-freebsd-x86_64.sha256 \
             dist/hairspring-dhyve-guest-kit.tar.gz dist/hairspring-dhyve-guest-kit.tar.gz.sha256 \
-            dist/hairspring-src.tar.gz dist/hairspring-src.tar.gz.sha256
+            dist/hairspring-src.tar.gz dist/hairspring-src.tar.gz.sha256 "${compose[@]}"

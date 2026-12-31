@@ -6,6 +6,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,6 +14,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{ready, Context, Poll};
+use std::time::Duration;
 use tokio::time::{Instant, Sleep};
 
 /// Gives a request body a deadline, counted from when the request reaches this layer (just after its head has
@@ -36,10 +38,50 @@ pub(crate) async fn time_body(State(s): State<AppState>, req: Request, next: Nex
         })
     });
     let res = next.run(req).await;
-    if expired.load(Ordering::SeqCst) {
+    let needed = res.extensions().get::<BodyNotNeeded>().is_none();
+    if needed && expired.load(Ordering::SeqCst) {
         return body_timed_out();
     }
     res
+}
+
+/// How long an answer waits for the rest of a body that nothing needs.
+const UNNEEDED_BODY_TIME: Duration = Duration::from_secs(3);
+
+/// Marks the answer of a route that needs nothing from the body: the body's deadline does not replace it.
+#[derive(Clone, Copy)]
+struct BodyNotNeeded;
+
+/// `res`, given once the body the client still sends has been read and thrown away. For a route that takes a body but
+/// needs nothing from it, after its work is done: the HTTP library closes a connection whose request body was not
+/// read. What the client still sends then resets it, and the client may lose the answer. A body that is too large, or
+/// does not end in time, changes nothing about the answer but its `Connection: close`.
+pub(crate) async fn answer_after_body(body: Body, mut res: Response) -> Response {
+    let ended = tokio::time::timeout(UNNEEDED_BODY_TIME, throw_away(body)).await;
+    if ended != Ok(true) {
+        res.headers_mut()
+            .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    }
+    res.extensions_mut().insert(BodyNotNeeded);
+    res
+}
+
+/// Reads `body` to its end, keeping nothing. Returns whether it ended within the size limit.
+async fn throw_away(body: Body) -> bool {
+    let limit = crate::MAX_BODY_BYTES;
+    if body.size_hint().lower() > limit as u64 {
+        return false;
+    }
+    let mut left = limit;
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
+        let Ok(chunk) = chunk else { return false };
+        let Some(rest) = left.checked_sub(chunk.len()) else {
+            return false;
+        };
+        left = rest;
+    }
+    true
 }
 
 fn body_timed_out() -> Response {

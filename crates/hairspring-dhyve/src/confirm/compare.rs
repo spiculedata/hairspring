@@ -55,7 +55,12 @@ impl Host {
 
 fn recorded_parts(bundle: &Bundle, now: &InputId) -> Vec<(String, String)> {
     // `what_changed` compares by name, so a part that only one side has counts as changed.
-    let names = ["branch_limit_from", "checkpoint_at"];
+    let names = [
+        "branch_limit_from",
+        "checkpoint_at",
+        "pack_sha256",
+        "compose_image_sha256",
+    ];
     now.parts
         .iter()
         .map(|(name, _)| *name)

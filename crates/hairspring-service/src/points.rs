@@ -341,13 +341,7 @@ impl Service {
     ) -> Option<String> {
         let spec = engine.config().targets.get(&run.target);
         if !spec.is_some_and(|s| s.kind.branch_points()) {
-            let dhyve = spec.is_some_and(|s| is_dhyve(&s.kind));
-            return Some(match dhyve {
-                true => "the target does not have `branch_points = true`".into(),
-                false => {
-                    "only a target of the dhyve backend with `branch_points = true` can be branched from".into()
-                }
-            });
+            return Some(no_branch_points_because(spec.map(|s| &s.kind)).into());
         }
         if !run.state.is_terminal() {
             return Some("the run is not finished yet".into());
@@ -761,12 +755,34 @@ pub(crate) fn is_dhyve(kind: &TargetKind) -> bool {
     kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
 }
 
+/// Why a target without `branch_points` can't be branched from. Only one that takes the setting is told that it lacks it.
+fn no_branch_points_because(kind: Option<&TargetKind>) -> &'static str {
+    match kind {
+        Some(TargetKind::Compose { .. }) => "a Compose project cannot be branched from yet",
+        Some(kind) if is_dhyve(kind) => "the target does not have `branch_points = true`",
+        _ => "only a target of the dhyve backend with `branch_points = true` can be branched from",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use hairspring_engine::branch::{BranchReceipt, ReachedStep};
     use hairspring_store::{SqliteStore, Store};
     use std::sync::Arc;
+
+    #[test]
+    fn a_target_is_told_to_set_branch_points_only_when_it_can() {
+        let said = |text: &str| {
+            let config = hairspring_engine::config::Config::parse(text).unwrap();
+            no_branch_points_because(config.targets.get("t").map(|s| &s.kind))
+        };
+        let program = "[target.t]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"r\"\ncommand = [\"/a\"]\n";
+        assert!(said(program).contains("does not have"));
+        let project = "[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p\"\n";
+        assert!(said(project).contains("Compose project"));
+        assert!(said("").contains("only a target of the dhyve backend"));
+    }
 
     #[test]
     fn a_random_range_that_holds_the_trials_seed_is_moved_past_it() {

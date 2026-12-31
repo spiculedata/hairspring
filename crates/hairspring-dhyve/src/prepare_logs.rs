@@ -1,6 +1,7 @@
 //! What a prepare's logs say, read before its run files are removed: whether the CPU can trap the random-number
 //! instruction, and, for a user-program image, whether the guest is one that runs user programs and found the program
 //! startable.
+use crate::compose_log::ComposeLog;
 use crate::error::{InfraError, InfraKind};
 use crate::image_info::{image_of, GuestImage};
 use crate::layout::RunPaths;
@@ -129,6 +130,12 @@ impl Session {
             .ok()
             .flatten()
             .unwrap_or_default();
+        if let Some(project) = &self.project {
+            let log = ComposeLog::of_start(&serial.lines, project.names.len());
+            if let Some(e) = crate::compose_errors::start_failure(&log, project) {
+                return Err(e);
+            }
+        }
         let image = prepare_log_verdict_as(&serial, finished, self.ready_timeout_secs.is_some())?;
         Ok(PrepareLogs { rdrand, image })
     }

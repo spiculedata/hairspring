@@ -1,19 +1,67 @@
-# Checking and packing a Docker Compose project
+# Testing a Docker Compose project
 
 ## Experimental, not covered by the support matrix, no results published
 
-For anyone who has a Docker Compose file and wants to know whether Hairspring could take it one day. There are two commands:
+For anyone who has a Docker Compose file and wants to run its services under many seeds. All services of the project run together
+in one small virtual machine, and one of them is the test. There are three steps:
 
-- `hairspring compose check` answers every key that `docker compose config` prints for the file.
-- `hairspring compose pack` copies the project's images, files and settings into one file.
+1. `hairspring compose check` answers every key that `docker compose config` prints for the file.
+2. `hairspring compose pack` copies the project's images, files and settings into one file. These two run on the computer
+   that has Docker.
+3. `hairspring test` runs that file on a FreeBSD machine that is set up for the
+   [dhyve backend](experimental-dhyve-backend.md). No other backend can run it.
 
-**That is all they do.** No part of Hairspring can run a packed project yet. The tables below may change, and so may the
-format of the file.
+**State of it:** an early version. This version has not been tested on a real machine. The keys, the messages and the format of the
+file may change.
 
-The commands are off by default, and no release has them. Build them from source:
+The two commands are off by default, and no release has them. Build them from source:
 
 ```bash
 cargo build -p hairspring-cli --features compose
+```
+
+## An example
+
+```yaml
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: test }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"] }
+  web:
+    image: myshop:dev
+    environment: { DB_URL: "postgres://postgres:test@db/postgres" }
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "/app/ready"] }
+  check:
+    image: myshop-tests:dev      # talks to http://web:8080, and ends with 0 when all is well
+    profiles: [test]
+    depends_on: { web: { condition: service_healthy } }
+```
+
+- `check` is the test: an ordinary service that uses the others and ends. Its exit status is the answer.
+- Give every service a health check. The seeds start from the moment at which all services are healthy, so a check that says so too
+  early gives you seeds that start too early. (`-h 127.0.0.1` is there for that reason: while it sets itself up, the PostgreSQL image runs
+  a first server that listens on a local socket only.)
+- The test finds its seed in `HAIRSPRING_SEED`. Use it for your own choices, such as the order of requests.
+
+```bash
+docker compose --profile test build
+hairspring compose pack compose.yaml --profile test --test check -o shop.hspack
+```
+
+Copy `shop.hspack` to the FreeBSD machine and name it in `hairspring.toml`:
+
+```toml
+[target.shop]
+kind = "compose"
+backend = "dhyve"
+pack = "shop.hspack"
+memory_mib = 1024
+```
+
+```bash
+hairspring test shop --sweep --seeds 1..101
 ```
 
 ## Checking a file
@@ -91,9 +139,9 @@ packed 3 services, 2 images, 55 MiB of files. The files need a `memory_mib` of a
 The file holds the values of your services' variables and secrets. Use test passwords only.
 ```
 
-The machine will have no disk, so all files have to fit in its memory. `memory_mib` is the setting for that memory in a
-Hairspring target. The figure counts the files only: what your services allocate and write needs more. When it matters
-how well the files compress, a second, higher figure is given for files that don't.
+The machine has no disk, so all files have to fit in its memory. `memory_mib` is the setting for that memory in
+the target. The figure counts the files only: what your services allocate and write needs more. While the guest unpacks
+the files, the archive they come from is in memory too, so the figure is more than twice their size.
 
 | Exit status | Meaning |
 |---|---|
@@ -118,8 +166,9 @@ file gets its name only once it is whole.
 - Devices and FIFOs are left out, and sockets in a mounted folder, with a notice.
 - File capabilities are lost, with a notice that names the files. A service that isn't root may need one, for example to send
   raw network packets. Listening on a port below 1024 needs none, as with Docker.
-- A mounted folder is copied as it is now, with everything in it. On a Mac, files you own have your number there (often 501), and a service that isn't root may not
-  be able to write to them.
+- A mounted folder is copied as it is now, with everything in it. On Linux the files
+  keep their owners. On a Mac, Docker shows every service your files as its own, so your files in a mounted folder get the user of the first
+  service that can write to it, or of the first that mounts it. You get a notice for each other service that isn't root and has another user.
 - A secret or config from a file keeps the mode of that file, as with Docker Compose; it belongs to root, and `uid`, `gid` and
   `mode` in the Compose file have no effect on it, with a notice. One from a variable has the mode 0444 and belongs to root unless they say
   otherwise. You get a notice when that
@@ -139,10 +188,91 @@ file gets its name only once it is whole.
 - Services find each other by service name, `container_name`, aliases, `hostname`, and the name that Compose gives a container, such as `shop-web-1`.
 - `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
   `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
-- Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`.
+- Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`, or at or below `/run/hairspring`.
 
 **The most there can be:** 32 services, 16 networks, 4096 arguments and variables in all, 512 mounts, secrets and configs in all,
 64 groups for a user, 256 `extra_hosts` in all, and files that fit in 3072 MiB of memory.
+
+## Running a packed project
+
+You need a machine that is set up for the [dhyve backend](experimental-dhyve-backend.md), with a `hairspring` built with the `dhyve`
+feature (the `compose` feature isn't needed there), and one more thing: a guest image for Compose projects. The script
+`guest/dhyve/get_guest_image.sh --compose --compose-kit DIR` makes it, as `initrd-compose.cpio`. `DIR` is the kit that `guest/dhyve/build_kit.sh --compose` builds; no release has it yet. Name it in the environment, beside the other settings:
+
+```bash
+export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.cpio
+```
+
+| Key of the target | Meaning |
+|---|---|
+| `kind = "compose"`, `backend = "dhyve"` | required |
+| `pack` | required: the file that `compose pack` wrote |
+| `memory_mib` | the guest's memory, a multiple of 64 from 256 to 3072. The default of 256 is too small for most projects |
+| `branch_limit` | how much one seed may do, counted from the save. Default 4000000000 |
+| `trial_timeout_secs` | how long one seed may take, at most 100, which is also the default |
+| `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
+
+Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
+with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md). Both need the pack as it was. A control is another target of
+`kind = "compose"` with a pack of the fixed project. `--confirm` on a sweep is refused.
+
+**What happens**
+
+1. The whole file is read and checked, before anything starts. Then the guest's image is built from it.
+2. The services start in the order of `depends_on`. When each is healthy, or has run for a second if it has no health check, or has
+   ended with 0 if another service waits for it with `service_completed_successfully`, the machine is saved. This start happens once and is the same for every seed.
+3. For each seed the saved machine goes on, and the test starts with that seed.
+
+**A difference from Docker:** a service that ends with 0 before the save, while no other service waits for it with
+`service_completed_successfully`, stops the start, and no seed runs. Docker would go on without it. It may be a server that ended
+without a word, so it is not taken for one that has done its work. If it is meant to do one job and end, name it in the `depends_on`
+of the service that needs it, with that condition, and pack the project again.
+
+Nothing is kept from one seed to the next, in files or volumes. The services can't reach the internet, the host or anything else outside
+the project.
+
+**What comes out of a seed**
+
+| What happened | Answer |
+|---|---|
+| The test ended with 0, and no other service ended after the save | pass |
+| The test ended with another status, or by a signal | finding, with its last line: `service check ended with code 1: "order 17 was paid twice"` |
+| A service that another one waits for with `service_completed_successfully` ended with 0 | no finding |
+| Any other service ended by itself after the save, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
+| A service reported a failed property or printed a line that starts with `HAIRSPRING_VIOLATION` | finding, unless the seed's time ran out first |
+| A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
+| The whole guest ran out of memory | no answer: raise `memory_mib` |
+| The branches of `branch_limit` or the time were used up | no answer |
+| A service wrote more output than is kept | no answer: make it print less. A failure it reported could be in the part that was lost |
+
+A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
+has its last lines (`service_output.NAME`). For the test it says `not known` when the
+trial did not end in the way that the test reported. What packing left out or changed is repeated beside the finding, because it can be the reason for it.
+
+The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
+The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.
+Without the list nobody knows, for example because part of the console was missing.
+
+The test's output is the trial's own, and the other services are listed by name (`services`), each with a quarter of the test's room. Only what came
+after the save is in it. In the trial's record only the test's SDK properties are kept, though a failed one in any service is a finding.
+
+A seed repeats only with the same input: the file, the guest image, the memory and the versions. The start of a run prints a short id of all that.
+
+**When it doesn't get that far**
+
+These are errors, not findings, and no seed has run:
+
+| Message | What to do |
+|---|---|
+| `Service web never became healthy. ... The last output of web: ...` | Read the output. A service that needs the internet for its start (a licence, a download) can't get ready here |
+| `Service db ended with code 1 before all services were ready.` | Read the output. A service that ends with 0 also stops the start, unless another service waits for it with `service_completed_successfully`: add that to the `depends_on` of the one that needs it. Start the project with Docker Compose from the same file and see whether it does the same |
+| `The services were not ready within 900 seconds from power-on.` | It names what it waited for. Raise `ready_timeout_secs` if they are only slow |
+| `` `memory_mib` = 1024 is too small: ... `` | It names a memory that holds the files. Your services need some on top |
+| A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The run's line `dhyve room:` says about how much is left to write. Raise `memory_mib` if your services write more |
+| `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |
+| `The pack of this target cannot be used: ...` | The file is damaged, or of another version. Copy it or pack it again |
+| `kind = "compose" needs a guest image of its own.` | Set `HAIRSPRING_DHYVE_COMPOSE_INITRD`, see above |
 
 ## The keys
 
@@ -156,7 +286,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `build` | no effect | run `docker compose build` first; its result will be used |
 | `environment`, `env_file` | taken | A variable used in the file that has no value is an error. Names passed on without a value (`- TOKEN`) are left out, with a notice that counts them. So is an `env_file` with `required: false` that doesn't exist. An `env_file` outside the project folder is read, with a notice that names it |
 | `depends_on` | taken | with `service_started`, `service_healthy` or `service_completed_successfully`. `restart: true` has no effect. `required: false` is refused |
-| `healthcheck` | taken | Health is checked about once a second. `interval` times `retries` is added to `start_period`, so that a service gets as long to become healthy as with Docker. `start_interval` has no effect |
+| `healthcheck` | taken | Health is checked about once a second, and only until the seeds start. `interval` times `retries` is added to `start_period`, so that a service gets as long to become healthy as with Docker. `start_interval` has no effect |
 | `volumes` | taken: named and unnamed volumes, tmpfs, and files or folders of the project | A path outside the project folder is refused, and so are a link that leads out of it, a full path with `..` in it, a path that can't be read, and anything that is neither a file nor a folder, such as the Docker socket. A missing folder that Docker would create starts empty, with a notice |
 | `volumes_from` | refused | |
 | `networks` | taken: one or several, with `aliases` | Chosen addresses are refused |
@@ -168,7 +298,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |
 | `tty`, `stdin_open` | no effect | services run without a terminal, and nothing can be typed to them |
-| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. It may need a higher limit than with Docker. |
+| `mem_limit` | taken | with a notice: the files that the service writes count towards the limit, because all files are in memory. A service that is stopped for using more is a finding, unless files took a part of the limit. It may need a higher limit than with Docker. |
 | `pids_limit`, `ulimits` | no effect | |
 | `cpus`, `cpu_shares`, `cpuset` | no effect | |
 | `stop_signal`, `stop_grace_period`, `logging`, `labels`, `pull_policy`, `dns` | no effect | |

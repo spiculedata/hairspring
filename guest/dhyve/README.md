@@ -23,7 +23,12 @@ program inside the VM, the init that calls it, and the build and tests for them.
 | `src/hsctl3_core.c`, `src/hsctl3_real.c` | `hsctl3` (fw_cfg reads and the hypercalls) and its real hardware operations, which `hs-launch` also uses in ready mode. |
 | `init/init.sh` | The generic init. |
 | `build_image.sh` | Builds the base image: a base initrd plus one appended archive (init and `hs-launch`). |
-| `programs/` | Test programs: `hs_case.c` (one case per name), `hs_ready_case.c` (ready mode and the scheduler setting) and `lost_update.c` (two threads, never reads the seed). |
+| `src/hs_supervise.c` | `hs-supervise`, one static musl program for targets of `kind = "compose"` (experimental): starts the services of a Compose project in one guest. It is in an image of its own only, see below. |
+| `src/hs_plan.c`, `src/hs_compose.c` | Its reading of the plan, and its rules without Linux calls: start order, restarts, shares of the output, memory kills. Pure C. |
+| `src/hs_box.c`, `src/hs_filter.c` | What each service is put in: namespaces, mounts, `/dev`, capabilities and the system call filter. |
+| `src/hs_net.c`, `src/hs_copy.c` | The bridges, addresses and link cuts, over netlink; the copy of an image's folder into a new volume. |
+| `compose.sh` | What `hs-supervise` is built from and which kernel modules go beside it; read by the two build scripts. |
+| `programs/` | Test programs: `hs_case.c` (one case per name), `hs_ready_case.c` (ready mode and the scheduler setting), `hs_compose_case.c` and `hs_go_case.go` (services of a Compose guest) and `lost_update.c` (two threads, never reads the seed). |
 | `tools/` | `cpio_newc.py`, the small deterministic newc archive writer the image build uses. |
 | `tests/` | Host unit tests, init model tests, build tests, the QEMU boot script and the end-to-end test. |
 
@@ -63,9 +68,16 @@ of the same tag. At most 2,000 encoded bytes of text per frame. Escapes: `\\`, `
 (tab excepted), and `\x5f` for the underscore of any `HS_READY`. An escape is never split across frames.
 Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarded.
 
+## Several services in one guest
+
+Experimental, not covered by the support matrix, no results published. `build_image.sh --compose MODULES` also writes
+`initrd-compose.cpio`: the ordinary image followed by one more archive with `hs-supervise`, the name `hs-launch` as a link to it, and
+six kernel modules. The ordinary `initrd.cpio` has the same bytes with and without the option. How the supervisor works, what it
+prints and what it does not do is in [dhyve-internals.md](../../docs/dhyve-internals.md), "Several services in one guest".
+
 ## Tests
 
-- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, and the request for a command. Plain C11; macOS and Linux.
+- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, the request for a command, and the plan, rules and copying of `hs-supervise`. Plain C11; macOS and Linux.
 - `python3 -B tests/test_init.py` and `tests/test_hsframe.py`: init logic against fakes; the reference decoder.
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.
@@ -74,3 +86,7 @@ Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarde
 - `tests/qemu_ready_docs.py`: takes the wrapper script out of `docs/experimental-dhyve-backend.md` and runs it in QEMU with the stand-ins in `programs/doc_demo.c`, and runs `programs/ready_server.c` over several seeds; so that a change to the document that breaks the script is noticed. Same limits as `qemu_boot.py`.
 - `python3 -B tests/test_cpio_newc.py`: the archive writer, a pinned digest, and (with `HS_REFERENCE_CPIO_TOOL`) byte equality with the earlier tool.
 - `tests/qemu_e2e.py`: builds a per-target image with the Rust code (`dhyve-user-tool`), boots it in QEMU and judges the real console with the Rust judge. Needs `HS_E2E_BASE`, `HS_E2E_KERNEL`, `HS_E2E_CC` and `qemu-system-x86_64`; skips with a message when any is missing.
+- `sh tests/test_get_guest_image.sh`: the download script with stand-in archives and a stand-in `fetch`, with and without `--compose`.
+- `tests/qemu_compose.py --image-dir DIR --kernel FILE --base BASE.cpio --scratch DIR [--only CASE,...]`: boots `initrd-compose.cpio` (built with `--test-programs --compose`) with several services in each case. `--postgres FILE` adds a case with a real database, `--java FILE,...` and `--go GO` one each with Java and Go. It shows that something works, never that it repeats.
+- `tests/qemu_pack.py`: boots a file that `hairspring compose pack` wrote, once for each seed. `dhyve-user-tool` builds the image and judges the console. Same limits.
+- `sh tests/test_kit_example.sh [CC]`: the kit's files, two equal builds, and the Compose kit beside it.

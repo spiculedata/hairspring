@@ -45,6 +45,8 @@ pub enum InfraKind {
     RdrandUnsupported,
     /// A program saved once it is ready could not be: the text of the error is the whole message (see `Display`).
     ReadyMode,
+    /// A Compose project could not be run: the text of the error is the whole message (see `Display`).
+    Compose,
 }
 
 impl InfraKind {
@@ -92,6 +94,7 @@ impl InfraKind {
             InfraKind::LaunchFailed => "the program could not be started in the guest",
             InfraKind::RdrandUnsupported => "the CPU cannot trap the random-number instruction",
             InfraKind::ReadyMode => "the program could not be saved once it was ready",
+            InfraKind::Compose => "the Compose project could not be run",
         }
     }
 }
@@ -124,7 +127,7 @@ impl std::fmt::Display for InfraError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.detail.is_empty() {
             f.write_str(self.kind.text())
-        } else if self.kind == InfraKind::ReadyMode {
+        } else if matches!(self.kind, InfraKind::ReadyMode | InfraKind::Compose) {
             // The detail is whole sentences, with what to do; it needs no heading in brackets.
             f.write_str(&self.detail)
         } else {
@@ -139,7 +142,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 36] = [
+    const ALL: [InfraKind; 37] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -176,6 +179,7 @@ mod tests {
         InfraKind::LaunchFailed,
         InfraKind::RdrandUnsupported,
         InfraKind::ReadyMode,
+        InfraKind::Compose,
     ];
 
     #[test]

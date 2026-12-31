@@ -689,6 +689,7 @@ hand when no run is going on.
 - A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
   ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
   and ordinary runs do not need it.
+- A single program with a `rootfs`. A Compose project (`kind = "compose"`) cannot be branched from yet, and the setting is refused there.
 - The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
   its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
 
@@ -1038,6 +1039,7 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 | `HAIRSPRING_DHYVE_LIB` | The directory they load their libraries from. |
 | `HAIRSPRING_DHYVE_STATE` | The directory for the lock, the stamp counter, checkpoints and each VM's files. |
 | `HAIRSPRING_DHYVE_KERNEL`, `HAIRSPRING_DHYVE_INITRD` | The guest's kernel and initial RAM disk. |
+| `HAIRSPRING_DHYVE_COMPOSE_INITRD` | Experimental. The guest image for targets of `kind = "compose"`; see [Testing a Docker Compose project](experimental-compose.md). Not needed otherwise. |
 | `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See "Keeping the save for the next command" below. |
 | `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` | Experimental. How many seeds run at once: 1, 2 or 3. Defaults to 1. See "Several seeds at once" below. |
 

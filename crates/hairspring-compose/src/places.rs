@@ -10,6 +10,8 @@ const GUESTS_OWN: [&str; 5] = [
     "/",
 ];
 const KERNELS: [&str; 2] = ["/proc", "/sys"];
+/// The guest puts the present seed here, in every service.
+const HAIRSPRINGS: &str = "/run/hairspring";
 
 /// `path` without empty parts, `.` or a `/` at its end. None when it is not a full path or has `..` in it.
 pub(crate) fn clean_path(path: &str) -> Option<String> {
@@ -35,6 +37,12 @@ impl Places {
         if GUESTS_OWN.contains(&path.as_str()) || KERNELS.iter().any(below) {
             return Err(
                 "something is mounted over a place that the guest makes itself: `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`"
+                    .into(),
+            );
+        }
+        if below(&HAIRSPRINGS) {
+            return Err(
+                "something is mounted at `/run/hairspring`, which belongs to Hairspring: it holds the seed. Use another path"
                     .into(),
             );
         }
@@ -75,6 +83,14 @@ mod tests {
         for bad in ["/", "/dev", "/proc", "/proc/x", "/sys/fs", "/etc/hosts"] {
             assert!(places.take(bad).unwrap_err().contains("itself"), "{bad}");
         }
+        for bad in [
+            "/run/hairspring",
+            "/run//hairspring/",
+            "/run/hairspring/seed",
+        ] {
+            assert!(places.take(bad).unwrap_err().contains("the seed"), "{bad}");
+        }
+        assert!(places.take("/run").is_ok() && places.take("/run/hairsprings").is_ok());
         assert!(!places.take("hunter2@x").unwrap_err().contains("hunter2"));
     }
 }

@@ -88,7 +88,7 @@ pub struct Load {
     /// The files in whole pages, with what the host adds (what the guest recounts).
     pub tree_bytes: u64,
     pub entries: u64,
-    /// The compressed archive in the image. Zero before the archive has been made.
+    /// The archive in the image, compressed for a single program. Zero when it is not known yet.
     pub archive_bytes: u64,
 }
 

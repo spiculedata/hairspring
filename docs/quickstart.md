@@ -216,7 +216,7 @@ read the confirmation lines it prints, not the exit status. `hairspring confirm`
 | 2 | error, including a request over the limits |
 | 3 | inconclusive: only the reruns repeated it, a check could not run, the environment differs from the recording (including a bundle recorded on another backend, which is not run), or the control failed. None of these shows the bug is fixed |
 
-Only `process` targets can be confirmed. For a simulation target the command stops with exit 2. The confirm and sweep
+Only `process` and `compose` targets can be confirmed. For a simulation target the command stops with exit 2. The confirm and sweep
 commands above need Hermit on Linux x86-64. We didn't run them on macOS when we wrote this page, so it doesn't show their
 output.
 
