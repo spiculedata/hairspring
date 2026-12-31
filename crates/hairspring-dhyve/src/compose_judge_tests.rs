@@ -1,0 +1,204 @@
+use super::*;
+use crate::serial::parse;
+
+/// The project of `TestPack::shop`.
+pub(crate) fn shop() -> Project {
+    Project {
+        names: ["db", "web", "check"].map(String::from).to_vec(),
+        test: 2,
+        has_check: vec![true, true, false],
+        pack_sha256: "ab".into(),
+        base_sha256: "cd".into(),
+    }
+}
+
+fn judged_at(body: &str, is_over_time: bool, end: LogEnd) -> Result<Judged, InfraError> {
+    let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n{body}");
+    shop().judge_log(&parse(text.as_bytes(), false), is_over_time, end, 30)
+}
+
+fn verdict(body: &str) -> Verdict {
+    judged_at(body, false, LogEnd::Unchecked).unwrap().verdict
+}
+
+fn finding(verdict: Verdict) -> String {
+    match verdict {
+        Verdict::Violation(text) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn unclear(verdict: Verdict) -> String {
+    match verdict {
+        Verdict::Inconclusive(text) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_test_that_ends_with_0_while_every_service_runs_is_a_pass() {
+    assert_eq!(verdict("O0 busy\nO2 ok\nHS_EXIT 0 0\n"), Verdict::Pass);
+    let end = |status| judged_at("HS_EXIT 0 0\n", false, LogEnd::Exit(status));
+    assert_eq!(end(0).unwrap().verdict, Verdict::Pass);
+    assert_eq!(end(1).unwrap_err().kind, InfraKind::ExitReportMismatch);
+}
+
+#[test]
+fn a_test_that_fails_is_a_finding_with_its_last_words() {
+    let said = finding(verdict(
+        "O2 paying\nE2 order 17 was paid twice\nO0 noise\nHS_EXIT 1 0\n",
+    ));
+    assert_eq!(
+        said,
+        "service check ended with code 1: \"order 17 was paid twice\""
+    );
+    let killed = finding(verdict("HS_EXIT 0 11\n"));
+    assert_eq!(
+        killed,
+        "service check was ended by signal 11; it printed nothing"
+    );
+}
+
+#[test]
+fn a_service_that_ends_is_a_finding_whatever_its_code_and_whatever_the_test_says() {
+    for (code, says) in [
+        ("0", "code 0"),
+        ("1", "code 1"),
+        ("137", "code 137 (signal 9)"),
+    ] {
+        let said = finding(verdict(&format!(
+            "O0 bye\nHS_SVC_END 0 {code}\nHS_EXIT 0 0\n"
+        )));
+        assert_eq!(
+            said,
+            format!("service db ended with {says} while the test was running: \"bye\"")
+        );
+    }
+    let both = finding(verdict("HS_SVC_END 0 1\nO2 lost it\nHS_EXIT 3 0\n"));
+    assert!(
+        both.contains("service db ended") && both.contains("service check ended with code 3"),
+        "{both}"
+    );
+}
+
+#[test]
+fn a_service_that_ends_is_a_finding_when_the_test_then_waits_for_ever() {
+    let body = "E0 panic\nHS_SVC_END 0 2\n";
+    for (over_time, end) in [(true, LogEnd::Unchecked), (false, LogEnd::BranchLimit)] {
+        let judged = judged_at(body, over_time, end).unwrap();
+        let said = finding(judged.verdict);
+        assert_eq!(
+            said,
+            "service db ended with code 2 while the test was running: \"panic\""
+        );
+        assert_eq!(judged.exit_code, None);
+    }
+}
+
+#[test]
+fn too_little_memory_in_the_guest_says_nothing_about_the_project() {
+    let body = "HS_SVC_OOM 1 guest\nHS_SVC_END 1 137\nHS_OOM\nHS_EXIT 1 0\n";
+    let said = unclear(verdict(body));
+    assert!(
+        said.contains("ran out of memory") && said.contains("web") && said.contains("`memory_mib`"),
+        "{said}"
+    );
+    assert!(unclear(verdict("HS_OOM\nHS_EXIT 0 0\n")).contains("ran out of memory"));
+}
+
+#[test]
+fn a_service_that_met_its_own_limit_is_a_finding_that_says_so_once() {
+    let said = finding(verdict(
+        "HS_SVC_OOM 0 limit\nHS_SVC_END 0 137\nHS_EXIT 0 0\n",
+    ));
+    assert!(
+        said.starts_with("service db used all the memory it may have"),
+        "{said}"
+    );
+    assert!(!said.contains("while the test was running"), "{said}");
+    finding(verdict("HS_SVC_OOM 2 limit\nHS_EXIT 0 0\n"));
+}
+
+#[test]
+fn what_any_service_reports_as_broken_is_a_finding() {
+    let said = finding(verdict(
+        "O1 HAIRSPRING_VIOLATION: stock below zero\nHS_EXIT 0 0\n",
+    ));
+    assert_eq!(said, "service web: stock below zero");
+    let limit = judged_at("O1 HAIRSPRING_VIOLATION: x\n", false, LogEnd::BranchLimit);
+    finding(limit.unwrap().verdict);
+    // Of a trial that did not finish it is said, and is not proven.
+    let late = judged_at("O1 HAIRSPRING_VIOLATION: x\n", true, LogEnd::Unchecked);
+    assert!(matches!(late.unwrap().verdict, Verdict::Hang(text) if text.contains("UNPROVEN")));
+}
+
+#[test]
+fn no_branches_and_no_time_left_are_no_finding() {
+    let limit = judged_at("O2 still\n", false, LogEnd::BranchLimit).unwrap();
+    assert!(unclear(limit.verdict).contains("`branch_limit`"));
+    // Whoever wrote that exit report, the VM did not end by it.
+    let forged = judged_at("HS_EXIT 0 0\n", false, LogEnd::BranchLimit).unwrap();
+    unclear(forged.verdict);
+    let time = judged_at("HS_EXIT 0 0\n", true, LogEnd::Unchecked).unwrap();
+    assert!(matches!(time.verdict, Verdict::Hang(_)));
+}
+
+#[test]
+fn a_trial_with_something_missing_is_never_a_pass() {
+    for (body, says) in [
+        ("HS_CUT 1\nHS_EXIT 0 0\n", "service web wrote more output"),
+        ("O2+ half\nHS_EXIT 0 0\n", "could not be read back"),
+        ("kernel: BUG\nHS_EXIT 0 0\n", "does not write"),
+        ("HS_EXIT 0 0\nHS_EXIT 0 0\n", "more than one exit report"),
+    ] {
+        let said = unclear(verdict(body));
+        assert!(said.contains(says), "{body}: {said}");
+    }
+    let no_exit = judged_at("O2 a\n", false, LogEnd::Unchecked);
+    assert_eq!(no_exit.unwrap_err().kind, InfraKind::NoExitStatus);
+}
+
+#[test]
+fn a_test_that_could_not_be_started_is_an_error_and_not_a_finding() {
+    let body = "HS_SVC_FAIL 2 exec 8\nHS_LAUNCH_FAIL service-setup 8\n";
+    let judged = judged_at(body, false, LogEnd::Unchecked).unwrap();
+    assert!(!judged.started);
+    assert!(
+        matches!(judged.verdict, Verdict::Infra(text) if text.contains("service check could not be started"))
+    );
+}
+
+#[test]
+fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
+    let body = "O0 one\nE0 two\nHS_SVC_END 0 1\nHS_EXIT 4 0\n";
+    let serial = parse(format!("HS_JOB 1 rc=0\n{body}").as_bytes(), false);
+    let params = shop().bundle_params(Some(&serial));
+    let pairs: Vec<(&str, &str)> = params
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("service_end.db", "code 1"),
+            ("service_output.db", "one | two"),
+            ("service_end.web", "still running"),
+            ("service_end.check", "code 4"),
+        ]
+    );
+    let long: String = (0..100)
+        .map(|i| format!("O0 {i} {}\n", "x".repeat(500)))
+        .collect();
+    let serial = parse(long.as_bytes(), false);
+    let params = shop().bundle_params(Some(&serial));
+    let output = &params
+        .iter()
+        .find(|(k, _)| k == "service_output.db")
+        .unwrap()
+        .1;
+    assert!(
+        output.starts_with("90 ") && output.chars().count() < 2100,
+        "{}",
+        output.len()
+    );
+}

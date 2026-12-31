@@ -33,11 +33,15 @@ const OLD_IMAGE: &str = "This guest image was built before ready mode existed, s
 /// The end of the program's own output as lines of text that fit what is left of the message after `used` characters, or a
 /// plain sentence when it printed nothing. The last lines are the ones kept.
 fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
-    const HEADING: &str = " The end of its output: ";
+    tail_of(&decode(lines).ordered, used, " The end of its output: ")
+        .unwrap_or_else(|| " The program printed nothing.".to_string())
+}
+
+/// The end of `output`, lines without their frames, after `heading`. None when nothing was printed.
+pub(crate) fn tail_of(output: &[Vec<u8>], used: usize, heading: &str) -> Option<String> {
     const SEPARATOR: &str = " | ";
-    let decoded = decode(lines);
     let mut entries: Vec<String> = Vec::new();
-    for raw in decoded.ordered.iter().filter(|l| !l.is_empty()) {
+    for raw in output.iter().filter(|l| !l.is_empty()) {
         let text = String::from_utf8_lossy(raw);
         if is_stack_frame(&text) {
             // A run of frames ("at pkg.Class.method(File.java:12)") is one mark: the exception's own lines are what is read.
@@ -49,9 +53,9 @@ fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
         entries.push(cut_to(&safe_chars(&text), TAIL_LINE_CHARS));
     }
     if entries.is_empty() {
-        return " The program printed nothing.".to_string();
+        return None;
     }
-    let mut room = MESSAGE_CHARS.saturating_sub(used + HEADING.chars().count());
+    let mut room = MESSAGE_CHARS.saturating_sub(used + heading.chars().count());
     let mut kept: Vec<String> = Vec::new();
     let mut left_out = false;
     for line in entries.iter().rev().take(TAIL_LINES) {
@@ -75,7 +79,7 @@ fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
     }
     left_out |= entries.len() > kept.len();
     if kept.is_empty() {
-        return String::new();
+        return Some(String::new());
     }
     kept.reverse();
     // The server keeps an error as one line, so the lines of the output are told apart by a visible mark.
@@ -84,7 +88,7 @@ fn output_tail(lines: &[Vec<u8>], used: usize) -> String {
     } else {
         String::new()
     };
-    format!("{HEADING}{lead}{}", kept.join(SEPARATOR))
+    Some(format!("{heading}{lead}{}", kept.join(SEPARATOR)))
 }
 
 /// At most `max` characters of `text`; a longer text ends in the mark, which counts towards `max`.
@@ -185,30 +189,41 @@ pub(crate) fn waiting_text(elapsed_secs: u64, limit_secs: u64) -> String {
     format!("waiting for the program to say `ready`: {elapsed_secs} s so far, up to {limit_secs} s")
 }
 
-/// Whether `bytes` hold both marks of an image that can run ready mode.
-pub(crate) fn has_ready_marks(bytes: &[u8]) -> bool {
-    let holds = |mark: &[u8]| bytes.windows(mark.len()).any(|w| w == mark);
-    holds(LAUNCHER_MARK) && holds(INIT_MARK)
+/// What an image that can run ready mode holds.
+const READY_MARKS: [&[u8]; 2] = [LAUNCHER_MARK, INIT_MARK];
+
+fn holds_all(bytes: &[u8], marks: &[&[u8]]) -> bool {
+    let holds = |mark: &&[u8]| bytes.windows(mark.len()).any(|w| w == *mark);
+    marks.iter().all(holds)
 }
 
 /// Refuses, before any VM starts, a guest image that was built before ready mode: it would ignore the mode and start the
 /// program from the beginning in each trial. The images are plain archives, so the launcher's and `init`'s own text is in the
 /// file and is what is looked for, not a guess from the file's name or size.
 pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
+    match image_has(base, &READY_MARKS)? {
+        true => Ok(()),
+        false => Err(InfraError::new(InfraKind::ReadyMode, OLD_IMAGE)),
+    }
+}
+
+/// Whether the guest image at `base` holds each of `marks`.
+pub(crate) fn image_has(base: &Path, marks: &[&[u8]]) -> Result<bool, InfraError> {
     let file = open_regular(base).map_err(|e| InfraError::io("read the guest image", &e))?;
     let mut bytes = Vec::new();
     file.take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| InfraError::io("read the guest image", &e))?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES || !has_ready_marks(&bytes) {
-        return Err(InfraError::new(InfraKind::ReadyMode, OLD_IMAGE));
-    }
-    Ok(())
+    Ok(bytes.len() as u64 <= MAX_IMAGE_BYTES && holds_all(&bytes, marks))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn has_ready_marks(bytes: &[u8]) -> bool {
+        holds_all(bytes, &READY_MARKS)
+    }
 
     fn lines(items: &[&str]) -> Vec<Vec<u8>> {
         items.iter().map(|s| s.as_bytes().to_vec()).collect()

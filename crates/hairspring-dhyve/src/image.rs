@@ -108,6 +108,35 @@ pub fn build_image(
     tree: &Tree,
     memory_mib: u32,
 ) -> Result<u64, InfraError> {
+    write_after_base(
+        base,
+        target,
+        |writer| write_all(writer, files, tree),
+        |archive_bytes| {
+            let load = Load {
+                tree_bytes: tree.totals().bytes,
+                entries: tree.totals().entries,
+                archive_bytes,
+            };
+            match TreeLimits::refusal(memory_mib, load) {
+                Some(words) => Err(InfraError::new(InfraKind::RootFs, words)),
+                None => Ok(()),
+            }
+        },
+    )
+}
+
+/// The archive in an image, compressed as it is written.
+pub(crate) type ArchiveWriter = Writer<GzipWriter<BufWriter<File>>>;
+
+/// Writes `base`, padding and the archive that `write` fills to the new file `target`. Returns the size of the archive, once
+/// `check` has agreed to it. The image is removed again when anything goes wrong.
+pub(crate) fn write_after_base(
+    base: &Path,
+    target: &Path,
+    write: impl FnOnce(&mut ArchiveWriter) -> Result<(), InfraError>,
+    check: impl FnOnce(u64) -> Result<(), InfraError>,
+) -> Result<u64, InfraError> {
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed("create the image directory", &e))?;
     }
@@ -123,17 +152,8 @@ pub fn build_image(
             ),
             _ => failed("create the image", &e),
         })?;
-    let built = write_image(base, file, files, tree).and_then(|archive_bytes| {
-        let load = Load {
-            tree_bytes: tree.totals().bytes,
-            entries: tree.totals().entries,
-            archive_bytes,
-        };
-        match TreeLimits::refusal(memory_mib, load) {
-            Some(words) => Err(InfraError::new(InfraKind::RootFs, words)),
-            None => Ok(archive_bytes),
-        }
-    });
+    let built = write_image(base, file, write)
+        .and_then(|archive_bytes| check(archive_bytes).map(|()| archive_bytes));
     if built.is_err() {
         let _ = std::fs::remove_file(target);
     }
@@ -141,12 +161,16 @@ pub fn build_image(
 }
 
 /// Writes the base and the archive to `file`; the size of the archive.
-fn write_image(base: &Path, file: File, files: &UserFiles, tree: &Tree) -> Result<u64, InfraError> {
+fn write_image(
+    base: &Path,
+    file: File,
+    write: impl FnOnce(&mut ArchiveWriter) -> Result<(), InfraError>,
+) -> Result<u64, InfraError> {
     let io = |e: std::io::Error| failed("write the image", &e);
     let mut out = BufWriter::new(file);
     let before = copy_base(base, &mut out)?;
     let mut writer = Writer::new(GzipWriter::new(out));
-    write_all(&mut writer, files, tree)?;
+    write(&mut writer)?;
     let mut out = writer.finish().and_then(GzipWriter::finish).map_err(io)?;
     out.flush().map_err(io)?;
     let total = out.get_ref().metadata().map_err(io)?.len();

@@ -3,6 +3,9 @@
 use std::fmt::Write;
 use std::net::IpAddr;
 
+#[path = "plan_read.rs"]
+mod read;
+
 pub const NAME: &str = "plan.txt";
 const FIRST_LINE: &str = "hs-plan 1";
 const LAST_LINE: &str = "end";
@@ -268,6 +271,12 @@ impl Service {
                 "one of its paths is over {MAX_PATH_BYTES} bytes, the most there can be"
             ));
         }
+        if !self.paths().all(|p| is_full_path(p)) || (self.cwd != "/" && !is_full_path(&self.cwd)) {
+            return Err(
+                "one of its paths is not a full path, or has an empty part, `.` or `..` in it"
+                    .into(),
+            );
+        }
         if self.words().chain(paths()).any(|word| word.contains('\0')) {
             return Err("one of its arguments, variables or paths has a NUL byte".into());
         }
@@ -336,7 +345,18 @@ impl Service {
     }
 }
 
+/// Whether `path` starts at `/` and names a place below it, part by part.
+fn is_full_path(path: &str) -> bool {
+    path.strip_prefix('/')
+        .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
+}
+
 impl Plan {
+    /// Reads a plan that [`Plan::to_text`] wrote. Anything else is refused.
+    pub fn parse(text: &str) -> Result<Plan, String> {
+        read::parse(text)
+    }
+
     /// The text of the plan, or why there can be none. Nothing of a value is in the message.
     pub fn to_text(&self) -> Result<String, String> {
         let count = |what: &str, count: usize, most: usize| {

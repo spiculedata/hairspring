@@ -235,3 +235,74 @@ fn health(timeout_ms: u32, retries: u32) -> Health {
         args: vec!["ok".into()],
     }
 }
+
+#[test]
+fn a_plan_reads_back_as_it_was_written() {
+    let mut db = service("db");
+    db.health = Some(health(5, 3));
+    let mut check = service("check");
+    check.role = Role::Test;
+    check.args.push(String::new());
+    check.env = vec!["A=%\n é".into()];
+    check.groups = vec![5, 6];
+    check.nets = vec![Net {
+        network: 0,
+        names: vec!["check".into(), "x".into()],
+    }];
+    check.hosts = vec![host("old", "10.0.0.1"), host("six", "::1")];
+    check.volumes = vec![Mount {
+        index: 3,
+        path: "/a b".into(),
+        read_only: true,
+    }];
+    check.files = vec![File {
+        index: 0,
+        path: "/f".into(),
+        mode: 0o7,
+        uid: 1,
+        gid: 2,
+    }];
+    check.tmpfs = vec![tmpfs("/t", Some(9), None), tmpfs("/u", None, Some(0o1777))];
+    check.tmpfs[1].read_only = true;
+    (check.read_only, check.init) = (true, true);
+    check.memory = Some(u64::MAX);
+    check.after = vec![(0, Until::Healthy)];
+    let plan = plan(vec![db, check]);
+    assert_eq!(Plan::parse(&plan.to_text().unwrap()), Ok(plan));
+}
+
+#[test]
+fn a_plan_in_any_other_writing_is_refused() {
+    let mut check = service("check");
+    check.role = Role::Test;
+    check.tmpfs = vec![tmpfs("/t", None, None)];
+    let text = plan(vec![check]).to_text().unwrap();
+    assert!(Plan::parse(&text).is_ok());
+    for (from, to) in [
+        ("arg /bin/sh", "arg %2Fbin/sh"),
+        ("arg /bin/sh", "arg /bin/sh more"),
+        ("arg /bin/sh", "arg %zz"),
+        ("arg /bin/sh", "arg %f"),
+        ("tmpfs /t - - rw", "tmpfs /t - -"),
+        ("tmpfs /t - - rw", "tmpfs /t - - rx"),
+        ("tmpfs /t ", "tmpfs / "),
+        ("tmpfs /t ", "tmpfs t "),
+        ("tmpfs /t ", "tmpfs /t/ "),
+        ("tmpfs /t ", "tmpfs /a//t "),
+        ("tmpfs /t ", "tmpfs /./t "),
+        ("tmpfs /t ", "tmpfs /a/../../t "),
+        ("cwd /", "cwd /../"),
+        ("image 0", "image 00"),
+        ("image 0", "image -1"),
+        ("image 0", "picture 0"),
+        ("end\n", "end"),
+        ("end\n", ""),
+        ("hs-plan 1\n", ""),
+        ("service 0", "service 1"),
+        ("network 0", "network 1"),
+    ] {
+        let changed = text.replacen(from, to, 1);
+        assert_ne!(changed, text, "{from}");
+        assert!(Plan::parse(&changed).is_err(), "{from} -> {to}");
+    }
+}

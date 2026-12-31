@@ -166,7 +166,10 @@ fn refuse_confirm_without_backend_support(
         let Some(spec) = ctx.engine.config().targets.get(name) else {
             continue;
         };
-        if !matches!(spec.kind, TargetKind::Process { .. }) {
+        if !matches!(
+            spec.kind,
+            TargetKind::Process { .. } | TargetKind::Compose { .. }
+        ) {
             continue;
         }
         if let Some(info) = ctx.engine.backend_info(spec) {

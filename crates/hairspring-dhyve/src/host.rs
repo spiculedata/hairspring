@@ -24,6 +24,8 @@ pub const ENV_LIB: &str = "HAIRSPRING_DHYVE_LIB";
 pub const ENV_STATE: &str = "HAIRSPRING_DHYVE_STATE";
 pub const ENV_KERNEL: &str = "HAIRSPRING_DHYVE_KERNEL";
 pub const ENV_INITRD: &str = "HAIRSPRING_DHYVE_INITRD";
+/// The guest image for Compose projects (experimental). Only a target of that kind needs it.
+pub const ENV_COMPOSE_INITRD: &str = "HAIRSPRING_DHYVE_COMPOSE_INITRD";
 pub const ENV_STAMP: &str = "HAIRSPRING_DHYVE_STAMP";
 pub const ENV_CORE: &str = "HAIRSPRING_DHYVE_CORE";
 /// How many saves to keep for later runs of the same input, 0 to [`MAX_KEEP_SAVES`]. Not set: none.
@@ -71,6 +73,8 @@ pub struct HostConfig {
     pub state_dir: PathBuf,
     pub kernel: PathBuf,
     pub initrd: PathBuf,
+    /// The guest image that a Compose project's files are added to, when the settings name one.
+    pub compose_initrd: Option<PathBuf>,
     /// `kldstat`, which says whether the `vmm` module is loaded.
     pub kldstat: PathBuf,
     pub cpuset: PathBuf,
@@ -150,6 +154,7 @@ impl HostConfig {
             state_dir,
             kernel,
             initrd,
+            compose_initrd: None,
             kldstat: PathBuf::from(KLDSTAT_PROGRAM),
             cpuset: PathBuf::from(CPUSET_PROGRAM),
             vmmctl: PathBuf::from(VMMCTL_DEVICE),
@@ -190,6 +195,7 @@ impl HostConfig {
             need(ENV_KERNEL)?,
             need(ENV_INITRD)?,
         );
+        host.compose_initrd = lookup(ENV_COMPOSE_INITRD).map(PathBuf::from);
         // The programs and paths are pinned. Only a build with the stand-in VM programs may be told others.
         if cfg!(feature = "fake-vmm") {
             if let Some(vmmctl) = lookup(ENV_VMMCTL) {

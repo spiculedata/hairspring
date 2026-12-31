@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 pub const NAME: &str = "manifest.json";
 pub const FORMAT: &str = "hairspring-compose-pack";
 pub const VERSION: u32 = 1;
+const UNKNOWN: &str = "its manifest has something that this version does not know";
 
 /// One member of the pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +32,69 @@ pub struct Manifest {
     pub test: String,
 }
 
+/// The fields of `value`, which must be exactly `names`.
+fn fields<'a, const N: usize>(
+    value: &'a Value,
+    names: [&str; N],
+) -> Result<[&'a Value; N], String> {
+    let object = value.as_object().filter(|o| o.len() == N);
+    let object = object.ok_or(UNKNOWN)?;
+    let mut found = [&Value::Null; N];
+    for (place, name) in names.iter().enumerate() {
+        found[place] = object.get(*name).ok_or(UNKNOWN)?;
+    }
+    Ok(found)
+}
+
+fn text(value: &Value) -> Result<String, String> {
+    Ok(value.as_str().ok_or(UNKNOWN)?.to_string())
+}
+
+fn list<T>(value: &Value, read: fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
+    value.as_array().ok_or(UNKNOWN)?.iter().map(read).collect()
+}
+
 impl Manifest {
+    /// Reads the manifest of a pack. One of another version, or with a field that this one does not have, is refused.
+    pub fn parse(bytes: &[u8]) -> Result<Manifest, String> {
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| UNKNOWN)?;
+        if value["format"] != FORMAT {
+            return Err("it is not a pack of `hairspring compose pack`".into());
+        }
+        if value["version"] != VERSION {
+            return Err(format!(
+                "it is of another version than {VERSION}, which this build reads"
+            ));
+        }
+        let names = [
+            "format", "version", "members", "notices", "services", "test", "faults",
+        ];
+        let [_, _, members, notices, services, test, faults] = fields(&value, names)?;
+        if !faults.is_null() {
+            return Err(UNKNOWN.into());
+        }
+        Ok(Manifest {
+            members: list(members, |value| {
+                let [name, size, sha256] = fields(value, ["name", "size", "sha256"])?;
+                Ok(Member {
+                    name: text(name)?,
+                    size: size.as_u64().ok_or(UNKNOWN)?,
+                    sha256: text(sha256)?,
+                })
+            })?,
+            notices: list(notices, text)?,
+            services: list(services, |value| {
+                let [name, image, member] = fields(value, ["name", "image", "member"])?;
+                Ok(ServiceImage {
+                    service: text(name)?,
+                    image: text(image)?,
+                    member: text(member)?,
+                })
+            })?,
+            test: text(test)?,
+        })
+    }
+
     pub fn to_json(&self) -> String {
         let members: Vec<Value> = self
             .members

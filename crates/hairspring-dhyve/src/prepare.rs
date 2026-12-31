@@ -4,6 +4,7 @@
 //! The host lock is held for the whole of it. Anything that goes wrong is an infrastructure error and no checkpoint
 //! record is returned.
 use crate::checkpoint::{CheckpointRecord, RecordError, RestoreKeys};
+use crate::compose_log::ComposeLog;
 use crate::director::{CloseWhy, ControlError, Director, DirectorSpec, Mode, Report};
 use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::{Files, Inputs};
@@ -330,6 +331,15 @@ impl Session {
             .flatten()
             .unwrap_or_default();
         let waited = waited.as_secs();
+        if let Some(project) = &self.project {
+            use crate::compose_errors::{not_ready_in_time, not_ready_log_full};
+            let log = ComposeLog::of_start(&serial.lines, project.names.len());
+            return match why {
+                NotReady::TimeRanOut => not_ready_in_time(secs, &log, project),
+                NotReady::RunLogFull => not_ready_log_full(waited, Some(&log), project),
+                NotReady::ConsoleFull => not_ready_log_full(waited, None, project),
+            };
+        }
         match why {
             NotReady::TimeRanOut => crate::ready_errors::not_ready_in_time(secs, &serial.lines),
             NotReady::RunLogFull => {

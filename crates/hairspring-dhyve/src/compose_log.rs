@@ -1,0 +1,234 @@
+//! What the console of a Compose guest holds: the output of each service in frames that carry the service's number, and the
+//! lines of the supervisor that started them.
+//!
+//! ```text
+//! O<n> text, E<n> text, O<n>+, E<n>+     the output of service n, framed as `crate::frames` says
+//! H<n> text                              the last output of its health check, when it never became healthy
+//! HS_SVC <n> <name>                      it starts
+//! HS_SVC_CHECK <n> <code>                its health check ended with another code than the time before
+//! HS_SVC_END <n> <code>                  it ended by itself (128 and the signal when it was killed); never the test
+//! HS_SVC_OOM <n> guest|limit             a process of it was killed for want of memory: the guest's, or up to its own limit
+//! HS_CUT <n>                             its output is cut from here on
+//! HS_EVENT <number> <time> <kind> <n> <detail>
+//! HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed
+//! ```
+//!
+//! What a service prints is always in a frame, so none of it can be taken for a line of the supervisor.
+use crate::frames::unescape;
+use crate::user_judge::launch_failure_parts;
+use std::collections::BTreeMap;
+
+const READY: &[u8] = b"HS_READY";
+const JOB: &[u8] = b"HS_JOB ";
+const EXIT: &str = "HS_EXIT ";
+const MAX_WORD_BYTES: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Killed {
+    /// The whole guest was short of memory.
+    Guest,
+    /// The service met a limit of its own.
+    Limit,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ServiceLog {
+    pub started: bool,
+    /// Every line of its two streams, in the order they were written.
+    pub output: Vec<Vec<u8>>,
+    pub check_output: Vec<Vec<u8>>,
+    pub last_check: Option<i32>,
+    pub end: Option<i32>,
+    pub killed: Option<Killed>,
+    pub cut: bool,
+}
+
+impl ServiceLog {
+    /// The last line that says something, as text.
+    pub(crate) fn last_line(&self) -> Option<String> {
+        let lines = self.output.iter().rev();
+        lines
+            .map(|l| String::from_utf8_lossy(l).trim().to_string())
+            .find(|l| !l.is_empty())
+    }
+}
+
+/// Which service the start failed on, and what failed: a word and a number of the supervisor's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServiceFailure {
+    pub service: usize,
+    pub what: String,
+    pub number: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ComposeLog {
+    /// By the number of the service.
+    pub services: Vec<ServiceLog>,
+    pub guest_short_of_memory: bool,
+    pub launch_failure: Option<(String, String)>,
+    pub service_failure: Option<ServiceFailure>,
+    /// How many exit reports there are.
+    pub exits: usize,
+    /// After the trial began there is a line that nothing in the guest is meant to write.
+    pub has_stray: bool,
+    /// Frames that could not be read back, and lines that began and never ended.
+    pub malformed: u32,
+}
+
+/// A frame: the letter, the service, whether the line goes on in the next one, and the text.
+fn frame_of(line: &[u8], services: usize) -> Option<(u8, usize, bool, &[u8])> {
+    let (letter, rest) = line.split_first()?;
+    if !matches!(letter, b'O' | b'E' | b'H') {
+        return None;
+    }
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let (number, rest) = rest.split_at(digits);
+    let service = number_of(std::str::from_utf8(number).ok()?, services)?;
+    let (goes_on, rest) = match rest.strip_prefix(b"+") {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    match rest.split_first() {
+        None => Some((*letter, service, goes_on, &[])),
+        Some((b' ', text)) => Some((*letter, service, goes_on, text)),
+        Some(_) => None,
+    }
+}
+
+/// The number of a service, written as the supervisor writes it.
+fn number_of(text: &str, services: usize) -> Option<usize> {
+    let number: usize = text.parse().ok()?;
+    (number < services && number.to_string() == text).then_some(number)
+}
+
+fn code_of(text: &str) -> Option<i32> {
+    let code: i32 = text.parse().ok()?;
+    (code >= 0 && code.to_string() == text).then_some(code)
+}
+
+fn is_word(text: &str) -> bool {
+    let is_plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    (1..=MAX_WORD_BYTES).contains(&text.len()) && text.bytes().all(is_plain)
+}
+
+impl ComposeLog {
+    /// The console of the start, up to the save.
+    pub(crate) fn of_start(lines: &[Vec<u8>], services: usize) -> ComposeLog {
+        ComposeLog::read(lines, services)
+    }
+
+    /// The console of a trial: what comes after the save. A line the guest does not write counts from the job line on; what the
+    /// kernel says before that is not looked at.
+    pub(crate) fn of_trial(lines: &[Vec<u8>], services: usize) -> ComposeLog {
+        let saved = lines.iter().rposition(|l| l == READY);
+        let lines = &lines[saved.map_or(0, |at| at + 1)..];
+        let mut log = ComposeLog::read(lines, services);
+        let job = lines.iter().position(|l| l.starts_with(JOB));
+        let mut scratch = log.clone();
+        log.has_stray = job.is_some_and(|job| {
+            let after = lines[job + 1..].iter();
+            after
+                .filter(|l| !l.is_empty() && frame_of(l, services).is_none())
+                .any(|l| scratch.own_line(l).is_none())
+        });
+        log
+    }
+
+    fn read(lines: &[Vec<u8>], services: usize) -> ComposeLog {
+        let mut log = ComposeLog {
+            services: vec![ServiceLog::default(); services],
+            ..ComposeLog::default()
+        };
+        let mut begun: BTreeMap<(u8, usize), Vec<u8>> = BTreeMap::new();
+        for line in lines {
+            let Some((letter, service, goes_on, text)) = frame_of(line, services) else {
+                let _ = log.own_line(line);
+                continue;
+            };
+            let (bytes, is_valid) = unescape(text);
+            log.malformed += u32::from(!is_valid);
+            let mut whole = begun.remove(&(letter, service)).unwrap_or_default();
+            whole.extend_from_slice(&bytes);
+            if goes_on {
+                begun.insert((letter, service), whole);
+            } else {
+                log.keep(letter, service, whole);
+            }
+        }
+        for ((letter, service), whole) in begun {
+            log.malformed += 1;
+            log.keep(letter, service, whole);
+        }
+        log
+    }
+
+    fn keep(&mut self, letter: u8, service: usize, line: Vec<u8>) {
+        let service = &mut self.services[service];
+        match letter {
+            b'H' => service.check_output.push(line),
+            _ => service.output.push(line),
+        }
+    }
+
+    fn service(&mut self, n: &str) -> Option<&mut ServiceLog> {
+        let n = number_of(n, self.services.len())?;
+        self.services.get_mut(n)
+    }
+
+    /// Takes in a line of the supervisor's. None when it is not one that it writes.
+    fn own_line(&mut self, line: &[u8]) -> Option<()> {
+        let line = std::str::from_utf8(line).ok()?;
+        let count = self.services.len();
+        if line.starts_with(EXIT) {
+            self.exits += 1;
+            return Some(());
+        }
+        if let Some((stage, number)) = launch_failure_parts(line) {
+            let failure = (stage.to_string(), number.to_string());
+            self.launch_failure.get_or_insert(failure);
+            return Some(());
+        }
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            ["HS_OOM"] => self.guest_short_of_memory = true,
+            ["HS_SVC", n, _] => self.service(n)?.started = true,
+            ["HS_SVC_CHECK", n, code] => self.service(n)?.last_check = Some(code_of(code)?),
+            ["HS_SVC_END", n, code] => self.service(n)?.end = Some(code_of(code)?),
+            ["HS_SVC_OOM", n, "guest"] => self.service(n)?.killed = Some(Killed::Guest),
+            // The whole guest's want of memory decides, whatever else happened to the service.
+            ["HS_SVC_OOM", n, "limit"] => {
+                self.service(n)?.killed.get_or_insert(Killed::Limit);
+            }
+            ["HS_CUT", n] => self.service(n)?.cut = true,
+            ["HS_EVENT", number, time, kind, n, _, ..] => {
+                let is_event = number.parse::<u64>().is_ok()
+                    && time.parse::<u64>().is_ok()
+                    && is_word(kind)
+                    && number_of(n, count).is_some();
+                return is_event.then_some(());
+            }
+            ["HS_SVC_FAIL", n, what, number] if is_word(what) => {
+                let failure = ServiceFailure {
+                    service: number_of(n, count)?,
+                    what: what.to_string(),
+                    number: code_of(number)?,
+                };
+                self.service_failure.get_or_insert(failure);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// The services that lost a process because the whole guest was short of memory; None when that did not happen.
+    pub(crate) fn short_of_memory(&self) -> Option<Vec<usize>> {
+        let of_guest = |n: &usize| self.services[*n].killed == Some(Killed::Guest);
+        let killed: Vec<usize> = (0..self.services.len()).filter(of_guest).collect();
+        (self.guest_short_of_memory || !killed.is_empty()).then_some(killed)
+    }
+}
+
+#[cfg(test)]
+#[path = "compose_log_tests.rs"]
+mod tests;
