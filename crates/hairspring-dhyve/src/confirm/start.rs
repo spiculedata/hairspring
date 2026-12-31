@@ -5,7 +5,7 @@ use crate::ending::Ending;
 use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
-use crate::run::{judge_for, prepare_run, unusable_start, Machine, RemoveOnDrop};
+use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
 use hairspring_engine::verdict::Verdict;
 
 /// How one run of a seed ended.
@@ -37,7 +37,7 @@ impl<'m> Start<'m> {
             "getting the virtual machine ready from the beginning (this takes minutes)".to_string(),
         );
         let inputs = Inputs::new(prepare_seed, GUEST_JOB);
-        let made = prepare_run(&machine.session, inputs, &mut |p| pace.step(p));
+        let made = prepare_stoppable(&machine.session, inputs, &mut |p| pace.step(p));
         let prepared = match made {
             Ok(prepared) => prepared,
             Err((_, true)) => return Err(pace.stop().unwrap_or(Stop::Cancelled)),

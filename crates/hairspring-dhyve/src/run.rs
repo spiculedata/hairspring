@@ -475,6 +475,36 @@ pub(crate) fn prepare_run(
         .map_err(|e| (e, cancelled.get()))
 }
 
+/// The prepare of a confirmation or a replay: as [`prepare_run`], but a program that is saved at its start can be stopped in its
+/// prepare too. `Err(true)` is that stop.
+pub(crate) fn prepare_stoppable(
+    session: &Session,
+    inputs: Inputs,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<crate::prepare::Prepared, (InfraError, bool)> {
+    if session.ready_timeout_secs().is_some() {
+        return prepare_run(session, inputs, progress);
+    }
+    let cancelled = std::cell::Cell::new(false);
+    let sink = std::cell::RefCell::new(progress);
+    let tick = |elapsed: Duration| {
+        let keep_going = (*sink.borrow_mut())(Progress {
+            steps: 0,
+            trials: 0,
+            message: format!(
+                "getting the virtual machine ready: {} s so far",
+                elapsed.as_secs()
+            ),
+            input_id: None,
+        });
+        cancelled.set(!keep_going);
+        keep_going
+    };
+    session
+        .prepare_ticking(inputs, Some(&tick))
+        .map_err(|e| (e, cancelled.get()))
+}
+
 /// The input of the run, from the files as they are now.
 pub(crate) fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
     crate::input_id::compute_with(

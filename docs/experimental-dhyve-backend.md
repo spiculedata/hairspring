@@ -448,7 +448,7 @@ hash and holds neither the program nor the save.
 The control must have the target's environment variables, memory, branch limit and save point; else it is not run.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
-is `skipped`. Ctrl-C takes effect after the step that is running, and the VM is ended first.
+is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first.
 
 **When something is not as recorded.**
 

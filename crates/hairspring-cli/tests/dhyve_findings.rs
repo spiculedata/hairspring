@@ -579,3 +579,29 @@ fn ctrl_c_in_a_replay_ends_the_vm_first() {
     let left = std::fs::read_dir(rig.root.join("vmm")).unwrap().count();
     assert_eq!(left, 0, "no VM is left: {}", text(&o));
 }
+
+#[test]
+fn ctrl_c_in_the_prepare_of_a_confirmation_ends_it_and_its_vm() {
+    let rig = Rig::new("prepare-int", &["user exit_odd"], 6);
+    let (bundle, _) = swept(&rig);
+    from_now(&rig, &["user no_ready"]);
+    let cli = rig.spawn(&["confirm", &bundle.display().to_string()], &[]);
+    let until = Instant::now() + PATIENCE;
+    while std::fs::read_to_string(rig.root.join("fake/bhyve.count"))
+        .map_or(true, |n| n.trim() != "1")
+    {
+        assert!(Instant::now() < until, "the prepare never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &cli.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let (asked, o) = (Instant::now(), cli.wait_with_output().unwrap());
+    // It is listened for every 5 s; the prepare would go on for 20 s here, and for minutes with a real machine.
+    assert!(asked.elapsed() < Duration::from_secs(14), "{}", text(&o));
+    assert_eq!(o.status.code(), Some(EXIT_INTERRUPTED), "{}", text(&o));
+    let left = std::fs::read_dir(rig.root.join("vmm")).unwrap().count();
+    assert_eq!(left, 0, "no VM is left: {}", text(&o));
+}

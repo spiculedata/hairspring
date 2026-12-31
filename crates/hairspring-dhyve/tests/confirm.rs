@@ -775,6 +775,26 @@ fn a_prepare_that_fails_is_an_error_of_the_host_and_never_a_miss() {
     assert!(rig.vm_nodes().is_empty() && rig.left("kern").is_empty());
 }
 
+/// A prepare can last minutes, so a stop must be heard in it, not only after it.
+#[test]
+fn a_stop_in_a_prepare_ends_it_at_once_and_leaves_nothing_behind() {
+    let rig = known("cf-stop-prepare");
+    let spec = user_spec(&rig, 2);
+    let bundle = found(&rig, &spec);
+    rig.modes(&["user no_ready"]);
+    rig.forget_calls();
+    let mut stop_in_the_prepare = |p: Progress| !p.message.contains(" s so far");
+    let checks = backend(&rig)
+        .confirm(&spec, None, &bundle, &strict(), &mut stop_in_the_prepare)
+        .unwrap();
+    for check in &checks {
+        assert_eq!(check.status, CheckStatus::Skipped, "{check:?}");
+        assert_eq!(check.detail["skipped"], "cancelled", "{check:?}");
+    }
+    assert_eq!(starts(&rig), 1, "nothing is started after the prepare");
+    assert!(rig.vm_nodes().is_empty() && rig.left("kern").is_empty());
+}
+
 #[test]
 fn a_stop_leaves_the_rest_skipped_and_nothing_behind() {
     let rig = known("cf-stop");
