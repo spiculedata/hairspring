@@ -209,7 +209,17 @@ pub trait Store: Send + Sync {
     /// is `NotFound`; more checks than [`MAX_CHECKS_PER_CONFIRMATION`], or than [`MAX_CHECKS_PER_FAILURE`] held for the
     /// failure, or a column over [`MAX_CHECK_TEXT_BYTES`], is `LimitExceeded`. The store keeps what it is given: the
     /// service checks what a runner reports before calling this.
-    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome>;
+    fn add_confirmation(&self, new: &NewConfirmation, now: i64) -> Result<ConfirmationOutcome> {
+        self.add_confirmation_keeping(new, &[], now)
+    }
+    /// [`Store::add_confirmation`], where the confirmations named in `keep` are dropped only after every other one when
+    /// room must be made: the ones that a finding rests on, which the store cannot tell.
+    fn add_confirmation_keeping(
+        &self,
+        new: &NewConfirmation,
+        keep: &[String],
+        now: i64,
+    ) -> Result<ConfirmationOutcome>;
     /// The checks held for a failure, oldest confirmation first and in each confirmation's order.
     fn list_failure_checks(&self, failure_id: &str) -> Result<Vec<CheckRecord>>;
     /// The checks of every failure in `failure_ids` at once, one query per [`CHECK_READ_BATCH`] ids. Each distinct id

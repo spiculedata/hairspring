@@ -426,6 +426,192 @@ fn a_newer_confirmation_with_only_skipped_checks_still_reverts_nothing() {
     assert_eq!(s.confirmation, Some(0));
 }
 
+fn no_answer() -> Vec<CheckResult> {
+    vec![
+        check(CheckKind::SameSeedRerun, CheckStatus::Inconclusive),
+        check(CheckKind::BundleReplay, CheckStatus::Inconclusive),
+    ]
+}
+
+/// A try that gave no answer says nothing about the failure, so it leaves every state as it was: a confirmed finding,
+/// and also one that did not repeat or whose control failed.
+#[test]
+fn a_newer_confirmation_without_an_answer_leaves_the_state_as_it_was() {
+    let verified = [
+        complete(),
+        vec![check(CheckKind::StrictVerify, CheckStatus::Pass)],
+    ]
+    .concat();
+    let missed = vec![check(CheckKind::SameSeedRerun, CheckStatus::Fail)];
+    let control = [
+        complete(),
+        vec![check(CheckKind::FixedControl, CheckStatus::Fail)],
+    ]
+    .concat();
+    for (earlier, status) in [
+        (complete(), FindingStatus::Confirmed),
+        (verified, FindingStatus::Verified),
+        (missed, FindingStatus::NotReproducible),
+        (control, FindingStatus::ControlFailed),
+    ] {
+        let before = standing(std::slice::from_ref(&earlier));
+        assert_eq!(before.status, status);
+        let after = standing(&[earlier, no_answer(), no_answer()]);
+        assert_eq!(after, before, "{status:?}");
+    }
+}
+
+#[test]
+fn a_clear_answer_after_one_without_an_answer_still_changes_the_state_either_way() {
+    let missed = || vec![check(CheckKind::SameSeedRerun, CheckStatus::Fail)];
+    let s = standing(&[complete(), no_answer(), missed()]);
+    assert_eq!(
+        (s.status, s.confirmation),
+        (FindingStatus::NotReproducible, Some(2))
+    );
+    let s = standing(&[missed(), no_answer(), complete()]);
+    assert_eq!(
+        (s.status, s.confirmation),
+        (FindingStatus::Confirmed, Some(2))
+    );
+}
+
+#[test]
+fn a_failure_that_never_had_an_answer_is_a_candidate_of_its_newest_try() {
+    let s = standing(&[no_answer(), no_answer()]);
+    assert_eq!(s.status, FindingStatus::Candidate);
+    assert_eq!(s.confirmation, Some(1));
+    assert!(!s.pinned);
+}
+
+/// What a newer confirmation makes of each state, for every combination of answers. A check without an answer (`?`)
+/// neither lowers nor lifts a finding; a miss or a failed control always counts.
+#[test]
+fn a_newer_confirmation_moves_each_state_as_the_table_says() {
+    use CheckKind::{BundleReplay, FixedControl, SameSeedRerun, StrictVerify};
+    let checks = |marks: &[(CheckKind, &str)]| -> Vec<CheckResult> {
+        let asked = marks.iter().filter(|(_, mark)| *mark != ".");
+        let checks = asked.map(|(kind, mark)| match *mark {
+            "+" => check(*kind, CheckStatus::Pass),
+            "-" => check(*kind, CheckStatus::Fail),
+            _ => check(*kind, CheckStatus::Inconclusive),
+        });
+        checks.collect()
+    };
+    let states = [
+        (
+            FindingStatus::Candidate,
+            checks(&[(SameSeedRerun, "?"), (BundleReplay, "+")]),
+        ),
+        (
+            FindingStatus::RerunRepeated,
+            checks(&[(SameSeedRerun, "+")]),
+        ),
+        (FindingStatus::Confirmed, complete()),
+        (
+            FindingStatus::Verified,
+            [complete(), checks(&[(StrictVerify, "+")])].concat(),
+        ),
+        (
+            FindingStatus::NotReproducible,
+            checks(&[(SameSeedRerun, "-")]),
+        ),
+        (
+            FindingStatus::ControlFailed,
+            [complete(), checks(&[(FixedControl, "-")])].concat(),
+        ),
+    ];
+    let of_letter = |letter: &str| states["CRKVNF".find(letter).unwrap()].0;
+    let table = include_str!("data/newer_confirmation.txt");
+    let rows = table.lines().filter(|l| !l.starts_with('#'));
+    let mut seen = 0;
+    for row in rows {
+        let words: Vec<&str> = row.split_whitespace().collect();
+        let marks = [
+            (SameSeedRerun, words[0]),
+            (BundleReplay, words[1]),
+            (FixedControl, words[2]),
+        ];
+        let newer = checks(&marks);
+        for ((before, earlier), after) in states.iter().zip(&words[3..]) {
+            assert_eq!(standing(std::slice::from_ref(earlier)).status, *before);
+            let found = standing(&[earlier.clone(), newer.clone()]);
+            assert_eq!(found.status, of_letter(after), "{before:?}, then {row}");
+            // The confirmation named is the one whose own checks give the state.
+            let named = [earlier, &newer][found.confirmation.unwrap()];
+            assert_eq!(
+                finding_status(named),
+                found.status,
+                "{before:?}, then {row}"
+            );
+            // Trying again without an answer changes nothing, and nor does the same try a second time.
+            for again in [no_answer(), newer.clone()] {
+                let later = standing(&[earlier.clone(), newer.clone(), again]);
+                assert_eq!(later.status, found.status, "{before:?}, then {row}, again");
+            }
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 36 * 6);
+}
+
+/// The two states that need the reruns and the replay never come from a try that lacks one of them.
+#[test]
+fn a_first_confirmation_with_a_check_without_an_answer_confirms_nothing() {
+    for (kind, status) in [
+        (CheckKind::SameSeedRerun, FindingStatus::Candidate),
+        (CheckKind::BundleReplay, FindingStatus::RerunRepeated),
+    ] {
+        let mut checks = complete();
+        checks.push(check(CheckKind::StrictVerify, CheckStatus::Pass));
+        checks
+            .iter_mut()
+            .filter(|c| c.kind == kind)
+            .for_each(|c| c.status = CheckStatus::Inconclusive);
+        assert_eq!(standing(&[no_answer(), checks]).status, status);
+    }
+}
+
+/// A verified finding whose next strict verify gave no answer stays verified; one that disagreed takes it to confirmed.
+#[test]
+fn a_strict_verify_without_an_answer_leaves_a_verified_finding() {
+    let with = |status| [complete(), vec![check(CheckKind::StrictVerify, status)]].concat();
+    let after = |status| standing(&[with(CheckStatus::Pass), with(status)]).status;
+    assert_eq!(after(CheckStatus::Inconclusive), FindingStatus::Verified);
+    assert_eq!(after(CheckStatus::Fail), FindingStatus::Confirmed);
+}
+
+/// A miss in a confirmation that was cut is not hidden by a later one without an answer.
+#[test]
+fn a_miss_that_was_cut_short_still_counts_after_a_try_without_an_answer() {
+    let cut = vec![
+        check(CheckKind::SameSeedRerun, CheckStatus::Fail),
+        skipped(CheckKind::BundleReplay),
+    ];
+    let s = standing(&[complete(), cut, no_answer()]);
+    assert_eq!(
+        (s.status, s.confirmation),
+        (FindingStatus::NotReproducible, Some(1))
+    );
+}
+
+/// When none finished, the one that got an answer before it was cut is read, not a later one that got none.
+#[test]
+fn a_cut_confirmation_with_an_answer_is_read_before_a_newer_one_without() {
+    let cut = vec![
+        check(CheckKind::SameSeedRerun, CheckStatus::Pass),
+        skipped(CheckKind::BundleReplay),
+    ];
+    let nothing_ran = vec![skipped(CheckKind::SameSeedRerun)];
+    for newer in [no_answer(), nothing_ran] {
+        let s = standing(&[cut.clone(), newer]);
+        assert_eq!(
+            (s.status, s.confirmation),
+            (FindingStatus::RerunRepeated, Some(0))
+        );
+    }
+}
+
 fn not_run() -> Vec<CheckResult> {
     vec![check(CheckKind::BundleReplay, CheckStatus::Inconclusive)
         .with_detail("ran", "false")

@@ -311,6 +311,28 @@ fn the_lines_shown_are_those_of_the_confirmation_the_finding_comes_from() {
     assert!(out.contains("did not finish"), "{out}");
 }
 
+/// Exit 3, not the 1 of the finding that stays: this try showed nothing.
+#[test]
+fn a_confirmation_without_an_answer_keeps_the_finding_says_why_and_exits_3() {
+    let p = project("no-answer");
+    let first = p.run(&["confirm", &p.run_id]);
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first));
+    std::fs::remove_file(&p.hermit).unwrap();
+    let o = p.run(&["confirm", &p.run_id]);
+    let out = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{out}");
+    assert!(out.contains("this confirmation changed nothing"), "{out}");
+    assert!(out.contains("could not be started"), "{out}");
+    assert!(out.contains("3 passed, 0 failed, 0 inconclusive"), "{out}");
+    assert!(out.contains("finding: confirmed"), "{out}");
+    let shown = text(&p.run(&["show", &p.run_id]));
+    assert!(shown.contains(": confirmed (4 checks"), "{shown}");
+    assert!(
+        shown.contains("the latest confirmation changed nothing"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn the_help_lists_the_exit_codes() {
     let p = project("help");

@@ -39,12 +39,8 @@ fn explanation(finding: &str) -> &'static str {
     }
 }
 
-pub(super) fn write_confirmation(
-    out: &mut dyn Write,
-    lines: &[CheckLine],
-    finding: &str,
-    pinned: bool,
-) -> io::Result<()> {
+/// A line per check with its command and notes, and what to make of it when the environment differs.
+pub(super) fn write_checks(out: &mut dyn Write, lines: &[CheckLine]) -> io::Result<()> {
     for line in lines {
         writeln!(
             out,
@@ -69,6 +65,16 @@ pub(super) fn write_confirmation(
             "inconclusive: environment differs from the recording; this does not show the bug is fixed"
         )?;
     }
+    Ok(())
+}
+
+pub(super) fn write_confirmation(
+    out: &mut dyn Write,
+    lines: &[CheckLine],
+    finding: &str,
+    pinned: bool,
+) -> io::Result<()> {
+    write_checks(out, lines)?;
     let pin = match finding {
         "confirmed" | "verified" if pinned => " (environment pinned)",
         "confirmed" | "verified" => " (environment not pinned)",

@@ -101,6 +101,12 @@ fn write_findings(svc: &Service, detail: &RunDetail, out: &mut dyn Write) -> Cmd
             checks.finding,
             checks.checks.len()
         )?;
+        if checks.latest_without_answer.is_some() {
+            writeln!(
+                out,
+                "    the latest confirmation changed nothing: some or all of its checks were inconclusive"
+            )?;
+        }
         for check in &checks.checks {
             writeln!(
                 out,

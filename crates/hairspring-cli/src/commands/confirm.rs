@@ -1,4 +1,4 @@
-use super::confirm_text::{exit_code, write_confirmation, CheckLine};
+use super::confirm_text::{exit_code, write_checks, write_confirmation, CheckLine};
 use crate::cli::ConfirmArgs;
 use crate::ctx::{CmdResult, Ctx};
 use hairspring_core::bundle::Bundle;
@@ -49,15 +49,20 @@ fn line_of_view(c: &CheckView) -> CheckLine {
     }
 }
 
-/// The checks of the confirmation the finding is derived from, which is the one just stored unless that one did not
-/// finish (its wall budget ran out): then the finding comes from an earlier one, and those are its lines.
-fn source_confirmation(checks: &FailureChecks) -> Vec<CheckLine> {
+/// The checks of one stored confirmation.
+fn lines_of(checks: &FailureChecks, confirmation_id: Option<&String>) -> Vec<CheckLine> {
     checks
         .checks
         .iter()
-        .filter(|c| Some(&c.confirmation_id) == checks.confirmation_id.as_ref())
+        .filter(|c| Some(&c.confirmation_id) == confirmation_id)
         .map(line_of_view)
         .collect()
+}
+
+/// The checks of the confirmation the finding is derived from, which is the one just stored unless that one did not
+/// finish (its wall budget ran out) or changed nothing: then the finding comes from an earlier one, and those are its lines.
+fn source_confirmation(checks: &FailureChecks) -> Vec<CheckLine> {
+    lines_of(checks, checks.confirmation_id.as_ref())
 }
 
 /// Whether the newest stored confirmation is not the one the finding comes from.
@@ -81,9 +86,10 @@ fn newest_ran_nothing(checks: &FailureChecks) -> bool {
         .all(|c| c.guest.detail.get(RAN_KEY).is_some_and(|v| v == "false"))
 }
 
-/// The exit code for a stored failure's checks: 3 when the newest confirmation ran nothing, else the finding's.
+/// The exit code for a stored failure's checks: 3 when the newest confirmation changed nothing for want of an answer (or ran nothing), else the
+/// finding's. A finding that stays "not reproducible" must not make a try that showed nothing look like a fix.
 fn stored_exit(checks: &FailureChecks) -> i32 {
-    if newest_ran_nothing(checks) {
+    if checks.latest_without_answer.is_some() || newest_ran_nothing(checks) {
         crate::EXIT_INCONCLUSIVE
     } else {
         exit_code(&checks.finding)
@@ -167,6 +173,19 @@ pub(super) fn write_stored(out: &mut dyn Write, checks: &FailureChecks) -> CmdRe
         writeln!(
             out,
             "nothing was run: the bundle was recorded on another backend than the target's, so this confirmation shows nothing about the bug; {tail}"
+        )?;
+    } else if newest_is_set_aside(checks) && checks.latest_without_answer.is_some() {
+        writeln!(
+            out,
+            "this confirmation changed nothing: some or all of its checks were inconclusive"
+        )?;
+        write_checks(
+            out,
+            &lines_of(checks, checks.latest_without_answer.as_ref()),
+        )?;
+        writeln!(
+            out,
+            "the finding stays as it was and comes from these earlier checks:"
         )?;
     } else if newest_is_set_aside(checks) {
         writeln!(
@@ -359,7 +378,9 @@ mod tests {
     }
 
     fn after_a_confirmed_finding(second: CheckView) -> FailureChecks {
+        let no_answer = second.status == "inconclusive";
         FailureChecks {
+            latest_without_answer: no_answer.then(|| second.confirmation_id.clone()),
             failure_id: "fail_1".into(),
             finding: "confirmed".into(),
             confirmation_id: Some("c1".into()),
@@ -376,6 +397,27 @@ mod tests {
     fn a_confirmation_that_ran_nothing_exits_3_whatever_the_finding_stays_at() {
         let checks = after_a_confirmed_finding(view("c2", "bundle_replay", "inconclusive", false));
         assert_eq!(stored_exit(&checks), crate::EXIT_INCONCLUSIVE);
+    }
+
+    #[test]
+    fn a_confirmation_without_an_answer_exits_3_and_shows_its_own_checks_before_the_earlier_ones() {
+        for finding in ["confirmed", "not_reproducible", "control_failed"] {
+            let mut second = view("c2", "strict_verify", "inconclusive", true);
+            let why = ("inconclusive".to_string(), "no machine".to_string());
+            second.guest.detail = BTreeMap::from([why]);
+            let mut checks = after_a_confirmed_finding(second);
+            checks.finding = finding.into();
+            let mut out = Vec::new();
+            let code = write_stored(&mut out, &checks).unwrap();
+            let said = String::from_utf8(out).unwrap();
+            assert_eq!(code, crate::EXIT_INCONCLUSIVE, "{said}");
+            let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}: {said}"));
+            assert!(at("changed nothing") < at("no machine"), "{said}");
+            assert!(at("no machine") < at("stays as it was"), "{said}");
+            assert!(at("stays as it was") < at("same_seed_rerun"), "{said}");
+            assert!(said.contains(&format!("finding: {finding}")), "{said}");
+            assert!(!said.contains("did not finish"), "{said}");
+        }
     }
 
     #[test]

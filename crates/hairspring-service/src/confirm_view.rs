@@ -44,9 +44,12 @@ pub struct FailureChecks {
     /// `candidate`, `rerun_repeated`, `confirmed`, `verified`, `not_reproducible` or `control_failed`, derived from
     /// one confirmation among the checks below and nothing else.
     pub finding: String,
-    /// The confirmation `finding` is derived from: the newest that finished (nothing skipped), or the newest when none
-    /// did. `None` for a failure with no checks.
+    /// The confirmation `finding` is derived from: the newest that finished and was not passed over (see [`standing`]).
+    /// `None` for a failure with no checks, or whose confirmations all ran nothing.
     pub confirmation_id: Option<String>,
+    /// The newest confirmation, when it finished without changing `finding` because checks of it were inconclusive: all of
+    /// them, or some while the others showed nothing new. `None` when the newest confirmation is any other, or there is none.
+    pub latest_without_answer: Option<String>,
     /// The checks of that confirmation ran in the environment the bundle recorded, and it still matched.
     pub environment_pinned: bool,
     pub checks: Vec<CheckView>,
@@ -189,9 +192,31 @@ fn view(record: &CheckRecord) -> Result<CheckView> {
     })
 }
 
+/// The newest confirmation in `records`, when inconclusive checks are why it changed nothing: all of them are, or some
+/// are and the finding does not come from it (`source`). One that did not finish is not named here.
+fn latest_without_answer(records: &[CheckRecord], source: Option<&String>) -> Option<String> {
+    let newest = &records.last()?.confirmation_id;
+    let own = || records.iter().filter(|r| r.confirmation_id == *newest);
+    let is = |r: &CheckRecord, status: CheckStatus| r.status == status.as_str();
+    let all = own().all(|r| is(r, CheckStatus::Inconclusive));
+    let some = own().any(|r| is(r, CheckStatus::Inconclusive));
+    let cut = own().any(|r| is(r, CheckStatus::Skipped));
+    (all || (some && !cut && source != Some(newest))).then(|| newest.clone())
+}
+
+/// The confirmations the finding and the claim rest on, which must not be dropped to make room for a newer one. Rows
+/// that cannot be read name none.
+pub(crate) fn deciding(records: &[CheckRecord]) -> Vec<String> {
+    let found = [derive(records), derive_for_claim(records)];
+    let ids = found.into_iter().flatten();
+    ids.filter_map(|d| d.confirmation_id).collect()
+}
+
 pub(crate) fn failure_checks(failure_id: &str, records: &[CheckRecord]) -> Result<FailureChecks> {
     let derived = derive(records)?;
+    let latest_without_answer = latest_without_answer(records, derived.confirmation_id.as_ref());
     Ok(FailureChecks {
+        latest_without_answer,
         failure_id: failure_id.to_owned(),
         finding: derived.status.as_str().to_owned(),
         confirmation_id: derived.confirmation_id,

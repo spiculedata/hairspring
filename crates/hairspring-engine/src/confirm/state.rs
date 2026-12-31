@@ -136,38 +136,94 @@ fn finished(checks: &[CheckResult]) -> bool {
     checks.iter().all(|c| c.status != CheckStatus::Skipped)
 }
 
-/// A check that ran and failed. A skipped check is not a failure.
-fn missed(checks: &[CheckResult]) -> bool {
-    checks.iter().any(|c| c.status == CheckStatus::Fail)
+fn any(checks: &[CheckResult], status: CheckStatus) -> bool {
+    checks.iter().any(|c| c.status == status)
+}
+
+/// Whether any check of the confirmation says something about the failure. An inconclusive check does not, and a skipped
+/// one did not run.
+fn has_answer(checks: &[CheckResult]) -> bool {
+    any(checks, CheckStatus::Pass) || any(checks, CheckStatus::Fail)
+}
+
+/// Whether one of the checks answers against `before` or beyond it. Asked only of a confirmation in which another check
+/// gave no answer, which must not change the finding by what it lacks.
+fn says_more(before: FindingStatus, checks: &[CheckResult]) -> bool {
+    use CheckKind::{BundleReplay, FixedControl, SameSeedRerun, StrictVerify};
+    let latest = latest(checks);
+    let passed = |kind| status_of(&latest, kind) == Some(CheckStatus::Pass);
+    let failed = |kind| status_of(&latest, kind) == Some(CheckStatus::Fail);
+    let missed = failed(SameSeedRerun) || failed(BundleReplay);
+    match before {
+        FindingStatus::NotReproducible => passed(SameSeedRerun) || passed(BundleReplay),
+        FindingStatus::ControlFailed => missed || passed(FixedControl),
+        FindingStatus::Candidate
+        | FindingStatus::RerunRepeated
+        | FindingStatus::Confirmed
+        | FindingStatus::Verified => {
+            missed
+                || failed(FixedControl)
+                || (before == FindingStatus::Verified && failed(StrictVerify))
+                || rung(finding_status(checks)) > rung(before)
+        }
+    }
+}
+
+/// The place on the ladder, for the states that are on it.
+fn rung(status: FindingStatus) -> u8 {
+    match status {
+        FindingStatus::Verified => 3,
+        FindingStatus::Confirmed => 2,
+        FindingStatus::RerunRepeated => 1,
+        FindingStatus::Candidate
+        | FindingStatus::NotReproducible
+        | FindingStatus::ControlFailed => 0,
+    }
 }
 
 /// The finding's state from its confirmations, oldest first. The state is derived from ONE confirmation, never from a
-/// mix of checks taken at different times: the newest that finished, or, when none did, the newest, with its skipped
-/// checks counting for nothing. A confirmation that was cancelled therefore cannot revert an earlier finished one,
-/// with one exception: a newer unfinished confirmation holding a check that ran and failed (a real miss, whatever was
-/// skipped after it) withdraws the finding, and the newest such confirmation is the one read.
+/// mix of checks taken at different times: the newest that finished. One in which a check is inconclusive is passed over
+/// when its other checks show nothing against the finding so far and nothing beyond it (see [`says_more`]), so a machine
+/// that gave no answer never takes a finding back.
+///
+/// A confirmation that did not finish (cancelled, or out of time) cannot revert an earlier finished one, with one
+/// exception: a check of it that ran and failed (a real miss, whatever was skipped after it) counts. When none finished,
+/// the newest that got an answer before it was cut is read, with its skipped checks counting for nothing. When none gave
+/// an answer, the finding is a candidate, and the confirmation named is the newest that finished, or the newest.
 ///
 /// A confirmation that ran nothing (a bundle from another backend: its checks say `ran` is `false`) is not read at all:
 /// it cannot replace an earlier confirmation, lift it or withdraw it. When it is all there is, the finding is a candidate and no confirmation counts towards it.
 pub fn standing(confirmations: &[Vec<CheckResult>]) -> Standing {
-    let counted: Vec<usize> = (0..confirmations.len())
-        .filter(|&i| !ran_nothing(&confirmations[i]))
-        .collect();
-    if counted.is_empty() && !confirmations.is_empty() {
-        return Standing {
-            status: FindingStatus::Candidate,
-            pinned: false,
-            confirmation: None,
-        };
+    let ran = |i: &usize| !ran_nothing(&confirmations[*i]);
+    let mut decides: Option<usize> = None;
+    // Whether the one that decides is more than a cut one that was read because there was no other.
+    let mut is_firm = false;
+    for i in (0..confirmations.len()).filter(ran) {
+        let checks = &confirmations[i];
+        if !has_answer(checks) {
+            continue;
+        }
+        let counts = finished(checks) || any(checks, CheckStatus::Fail);
+        let is_whole = !any(checks, CheckStatus::Inconclusive);
+        let is_news = decides
+            .is_none_or(|d| is_whole || says_more(finding_status(&confirmations[d]), checks));
+        if is_news && (counts || !is_firm) {
+            decides = Some(i);
+            is_firm = counts;
+        }
     }
-    if counted.len() == confirmations.len() {
-        return standing_of_all(confirmations);
-    }
-    let kept: Vec<Vec<CheckResult>> = counted.iter().map(|&i| confirmations[i].clone()).collect();
-    let found = standing_of_all(&kept);
+    let newest = || {
+        let mut tried = (0..confirmations.len()).filter(ran).rev();
+        let finished_one = tried.clone().find(|&i| finished(&confirmations[i]));
+        finished_one.or_else(|| tried.next())
+    };
+    let confirmation = decides.or_else(newest);
     Standing {
-        confirmation: found.confirmation.map(|i| counted[i]),
-        ..found
+        status: confirmation.map_or(FindingStatus::Candidate, |i| {
+            finding_status(&confirmations[i])
+        }),
+        pinned: confirmation.is_some_and(|i| environment_pinned(&confirmations[i])),
+        confirmation,
     }
 }
 
@@ -180,30 +236,6 @@ fn ran_nothing(checks: &[CheckResult]) -> bool {
         && checks
             .iter()
             .all(|c| c.detail.get(RAN_KEY).is_some_and(|v| v == "false"))
-}
-
-fn standing_of_all(confirmations: &[Vec<CheckResult>]) -> Standing {
-    let finished_at = confirmations.iter().rposition(|c| finished(c));
-    let newer = finished_at.map_or(0, |i| i + 1);
-    let withdrawn = confirmations[newer..]
-        .iter()
-        .rposition(|c| missed(c))
-        .map(|i| newer + i);
-    let chosen = withdrawn
-        .or(finished_at)
-        .or(confirmations.len().checked_sub(1));
-    match chosen {
-        Some(i) => Standing {
-            status: finding_status(&confirmations[i]),
-            pinned: environment_pinned(&confirmations[i]),
-            confirmation: Some(i),
-        },
-        None => Standing {
-            status: FindingStatus::Candidate,
-            pinned: false,
-            confirmation: None,
-        },
-    }
 }
 
 #[cfg(test)]

@@ -434,7 +434,12 @@ environment carries `HERMIT_LOG`, cannot be confirmed (a clear error, nothing ru
 path.
 
 **The finding.** Its state is derived from the stored checks alone, and from ONE confirmation: the newest that
-finished (nothing skipped), or, when none finished, the newest with its skipped checks counting for nothing. Checks
+finished (nothing skipped), or, when none did, the newest that got an answer before it was cut, with its skipped checks
+counting for nothing. A confirmation in which a check is `inconclusive` is passed over when its other checks show nothing
+against the finding so far and nothing beyond it. A rerun or a replay that missed, or a control that failed, always counts
+against a finding on the ladder. After `not_reproducible` only a rerun or a replay that shows the failure counts, and after
+`control_failed` only a miss or a control that passed. A confirmation that is passed over is stored and listed;
+`hairspring confirm` then says that it changed nothing, shows its checks and exits 3, whatever the finding is. Checks
 taken at different times are never mixed, so an old strict verify does not lift a newer confirmation to `verified`, a
 newer cancelled confirmation does not revert a finished one, and "under the recorded environment" needs the reruns
 and the replay of that same confirmation (the same identity, unchanged).
@@ -456,11 +461,11 @@ lift or complete what a trusted runner found. The word "found" is never generate
 
 Stored checks are served by `GET /api/failures/{id}/checks` and the `get_failure_checks` tool; the command and notes
 a runner reported are under `guest`, and the runner's own id is stored but never served. The answer names the
-`confirmation_id` the finding is derived from. The tool's answer is cut to fit one reply (the oldest checks first,
+`confirmation_id` the finding is derived from, and `latest_without_answer` is the id of the newest confirmation when it changed nothing because of inconclusive checks (else `null`). The tool's answer is cut to fit one reply (the oldest checks first,
 never the ones the finding comes from, with `truncated` and `checks_omitted` saying so); the REST endpoint serves all of
 them. `hairspring show` summarises the findings of a run. `hairspring confirm --json` prints one JSON document: an
 object for a failure id or a bundle, an array with an entry per failure for a run id. The lines `hairspring confirm`
-prints are those of the confirmation the finding comes from, and it says when the one just stored did not finish.
+prints are those of the confirmation the finding comes from, and it says when the one just stored did not finish. When that one was passed over, its own lines come first.
 
 The web UI's failure page shows the same facts under "Confirmation" and "Checks". It starts nothing: it reads
 `GET /api/failures/{id}/checks` and shows the finding with its four rungs (`candidate`, `rerun_repeated`, `confirmed`,

@@ -5,7 +5,7 @@
 //! process and is trusted as the process's own workers are. A remote worker's report would come through
 //! [`Service::record_confirmation`] with its own trust flag, after the same validation.
 use crate::confirm_sanitize;
-use crate::confirm_view::{failure_checks, summary, FailureChecks, FindingSummary};
+use crate::confirm_view::{deciding, failure_checks, summary, FailureChecks, FindingSummary};
 use crate::{Result, Service, ServiceError, MAX_BUNDLE_BYTES, MAX_REPLAY_STEPS};
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::Progress;
@@ -220,9 +220,10 @@ impl Service {
             runner_trusted,
             checks,
         };
+        let held = self.store.list_failure_checks(failure_id)?;
         let outcome = self
             .store
-            .add_confirmation(&new, now_ms())
+            .add_confirmation_keeping(&new, &deciding(&held), now_ms())
             .map_err(|e| store_error(e, failure_id))?;
         Ok(ConfirmationReceipt {
             confirmation_id,

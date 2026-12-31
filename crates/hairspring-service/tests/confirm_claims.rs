@@ -305,6 +305,123 @@ fn the_finding_names_the_confirmation_it_comes_from() {
 }
 
 #[test]
+fn a_newer_confirmation_without_an_answer_leaves_the_claim_as_it_was() {
+    let rig = rig();
+    record(&rig, true, &[rerun(true), replay(true)]);
+    let before = page(&rig).claim.text.expect("a sentence");
+    let no_answer = |kind| CheckResult::new(kind, CheckStatus::Inconclusive).with_times(50, 60);
+    record(
+        &rig,
+        true,
+        &[
+            no_answer(CheckKind::SameSeedRerun),
+            no_answer(CheckKind::BundleReplay),
+        ],
+    );
+    assert_eq!(page(&rig).claim.text, Some(before));
+}
+
+/// The same table as the engine's own test, through the store in use (SQLite, or PostgreSQL when the tests are given one).
+#[test]
+fn a_newer_stored_confirmation_moves_each_state_as_the_table_says() {
+    use CheckKind::{BundleReplay, FixedControl, SameSeedRerun, StrictVerify};
+    let rig = rig();
+    let kinds = [SameSeedRerun, BundleReplay, FixedControl, StrictVerify];
+    let checks = |marks: &[&str], at: i64| -> Vec<CheckResult> {
+        let asked = kinds
+            .into_iter()
+            .zip(marks)
+            .filter(|(_, mark)| **mark != ".");
+        let checks = asked.map(|(kind, mark)| match *mark {
+            "+" => CheckResult::new(kind, CheckStatus::Pass).with_times(at, at),
+            "-" => CheckResult::new(kind, CheckStatus::Fail)
+                .with_counts(0, 1, 0)
+                .with_times(at, at),
+            _ => CheckResult::new(kind, CheckStatus::Inconclusive).with_times(at, at),
+        });
+        checks.collect()
+    };
+    let states = [
+        ("C", "candidate", ["?", "+", ".", "."]),
+        ("R", "rerun_repeated", ["+", ".", ".", "."]),
+        ("K", "confirmed", ["+", "+", ".", "."]),
+        ("V", "verified", ["+", "+", ".", "+"]),
+        ("N", "not_reproducible", ["-", ".", ".", "."]),
+        ("F", "control_failed", ["+", "+", "-", "."]),
+    ];
+    let name = |letter: &str| states.iter().find(|s| s.0 == letter).unwrap().1;
+    let bundle_hash = rig.store.put_blob(b"b").unwrap();
+    let table = include_str!("../../hairspring-engine/tests/data/newer_confirmation.txt");
+    let rows = table.lines().filter(|l| !l.starts_with('#'));
+    let mut seen = 0;
+    for (n, row) in rows.enumerate() {
+        let words: Vec<&str> = row.split_whitespace().collect();
+        for ((letter, before, earlier), after) in states.iter().zip(&words[3..]) {
+            let failure = NewFailure {
+                run_id: rig.run_id.clone(),
+                target: "lock-lease".into(),
+                message: format!("{n} {letter}"),
+                original_len: 1,
+                shrunk_len: 1,
+                bundle_hash: bundle_hash.clone(),
+                steps_json: "[]".into(),
+            };
+            let id = rig.store.add_failure(&failure, 9).unwrap().id;
+            let store = |checks: &[CheckResult]| {
+                let stored = rig.svc.record_confirmation(&id, "cli-1", true, checks);
+                let newest = stored.unwrap().confirmation_id;
+                (newest, rig.svc.failure_checks(&id).unwrap().unwrap())
+            };
+            assert_eq!(store(&checks(earlier, 1)).1.finding, *before);
+            let (newest, now) = store(&checks(&words[..3], 5));
+            assert_eq!(now.finding, name(after), "{before}, then {row}");
+            let changed_nothing = now.confirmation_id.as_ref() != Some(&newest);
+            assert_eq!(
+                now.latest_without_answer.is_some(),
+                changed_nothing,
+                "{before}, then {row}"
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 36 * 6);
+}
+
+/// Tries that change nothing fill a failure's room for checks many times over, and the finding still stands on its own.
+#[test]
+fn tries_that_change_nothing_never_push_out_the_confirmation_that_decides() {
+    let rig = rig();
+    record(&rig, true, &[rerun(true), replay(true)]);
+    let first = rig.svc.failure_checks(&rig.failure_id).unwrap().unwrap();
+    let none = |kind, at| CheckResult::new(kind, CheckStatus::Inconclusive).with_times(at, at);
+    for at in 10..=10 + hairspring_store::MAX_CHECKS_PER_FAILURE as i64 {
+        let some = pass(CheckKind::SameSeedRerun).with_times(at, at);
+        record(&rig, true, &[some, none(CheckKind::BundleReplay, at)]);
+    }
+    let now = rig.svc.failure_checks(&rig.failure_id).unwrap().unwrap();
+    assert!(now.checks.len() as u64 <= hairspring_store::MAX_CHECKS_PER_FAILURE);
+    assert_eq!(
+        (&now.finding, &now.confirmation_id),
+        (&first.finding, &first.confirmation_id)
+    );
+    let newest = now.checks.last().map(|c| &c.confirmation_id);
+    assert_eq!(now.latest_without_answer.as_ref(), newest);
+    assert!(page(&rig).claim.allowed);
+}
+
+/// An untrusted runner's checks open no claim, also when the only trusted try gave no answer.
+#[test]
+fn a_trusted_try_without_an_answer_does_not_let_untrusted_checks_open_a_claim() {
+    let rig = rig();
+    record(&rig, false, &[rerun(true), replay(true)]);
+    let none = CheckResult::new(CheckKind::SameSeedRerun, CheckStatus::Inconclusive);
+    record(&rig, true, &[none.with_times(50, 60)]);
+    let p = page(&rig);
+    assert!(!p.claim.allowed);
+    assert_eq!(p.claim.text, None);
+}
+
+#[test]
 fn an_untrusted_newer_confirmation_cannot_withdraw_a_trusted_claim() {
     let rig = rig();
     record(&rig, true, &[rerun(true), replay(true)]);

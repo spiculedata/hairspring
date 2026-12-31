@@ -10,6 +10,7 @@ pub fn run_all_checks(make: &dyn Fn() -> Arc<dyn Store>) {
     the_number_of_checks_in_one_confirmation_is_capped(&*make());
     a_full_failure_drops_its_oldest_confirmations_for_a_new_one(&*make());
     a_full_failure_drops_untrusted_confirmations_before_trusted_ones(&*make());
+    a_full_failure_drops_confirmations_without_an_answer_first(&*make());
     confirmations_written_in_the_same_millisecond_list_in_the_order_written(&*make());
     a_confirmations_id_follows_its_content(&*make());
     later_confirmations_list_after_earlier_ones(&*make());
@@ -354,6 +355,32 @@ pub fn a_full_failure_drops_untrusted_confirmations_before_trusted_ones(s: &dyn 
         rows.iter().all(|r| r.confirmation_id != "conf_u0"),
         "dropped"
     );
+}
+
+/// A finding rests on the newest confirmation that gave an answer, so any number of later tries without one, trusted or
+/// not, must not push it out.
+pub fn a_full_failure_drops_confirmations_without_an_answer_first(s: &dyn Store) {
+    for (name, deciding_is_trusted) in [("trusted", true), ("untrusted", false)] {
+        let f = failure(s);
+        let id = |what: &str| format!("conf_{name}_{what}");
+        let mut deciding = confirmation(&id("deciding"), &f.id, pair());
+        deciding.runner_trusted = deciding_is_trusted;
+        s.add_confirmation(&deciding, 1).unwrap();
+        let rounds = 2 * MAX_CHECKS_PER_FAILURE as usize / MAX_CHECKS_PER_CONFIRMATION;
+        for i in 0..rounds {
+            let status = ["inconclusive", "skipped"][i / 2 % 2];
+            let checks = vec![check("same_seed_rerun", status); MAX_CHECKS_PER_CONFIRMATION];
+            let mut c = confirmation(&id(&i.to_string()), &f.id, checks);
+            c.runner_trusted = i % 2 == 0;
+            s.add_confirmation(&c, 10 + i as i64).unwrap();
+        }
+        let rows = s.list_failure_checks(&f.id).unwrap();
+        assert!(rows.len() as u64 <= MAX_CHECKS_PER_FAILURE);
+        assert_eq!(rows[0].confirmation_id, id("deciding"), "{name}");
+        let newest = &rows.last().unwrap().confirmation_id;
+        assert_eq!(*newest, id(&(rounds - 1).to_string()));
+        assert!(rows.iter().all(|r| r.confirmation_id != id("0")), "oldest");
+    }
 }
 
 /// A small deterministic generator, so a failing case can be rerun.
