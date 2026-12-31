@@ -38,6 +38,13 @@ export function faultCell(e: TrialEvent): string {
   return step === undefined ? '' : `Fault ${e.fault} ${step === 'skipped' ? 'was left out' : step}`;
 }
 
+/** How strong a planned fault was, for the kinds whose unit this page knows. */
+export function strengthText({ kind, amount }: PlannedFault): string | undefined {
+  if (amount === undefined) return undefined;
+  if (kind === 'delay') return `${(amount / 1000).toFixed(3)} ms late`;
+  return kind === 'loss' ? `${(amount / 10).toFixed(1)}% dropped` : undefined;
+}
+
 /** The detail when it says more than the fault's step does. */
 export const ownDetail = (e: TrialEvent): string | undefined => (stepOf(e) === undefined ? e.detail : undefined);
 export const isExitCode = (e: TrialEvent): boolean => (e.kind === 'end' || e.kind === 'unhealthy') && /^-?\d{1,10}$/.test(e.detail ?? '');

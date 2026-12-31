@@ -23,8 +23,11 @@ export interface TrialEvents {
 export interface PlannedFault {
   readonly number: number;
   readonly kind: string;
-  readonly service: string;
+  /** Absent for a fault of the whole machine. */
+  readonly service?: string;
   readonly network?: string;
+  /** How strong it is, in a unit of its kind: microseconds for a delay, packets in a thousand for a loss. */
+  readonly amount?: number;
   readonly start_ns: number;
   readonly length_ns: number;
 }
@@ -49,7 +52,10 @@ export function isTrialEvents(v: unknown): v is TrialEvents {
 
 export function isFaultPlan(v: unknown): v is FaultPlan {
   if (!isObject(v) || !isCount(v.window_ns) || !Array.isArray(v.planned)) return false;
-  return v.planned.every(
-    (f) => isObject(f) && isCount(f.number) && typeof f.kind === 'string' && typeof f.service === 'string' && isTextOrNone(f.network) && isCount(f.start_ns) && isCount(f.length_ns),
-  );
+  return v.planned.every(isPlannedFault);
+}
+
+function isPlannedFault(f: unknown): boolean {
+  if (!isObject(f) || !isCount(f.number) || typeof f.kind !== 'string' || !isCount(f.start_ns) || !isCount(f.length_ns)) return false;
+  return isTextOrNone(f.service) && isTextOrNone(f.network) && (f.amount === undefined || Number.isInteger(f.amount));
 }

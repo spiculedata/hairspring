@@ -7,6 +7,7 @@ import { TrialView } from '../trial/TrialView';
 import { isTrialDetail } from '../trial/types';
 import { events, planned, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
 import { TimelineSection } from './TimelineSection';
+import { isFaultPlan } from './types';
 
 const text = (): string => document.body.textContent ?? '';
 
@@ -36,6 +37,26 @@ describe('TimelineSection', () => {
     render(<TimelineSection events={events([[0, 'start', 'tests'], [5, 'over']])} faults={{ window_ns: 5e9, planned: [] }} services={[]} />);
     expect(text()).toContain('No faults were planned for this trial.');
     expect(text()).not.toContain('seed');
+  });
+
+  it('says how strong a slowed or lossy network was, where the fault begins', () => {
+    const plan = { ...SHOP_PLAN, planned: SHOP_PLAN.planned.map((f) => (f.kind === 'delay' ? { ...f, amount: 12_500 } : f)) };
+    render(<TimelineSection events={SHOP_EVENTS} faults={plan} services={[]} />);
+    expect(screen.getAllByText(/12\.500 ms late/)).toHaveLength(1);
+    cleanup();
+    const loss = events([[0, 'go'], [10, 'loss', 'db', { fault: 1, detail: 'on:1' }], [20, 'loss', 'db', { fault: 1, detail: 'off:1' }]]);
+    render(<TimelineSection events={loss} faults={{ window_ns: 5e9, planned: [{ ...planned(1, 'loss', 'db', 10, 10), amount: 235 }] }} services={[]} />);
+    expect(screen.getAllByText(/23\.5% dropped/)).toHaveLength(1);
+  });
+
+  it('reads a planned fault of the whole machine, which names no service, and counts it', () => {
+    const { service: _, ...whole } = planned(1, 'clock', '', 10, 0);
+    const plan = { window_ns: 5e9, planned: [{ ...whole, amount: -5000 }] };
+    expect(isFaultPlan(plan)).toBe(true);
+    const { container } = render(<TimelineSection events={events([[0, 'go'], [10, 'clock', undefined, { fault: 1, detail: 'on:1' }]])} faults={plan} services={['db']} />);
+    expect(text()).toContain('1 of 1 planned fault was carried out.');
+    expect(container.querySelectorAll('.tl-lane')).toHaveLength(1);
+    expect(isFaultPlan({ window_ns: 5e9, planned: [{ ...whole, amount: 'x' }] })).toBe(false);
   });
 
   it('draws nothing when no service has an event, and keeps the table', () => {

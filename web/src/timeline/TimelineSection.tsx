@@ -1,10 +1,10 @@
 import { GuestText } from '../components/GuestText';
 import { ScrollRegion } from '../components/ScrollRegion';
-import { notMet, seconds, timelineOf } from './model';
+import { notMet, seconds, stepOf, timelineOf } from './model';
 import './timeline.css';
 import { TimelineChart } from './TimelineChart';
 import * as w from './timelineWording';
-import type { FaultPlan, TrialEvent, TrialEvents } from './types';
+import type { FaultPlan, PlannedFault, TrialEvent, TrialEvents } from './types';
 
 const NAME_CHARS = 128;
 const DETAIL_CHARS = 200;
@@ -14,9 +14,10 @@ const OPEN_ROWS = 20;
 
 const Name = ({ text }: { text: string }) => <GuestText text={text} max={NAME_CHARS} expandable={false} />;
 
-function Row({ event: e }: { event: TrialEvent }) {
+function Row({ event: e, planned }: { event: TrialEvent; planned: PlannedFault | undefined }) {
   const name = w.eventName(e);
   const detail = w.ownDetail(e);
+  const strength = planned !== undefined && stepOf(e) === 'begins' ? w.strengthText(planned) : undefined;
   return (
     <tr>
       <td className="num">{seconds(e.at_ns)}</td>
@@ -30,6 +31,7 @@ function Row({ event: e }: { event: TrialEvent }) {
             <Name text={e.network} />{' '}
           </>
         )}
+        {strength}
         {w.isExitCode(e) && 'exit code '}
         {detail !== undefined && <GuestText text={detail} max={DETAIL_CHARS} expandable={false} />}
       </td>
@@ -37,7 +39,7 @@ function Row({ event: e }: { event: TrialEvent }) {
   );
 }
 
-function EventTable({ events }: { events: TrialEvents }) {
+function EventTable({ events, plan }: { events: TrialEvents; plan: FaultPlan | undefined }) {
   const n = events.list.length;
   return (
     <details open={n <= OPEN_ROWS}>
@@ -55,7 +57,7 @@ function EventTable({ events }: { events: TrialEvents }) {
           </thead>
           <tbody>
             {events.list.map((e) => (
-              <Row key={e.seq} event={e} />
+              <Row key={e.seq} event={e} planned={plan?.planned.find((f) => f.number === e.fault)} />
             ))}
           </tbody>
         </table>
@@ -99,7 +101,7 @@ export function TimelineSection({ events, faults, services }: Happenings & { ser
             </>
           )}
           {events.lost > 0 && <p className="note">{w.lostText(events.lost)}</p>}
-          <EventTable events={events} />
+          <EventTable events={events} plan={faults} />
         </>
       ) : (
         (faults?.planned.length ?? 0) > 0 && <p className="muted">{w.NOT_KEPT}</p>

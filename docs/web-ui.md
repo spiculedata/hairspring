@@ -312,7 +312,7 @@ whose trial was not repeated and checked has no result from its point: the page 
 says that its seeds start there only once that check is stored.
 
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
-slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. The sentence above it says how many of the planned faults were
+slowed or lost packets, and in the shaded time no fault begins. The table under it has every event in order. Where a slowed or lossy network begins, it says how strong that was planned to be, when the plan has it. The sentence above it says how many of the planned faults were
 carried out, whether one was still going on at the last event, and which planned fault no event tells of. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
 **Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
 That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.

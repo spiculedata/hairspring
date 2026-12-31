@@ -83,7 +83,7 @@ function servicesOf(events: readonly TrialEvent[], plan: FaultPlan | undefined, 
   const [first] = events;
   const test = first?.kind === 'start' && first.service !== undefined ? [first.service] : [];
   const named = events.flatMap((e) => (e.service === undefined ? [] : [e.service]));
-  return [...new Set([...test, ...known, ...named, ...(plan?.planned.map((f) => f.service) ?? [])])];
+  return [...new Set([...test, ...known, ...named, ...(plan?.planned.flatMap((f) => (f.service === undefined ? [] : [f.service])) ?? [])])];
 }
 
 export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, known: readonly string[]): Timeline {
@@ -103,7 +103,7 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
     last,
     end: Math.max(last, 1),
     quiet: between(list, (e) => e.kind === 'quiet' || e.kind === 'over', (e) => e.kind === 'go'),
-    carriedOut: spans.length,
+    carriedOut: new Set(list.filter((e) => stepOf(e) === 'begins').map((e) => e.fault)).size,
     planned: plan?.planned.length,
   };
 }
