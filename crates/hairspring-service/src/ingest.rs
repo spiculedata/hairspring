@@ -187,8 +187,7 @@ fn refused(r: &TrialReport, rule: &str) -> NewTrial {
     crate::refused_row::stand_in(r.seq, r.seed, verdict, &r.reason, rule)
 }
 
-/// The rule a record breaks, or the row to store and the catalog after it (`None` when it is as it was). `catalog` is
-/// left as it is, so nothing of a refused record stays in it.
+/// The rule a record breaks, or the row to store and the catalog after it (`None` when it is as it was).
 fn check_report(
     r: &TrialReport,
     catalog: &RunCatalog,
@@ -392,6 +391,12 @@ impl Service {
                 }
                 Err(rule) => {
                     refused_rows += 1;
+                    // Its new ids are taken when they are good by themselves. Later records name an id by its place in the
+                    // catalog, so without them one bad record would cost the run every record that uses one.
+                    if let Ok(next) = apply_updates(catalog.clone(), &r.catalog) {
+                        catalog = next;
+                        rows.extend(r.catalog.iter().map(row_record));
+                    }
                     trials.push(refused(r, &rule));
                 }
             }

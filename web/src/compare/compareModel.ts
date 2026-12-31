@@ -50,13 +50,16 @@ const SAME: Verdict = { match: 'same' };
 const DIFFERENT: Verdict = { match: 'different' };
 const cannotTell = (why: Why): Verdict => ({ match: 'cannot_tell', why });
 
+/** Whether the server has the trial's properties, so that their count is a fact and not just what was kept. */
+const countKnown = (t: TrialRow): boolean => !t.digest_unreadable && t.digest_capped !== true && t.refused !== true;
+
 /** Whether every failed property of the trial is named. The server names the first few and counts them all. */
 const namesKnown = (t: TrialRow): boolean =>
-  !t.digest_unreadable && t.digest_capped !== true && t.guest.failing_ids.length === t.failing_count;
+  countKnown(t) && t.guest.failing_ids.length === t.failing_count;
 
 /** Two failed trials. Ids are compared and not indexes, because an index belongs to one run's own list. */
 function compareFailures(a: TrialRow, b: TrialRow): Verdict {
-  const countsKnown = [a, b].every((t) => !t.digest_unreadable && t.digest_capped !== true);
+  const countsKnown = [a, b].every(countKnown);
   if (countsKnown && a.failing_count !== b.failing_count) return DIFFERENT;
   if (!namesKnown(a) || !namesKnown(b)) return cannotTell('names_unknown');
   if (a.failing_count === 0) return a.guest.reason === b.guest.reason ? SAME : cannotTell('unnamed');

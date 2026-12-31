@@ -179,10 +179,11 @@ changes, and stores the batch all or nothing. Sending a batch again changes noth
 cost the batch: the server stores a stand-in for it with its number, its seed, its verdict (a pass that the record's own
 digest contradicts becomes `unusable`) and a reason that starts with `ROW_REFUSED_REASON` ("not stored as sent: "), then
 names the rule and, when it can be shown, gives the worker's own reason. A worker cannot send that start itself. The
-stand-in is never rated and its catalog changes are dropped, so a later record that needs one of them is refused in the same
-way. The trial's `refused` flag and the `refused` count in the answer to the worker show it. A run with such a row never
+stand-in is never rated. Its catalog changes are still taken when they are valid by themselves, because later records depend on
+them; when they are not, none is, and every later record that needs one of them is refused in the same way. The trial's `refused` flag and the `refused` count in the answer to the worker show it. A run with such a row never
 ends as passed: a claimed pass becomes inconclusive (failed when a refused row is a violation, an error when no trial was
-rated), the run is marked `ingest_incomplete`, and a warning says how many rows there were, which was the first and why. A record
+rated), the run is marked `ingest_incomplete`, its completion reads `rows_refused` ("some trials were
+not stored as sent: trial data is incomplete"), and a warning says how many rows there were, which was the first and why. A record
 whose number or seed is not one of the run's, or that differs from the row already stored under its number, still refuses the
 whole batch. The server then folds the
 digests itself when the job finishes and stores only its own figures; a worker's statistics are never read.

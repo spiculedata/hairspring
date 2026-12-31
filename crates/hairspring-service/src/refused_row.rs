@@ -2,8 +2,9 @@
 //!
 //! One bad record costs that record and not the batch it came in. The trial is still recorded under its own number and
 //! seed, so nobody mistakes it for one that was never run, but nothing else of the record is kept than its verdict and,
-//! when it may be shown, its reason. It is never rated, its catalog updates are dropped, and a run that holds such a row
-//! does not end as passed and is marked incomplete.
+//! when it may be shown, its reason. It is never rated, and a run that holds such a row
+//! does not end as passed and is marked incomplete. The ids it adds to the run's catalog are kept when they are good by
+//! themselves, all or none, because later records count on them; when they are not, those records are refused too.
 //!
 //! The marker is text the worker cannot send: a reason that starts with it is refused at ingest, so a stored reason that
 //! starts with it was written here.

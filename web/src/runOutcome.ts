@@ -56,6 +56,7 @@ export function runOutcome({ state, trials, completion }: RunOutcomeInput): RunO
     case 'aborted':
     case 'ended_early':
     case 'digest_allowance_used_up':
+    case 'rows_refused':
       return stopped(trialsPhrase(trials));
     case 'time_or_step_limited':
       if (limited !== undefined) return stopped(limited);

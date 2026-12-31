@@ -18,11 +18,12 @@ fn batch_refused(svc: &Service, store: &Arc<dyn Store>, job: &LeasedJob, batch: 
     assert!(store.get_catalog(&job.run_id).unwrap().is_empty());
 }
 
-/// The row is refused: a marked stand-in that counts for nothing is stored, and nothing else of what it said.
-fn refused(row: TrialReport) {
+/// The row is refused: a marked stand-in that counts for nothing is stored, and nothing else of what it said
+/// but its new ids. Gives how many of these the server holds.
+fn refused(row: TrialReport) -> usize {
     let (svc, store, engine) = setup();
     let job = lease(&svc, &engine, &local());
-    let seq = row.seq;
+    let (seq, updates) = (row.seq, row.catalog.len());
     let receipt = svc.ingest_trials(&job.job_id, &local(), &[row]).unwrap();
     assert_eq!((receipt.inserted, receipt.refused), (1, 1));
     let stored = store.get_trial(&job.run_id, seq).unwrap().unwrap();
@@ -33,7 +34,10 @@ fn refused(row: TrialReport) {
     );
     assert!(!stored.rated && stored.detail_ref.is_none() && stored.output_ref.is_none());
     assert_eq!((stored.behaviour_hash, stored.schedule_fp), (None, None));
-    assert!(store.get_catalog(&job.run_id).unwrap().is_empty());
+    // Its ids are kept only when they are good by themselves, all or none.
+    let held = store.get_catalog(&job.run_id).unwrap();
+    assert!(held.is_empty() || (held.len() == updates && held[0].prop_id == "a.id"));
+    held.len()
 }
 
 fn one(seed: u64) -> TrialReport {
@@ -113,13 +117,13 @@ fn hostile_catalog_updates_are_refused() {
     let gap = mutate(&|r| r.catalog[0].idx = 3);
     let nul = mutate(&|r| r.catalog[0].row.msg = "a\0b".to_string());
     for r in [oversize, control, bidi, long_msg, gap, nul] {
-        refused(r);
+        assert_eq!(refused(r), 0);
     }
     let mut twice = good.clone();
     let mut again = twice.catalog[0].clone();
     again.idx = 1;
     twice.catalog.push(again);
-    refused(twice);
+    assert_eq!(refused(twice), 0);
 }
 
 #[test]

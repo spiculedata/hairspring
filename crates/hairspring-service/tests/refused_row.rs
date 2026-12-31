@@ -6,7 +6,9 @@ use common::*;
 use hairspring_engine::report::RunOutcome;
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_props::{AssertKind, TrialDigest};
-use hairspring_service::{Service, ServiceConfig, ServiceError, TrialQuery, ROW_REFUSED_REASON};
+use hairspring_service::{
+    RunCompletion, Service, ServiceConfig, ServiceError, TrialQuery, ROW_REFUSED_REASON,
+};
 use hairspring_store::{RunState, Store, TrialRecord};
 
 const HUGE: u64 = u64::MAX;
@@ -121,11 +123,29 @@ fn a_long_reason_of_a_refused_row_is_cut_to_what_a_row_may_hold() {
 }
 
 #[test]
-fn later_rows_that_need_an_id_of_a_refused_row_are_refused_too_and_no_id_is_mistaken() {
+fn a_bad_row_that_brings_an_id_costs_no_later_row() {
+    // One batch, and a batch for each row; each sent twice.
+    for size in [4, 1] {
+        let (svc, store, engine) = setup();
+        let job = lease_with_budget(&svc, &engine, &local(), 4);
+        let mut reports = four();
+        reports[0].elapsed_ms = HUGE;
+        for batch in reports.chunks(size).chain(reports.chunks(size)) {
+            svc.ingest_trials(&job.job_id, &local(), batch).unwrap();
+        }
+        assert_eq!(refused_seqs(&*store, &job.run_id), [0], "{size}");
+        let held = store.get_catalog(&job.run_id).unwrap();
+        let ids: Vec<_> = held.iter().map(|c| c.prop_id.as_str()).collect();
+        assert_eq!(ids, ["a.id", "b.id"], "{size}");
+    }
+}
+
+#[test]
+fn rows_that_need_an_id_that_was_itself_refused_are_refused_too_and_no_id_is_mistaken() {
     let (svc, store, engine) = setup();
     let job = lease_with_budget(&svc, &engine, &local(), 4);
     let mut reports = four();
-    reports[0].elapsed_ms = HUGE;
+    reports[0].catalog[0].row.id = "a\u{1}b".into();
     for one in reports {
         svc.ingest_trials(&job.job_id, &local(), &[one]).unwrap();
     }
@@ -134,32 +154,16 @@ fn later_rows_that_need_an_id_of_a_refused_row_are_refused_too_and_no_id_is_mist
         store.get_catalog(&job.run_id).unwrap().is_empty(),
         "the gap is never filled"
     );
-    // The first new id is held, the second is lost: only the rows that use the second are refused.
+    // The first new id is good, the second is not: only the rows that use the second are refused.
     let (svc, store, engine) = setup();
     let job = lease_with_budget(&svc, &engine, &local(), 4);
     let mut reports = four();
-    reports[2].elapsed_ms = HUGE;
+    reports[2].catalog[0].row.id = "a\u{1}b".into();
     svc.ingest_trials(&job.job_id, &local(), &reports).unwrap();
     assert_eq!(refused_seqs(&*store, &job.run_id), [2, 3]);
     let held = store.get_catalog(&job.run_id).unwrap();
-    assert_eq!(
-        held.iter().map(|c| c.prop_id.as_str()).collect::<Vec<_>>(),
-        ["a.id"]
-    );
-}
-
-#[test]
-fn a_row_whose_second_new_id_is_bad_leaves_neither_id_behind() {
-    let (svc, store, engine) = setup();
-    let job = lease_with_budget(&svc, &engine, &local(), 4);
-    let mut reports = four();
-    let mut second = reports[0].catalog[0].clone();
-    second.idx = 7;
-    reports[0].catalog.push(second);
-    svc.ingest_trials(&job.job_id, &local(), &reports[..1])
-        .unwrap();
-    assert_eq!(refused_seqs(&*store, &job.run_id), [0]);
-    assert!(store.get_catalog(&job.run_id).unwrap().is_empty());
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].prop_id, "a.id");
 }
 
 #[test]
@@ -194,7 +198,7 @@ fn sending_a_batch_again_changes_nothing() {
     let again = svc
         .ingest_trials(&job.job_id, &local(), &reports[..2])
         .unwrap();
-    assert_eq!((again.inserted, again.duplicates, again.refused), (0, 2, 2));
+    assert_eq!((again.inserted, again.duplicates, again.refused), (0, 2, 1));
 }
 
 #[test]
@@ -256,6 +260,24 @@ fn a_run_with_a_refused_row_is_not_passed_and_says_how_many_and_why() {
         });
         assert_eq!(run.state, RunState::Inconclusive, "{verdict:?}");
         assert!(run.ingest_incomplete, "no claim that nothing is missing");
+        let completion = svc.completion_for(&run).unwrap();
+        assert_eq!(completion, RunCompletion::RowsRefused);
+        assert!(!completion.allows_unmet(true));
+        let page = svc
+            .property_page(&run.id, &Default::default(), None)
+            .unwrap()
+            .unwrap();
+        let notes = page.notes.join("\n");
+        assert!(
+            notes.contains("not stored as their worker sent them"),
+            "{notes}"
+        );
+        assert!(!notes.contains("ended early"), "{notes}");
+        let view = svc.get_run(&run.id).unwrap().unwrap();
+        assert!(
+            view.sweep.is_none(),
+            "no rate over trials that count only when they fail"
+        );
         let said = svc.outcome(&run.id).unwrap().unwrap().warnings.join("\n");
         assert!(
             said.contains("2 of 4 trials") && said.contains("trial 1"),

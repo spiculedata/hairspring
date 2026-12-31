@@ -25,6 +25,9 @@ pub enum RunCompletion {
     /// The run's digest allowance was used up, so some trials hold an empty stand-in digest and their data is missing.
     /// Not something its caller did. Read from the store, so only [`Service::completion_for`] returns it.
     DigestAllowanceUsedUp,
+    /// Some of the worker's trial records broke a rule and were not stored as sent, so their data is missing. Not something
+    /// its caller did. Read from the store, so only [`Service::completion_for`] returns it.
+    RowsRefused,
     /// Ended in an error or was cancelled.
     Aborted,
 }
@@ -43,6 +46,9 @@ impl RunCompletion {
             RunCompletion::EndedEarly => "ended early: trial data is incomplete".to_owned(),
             RunCompletion::DigestAllowanceUsedUp => {
                 "digest allowance used up: trial data is incomplete".to_owned()
+            }
+            RunCompletion::RowsRefused => {
+                "some trials were not stored as sent: trial data is incomplete".to_owned()
             }
             RunCompletion::Aborted => "aborted".to_owned(),
         }
@@ -165,9 +171,13 @@ impl crate::Service {
     }
 
     /// [`completion_of`], except that a run that stored an empty stand-in for any digest says its digest allowance was
-    /// used up instead of "ended early", which would blame its caller. Such a run still withholds every UNMET result.
+    /// used up instead of "ended early", which would blame its caller, and one with trials that were not stored as sent says
+    /// that, also when both are so. Such a run still withholds every UNMET result.
     pub fn completion_for(&self, run: &RunRecord) -> crate::Result<RunCompletion> {
         let base = completion_of(run);
+        if base == RunCompletion::EndedEarly && !self.refused_rows(&run.id)?.is_empty() {
+            return Ok(RunCompletion::RowsRefused);
+        }
         if base == RunCompletion::EndedEarly
             && self.store.run_digest_use(&run.id)?.capped_trials > 0
         {

@@ -26,6 +26,8 @@ export interface TrialRow {
   digest_unreadable: boolean;
   /** The digest was not stored (the run's allowance was used up), so which properties failed is unknown. Absent from an older server. */
   digest_capped?: boolean;
+  /** The record was not stored as sent, so which properties failed is unknown. Absent from an older server. */
+  refused?: boolean;
   timed_out: boolean;
   degraded: boolean;
   perturbing: boolean;
