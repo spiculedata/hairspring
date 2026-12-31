@@ -60,11 +60,12 @@ impl TestFile {
 fn archive(files: &[TestFile]) -> Vec<u8> {
     let mut writer = Writer::new(Vec::new());
     let mut inodes = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    for file in files.iter().filter_map(|f| f.file) {
+        *names.entry(file).or_insert(0) += 1;
+    }
     for f in files {
-        let names = files
-            .iter()
-            .filter(|o| o.file.is_some() && o.file == f.file);
-        let links = names.count() as u32;
+        let links = f.file.map_or(0, |file| names[&file]);
         let name = f.name.as_bytes();
         let written = match f.file.map(|file| (file, inodes.get(&file))) {
             None => writer.entry_as(name, &f.meta, &f.data),
