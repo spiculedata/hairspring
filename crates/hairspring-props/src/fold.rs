@@ -405,9 +405,7 @@ impl Accumulator {
         let Some(p) = self.props.get_mut(&a.id) else {
             return;
         };
-        p.hits = p.hits.saturating_add(a.hits);
-        p.trues = p.trues.saturating_add(a.trues);
-        p.falses = p.falses.saturating_add(a.falses);
+        add_counts(p, a.trues, a.falses);
         if p.first_false.is_none() {
             p.first_false = a.first_false.map(|w| located(&a.proc, w));
         }
@@ -425,14 +423,20 @@ impl Accumulator {
         // Reachable and unreachable sites carry no condition: any evaluation is a hit.
         let ok = e.ok || !e.kind.has_condition();
         if let Some(p) = self.props.get_mut(&e.id) {
-            p.hits = p.hits.saturating_add(1);
-            if ok {
-                p.trues = p.trues.saturating_add(1);
-            } else {
-                p.falses = p.falses.saturating_add(1);
-            }
+            add_counts(p, u64::from(ok), u64::from(!ok));
         }
     }
+}
+
+/// Largest `trues` or `falses` kept for a property of one trial. Two of them still fit a `u64`, so `hits` stays their sum,
+/// which a digest must have to be read back.
+const MAX_OUTCOMES: u64 = i64::MAX as u64;
+
+/// Adds evaluations to a property's counts. Each outcome is capped by itself, so a failure never becomes zero.
+fn add_counts(p: &mut TrialProperty, trues: u64, falses: u64) {
+    p.trues = p.trues.saturating_add(trues).min(MAX_OUTCOMES);
+    p.falses = p.falses.saturating_add(falses).min(MAX_OUTCOMES);
+    p.hits = p.trues + p.falses;
 }
 
 fn located(proc: &str, w: WireWitness) -> Witness {

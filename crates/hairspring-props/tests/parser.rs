@@ -383,6 +383,27 @@ fn id_charset_and_length_are_enforced() {
 }
 
 #[test]
+fn a_source_line_is_capped_at_what_a_server_can_store() {
+    let line_of = |line: u64| {
+        let json = format!(
+            r#"{{"v":1,"kind":"catalog","proc":"p","id":"a","type":"always","must_hit":true,"msg":"m","loc":{{"file":"a.c","line":{line}}}}}"#
+        );
+        match parse(&json) {
+            LineOutcome::Event {
+                event: Event::Catalog(c),
+                ..
+            } => c.loc.unwrap().line,
+            other => panic!("{other:?}"),
+        }
+    };
+    let most = i64::MAX as u64;
+    assert_eq!(line_of(7), 7);
+    assert_eq!(line_of(most), most);
+    assert_eq!(line_of(most + 1), most);
+    assert_eq!(line_of(u64::MAX), most);
+}
+
+#[test]
 fn thread_and_proc_keys_are_limited() {
     let with_thread = |t: &str| {
         format!(
