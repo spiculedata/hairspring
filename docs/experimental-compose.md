@@ -218,7 +218,8 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
 with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
 [experimental-dhyve-backend.md](experimental-dhyve-backend.md). Both need the pack as it was. A control is another target of
-`kind = "compose"` with a pack of the fixed project. `--confirm` on a sweep is refused.
+`kind = "compose"` with a pack of the fixed project, the same `memory_mib`, `branch_limit` and `branch_points`; the services' environment and
+directories are in the pack and may differ. `--confirm` on a sweep is refused.
 
 **What happens**
 

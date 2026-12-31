@@ -1090,7 +1090,7 @@ fn a_control_that_differs_only_in_its_directory_is_the_same_program_and_starts_n
     assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
     let why = said(control);
     assert!(
-        why.contains("the same program") && why.contains("`cwd`"),
+        why.contains("the same program") && why.contains("full path in `command`"),
         "{why}"
     );
     assert_eq!((prepares(&rig), starts(&rig)), (1, 5));
