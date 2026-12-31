@@ -5,6 +5,8 @@
 //! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... [--memory-mib N] -- COMMAND [ARG]...
 //! dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]
 //! dhyve-user-tool check-prepare LOG
+//! dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N]
+//! dhyve-user-tool judge-compose PACK LOG [--cap]
 //! ```
 //!
 //! `build-image` writes BASE followed by the archive of ROOTFS (and prints the totals the guest will recount); it refuses
@@ -12,7 +14,9 @@
 //! one of pass, violation, deadlock, hang, inconclusive, infra and error (the run could not judge it at all). `--cap` says
 //! the trial ended because its time ran out; `--ready` says it is a ready-mode trial, whose log may hold the seed line. `check-prepare` reads the console log of a prepare and prints `ok <features>
 //! <off>` or `error <reason>`, the way a run reads it before any trial. Exit 0 when it printed a line, 2 for bad use.
+//! `build-compose` and `judge-compose` do the same for a packed Compose project; that LOG holds the start as well as the trial.
 //! Built only with the `driver` feature.
+use hairspring_dhyve::compose_tool;
 use hairspring_dhyve::image::build_image;
 use hairspring_dhyve::prepare_log_verdict;
 use hairspring_dhyve::rootwalk::walk_for;
@@ -24,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 5;
-const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG";
+const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG\n       dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N]\n       dhyve-user-tool judge-compose PACK LOG [--cap]";
 
 fn kind_and_reason(v: &Verdict) -> (&'static str, String) {
     match v {
@@ -117,11 +121,45 @@ fn check_prepare(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn build_compose(args: &[String]) -> Result<(), String> {
+    let (base, out, pack, memory_mib) = match args {
+        [base, out, pack] => (base, out, pack, 256),
+        [base, out, pack, flag, n] if flag == "--memory-mib" => {
+            let n = n.parse().map_err(|_| "--memory-mib wants a number")?;
+            (base, out, pack, n)
+        }
+        _ => return Err(USAGE.to_string()),
+    };
+    let (base, out, pack) = (Path::new(base), Path::new(out), Path::new(pack));
+    let bytes = compose_tool::build(base, out, pack, memory_mib).map_err(|e| e.to_string())?;
+    println!("built archive_bytes={bytes}");
+    Ok(())
+}
+
+fn judge_compose(args: &[String]) -> Result<(), String> {
+    let (pack, log, cap) = match args {
+        [pack, log] => (pack, log, false),
+        [pack, log, flag] if flag == "--cap" => (pack, log, true),
+        _ => return Err(USAGE.to_string()),
+    };
+    let console = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    match compose_tool::judge(Path::new(pack), &console, cap) {
+        Ok(verdict) => {
+            let (kind, reason) = kind_and_reason(&verdict);
+            println!("{kind} {reason}");
+        }
+        Err(e) => println!("error {e}"),
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("build-image") => build(&args[1..]),
         Some("judge") => judge(&args[1..]),
+        Some("build-compose") => build_compose(&args[1..]),
+        Some("judge-compose") => judge_compose(&args[1..]),
         Some("check-prepare") => check_prepare(&args[1..]),
         _ => Err(USAGE.to_string()),
     };

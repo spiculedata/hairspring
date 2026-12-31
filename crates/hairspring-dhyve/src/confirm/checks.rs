@@ -19,7 +19,7 @@ const FLAG_STILL_FAILS: &str = "control failed: the fixed build still fails at t
 const NOTHING_TO_COMPARE: &str =
     "not every rerun and replay gave the recorded failure, so there are no ends to compare";
 const DID_NOT_FAIL: &str = "the seed did not fail";
-const SAME_PROGRAM: &str = "the control is the same program as the target, with the same input, so it is not a control; nothing was run for it";
+const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 /// Why a seed of the check had a second go (the first time), and how many had one.
 const SECOND_GO: &str = "second_go";
@@ -108,6 +108,9 @@ fn command_of(spec: &TargetSpec, seed: u64) -> String {
     match &spec.kind {
         TargetKind::Process { command, .. } => {
             format!("dhyve restore, seed {seed}: {}", command.join(" "))
+        }
+        TargetKind::Compose { pack, .. } => {
+            format!("dhyve restore, seed {seed}: the Compose project in {pack}")
         }
         _ => String::new(),
     }
@@ -367,7 +370,7 @@ impl<'c> Checks<'c> {
             }
         };
         let input = input_now(&machine.session, machine.ready);
-        if input.id == self.case.input.id {
+        if same_program(&input, &self.case.input) {
             return Ok(named(self.inconclusive(kind, started, SAME_PROGRAM)));
         }
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
@@ -534,8 +537,22 @@ impl<'c> Checks<'c> {
     }
 }
 
+/// Whether two inputs run the same program. The guest image decides it: the packs of two Compose projects can differ in what is only for
+/// the reader, such as their notices, and then the ids differ and the images do not.
+fn same_program(a: &InputId, b: &InputId) -> bool {
+    let image = |id: &InputId| {
+        let part = id.parts.iter().find(|(name, _)| *name == "image_sha256");
+        part.map(|(_, sha)| sha.clone())
+            .filter(|sha| sha != UNKNOWN)
+    };
+    a.id == b.id || image(a).is_some_and(|sha| image(b) == Some(sha))
+}
+
 /// A setting of the machine or of the guest that the control does not share with the target, by name.
 fn other_setting(target: &TargetSpec, control: &TargetSpec) -> Option<&'static str> {
+    if target.kind.name() != control.kind.name() {
+        return Some("kind");
+    }
     let (Some(a), Some(b)) = (
         shared_settings(&target.kind),
         shared_settings(&control.kind),
@@ -581,6 +598,20 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
                 format!("{:?}", checkpoint_at.unwrap_or_default()),
             ),
             ("`branch_points` setting", branch_points.to_string()),
+        ]),
+        TargetKind::Compose {
+            memory_mib,
+            branch_limit,
+            // Another backend is refused before this.
+            backend: _,
+            // The project, which is what a fixed build changes.
+            pack: _,
+            // A time that is used up is no answer, never a pass.
+            trial_timeout_secs: _,
+            ready_timeout_secs: _,
+        } => Some(vec![
+            ("memory", format!("{memory_mib:?}")),
+            ("branch limit", format!("{branch_limit:?}")),
         ]),
         TargetKind::Sim { .. } | TargetKind::Wasm { .. } => None,
     }

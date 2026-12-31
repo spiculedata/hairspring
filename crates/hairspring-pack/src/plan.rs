@@ -1,7 +1,11 @@
 //! `plan.txt`: what the guest starts, and how. ASCII lines of a key and its values, because the guest has no JSON reader.
 //! The lines of a service come in the order in which they are written here.
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::net::IpAddr;
+
+#[path = "plan_read.rs"]
+mod read;
 
 pub const NAME: &str = "plan.txt";
 const FIRST_LINE: &str = "hs-plan 1";
@@ -25,6 +29,9 @@ pub const MAX_PATH_BYTES: usize = 4095;
 /// The largest user or group number, and the largest time in milliseconds.
 pub const MAX_NUMBER: u32 = i32::MAX as u32;
 pub const MAX_RETRIES: u32 = 1_000_000;
+/// The largest number of bytes that the guest reads for a limit: 18 digits.
+pub const MAX_LIMIT_BYTES: u64 = 999_999_999_999_999_999;
+const MAX_MODE: u32 = 0o7777;
 /// The longest host name Linux takes.
 pub const MAX_HOSTNAME_BYTES: usize = 64;
 
@@ -249,6 +256,8 @@ impl Service {
 
     fn check(&self) -> Result<(), String> {
         self.check_words()?;
+        self.check_env()?;
+        self.check_after()?;
         self.check_names()?;
         self.check_numbers()
     }
@@ -268,6 +277,12 @@ impl Service {
                 "one of its paths is over {MAX_PATH_BYTES} bytes, the most there can be"
             ));
         }
+        if !self.paths().all(|p| is_full_path(p)) || (self.cwd != "/" && !is_full_path(&self.cwd)) {
+            return Err(
+                "one of its paths is not a full path, or has an empty part, `.` or `..` in it"
+                    .into(),
+            );
+        }
         if self.words().chain(paths()).any(|word| word.contains('\0')) {
             return Err("one of its arguments, variables or paths has a NUL byte".into());
         }
@@ -279,11 +294,23 @@ impl Service {
         Ok(())
     }
 
+    fn check_env(&self) -> Result<(), String> {
+        let is_variable = |v: &String| v.find('=').is_some_and(|at| at > 0);
+        if !self.env.iter().all(is_variable) {
+            return Err("one of its variables is not of the form NAME=value".into());
+        }
+        Ok(())
+    }
+
+    fn check_after(&self) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        if !self.after.iter().all(|(service, _)| seen.insert(service)) {
+            return Err("it waits for one service twice".into());
+        }
+        Ok(())
+    }
+
     fn check_names(&self) -> Result<(), String> {
-        let is_name = |name: &String, most: usize| {
-            let plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-            (1..=most).contains(&name.len()) && name.bytes().all(plain)
-        };
         if !is_name(&self.hostname, MAX_HOSTNAME_BYTES) {
             return Err(format!(
                 "its host name must have 1 to {MAX_HOSTNAME_BYTES} letters, digits, `.`, `_` and `-`. Set another `hostname`"
@@ -303,8 +330,23 @@ impl Service {
     }
 
     fn check_numbers(&self) -> Result<(), String> {
-        if self.memory == Some(0) {
-            return Err("it has a memory limit of 0".into());
+        let sizes = self.tmpfs.iter().filter_map(|t| t.bytes);
+        if !sizes
+            .chain(self.memory)
+            .all(|b| (1..=MAX_LIMIT_BYTES).contains(&b))
+        {
+            return Err(format!(
+                "a limit of its memory or of a tmpfs must be 1 to {MAX_LIMIT_BYTES} bytes"
+            ));
+        }
+        let modes = self.tmpfs.iter().filter_map(|t| t.mode);
+        if !modes
+            .chain(self.files.iter().map(|f| f.mode))
+            .all(|m| m <= MAX_MODE)
+        {
+            return Err(format!(
+                "one of its files or tmpfs has a mode over {MAX_MODE:o}"
+            ));
         }
         if self.groups.len() > MAX_GROUPS {
             return Err(format!(
@@ -336,7 +378,24 @@ impl Service {
     }
 }
 
+/// Whether `name` can go into the guest's `/etc/hosts` and on a line of its console.
+fn is_name(name: &str, most: usize) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+    (1..=most).contains(&name.len()) && name.bytes().all(plain)
+}
+
+/// Whether `path` starts at `/` and names a place below it, part by part.
+fn is_full_path(path: &str) -> bool {
+    path.strip_prefix('/')
+        .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
+}
+
 impl Plan {
+    /// Reads a plan that [`Plan::to_text`] wrote. Anything else is refused.
+    pub fn parse(text: &str) -> Result<Plan, String> {
+        read::parse(text)
+    }
+
     /// The text of the plan, or why there can be none. Nothing of a value is in the message.
     pub fn to_text(&self) -> Result<String, String> {
         let count = |what: &str, count: usize, most: usize| {
@@ -353,9 +412,20 @@ impl Plan {
         count("mounts, secrets and configs in all", mounts, MAX_MOUNTS)?;
         let hosts = self.services.iter().map(|s| s.hosts.len()).sum();
         count("`extra_hosts` in all", hosts, MAX_HOSTS)?;
-        for service in &self.services {
-            let named = |why| format!("service {}: {why}", service.name);
-            service.check().map_err(named)?;
+        let is_network =
+            |name: &String| !name.is_empty() && !name.contains(|c: char| c.is_ascii_control());
+        if !self.networks.iter().all(is_network) {
+            return Err("a network has no name, or one with a control character".into());
+        }
+        for (number, service) in self.services.iter().enumerate() {
+            // A pack can come from anybody, and its text is shown on a terminal.
+            let name = match is_name(&service.name, MAX_NAME_BYTES) {
+                true => service.name.clone(),
+                false => number.to_string(),
+            };
+            service
+                .check()
+                .map_err(|why| format!("service {name}: {why}"))?;
         }
         let mut lines = vec![FIRST_LINE.to_string()];
         for (index, name) in self.networks.iter().enumerate() {

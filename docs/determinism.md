@@ -492,7 +492,7 @@ would pass that drops the oldest whole confirmations to make room, so the newest
 bytes (after JSON escaping) to fit the 16 KiB column, so a long or wide-character value is shortened and never refuses a
 confirmation.
 
-**Known limitation: simulation targets.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` targets can be confirmed.
+**Known limitation: simulation targets.** A failing seed from a simulation (`sim`) target, in a sweep or a search, cannot be confirmed: `hairspring confirm` stops with ``error: no backend available for target kind ``confirm` is not supported by the sim backend` `` (the stray backticks are in the message) and nothing is stored. Only `process` and `compose` targets can be confirmed.
 
 **Sweep failures: one row for each property's first failing seed.** A sweep stores a failure row (with its trace and
 replayable bundle) for the lowest failing seed and for every later seed at which a property failed for the first time.

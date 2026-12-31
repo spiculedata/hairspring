@@ -17,4 +17,12 @@ int hs_preempt_leave(void);
  * with errno set (a thread that has already gone is not an error). */
 int hs_preempt_point(const hs_point *point);
 
+#ifdef HS_PREEMPT_SKIP
+#include <stddef.h>
+#include <sys/types.h>
+/* Processes that are never picked: helpers of ours that are not the program's. The list stays the caller's and is read at every
+ * change point. */
+void hs_preempt_skip(const pid_t *pids, size_t n);
+#endif
+
 #endif

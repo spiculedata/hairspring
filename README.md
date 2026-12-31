@@ -200,7 +200,8 @@ acceptance test, and on what. These guides will help:
 - **Measure how often a failure happens.** `hairspring test checkout --sweep --trials 1000 --seed 1` runs all the trials
   instead of stopping at the first failure. See [measure a failure rate](docs/guides/measure-a-failure-rate.md).
 - **Check that a failure is real.** `hairspring confirm <run-or-failure-id>` runs the seed again and replays its bundle. It
-  works for `process` targets only. See [confirming a failure](docs/determinism.md#confirming-a-failure).
+  works for `process` targets, and for the targets of the experimental [dhyve backend](docs/experimental-dhyve-backend.md), which is
+  off by default and not covered by the support matrix. See [confirming a failure](docs/determinism.md#confirming-a-failure).
 - **Try every state.** `hairspring check` visits every state a `sim` target can reach. See
   [docs/check.md](docs/check.md).
 - **Use the web UI.** `hairspring serve` starts it. Until you set up tokens, only your own machine can connect. See

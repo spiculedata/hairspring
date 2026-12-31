@@ -1,4 +1,5 @@
 //! How a trial ended, as a finding's bundle records it and as a replay is compared with it.
+use crate::compose_judge::Project;
 use crate::final_state::FinalState;
 use crate::judge::Judged;
 use crate::trial::TrialRun;
@@ -62,14 +63,22 @@ pub(crate) struct Ending {
 
 impl Ending {
     /// `None` for a trial that was not judged a pass or a failure: it has no end to compare.
-    pub(crate) fn of(judged: &Judged, trial: &TrialRun, framed: bool) -> Option<Ending> {
+    pub(crate) fn of(
+        judged: &Judged,
+        trial: &TrialRun,
+        framed: bool,
+        project: Option<&Project>,
+    ) -> Option<Ending> {
         let (kind, text) = match &judged.verdict {
             Verdict::Pass => (None, ""),
             Verdict::Violation(text) => (Some("violation"), text.as_str()),
             Verdict::Deadlock(text) => (Some("deadlock"), text.as_str()),
             Verdict::Hang(_) | Verdict::Inconclusive(_) | Verdict::Infra(_) => return None,
         };
-        let output = trial.serial.as_ref().map(|s| output_sha256(s, framed));
+        let output = trial
+            .serial
+            .as_ref()
+            .map(|s| output_sha256(s, framed, project));
         Some(Ending {
             kind,
             text_sha256: sha256_hex(text.as_bytes()),
@@ -81,10 +90,11 @@ impl Ending {
                 .zip(output)
                 .map(|(state, output)| end_state(state, output)),
             devices: trial.final_state.as_ref().map(|s| s.devices.clone()),
-            seed_taken: trial
-                .serial
-                .as_ref()
-                .and_then(|serial| seed_read(serial, true)),
+            // The guest of a Compose project starts the test with the seed.
+            seed_taken: match project {
+                Some(_) => Some(true),
+                None => trial.serial.as_ref().and_then(|s| seed_read(s, true)),
+            },
         })
     }
 

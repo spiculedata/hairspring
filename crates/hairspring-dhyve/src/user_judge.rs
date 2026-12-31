@@ -27,10 +27,10 @@ const JOB_PREFIX: &[u8] = b"HS_JOB ";
 /// had the seed pipe open (`1`) or no process ever did (`0`). `1` is not proof that the seed was read.
 const SEED_NOT_READ: &[u8] = b"HS_SEED_READ 0";
 const SEED_READ: &[u8] = b"HS_SEED_READ 1";
-const MANY_EXITS: &str = "the console held more than one exit report";
-const STRAY_TEXT: &str = "the console held a line the guest does not write";
+pub(crate) const MANY_EXITS: &str = "the console held more than one exit report";
+pub(crate) const STRAY_TEXT: &str = "the console held a line the guest does not write";
 const CUT_TEXT: &str = "the program wrote more output than was kept";
-const UNREADABLE_TEXT: &str = "the program's output could not be read back";
+pub(crate) const UNREADABLE_TEXT: &str = "the program's output could not be read back";
 
 /// The launcher's own marks among the log's lines.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -264,7 +264,7 @@ pub fn judge_user_log_as(
 
 /// Whether the end of the VM agrees with a reported exit: the log was not read, or it shows the guest's exit call with the status
 /// the report gives (a signal is 128 plus its number, as the guest's exit call carries it).
-fn end_agrees(end: LogEnd, code: Option<i32>, signal: Option<i32>) -> bool {
+pub(crate) fn end_agrees(end: LogEnd, code: Option<i32>, signal: Option<i32>) -> bool {
     match end {
         LogEnd::Unchecked => true,
         LogEnd::Exit(status) => {
@@ -309,8 +309,12 @@ fn loader_line(lines: &[Vec<u8>]) -> Option<String> {
 
 /// A guest's line as it is put in a message: control characters replaced, and cut short.
 pub(crate) fn shown(line: &str) -> String {
-    let mut out: String = safe_chars(line).chars().take(MAX_SHOWN_CHARS).collect();
-    if line.chars().count() > MAX_SHOWN_CHARS {
+    shown_up_to(line, MAX_SHOWN_CHARS)
+}
+
+pub(crate) fn shown_up_to(line: &str, most: usize) -> String {
+    let mut out: String = safe_chars(line).chars().take(most).collect();
+    if line.chars().count() > most {
         out.push_str("...");
     }
     out
