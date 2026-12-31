@@ -436,11 +436,20 @@ fn prepare_run(
 
 /// The input of the run, from the files as they are now.
 fn input_now(session: &Session, ready: bool) -> crate::input_id::InputId {
-    crate::input_id::compute_with(
-        &session.host,
-        &crate::input_id::gather_context(session),
-        ready,
-    )
+    input_with(session, ready, None)
+}
+
+/// As [`input_now`], with the hash of the image when the set-up has just read it back.
+fn input_with(
+    session: &Session,
+    ready: bool,
+    image_sha256: Option<String>,
+) -> crate::input_id::InputId {
+    let context = crate::input_id::Context {
+        image_sha256,
+        ..crate::input_id::gather_context(session)
+    };
+    crate::input_id::compute_with(&session.host, &context, ready)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -459,7 +468,7 @@ fn run_loop(
     let inputs = Inputs::new(req.seed, GUEST_JOB);
     let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
-    let input = input_now(session, ready);
+    let input = input_with(session, ready, user.and_then(UserRun::image_sha256));
     session.say(input.start_line());
     if let Some(user) = user {
         for note in &user.start_notes {
