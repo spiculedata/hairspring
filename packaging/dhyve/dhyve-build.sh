@@ -57,7 +57,7 @@ recheck_tree() { # WHEN
 recheck_tree "before the build"
 dh_note_unchecked_sources
 
-mkdir -p "$out/bin" "$out/lib" "$out/logs" "$obj" || dh_die "cannot make the output directories"
+mkdir -p "$out/bin" "$out/lib" "$out/logs" "$obj/tmp" || dh_die "cannot make the output directories"
 
 # ---- record the machine ------------------------------------------------------------------------------------------
 cc_version=$(cc --version 2>/dev/null | head -n 1)
@@ -71,17 +71,115 @@ dh_say "kern.version:    ${kern_version:-unknown}"
 test_env=''
 [ -z "$DHYVE_ROOT" ] || test_env="SB=${SB:-} SB_CALLS=${SB_CALLS:-} SB_FORBIDDEN=${SB_FORBIDDEN:-}"
 
+# ---- headers -----------------------------------------------------------------------------------------------------
+# The programs and libraries include kernel headers as <machine/...>, <x86/...>, <dev/...> and <sys/...>. The makefiles
+# alone would take most of them from /usr/include, which holds the release's headers and not the patched ones. So these
+# folders of the patched tree come first on the include path of everything but the module, which never uses /usr/include.
+# The folder is below $obj$tree because the makefiles take that path out of the debug data.
+inc=$obj$tree/patched-include
+user_cflags="-O2 -pipe -I$inc -I$tree/sys -I$tree/lib/libvmmapi"
+make_headers() {
+  { mkdir -p "$inc" && ln -s "$tree/sys/amd64/include" "$inc/machine" && ln -s "$tree/sys/x86/include" "$inc/x86"; } ||
+    dh_die "cannot make $inc"
+}
+
+# in_tree HEADER: the file of the tree that is installed as /usr/include/HEADER, whether or not it exists.
+in_tree() {
+  case $1 in
+    machine/*) echo "sys/amd64/include/${1#machine/}" ;;
+    x86/*) echo "sys/x86/include/${1#x86/}" ;;
+    */*) echo "sys/$1" ;;
+    *) echo "lib/libvmmapi/$1" ;;
+  esac
+}
+
+# The headers that the patch changes and that a program can include, by the name it includes them with.
+patched_headers() {
+  dh_pin_after "$pin" 1 | while read -r _sha _path; do
+    case $_path in
+      sys/amd64/include/*.h) echo "machine/${_path#sys/amd64/include/}" ;;
+      sys/x86/include/*.h) echo "x86/${_path#sys/x86/include/}" ;;
+      sys/amd64/* | sys/x86/*) ;;
+      sys/*/*.h) echo "${_path#sys/}" ;;
+      lib/libvmmapi/*/*) ;;
+      lib/libvmmapi/*.h) echo "${_path#lib/libvmmapi/}" ;;
+    esac
+  done
+}
+
+# Before anything is compiled: with the flags that make will use for this part, the compiler must find each header the
+# patch changes in the tree. -H prints the path of each header it opens; the first one is the header asked for.
+check_header_path() { # NAME SUBDIR
+  _flags=$(part_make "$2" -V CFLAGS 2>"$out/logs/$1.flags.err") && [ -n "$_flags" ] || dh_die "make does not tell the compiler flags of $1; see $out/logs/$1.flags.err"
+  _words=''
+  for _w in $_flags; do
+    case $_w in -I?* | -D?* | -nostdinc | -isystem?* | --sysroot=*) _words="$_words $_w" ;; esac
+  done
+  for _h in $(patched_headers); do
+    # shellcheck disable=SC2086 # a list of flags
+    _got=$(cd "$tree/$2" && printf '#include <%s>\n' "$_h" | cc $_words -H -E -x c - 2>&1 >/dev/null | sed -n 's/^\. //p' | head -n 1)
+    if [ -z "$_got" ] || ! [ "$_got" -ef "$tree/$(in_tree "$_h")" ]; then
+      dh_die "$1 would be compiled with ${_got:-no} <$_h> and not with the patched one of $tree. Nothing was compiled."
+    fi
+  done
+}
+
+# After a part is built: the lists of headers that the compiler wrote, one for each object. A header that in_tree finds
+# in the tree by its installed name (machine/..., x86/..., another folder of sys/, or one of libvmmapi) must not come
+# from /usr/include. Not seen: a header that is also installed under a short name, such as <errno.h> for sys/errno.h,
+# and those of other libraries. The patch changes none of these; a patch that does needs more here. No object may be
+# without a list (*_genassym.o are made without one; they only turn structure offsets into numbers for the module, which
+# is compiled with -nostdinc).
+check_headers_used() { # NAME SUBDIR
+  _dir=$obj$tree/amd64.amd64/$2
+  _lists=$out/logs/$1.headers
+  _n=0
+  : >"$_lists"
+  # The names hold no spaces: dh_path_plain has seen the folders, and the makefiles name the objects.
+  # shellcheck disable=SC2044
+  for _o in $(find "$_dir" -type f \( -name '*.o' -o -name '*.pico' -o -name '*.pieo' \) ! -name '.*' 2>/dev/null); do
+    case $_o in *_genassym.o) continue ;; esac
+    _d=${_o%/*}/.depend.${_o##*/}
+    [ -s "$_d" ] || dh_die "the compiler left no list of headers for $_o, so it is not known which ones it used"
+    tr ' ' '\n' <"$_d" | grep '\.h$' >>"$_lists"
+    _n=$((_n + 1))
+  done
+  [ "$_n" -gt 0 ] || dh_die "there are no objects of $1 in $_dir, so it is not known which headers they used"
+  LC_ALL=C sort -u -o "$_lists" "$_lists"
+  while read -r _h; do
+    case $_h in "$tree"/* | "$obj"/*) continue ;; */usr/include/*) ;; *) continue ;; esac
+    _r=${_h#*/usr/include/}
+    [ ! -f "$tree/$(in_tree "$_r")" ] || dh_die "$1 was compiled with $_h and not with $tree/$(in_tree "$_r"); the build is not usable"
+  done <"$_lists"
+  dh_say "headers of $1: $_n objects, none took an installed header in place of a patched one"
+}
+
 # ---- build -------------------------------------------------------------------------------------------------------
-# run_make NAME SUBDIR: the same make line for each part, as in the recipe. Fails the build if make fails.
-run_make() {
-  dh_say "building $1"
+# part_make SUBDIR ARGS: the same make line for each part, as in the recipe.
+part_make() {
+  _sub=$1
+  shift
+  _cf="CFLAGS=$user_cflags"
+  case $_sub in sys/*) _cf=DHYVE_PART=module ;; esac
   # A fixed environment: nothing the caller exported (MAKEFLAGS, CC, CFLAGS, LD_PRELOAD and so on) reaches make.
   # shellcheck disable=SC2086 # $test_env is a list of NAME=value words, empty on a real machine
-  if ! env -i PATH="$PATH" HOME="${HOME:-/}" LC_ALL=C LANG=C TMPDIR=/tmp MAKEOBJDIRPREFIX="$obj" $test_env make -C "$tree/$2" SRCTOP="$tree" MK_BHYVE_SNAPSHOT=yes >"$out/logs/$1.log" 2>&1; then
+  env -i PATH="$PATH" HOME="${HOME:-/}" LC_ALL=C LANG=C TMPDIR="$obj/tmp" MAKEOBJDIRPREFIX="$obj" "$_cf" $test_env make -C "$tree/$_sub" SRCTOP="$tree" MK_BHYVE_SNAPSHOT=yes "$@"
+}
+# run_make NAME SUBDIR: builds one part. Fails the build if make fails, or if it used a header from the wrong place.
+run_make() {
+  dh_say "building $1"
+  if ! part_make "$2" >"$out/logs/$1.log" 2>&1; then
     tail -n 20 "$out/logs/$1.log" >&2
     dh_die "make failed for $1; the full log is $out/logs/$1.log"
   fi
+  check_headers_used "$1" "$2"
 }
+make_headers
+check_header_path libuvmem lib/libuvmem
+check_header_path libvmmapi lib/libvmmapi
+check_header_path bhyve usr.sbin/bhyve
+check_header_path bhyvectl usr.sbin/bhyvectl
+dh_say "headers: each part will take the patched ones"
 run_make libuvmem lib/libuvmem
 run_make libvmmapi lib/libvmmapi
 run_make bhyve usr.sbin/bhyve
@@ -127,6 +225,6 @@ report libvmmapi.so.7 "$out/lib/libvmmapi.so.7"
 report libuvmem.so.1 "$out/lib/libuvmem.so.1"
 report vmm.ko "$out/bin/vmm.ko"
 if [ "$differences" -gt 0 ]; then
-  dh_say "note: $differences file(s) differ from our recorded build. This is reported, not an error: a different compiler, patch level or build path can change the bytes, and the build itself is not wrong. It does mean these files are not the build we tested, so do not load them as if they were. Your own hashes are in $out/build.manifest and are what the later steps use."
+  dh_say "note: $differences file(s) differ from our recorded build. This is reported, not an error: a different compiler, patch level or build path can change the bytes, and the build itself is not wrong. It does mean these files are not the build we recorded, so do not load them as if they were. Your own hashes are in $out/build.manifest and are what the later steps use."
 fi
 dh_say "done: $out"

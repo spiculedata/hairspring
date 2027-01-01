@@ -466,7 +466,21 @@ build_box() {
   freebsd_box
   mk_fixture
   run dhyve-make-tree.sh "$PIN" "$TREE" "$PATCHES"
-  fake cc 'echo "FreeBSD clang version 19.1.7 (test)"; echo more'
+  # Two headers that the patch changes, in the tree and, as the release has them, in the installed folder.
+  mkdir -p "$TREE/sys/amd64/include" "$TREE/sys/x86/include" "$TREE/sys/dev/vmm" "$TREE/lib/libuvmem" "$TREE/lib/libvmmapi" \
+    "$TREE/usr.sbin/bhyvectl" "$SB/usr/include/machine" "$SB/usr/include/dev/vmm"
+  printf 'patched\n' >"$TREE/sys/amd64/include/one.h"
+  printf 'patched\n' >"$TREE/sys/dev/vmm/two.h"
+  printf 'patched\n' >"$TREE/lib/libvmmapi/three.h"
+  for h in machine/one.h dev/vmm/two.h three.h only.h; do printf 'release\n' >"$SB/usr/include/$h"; done
+  # With -H it looks for the header as a compiler does and prints the path; $SB/cc.lost names a header it takes from the
+  # installed folder all the same.
+  fake cc 'case " $* " in *" -H "*) ;; *) echo "FreeBSD clang version 19.1.7 (test)"; echo more; exit 0 ;; esac
+h=$(sed -n "s/^#include <\(.*\)>/\1/p")
+if [ "$h" != "$(cat "$SB/cc.lost" 2>/dev/null)" ]; then
+  for a in "$@"; do case $a in -I*) [ ! -f "${a#-I}/$h" ] || { echo ". ${a#-I}/$h" >&2; exit 0; } ;; esac; done
+fi
+echo ". $SB/usr/include/$h" >&2'
   printf 'bhyve-content\n' >"$SB/c-bhyve"
   printf 'ctl-content\n' >"$SB/c-bhyvectl"
   printf 'lib-content\n' >"$SB/c-lib"
@@ -475,6 +489,7 @@ build_box() {
   fake make 'for a in "$@"; do case $a in SRCTOP=*) top=${a#SRCTOP=} ;; esac; done
 [ "$1" = -C ] && d=$2
 [ -n "${SB_MAKE_FAIL:-}" ] && { echo "make: stop" >&2; exit 1; }
+[ "$3" = -V ] || [ "$4" = -V ] || [ "$5" = -V ] && { grep -qx "$(basename "$d")" "$SB/make.noflags" 2>/dev/null || echo "$CFLAGS -Wall -DX"; exit 0; }
 [ -f "$SB/tamper" ] && echo tampered >>"$top/usr.sbin/bhyve/a.c"
 o="$MAKEOBJDIRPREFIX$top/amd64.amd64"
 case "$d" in
@@ -484,10 +499,17 @@ case "$d" in
   */usr.sbin/bhyve) mkdir -p "$o/usr.sbin/bhyve"; cp "$SB/c-bhyve" "$o/usr.sbin/bhyve/bhyve" ;;
   */sys/modules/vmm) mkdir -p "$o/sys/modules/vmm"; cp "$SB/c-vmm" "$o/sys/modules/vmm/vmm.ko" ;;
 esac
+p=$o/${d#"$top/"}
+: >"$p/a.o"
+echo "a.o: a.c $top/sys/amd64/include/one.h $SB/usr/include/only.h" >"$p/.depend.a.o"
+[ ! -f "$SB/dep.$(basename "$d")" ] || . "$SB/dep.$(basename "$d")"
 env | sort >>"$SB/make.env"
 echo "built $d"'
   {
     cat "$PIN"
+    printf 'AFTER 1 %s sys/amd64/include/one.h\n' "$(sha "$TREE/sys/amd64/include/one.h")"
+    printf 'AFTER 1 %s sys/dev/vmm/two.h\n' "$(sha "$TREE/sys/dev/vmm/two.h")"
+    printf 'AFTER 1 %s lib/libvmmapi/three.h\n' "$(sha "$TREE/lib/libvmmapi/three.h")"
     printf 'BUILT %s bhyve\n' "$(sha "$SB/c-bhyve")"
     printf 'BUILT %s bhyvectl\n' "$(sha "$SB/c-bhyvectl")"
     printf 'BUILT %s libvmmapi.so.7\n' "$(sha "$SB/c-lib")"
@@ -506,7 +528,7 @@ assert_out_has "libvmmapi.so.7 sha256 $(sha "$SB/c-lib")  MATCH"
 assert_out_has "libuvmem.so.1 sha256 $(sha "$SB/c-uvmem")  MATCH"
 assert_out_has "vmm.ko sha256 $(sha "$SB/c-vmm")  DIFFERENT from the recorded 0000"
 assert_out_has "This is reported, not an error"
-assert_out_has "not the build we tested"
+assert_out_has "not the build we recorded"
 assert_out_has "compiler:        FreeBSD clang version 19.1.7 (test)"
 assert_out_has "freebsd-version: 15.2-RELEASE-p1 15.2-RELEASE-p1 15.2-RELEASE-p1"
 assert_out_has "kern.version:    FreeBSD 15.2-RELEASE-p1 GENERIC"
@@ -531,7 +553,7 @@ t_end
 
 t_begin "build: make failing fails the build and shows the log"
 build_box
-fake make 'echo "make: stop" >&2; exit 1'
+fake make 'case " $* " in *" -V "*) echo "$CFLAGS"; exit 0 ;; esac; echo "make: stop" >&2; exit 1'
 bd "$TREE" "$SB/bo"
 assert_rc 1
 assert_err_has "make failed for libuvmem"
@@ -575,8 +597,10 @@ build_box
 : >"$SB/make.env"
 RUN_EXTRA="MAKEFLAGS=-j99 CC=/tmp/evil CFLAGS=-DEVIL LD_PRELOAD=/tmp/evil.so" bd "$TREE" "$SB/bo"
 assert_rc 0
-assert_eq "$(grep -c 'MAKEFLAGS\|^CC=\|CFLAGS\|LD_PRELOAD' "$SB/make.env")" 0 "none of the caller's build variables reach make"
+assert_eq "$(grep -c 'MAKEFLAGS\|^CC=\|EVIL\|LD_PRELOAD' "$SB/make.env")" 0 "none of the caller's build variables reach make"
+assert_eq "$(grep -c "^CFLAGS=-O2 -pipe -I$SB/bo-obj$TREE/patched-include -I$TREE/sys -I$TREE/lib/libvmmapi\$" "$SB/make.env")" 4 "the four programs and libraries get the tree's folders first, and the module does not"
 assert_file_has "$SB/make.env" "MAKEOBJDIRPREFIX=$SB/bo-obj"
+assert_file_has "$SB/make.env" "TMPDIR=$SB/bo-obj/tmp"
 t_end
 
 t_begin "build: a patched file changed while make runs is caught before anything is copied out"
@@ -586,6 +610,51 @@ bd "$TREE" "$SB/bo"
 assert_rc 1
 assert_err_has "not the pinned patched tree (after the build)"
 assert_absent "$SB/bo/bin/bhyve"
+t_end
+
+t_begin "build: stops before it compiles when a part would take the installed header and not the patched one"
+build_box
+for h in machine/one.h dev/vmm/two.h three.h; do
+  printf '%s\n' "$h" >"$SB/cc.lost"
+  rm -rf "$SB/bo" "$SB/bo-obj"
+  bd "$TREE" "$SB/bo"
+  assert_rc 1
+  assert_err_has "libuvmem would be compiled with $SB/usr/include/$h <$h>"
+  assert_err_has "Nothing was compiled"
+  assert_out_lacks "building"
+done
+rm -f "$SB/cc.lost"
+# Each of the four is asked for its own flags.
+for part in libuvmem libvmmapi bhyve bhyvectl; do
+  echo "$part" >"$SB/make.noflags"
+  rm -rf "$SB/bo" "$SB/bo-obj"
+  bd "$TREE" "$SB/bo"
+  assert_rc 1
+  assert_err_has "make does not tell the compiler flags of $part;"
+  assert_out_lacks "building"
+done
+rm -f "$SB/make.noflags"
+t_end
+
+t_begin "build: stops when a part was compiled with an installed header that the tree has, or left no list"
+build_box
+for part in libuvmem libvmmapi bhyve bhyvectl vmm; do
+  for case in installed pico pieo nolist empty noobject; do
+    rm -rf "$SB/bo" "$SB/bo-obj" "$SB"/dep.*
+    case $case in
+      installed) want="$part was compiled with $SB/usr/include/dev/vmm/two.h"; echo 'echo "b.o: $SB/usr/include/dev/vmm/two.h" >"$p/.depend.b.o"; : >"$p/b.o"' ;;
+      pico | pieo) want="$part was compiled with $SB/usr/include/dev/vmm/two.h"; echo "echo \"b: \$SB/usr/include/dev/vmm/two.h\" >\"\$p/.depend.b.$case\"; : >\"\$p/b.$case\"" ;;
+      nolist) want="the compiler left no list of headers for"; echo ': >"$p/b.o"' ;;
+      empty) want="the compiler left no list of headers for"; echo ': >"$p/.depend.a.o"' ;;
+      noobject) want="there are no objects of $part"; echo 'rm -f "$p/a.o"' ;;
+    esac >"$SB/dep.$part"
+    bd "$TREE" "$SB/bo"
+    assert_rc 1
+    assert_err_has "$want"
+    assert_absent "$SB/bo/bin/bhyve"
+  done
+done
+rm -f "$SB"/dep.*
 t_end
 
 # ==== 3. make-patch (maintainer tool) ===============================================================================

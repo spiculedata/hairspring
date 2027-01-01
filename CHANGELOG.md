@@ -116,6 +116,11 @@
 
 ### Fixed
 
+- Experimental, off by default: `packaging/dhyve/dhyve-build.sh` compiles `bhyve`, `bhyvectl` and their libraries with the kernel headers of
+  the patched source. Before, most of them came from `/usr/include`, and the build said nothing. In `bhyvectl`, `--run` then printed
+  wrong details of an exit, and `--getcap` and `--get-all` left out two entries. Hairspring uses none of the three. The script now stops
+  if a part would take, or took, an installed header in place of a patched one. The recorded hashes in `dhyve.pin` change with this,
+  all but that of `vmm.ko`: files built with the earlier script must be built again before they can be installed.
 - The server no longer drops the connection after `POST /api/runs/{id}/cancel` or `POST /api/failures/{id}/confirm` when the
   request's body comes a moment after its head. The work was done, but the client could lose the answer. The
   server now reads and throws away what the client still sends, up to 2 MiB and for at most 3 seconds, before it answers. See
