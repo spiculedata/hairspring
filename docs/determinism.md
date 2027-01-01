@@ -282,7 +282,8 @@ No path, host name or user name is stored: files are named by role, not by where
 host does not offer is left out rather than invented. On replay such a field is reported as `now unavailable`, and
 that counts as changed: a recorded loader hash whose file is now missing refuses the replay, and a recorded
 `hermit.version` that does not answer within the probe's second (or a missing `/etc/ld.so.cache`) makes a miss
-exit `3`. A `--version` probe that gets no answer is not repeated for the lifetime of the backend. Recorded values are
+exit `3`. A `--version` probe that gets no answer is not repeated for the lifetime of the backend; one that
+could not be started at all is tried again by the next run or replay. Recorded values are
 printable ASCII only, and the `.sha256` fields are lowercase hex (or `absent` for the preload file); a recorded value
 that is not is malformed, is named in a warning, is not compared, and also counts as changed. The values are read when the run starts, before any trial or confirmation rerun, and they
 are the same fields for every failure the run reports.

@@ -225,7 +225,7 @@ const TEXT_FILE_BUSY: i32 = 26;
 const SPAWN_RETRIES: u32 = 10;
 const SPAWN_RETRY_PAUSE: Duration = Duration::from_millis(25);
 
-fn spawn_with_retry(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn_with_retry(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     let mut attempt = 0;
     loop {
         match cmd.spawn() {

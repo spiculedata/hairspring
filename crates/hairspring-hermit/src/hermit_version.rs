@@ -2,6 +2,7 @@
 //!
 //! The child writes to a private temporary file instead of a pipe, so no thread ever blocks reading from it: when the
 //! deadline passes the child is killed, and anything it left holding the file open cannot hold up the run.
+use crate::exec::spawn_with_retry;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -49,18 +50,42 @@ impl Drop for Output {
     }
 }
 
-/// The first line `hermit --version` prints, or `None` when it fails, prints nothing, or does not finish in time.
+/// What came of asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// The first line it printed.
+    Version(String),
+    /// It ran, and failed, printed nothing, or did not finish in time: this program is not worth asking again.
+    NoAnswer,
+    /// Nothing is known about it, for a reason of ours that can pass: no process could be made, or no file for its answer.
+    NotKnown,
+}
+
+/// The first line `hermit --version` prints, or `None` when there is none, whatever the reason.
 pub fn probe(bin: &Path) -> Option<String> {
-    let (output, file) = Output::create().ok()?;
-    let mut child = Command::new(bin)
+    match ask(bin) {
+        Asked::Version(line) => Some(line),
+        Asked::NoAnswer | Asked::NotKnown => None,
+    }
+}
+
+/// Runs `hermit --version`. A program that is busy for a moment is tried again, as for a run.
+pub fn ask(bin: &Path) -> Asked {
+    let Ok((output, file)) = Output::create() else {
+        return Asked::NotKnown;
+    };
+    let mut command = Command::new(bin);
+    command
         .arg("--version")
         .env_clear()
         .env("PATH", PROBE_PATH)
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let Ok(mut child) = spawn_with_retry(&mut command) else {
+        return Asked::NotKnown;
+    };
+    // From here on, so that a slow start does not count as the program's silence.
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let succeeded = loop {
         match child.try_wait() {
@@ -72,14 +97,23 @@ pub fn probe(bin: &Path) -> Option<String> {
     if !succeeded {
         let _ = child.kill();
         let _ = child.wait();
-        return None;
+        return Asked::NoAnswer;
     }
-    let mut text = String::new();
-    std::fs::File::open(&output.path)
-        .ok()?
+    match read_answer(&output.path) {
+        Ok(bytes) => first_line(&bytes).map_or(Asked::NoAnswer, Asked::Version),
+        Err(_) => Asked::NotKnown,
+    }
+}
+
+fn read_answer(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
         .take(MAX_VERSION_BYTES)
-        .read_to_string(&mut text)
-        .ok()?;
-    let line = text.lines().next()?.trim().to_string();
-    (!line.is_empty()).then_some(line)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn first_line(bytes: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(bytes).ok()?.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
 }

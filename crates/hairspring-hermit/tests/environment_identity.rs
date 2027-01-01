@@ -450,6 +450,49 @@ fn a_probe_that_failed_is_not_repeated_by_the_same_backend() {
     assert!(started.elapsed() < Duration::from_secs(8));
 }
 
+fn answering() -> String {
+    fake_with_prelude("[ \"$1\" = \"--version\" ] && { echo 'hermit 9.9.9'; exit 0; }")
+}
+
+#[test]
+fn a_program_that_could_not_be_started_is_asked_again_by_the_same_backend() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = fake_host("notstarted");
+    let bundle = run_failing(&engine(&host, &answering(), FAILS));
+    let bin = write_fake(&scratch("notstarted-bin"), &answering());
+    let mode = |m| std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(m)).unwrap();
+    let e = engine_at(&host, bin.clone(), FAILS);
+    mode(0o644);
+    e.replay(&bundle)
+        .expect_err("the program cannot be started");
+    // The same contents, so the same hash: only the start failed.
+    mode(0o755);
+    let r = e.replay(&bundle).unwrap();
+    assert!(!r.environment_changed, "{:?}", r.warnings);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+/// Linux refuses to start a program that somebody has open for writing ("text file busy"): a copy that is just being
+/// finished, or a child that another thread has forked and that has not started its own program yet.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_is_busy_for_a_moment_still_says_its_version() {
+    let host = fake_host("busy");
+    let bundle = run_failing(&engine(&host, &answering(), FAILS));
+    let bin = write_fake(&scratch("busy-bin"), &answering());
+    let e = engine_at(&host, bin.clone(), FAILS);
+    let writer = std::fs::OpenOptions::new().append(true).open(&bin).unwrap();
+    let busy = std::process::Command::new(&bin).spawn().unwrap_err();
+    assert_eq!(busy.raw_os_error(), Some(26), "{busy}");
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        drop(writer);
+    });
+    let r = e.replay(&bundle).unwrap();
+    holder.join().unwrap();
+    assert!(!r.environment_changed, "{:?}", r.warnings);
+}
+
 #[test]
 fn the_identity_is_taken_when_the_run_starts_not_after_the_reruns() {
     let host = fake_host("timing");
