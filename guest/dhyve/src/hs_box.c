@@ -821,23 +821,23 @@ void hs_box_health_child(const hs_box *b, pid_t service)
 		(void)snprintf(path, sizeof(path), "/proc/%d/ns/%s", (int)service, SPACES[i].name);
 		fd[i] = open(path, O_RDONLY | O_CLOEXEC);
 		if (fd[i] < 0)
-			_exit(125);
+			give_up(b, "enter");
 	}
 	if (set_kernel("/proc/self/oom_score_adj", "0") != 0)
-		_exit(125);
+		give_up(b, "enter");
 	{
 		char path[64];
 
 		(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.procs", b->n);
 		if (set_kernel(path, "0") != 0)
-			_exit(125);
+			give_up(b, "enter");
 	}
 	for (i = 0; i < 5; i++)
 		if (setns(fd[i], SPACES[i].flag) != 0)
-			_exit(125);
+			give_up(b, "enter");
 	close_others(b); /* before any right is dropped: from then on the service could look into this process */
 	if (setsid() < 0)
-		_exit(125);
+		give_up(b, "enter");
 	build_env(s, "");
 	run_program(b, s->hargv);
 }

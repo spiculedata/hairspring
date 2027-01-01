@@ -60,7 +60,8 @@ int hs_box_shared(void);
 void hs_box_child(const hs_box *b) __attribute__((noreturn));
 
 /* A health check of service n: enters the namespaces of its first process and runs the check there, in a session of its own. The
- * caller has put the new process in the service's process namespace already. */
+ * caller has put the new process in the service's process namespace already. What goes wrong before the program runs is said to
+ * word_fd ("enter" when it is not in the service yet); a check has none, and ends with 125. */
 void hs_box_health_child(const hs_box *b, pid_t service) __attribute__((noreturn));
 
 #endif

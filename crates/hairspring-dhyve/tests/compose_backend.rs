@@ -6,6 +6,7 @@ use hairspring_core::bundle::Bundle;
 use hairspring_core::faults::FaultKind;
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
+use hairspring_engine::ask::{Ask, End, What};
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
@@ -898,6 +899,135 @@ fn a_project_whose_supervisor_takes_no_new_seed_is_not_branched() {
     let starts = shop.rig.start_words().len();
     let said = shop.error();
     assert!(said.contains("--branch-points"), "{said}");
+    assert_eq!(shop.rig.start_words().len(), starts);
+}
+
+/// `branching`, with an image whose supervisor takes commands, and the request to do `what` in `service`.
+fn asking(name: &str, what: What, service: Option<&str>) -> (Shop, BranchRequest) {
+    let (shop, mut request) = branching(name, PointAt::Branches(5000));
+    let base = shop.rig.host.compose_initrd.clone().unwrap();
+    let held = [BASE, b" HS_BRANCH HS_ASK_END HS_ASK_OF end".as_slice()].concat();
+    std::fs::write(base, held).unwrap();
+    // The image is part of the input, so the first run is made with this one.
+    let sweep = RunRequest::new("shop", 101).with_mode(RunMode::Sweep);
+    from_now(&shop, &["user timeline"]);
+    let out = shop.run_as(&shop.backend(), sweep, 3);
+    request.input_id = out.saved_point.unwrap().input_id;
+    request.steps[0].behaviour = out.trial_log[1].behaviour_hash.clone();
+    request.ask = Some(Ask {
+        what,
+        service: service.map(String::from),
+        time_ms: 5000,
+        limit: 4096,
+    });
+    from_now(&shop, &["user timeline", "timeline"]);
+    (shop, request)
+}
+
+fn answer_with(shop: &Shop, says: &str) {
+    std::fs::write(shop.rig.fake.join("ask_answer"), says).unwrap();
+}
+
+#[test]
+fn a_command_runs_in_the_service_that_was_named() {
+    let ls = What::Run(vec!["ls".into()]);
+    let (shop, request) = asking("cb-ask", ls, Some("web"));
+    answer_with(
+        &shop,
+        "HS_ASK_OF 3\nO0 the database goes on\nA1 one\nB1 two\nHS_ASK_END 3 0 8 0 0\n",
+    );
+    let out = branch(&shop, &request, 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!((out.trials, out.trial_log.len()), (0, 0));
+    assert!(out.failure.is_none() && out.sweep.is_none());
+    let answer = out.saved_point.unwrap().answer.unwrap();
+    let texts: Vec<_> = answer.lines.iter().map(|l| l.text.as_slice()).collect();
+    assert_eq!(texts, [b"one", b"two"]);
+    let got = std::fs::read_to_string(shop.rig.fake.join("asks.log")).unwrap();
+    assert_eq!(
+        got.trim_end(),
+        "hs-ask 1\nservice 1\nrun\narg ls\ntime 5000\noutput 4096\nend"
+    );
+    let last = shop.rig.trials().pop().unwrap();
+    assert!(
+        last.contains("seed=102") && last.contains("look=1"),
+        "{last}"
+    );
+    assert!(shop.rig.left("cpio").is_empty());
+}
+
+#[test]
+fn a_file_is_read_as_the_named_service_sees_it_and_not_from_one_that_has_ended() {
+    let file = What::Copy("/data/a".into());
+    let (shop, request) = asking("cb-ask-copy", file, Some("db"));
+    answer_with(&shop, "HS_ASK_OF 3\nF Zg==\nHS_ASK_END 0 0 1 0 0\n");
+    let out = branch(&shop, &request, 1);
+    let answer = out.saved_point.unwrap().answer.unwrap();
+    assert_eq!(answer.file, b"f");
+    let got = std::fs::read_to_string(shop.rig.fake.join("asks.log")).unwrap();
+    assert!(
+        got.starts_with("hs-ask 1\nservice 0\ncopy /data/a\n"),
+        "{got}"
+    );
+
+    answer_with(&shop, "HS_ASK_OF 3\nHS_ASK_FAIL gone 3\n");
+    from_now(&shop, &["user timeline", "timeline"]);
+    let out = branch(&shop, &request, 1);
+    let (step, errno) = ("gone".to_string(), 3);
+    assert_eq!(
+        out.saved_point.unwrap().answer.unwrap().end,
+        End::NotDone { step, errno }
+    );
+    // A guest with other services than the target has numbered them in another way.
+    answer_with(&shop, "HS_ASK_OF 2\nF Zg==\nHS_ASK_END 0 0 1 0 0\n");
+    from_now(&shop, &["user timeline", "timeline"]);
+    let out = branch(&shop, &request, 1);
+    assert!(out.saved_point.unwrap().answer.is_none());
+    let said = out.error.unwrap();
+    assert!(said.contains("does not have the services"), "{said}");
+}
+
+#[test]
+fn a_service_that_does_not_exist_or_is_not_named_is_refused_before_any_machine_starts() {
+    let ls = || What::Run(vec!["ls".into()]);
+    for (service, part) in [
+        (
+            None,
+            "several services: name the one to use, `db`, `web`, `check`",
+        ),
+        (
+            Some("wbe"),
+            "no service of that name. It has `db`, `web`, `check`",
+        ),
+    ] {
+        let (shop, request) = asking("cb-ask-who", ls(), service);
+        let starts = shop.rig.start_words().len();
+        let out = branch(&shop, &request, 1);
+        assert_eq!(out.status, RunStatus::Error);
+        let said = out.error.unwrap();
+        assert!(said.contains(part), "{said}");
+        assert_eq!(shop.rig.start_words().len(), starts);
+    }
+}
+
+/// The launcher is in the same image, so what it knows says nothing of the supervisor.
+#[test]
+fn an_image_whose_supervisor_knows_no_commands_is_refused_before_any_machine_starts() {
+    let (shop, request) = asking("cb-ask-old", What::Copy("/a".into()), Some("db"));
+    let base = shop.rig.host.compose_initrd.clone().unwrap();
+    std::fs::write(
+        base,
+        [BASE, b" HS_BRANCH HS_ASK_END end".as_slice()].concat(),
+    )
+    .unwrap();
+    let starts = shop.rig.start_words().len();
+    let out = branch(&shop, &request, 1);
+    let said = out.error.unwrap();
+    assert!(
+        said.contains("supervisor of services cannot run a command"),
+        "{said}"
+    );
+    assert!(said.contains("--compose MODULES"), "{said}");
     assert_eq!(shop.rig.start_words().len(), starts);
 }
 

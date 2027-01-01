@@ -1031,6 +1031,7 @@ const ASK_IMAGE: &[u8] = b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH HS_
 fn asked(what: What) -> Option<Ask> {
     Some(Ask {
         what,
+        service: None,
         time_ms: 5000,
         limit: 4096,
     })
@@ -1204,8 +1205,15 @@ fn an_image_that_knows_no_commands_is_refused_before_any_vm_starts() {
     let (_, mut request) = parent(&rig, &spec);
     request.ask = asked(What::Run(vec!["ls".into()]));
     let starts = rig.start_words().len();
-    let ask = RunRequest::new("demo", 0).with_branch(request);
+    let ask = RunRequest::new("demo", 0).with_branch(request.clone());
     let text = error_of(&run(&rig, &spec, ask, 1));
     assert!(text.contains("cannot run a command"), "{text}");
+    assert_eq!(rig.start_words().len(), starts);
+
+    std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
+    request.ask.as_mut().unwrap().service = Some("db".into());
+    let ask = RunRequest::new("demo", 0).with_branch(request);
+    let text = error_of(&run(&rig, &spec, ask, 1));
+    assert!(text.contains("one program and has no services"), "{text}");
     assert_eq!(rig.start_words().len(), starts);
 }

@@ -6,7 +6,7 @@ import { request, requestBlob, unreadableAnswer } from '../api';
 import { isAt, type PointAt } from '../savedPoint/branches';
 
 /** What was asked for. Its texts are what a person typed. */
-export type Asked = { readonly at: PointAt } & ({ readonly command: readonly string[] } | { readonly copy: string });
+export type Asked = { readonly at: PointAt; /** Only in a Compose project: where it was done. */ readonly service?: string } & ({ readonly command: readonly string[] } | { readonly copy: string });
 
 export type ExperimentState = 'running' | 'ended' | 'interrupted';
 
@@ -59,7 +59,7 @@ const isText = (v: unknown): v is string => typeof v === 'string';
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function isAsked(v: unknown): v is Asked {
-  if (!isObject(v) || !isAt(v.at)) return false;
+  if (!isObject(v) || !isAt(v.at) || !(v.service === undefined || isText(v.service))) return false;
   return isText(v.copy) || (Array.isArray(v.command) && v.command.length > 0 && v.command.every(isText));
 }
 

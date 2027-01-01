@@ -11,6 +11,7 @@ import { points } from '../savedPoint/branchFixtures';
 import * as saving from '../saveBlob';
 import { detail } from '../trial/fixtures';
 import { TrialPage } from '../trial/TrialPage';
+import type { Target } from '../types';
 import { admin, DONE, LIMITS, record } from './experimentFixtures';
 import { experimentsApi, type Experiment, type ExperimentAnswer } from './experimentsApi';
 import { ExperimentsPanel } from './ExperimentsPanel';
@@ -24,7 +25,8 @@ const answers = (...all: ExperimentAnswer[]) => {
   return get;
 };
 const output = (...lines: [stream: 'out' | 'err', text: string][]) => ({ lines: lines.map(([stream, text]) => ({ stream, text })), file_bytes: 0 });
-const mount = () => render(<ExperimentsPanel runId="run_0123" trial={16} limits={LIMITS} />);
+const mount = (more: { target?: string; hasServices?: boolean } = {}) => render(<ExperimentsPanel runId="run_0123" trial={16} limits={LIMITS} {...more} />);
+const target = (name: string, kind: string): Target => ({ name, kind, description: '' });
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const button = (name: string) => screen.getByRole('button', { name });
 const fill = async () => {
@@ -36,6 +38,7 @@ const fill = async () => {
 beforeEach(() => {
   resetMeForTests();
   vi.spyOn(branchesApi, 'points').mockResolvedValue(points([]));
+  vi.spyOn(api, 'targets').mockResolvedValue([target('shop', 'compose'), target('one', 'dhyve')]);
 });
 afterEach(() => {
   cleanup();
@@ -120,6 +123,48 @@ describe('who sees the experiments of a trial', () => {
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByText('Experiments')).toBeNull();
     expect(screen.queryByText(/no such list here/)).toBeNull();
+  });
+});
+
+describe('a trial of a Compose project', () => {
+  const inProject = record({ request: { at: { after_line: { text: 'half way', occurrence: 1 } }, service: 'db', command: ['/bin/ls'] } });
+
+  it.each<[string, { target?: string; hasServices?: boolean }]>([
+    ['its target says so', { target: 'shop' }],
+    ['the trial has several services', { target: 'removed since', hasServices: true }],
+  ])('has no form when %s, says what to use, and lists what was made elsewhere', async (_why, more) => {
+    listed([inProject]);
+    const { container } = mount(more);
+    expect(await screen.findByText(/“hairspring exec” or the API/)).toBeTruthy();
+    expect(container.querySelector('form, details')).toBeNull();
+    expect(screen.queryByText('Run a command or read a file')).toBeNull();
+    const item = container.querySelector('li.experiment') as HTMLElement;
+    expect(within(item).getByText('Service').nextElementSibling?.textContent).toBe('db');
+  });
+
+  it('is told from one of a single program, which has the form and no service', async () => {
+    listed([record()]);
+    mount({ target: 'one' });
+    expect(await screen.findByText('Run a command or read a file')).toBeTruthy();
+    expect(screen.queryByText('Service')).toBeNull();
+    expect(screen.queryByText(/or the API/)).toBeNull();
+  });
+
+  it('leaves it to the server when the targets cannot be had', async () => {
+    vi.spyOn(api, 'targets').mockRejectedValue(new ApiError(500, 'no list'));
+    listed([]);
+    mount({ target: 'shop' });
+    expect(await screen.findByText('Run a command or read a file')).toBeTruthy();
+  });
+
+  it('is known on the trial’s page by its services', async () => {
+    const services = [{ service: 1, guest: { name: 'db' }, output_streams: [], output_omitted_bytes: {} }];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (/\/trials\/\d+$/.test(String(url)) ? new Response(JSON.stringify({ ...detail(), output_services: services })) : new Response('{"error":"not found"}', { status: 404 }))));
+    vi.spyOn(api, 'me').mockResolvedValue(admin());
+    listed([]);
+    render(<TrialPage runId="run_0123" seq={16} />);
+    expect(await screen.findByText(/“hairspring exec” or the API/)).toBeTruthy();
+    expect(screen.queryByText('Run a command or read a file')).toBeNull();
   });
 });
 

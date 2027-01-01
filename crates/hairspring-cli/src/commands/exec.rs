@@ -36,6 +36,7 @@ pub fn exec(
     check_switch(std::env::var(SWITCH).ok().as_deref())?;
     let ask = Ask {
         what: What::Run(args.command.clone()),
+        service: args.point.service.clone(),
         time_ms: args.time_ms,
         limit: args.output_kib * KIB,
     };
@@ -89,6 +90,7 @@ pub fn copy(
     check_target(&args.local_file, args.overwrite)?;
     let ask = Ask {
         what: What::Copy(args.guest_path.clone()),
+        service: args.point.service.clone(),
         time_ms: MAX_TIME_MS,
         limit: MAX_FILE_BYTES,
     };
@@ -117,17 +119,20 @@ fn answer(
     err: &mut dyn Write,
 ) -> CmdResult<Answer> {
     let at = point(args.at, args.after_line.as_ref(), args.occurrence)?;
-    ask.field()?;
+    ask.check()?;
     let svc = ctx.service()?;
     if let Err(e) = interrupt::install_sigint_handler() {
         writeln!(err, "warning: cannot catch Ctrl-C ({e})")?;
     }
     let (parent, trial, request) =
         svc.point_ask_request(&ctx.engine, &args.run, args.trial, &at, ask.clone())?;
-    let what = match &ask.what {
+    let mut what = match &ask.what {
         What::Run(command) => json!({"command": command}),
         What::Copy(path) => json!({"copy": path}),
     };
+    if let Some(service) = &ask.service {
+        what["service"] = json!(service);
+    }
     let entry = Entry::start(
         &log_path(&ctx.db),
         json!({
@@ -170,9 +175,11 @@ fn answer(
         return Err(why_not(step, *errno).into());
     }
     saved?;
+    let place = ask.service.as_ref();
+    let place = place.map_or(String::new(), |s| format!(", in the service {s}"));
     writeln!(
         out,
-        "EXPERIMENT, not a test result: a copy of {} trial {} (seed {}), at {branches} branches after the save. It is no run and no finding, and counts in no rate.",
+        "EXPERIMENT, not a test result: a copy of {} trial {} (seed {}), at {branches} branches after the save{place}. It is no run and no finding, and counts in no rate.",
         parent.id, trial.seq, trial.seed
     )?;
     Ok(answer)

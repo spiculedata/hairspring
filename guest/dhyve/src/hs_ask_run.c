@@ -11,11 +11,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/io.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -24,10 +22,9 @@
 
 #define READ_CHUNK 4096
 #define READS_MAX 16         /* chunks one turn reads from one pipe, so that the time limit is looked at */
+#define TICK_NS 100000000LL  /* the longest sleep */
 #define QUIET_NS 100000000LL /* after the kill: a pipe that says nothing for so long is given up on */
 #define NO_MAGIC_LINKS 0x02u /* RESOLVE_NO_MAGICLINKS: /proc/<pid>/root leads out of the program's root */
-
-extern char **environ;
 
 /* What openat2 takes (linux/openat2.h, which musl does not have). */
 struct how {
@@ -47,6 +44,7 @@ typedef struct {
 static hs_ask g_ask;
 static char g_text[HS_ASK_BYTES + 1];
 static answer g_answer;
+static int g_asked; /* 1 a request, -1 one that cannot be read */
 
 static long long now_ns(void)
 {
@@ -80,12 +78,16 @@ static int end(int code, int sig, size_t bytes, int cut, int late)
 
 static void emit(void *ctx, const char *frame, size_t len)
 {
-	char line[HS_FRAME_MAX + 2];
+	char line[HS_FRAME_MAX + 8];
+	int head = 1;
 
 	(void)ctx;
-	memcpy(line, frame, len);
-	line[len] = '\n';
-	(void)write_all(1, line, len + 1);
+	line[0] = frame[0];
+	if (g_ask.service >= 0)
+		head = snprintf(line, 8, "%c%d", frame[0], g_ask.service);
+	memcpy(line + head, frame + 1, len - 1);
+	line[(size_t)head + len - 1] = '\n';
+	(void)write_all(1, line, (size_t)head + len);
 }
 
 /* Reads what is there. What is over the limit is read too and dropped: the command goes on, and its exit code is still known. */
@@ -115,67 +117,41 @@ static void take(answer *a, int which)
 	}
 }
 
-/* Waits up to ns for anything from the command or the program. 1 when there was. */
-static int turn(answer *a, pipes *pp, long long ns, const sigset_t *mask)
+/* Waits up to ns for anything from the command or the programs. 1 when there was. */
+static int turn(answer *a, const hs_ask_guest *g, long long ns)
 {
-	struct pollfd pf[4];
+	struct pollfd pf[2 + HS_ASK_FDS_MAX];
+	int others[HS_ASK_FDS_MAX];
+	int count = g->pipes(others, HS_ASK_FDS_MAX);
+	int theirs = 0;
 	struct timespec ts = {(time_t)(ns / 1000000000LL), (long)(ns % 1000000000LL)};
 	int i;
 
-	for (i = 0; i < 4; i++) {
-		pf[i].fd = i < 2 ? a->fd[i] : pp->fd[i - 2];
+	for (i = 0; i < 2 + count; i++) {
+		pf[i].fd = i < 2 ? a->fd[i] : others[i - 2];
 		pf[i].events = POLLIN;
 		pf[i].revents = 0;
 	}
-	if (ppoll(pf, 4, &ts, mask) <= 0)
+	if (ppoll(pf, (nfds_t)(2 + count), &ts, g->mask) <= 0)
 		return 0;
 	for (i = 0; i < 2; i++)
 		if (pf[i].revents != 0)
 			take(a, i);
-	if (pf[2].revents != 0 || pf[3].revents != 0)
-		(void)wait_and_pump(pp, 0, mask);
+	for (i = 2; i < 2 + count; i++)
+		theirs |= pf[i].revents != 0;
+	if (theirs)
+		g->pump();
 	return 1;
 }
 
-enum { AT_SETUP = 1, AT_CWD, AT_EXEC };
-static const char *const AT_NAME[] = {"?", "setup", "cwd", "exec"};
-
-static void give_up(int fd, int at)
-{
-	int rec[2] = {at, errno};
-
-	(void)!write(fd, rec, sizeof(rec));
-	_exit(127);
-}
-
-/* The command's own process: no I/O ports, the ordinary scheduling, a session of its own, the program's folder and environment.
- * A name without a slash is looked for in the program's PATH. */
-static void become(int out, int err, int failp, char **envp, const char *cwd, const sigset_t *orig)
-{
-	struct sched_param ordinary = {0};
-	int devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
-
-	if (devnull < 0 || dup2(devnull, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0)
-		give_up(failp, AT_SETUP);
-	if (iopl(0) != 0 || syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &ordinary) != 0 || setsid() < 0)
-		give_up(failp, AT_SETUP);
-	if (sigprocmask(SIG_SETMASK, orig, NULL) != 0)
-		give_up(failp, AT_SETUP);
-	if (chdir(cwd) != 0)
-		give_up(failp, AT_CWD);
-	environ = envp;
-	(void)execvp(g_ask.argv[0], g_ask.argv);
-	give_up(failp, AT_EXEC);
-}
-
-static int run_command(pipes *pp, char **envp, const char *cwd, const sigset_t *orig)
+static int run_command(const hs_ask_guest *g)
 {
 	answer *a = &g_answer;
 	long long until = now_ns() + (long long)g_ask.time_ms * 1000000LL;
 	int outp[2];
 	int errp[2];
 	int failp[2];
-	int rec[2];
+	hs_ask_word word;
 	int status = 0;
 	int late = 0;
 	ssize_t r;
@@ -183,22 +159,22 @@ static int run_command(pipes *pp, char **envp, const char *cwd, const sigset_t *
 
 	if (pipe2(outp, O_CLOEXEC) != 0 || pipe2(errp, O_CLOEXEC) != 0 || pipe2(failp, O_CLOEXEC) != 0)
 		return fail("pipe", errno);
-	pid = fork();
+	pid = g->start(g_ask.service, g_ask.argv, outp[1], errp[1], failp[1]);
 	if (pid < 0)
-		return fail("fork", errno);
-	if (pid == 0)
-		become(outp[1], errp[1], failp[1], envp, cwd, orig);
+		return fail(errno == ESRCH ? "gone" : errno == EBUSY ? "held" : "fork", errno);
 	(void)close(outp[1]);
 	(void)close(errp[1]);
 	(void)close(failp[1]);
 	if (fcntl(outp[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(errp[0], F_SETFL, O_NONBLOCK) != 0)
 		return fail("pipe", errno);
 	do {
-		r = read(failp[0], rec, sizeof(rec));
+		r = read(failp[0], &word, sizeof(word));
 	} while (r < 0 && errno == EINTR);
 	(void)close(failp[0]);
-	if (r == (ssize_t)sizeof(rec))
-		return fail(AT_NAME[rec[0] >= AT_SETUP && rec[0] <= AT_EXEC ? rec[0] : 0], rec[1]);
+	if (r != 0) {
+		word.stage[sizeof(word.stage) - 1] = '\0';
+		return r == (ssize_t)sizeof(word) ? fail(word.stage, word.err) : fail("start", EIO);
+	}
 
 	a->fd[0] = outp[0];
 	a->fd[1] = errp[0];
@@ -218,14 +194,14 @@ static int run_command(pipes *pp, char **envp, const char *cwd, const sigset_t *
 			late = 1;
 			break;
 		}
-		(void)turn(a, pp, left < POLL_TICK_NS ? left : POLL_TICK_NS, orig);
+		(void)turn(a, g, left < TICK_NS ? left : TICK_NS);
 	}
 	/* All that is left goes with it, also what the command started and left behind. */
 	(void)kill(-1, SIGKILL);
 	if (late && waitpid(pid, &status, 0) != pid)
 		return fail("wait", errno);
 	while (a->fd[0] >= 0 || a->fd[1] >= 0)
-		if (!turn(a, pp, QUIET_NS, orig))
+		if (!turn(a, g, QUIET_NS))
 			break;
 	hs_lines_finish(&a->lines[0]);
 	hs_lines_finish(&a->lines[1]);
@@ -234,7 +210,16 @@ static int run_command(pipes *pp, char **envp, const char *cwd, const sigset_t *
 
 /* ---- a file ---- */
 
-static int read_out(void)
+static int not_read(hs_ask_word *w, const char *stage, int err)
+{
+	memset(w, 0, sizeof(*w));
+	(void)snprintf(w->stage, sizeof(w->stage), "%s", stage);
+	w->err = err;
+	return -1;
+}
+
+/* Sends the file. 0 and *total, or -1 and *w. */
+static int read_out(size_t *sent, hs_ask_word *w)
 {
 	/* The last part of the path must not be a link; links on the way stay inside the program's root, which is ours too. */
 	struct how how = {O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0, NO_MAGIC_LINKS};
@@ -245,24 +230,21 @@ static int read_out(void)
 	size_t total = 0;
 	int fd;
 
-	/* Nothing changes the file while it is read. */
-	if (kill(-1, SIGSTOP) != 0 && errno != ESRCH)
-		return fail("stop", errno);
 	/* A device is never opened: opening one can do something. */
 	fd = (int)syscall(SYS_openat2, AT_FDCWD, g_ask.path,
 			  &(struct how){O_PATH | O_CLOEXEC | O_NOFOLLOW, 0, NO_MAGIC_LINKS}, sizeof(how));
 	if (fd < 0)
-		return fail("open", errno);
+		return not_read(w, "open", errno);
 	if (fstat(fd, &st) != 0)
-		return fail("open", errno);
+		return not_read(w, "open", errno);
 	(void)close(fd);
 	if (!S_ISREG(st.st_mode))
-		return fail("type", S_ISLNK(st.st_mode) ? ELOOP : S_ISDIR(st.st_mode) ? EISDIR : EINVAL);
+		return not_read(w, "type", S_ISLNK(st.st_mode) ? ELOOP : S_ISDIR(st.st_mode) ? EISDIR : EINVAL);
 	if ((unsigned long long)st.st_size > g_ask.limit)
-		return fail("size", EFBIG);
+		return not_read(w, "size", EFBIG);
 	fd = (int)syscall(SYS_openat2, AT_FDCWD, g_ask.path, &how, sizeof(how));
 	if (fd < 0)
-		return fail("open", errno);
+		return not_read(w, "open", errno);
 	for (;;) {
 		size_t have = 0;
 		size_t n;
@@ -273,7 +255,7 @@ static int read_out(void)
 			if (r < 0 && errno == EINTR)
 				continue;
 			if (r < 0)
-				return fail("read", errno);
+				return not_read(w, "read", errno);
 			if (r == 0)
 				break;
 			have += (size_t)r;
@@ -282,31 +264,83 @@ static int read_out(void)
 			break;
 		total += have;
 		if (total > g_ask.limit) /* a file of /proc says that it is empty */
-			return fail("size", EFBIG);
+			return not_read(w, "size", EFBIG);
 		if (now_ns() > until)
-			return fail("time", ETIMEDOUT);
+			return not_read(w, "time", ETIMEDOUT);
 		hs_ask_base64(raw, have, line + 2);
 		n = strlen(line);
 		line[n] = '\n';
 		if (write_all(1, line, n + 1) != 0)
-			return fail("write", errno);
+			return not_read(w, "write", errno);
 		if (have < sizeof(raw))
 			break;
 	}
 	(void)close(fd);
-	(void)kill(-1, SIGKILL);
-	return end(0, 0, total, 0, 0);
+	*sent = total;
+	return 0;
 }
 
-int hs_ask_serve(const struct hs_ops *ops, pipes *pp, char **envp, const char *cwd, const sigset_t *orig, int *status)
+/* The same in the place of a service, which only a process of its own can go to. */
+static int read_there(const hs_ask_guest *g, size_t *sent, hs_ask_word *w)
 {
-	int asked = hs_ask_read(ops, g_text);
+	struct {
+		size_t sent;
+		hs_ask_word word;
+	} told;
+	int p[2];
+	ssize_t r;
+	pid_t pid;
 
-	if (asked == 0)
-		return 0;
-	if (asked < 0 || hs_ask_parse(g_text, &g_ask) != 0)
-		*status = fail("request", EINVAL);
-	else
-		*status = g_ask.path != NULL ? read_out() : run_command(pp, envp, cwd, orig);
-	return 1;
+	if (pipe2(p, O_CLOEXEC) != 0)
+		return not_read(w, "pipe", errno);
+	pid = fork();
+	if (pid < 0)
+		return not_read(w, "fork", errno);
+	if (pid == 0) {
+		memset(&told, 0, sizeof(told));
+		if (g->enter(g_ask.service) != 0)
+			(void)not_read(&told.word, errno == ESRCH ? "gone" : "enter", errno);
+		else
+			(void)read_out(&told.sent, &told.word);
+		_exit(write(p[1], &told, sizeof(told)) == (ssize_t)sizeof(told) ? 0 : 1);
+	}
+	(void)close(p[1]);
+	do {
+		r = read(p[0], &told, sizeof(told));
+	} while (r < 0 && errno == EINTR);
+	(void)close(p[0]);
+	if (r != (ssize_t)sizeof(told))
+		return not_read(w, "read", EIO);
+	*sent = told.sent;
+	*w = told.word;
+	return w->stage[0] != '\0' ? -1 : 0;
+}
+
+static int send_file(const hs_ask_guest *g)
+{
+	hs_ask_word w;
+	size_t sent = 0;
+
+	/* Nothing changes the file while it is read. */
+	if (kill(-1, SIGSTOP) != 0 && errno != ESRCH)
+		return fail("stop", errno);
+	if ((g->enter != NULL ? read_there(g, &sent, &w) : read_out(&sent, &w)) != 0)
+		return fail(w.stage, w.err);
+	(void)kill(-1, SIGKILL);
+	return end(0, 0, sent, 0, 0);
+}
+
+int hs_ask_fetch(const struct hs_ops *ops)
+{
+	g_asked = hs_ask_read(ops, g_text);
+	return g_asked;
+}
+
+int hs_ask_serve(const hs_ask_guest *g)
+{
+	if (g_asked < 0 || hs_ask_parse(g_text, &g_ask) != 0)
+		return fail("request", EINVAL);
+	if (g->nservices == 0 ? g_ask.service >= 0 : g_ask.service < 0 || g_ask.service >= g->nservices)
+		return fail("service", EINVAL);
+	return g_ask.path != NULL ? send_file(g) : run_command(g);
 }

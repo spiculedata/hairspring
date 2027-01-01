@@ -331,6 +331,7 @@ and an exit code is told without a judgement.
 - What a command prints and what a file holds are never stored. The server keeps the last few for some minutes, and every admin can read them; after that the page says that only the record is left.
 - A file can be saved. The page does not open it.
 - When a trial cannot be used, the page gives the server's reason.
+- For a Compose project there is no form yet, because it has no field for the service. The page says so, and lists what was made with `hairspring exec` or the API, each with its service; see [experimental-compose.md](experimental-compose.md#a-command-or-a-file-at-a-moment-of-a-trial).
 
 This part has been tried with test data only, not with a real machine.
 

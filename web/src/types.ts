@@ -32,6 +32,9 @@ export interface DhyveSettings {
   branch_points?: boolean;
 }
 
+/** The kind of target whose runs start several services in one machine: a Compose project. */
+export const SEVERAL_SERVICES = 'compose';
+
 export interface Target {
   /** The kinds of fault its runs put between its services (experimental); absent when it has none. */
   faults?: readonly string[];

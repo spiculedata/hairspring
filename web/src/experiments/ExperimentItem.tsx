@@ -146,6 +146,7 @@ export function ExperimentItem({ listed, isNew, onEnded }: Props) {
       </div>
       <dl>
         <div><dt>{isCopy ? w.FILE_TITLE : w.COMMAND_TITLE}</dt><dd><AskedFor request={request} /></dd></div>
+        {request.service !== undefined && <div><dt>{w.SERVICE_TITLE}</dt><dd><GuestText text={request.service} /></dd></div>}
         <div><dt>Moment</dt><dd><Moment experiment={experiment} /></dd></div>
         <div><dt>Asked by</dt><dd><GuestText text={experiment.who} /></dd></div>
         <div><dt>{state === 'running' ? w.NOW : w.HOW_ENDED}</dt><dd><span role={isOpen ? 'status' : undefined}><End experiment={experiment} /></span></dd></div>

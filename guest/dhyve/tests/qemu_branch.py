@@ -22,13 +22,14 @@ import qemu_boot  # noqa: E402
 
 GUEST = os.path.dirname(HERE)
 BOOT_SECONDS = 180
+FAULTS_FIELD = 4096
 SAVE_AFTER = "tick 40 "
 
 
 class Machine:
     """One QEMU with a control socket. It is stopped by its own handle."""
 
-    def __init__(self, a, folder, initrd, seed, look, incoming=None, memory="256M", ask=None):
+    def __init__(self, a, folder, initrd, seed, look, incoming=None, memory="256M", ask=None, faults=None):
         os.makedirs(folder)
         self.serial = os.path.join(folder, "serial.txt")
         # A socket's path is short, so it is named from inside its folder.
@@ -43,6 +44,10 @@ class Machine:
             with open(os.path.join(folder, "ask"), "wb") as f:
                 f.write(ask)
             argv += ["-fw_cfg", "name=opt/hs/ask,file=ask"]
+        if faults is not None:
+            with open(os.path.join(folder, "faults"), "wb") as f:
+                f.write(faults.encode().ljust(FAULTS_FIELD))
+            argv += ["-fw_cfg", "name=opt/hs/faults,file=faults"]
         argv += ["-kernel", a.kernel, "-initrd", initrd, "-append", qemu_boot.CMDLINE]
         if incoming:
             argv += ["-incoming", "file:" + incoming]

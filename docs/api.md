@@ -570,7 +570,7 @@ not used as a result.
 never a result: it is in no list of runs or failures, no rate, report or bundle, and the run it starts from does not change.
 
 Every route here needs the `admin` role. `POST` answers `403` with `"code":"exec_disabled"` unless the server was started with `hairspring serve --allow-exec`,
-which is refused without tokens. The commands are root in the copy of the machine. Every admin can read the records, and the kept answers and files, of
+which is refused without tokens. The commands are root in the copy of the machine (in a Compose project, the user of the service). Every admin can read the records, and the kept answers and files, of
 what the other admins asked for.
 
 **Put no password in a command.** The command line is stored in the results database as it was typed, every admin can read it there, and it stays after `hairspring gc`,
@@ -580,6 +580,10 @@ also when the run itself was removed.
 
 - `command`: a list of the program and its arguments, at most 64 (no shell), with `time_ms` (guest time, 5000; at most 10000) and `output_kib` (64; at most 256);
 - `copy`: the absolute path of a regular file in the guest, of at most 1 MiB.
+
+For a target that starts several services (`kind = "compose"`) it also takes `service`, the name of one of them: the command runs there as the service's own user, and a file is read as the
+service sees it. Without it, or with a name the target does not have, the answer is a `400` that lists the names, and nothing is recorded. For any other target `service` is a `400`. See
+[experimental-compose.md](experimental-compose.md#a-command-or-a-file-at-a-moment-of-a-trial).
 
 An unknown field is a `400`, and a body over 64 KiB a `413`. The answer is `202` with `{"experiment": {...}}`; the work goes on, also when the client leaves.
 The request and who made it are recorded before anything starts, and nothing starts when that fails (`500`). One runs at a time:

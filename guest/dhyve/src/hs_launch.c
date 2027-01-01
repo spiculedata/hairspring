@@ -64,8 +64,11 @@
 #include "hs_branch.h"
 #include "hs_seedfile.h"
 
+#include <sched.h>
+#include <sys/io.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include "hsctl3_real.h"
 #endif
 
@@ -336,6 +339,62 @@ static int open_seed_folder(void)
 }
 #endif
 
+#if HS_BRANCH_POINTS
+/* ---- a command from the host (hs_ask_run.h) ---- */
+
+static pipes *g_ask_pipes;
+static const sigset_t *g_ask_mask;
+
+static int ask_pipes(int *fd, int max)
+{
+	(void)max;
+	fd[0] = g_ask_pipes->fd[0];
+	fd[1] = g_ask_pipes->fd[1];
+	return 2;
+}
+
+static void ask_pump(void)
+{
+	(void)wait_and_pump(g_ask_pipes, 0, g_ask_mask);
+}
+
+static void __attribute__((noreturn)) ask_give_up(int word, const char *stage)
+{
+	hs_ask_word w;
+
+	memset(&w, 0, sizeof(w));
+	w.err = errno;
+	(void)snprintf(w.stage, sizeof(w.stage), "%s", stage);
+	(void)!write(word, &w, sizeof(w));
+	_exit(127);
+}
+
+/* Beside the program: its folder and environment, no I/O ports, the ordinary scheduling. A name without a slash is looked for in the
+ * program's PATH. */
+static pid_t ask_start(int service, char **argv, int out, int err, int word)
+{
+	struct sched_param ordinary = {0};
+	pid_t pid = fork();
+	int devnull;
+
+	(void)service;
+	if (pid != 0)
+		return pid;
+	devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	if (devnull < 0 || dup2(devnull, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0)
+		ask_give_up(word, "setup");
+	if (iopl(0) != 0 || syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &ordinary) != 0 || setsid() < 0)
+		ask_give_up(word, "setup");
+	if (sigprocmask(SIG_SETMASK, g_ask_mask, NULL) != 0)
+		ask_give_up(word, "setup");
+	if (chdir(g_cwd_buf) != 0)
+		ask_give_up(word, "cwd");
+	environ = g_envp;
+	(void)execvp(argv[0], argv);
+	ask_give_up(word, "exec");
+}
+#endif
+
 static int run_mode(const char *seed_text, unsigned off, int ready)
 {
 	hs_fail f;
@@ -559,10 +618,13 @@ static int run_mode(const char *seed_text, unsigned off, int ready)
 			if (fresh < 0)
 				return ready_fail("branch", EIO);
 			if (fresh > 0) {
-				int asked;
+				if (hs_ask_fetch(&hs_real_ops) != 0) {
+					const hs_ask_guest one = {0, ask_pipes, ask_pump, ask_start, NULL, &orig};
 
-				if (hs_ask_serve(&hs_real_ops, &pp, g_envp, g_cwd_buf, &orig, &asked))
-					return asked;
+					g_ask_pipes = &pp;
+					g_ask_mask = &orig;
+					return hs_ask_serve(&one);
+				}
 			}
 			if (fresh > 0) { /* every seeded part starts again from the new seed, in the order of a start */
 				if (hs_seedfile_put(seed_dir, seedtxt) != 0)
