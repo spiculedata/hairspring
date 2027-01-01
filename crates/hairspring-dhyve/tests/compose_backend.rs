@@ -161,6 +161,54 @@ fn the_services_are_saved_once_they_are_ready_and_every_seed_starts_there() {
 }
 
 #[test]
+fn a_kept_save_is_named_when_its_trials_did_not_come_to_their_end_and_not_when_their_output_was_cut(
+) {
+    for (name, mode, console, why, is_named) in [
+        (
+            "cb-kept-limit",
+            "user limit_log",
+            vec!["HS_SVC 2 check"],
+            "branch_limit",
+            true,
+        ),
+        (
+            "cb-kept-cut",
+            "user",
+            vec!["HS_SVC 2 check", "HS_CUT 0"],
+            "more output than was kept",
+            false,
+        ),
+        ("cb-kept-unseen", "user", vec![], "was started", true),
+    ] {
+        let mut shop = shop(name);
+        shop.rig.host.keep_saves = 2;
+        let module = shop.rig.root.join("vmm.ko");
+        std::fs::write(&module, b"module").unwrap();
+        shop.rig.ctl(&[&format!("kld_path={}", module.display())]);
+        for (name, value) in [
+            ("hw.model", "A CPU"),
+            ("kern.osrelease", "15.2"),
+            ("kern.boottime", "{ sec = 1 }"),
+        ] {
+            std::fs::write(shop.rig.fake.join(format!("sysctl-{name}")), value).unwrap();
+        }
+        shop.rig.modes(&["user img_features=both", mode]);
+        shop.rig.events(&console);
+        let backend = shop.backend();
+        let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+        let error = out.error.unwrap_or_default();
+        assert!(error.contains(why), "{name}: {error}");
+        let dir = shop.rig.host.state_dir.join("kept");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "{name}");
+        let said = backend.notices();
+        let named = said
+            .iter()
+            .any(|l| l.contains("gave an answer from the kept save"));
+        assert_eq!(named, is_named, "{name}: {said:?}");
+    }
+}
+
+#[test]
 fn a_failing_test_is_a_finding_with_every_service_in_its_bundle() {
     let pack = TestPack::shop()
         .with_notices(&["web: `ports` has no effect", "db: `restart` has no effect"]);

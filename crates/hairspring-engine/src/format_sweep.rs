@@ -1,7 +1,7 @@
 //! The sweep section of the human-readable run report: how every trial ended, and which seeds failed.
 //!
 //! The rate itself, with its interval and the trials left out of it, is printed by `format_rate` from the same summary.
-use crate::no_answer::NoAnswer;
+use crate::no_answer::{why_unusable, NoAnswer};
 use crate::report::{RunOutcome, RunStatus};
 use crate::sweep::SweepSummary;
 
@@ -58,6 +58,7 @@ pub fn section(outcome: &RunOutcome) -> String {
                 .into_iter()
                 .flat_map(|n| n.lines()),
         )
+        .chain(why_unusable(&outcome.trial_log))
         .chain(reason)
         .chain(partial)
         .map(|line| format!("  {line}\n"))
@@ -120,6 +121,55 @@ mod tests {
             assert!(text.contains(why), "{why}: {text}");
         }
         assert!(!text.contains("UNPROVEN"), "{text}");
+    }
+
+    const CUT: &str = "service web wrote more output than was kept; make it print less";
+
+    fn unusable(ordinal: u64, seed: u64, why: &str) -> TrialReport {
+        TrialReport::without_events(ordinal, seed, ReportedVerdict::Unusable, why, 1)
+    }
+
+    #[test]
+    fn a_sweep_says_why_a_seed_gave_no_answer_and_names_the_seed() {
+        let outcome = assemble(end_of(vec![
+            row(0, 1, ReportedVerdict::Pass),
+            unusable(1, 2, CUT),
+            unusable(2, 3, CUT),
+            unusable(3, 4, "the guest ran out of memory"),
+        ]));
+        let text = crate::format::to_text("svc", &outcome);
+        for line in [
+            format!("  no answer from 2 seeds, the first 2: {CUT}\n"),
+            "  no answer from seed 4: the guest ran out of memory\n".to_string(),
+        ] {
+            assert!(text.contains(&line), "{line}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_sweep_names_few_reasons_the_commonest_first_and_says_how_many_it_left_out() {
+        let mut rows = vec![row(0, 1, ReportedVerdict::Pass)];
+        rows.extend((1..=5).map(|n| unusable(n, 10 + n, &format!("reason {n}"))));
+        rows.push(unusable(6, 20, "reason 5"));
+        let text = section(&assemble(end_of(rows)));
+        let said: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("no answer from"))
+            .collect();
+        assert_eq!(said.len(), 4, "{text}");
+        assert!(
+            said[0].ends_with("no answer from 2 seeds, the first 15: reason 5"),
+            "{text}"
+        );
+        assert!(said[3].ends_with("for 2 other reasons"), "{text}");
+    }
+
+    #[test]
+    fn a_sweep_that_rated_nothing_says_why_in_its_error() {
+        let outcome = assemble(end_of(vec![unusable(0, 8, CUT)]));
+        let error = outcome.error.unwrap();
+        assert!(error.contains(CUT) && error.contains("seed 8"), "{error}");
+        assert!(error.starts_with(crate::sweep::NOTHING_RATED), "{error}");
     }
 
     #[test]

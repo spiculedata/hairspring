@@ -168,6 +168,11 @@ impl Project {
         Some(format!("service {} {how}{words}", self.names[self.test]))
     }
 
+    /// The console shows that the trial began and that the test was started.
+    fn saw_the_start(&self, log: &ComposeLog) -> bool {
+        log.has_job && log.services[self.test].started
+    }
+
     /// Why a trial in which all went well still says nothing: something was lost that could have been a finding.
     fn incomplete(&self, log: &ComposeLog, serial: &Serial) -> Option<String> {
         if serial.truncated {
@@ -185,7 +190,7 @@ impl Project {
         if log.has_stray {
             return Some(STRAY_TEXT.into());
         }
-        if !log.has_job || !log.services[self.test].started {
+        if !self.saw_the_start(log) {
             return Some("the console does not show that the test was started".into());
         }
         if log.has_event_gap {
@@ -314,6 +319,10 @@ impl Project {
         let verdict = if !findings.is_empty() {
             Verdict::Violation(findings.join("; "))
         } else if let Some(why) = self.incomplete(&log, serial) {
+            if !self.saw_the_start(&log) {
+                // The exit report is then not known to be the test's.
+                return without_exit(Verdict::Inconclusive(why), true);
+            }
             Verdict::Inconclusive(why)
         } else {
             Verdict::Pass

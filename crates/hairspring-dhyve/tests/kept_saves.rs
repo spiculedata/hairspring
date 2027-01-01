@@ -478,6 +478,46 @@ fn a_run_that_got_no_result_from_a_kept_save_names_it_and_leaves_it() {
 }
 
 #[test]
+fn a_run_whose_output_was_cut_says_so_and_does_not_speak_of_a_hang_or_of_deleting_the_save() {
+    let rig = keeping("ks-cut", 2);
+    let spec = user_spec(&rig, 1);
+    passed(&rig, &spec, 100);
+    rig.events(&["HS_CUT"]);
+    let (out, notices) = run(&rig, &spec, 100);
+    assert_eq!(out.status, RunStatus::Error);
+    let error = out.error.unwrap();
+    assert!(error.contains("more output than was kept"), "{error}");
+    assert!(!notices.iter().any(|l| l.contains("hang")), "{notices:?}");
+    assert!(!notices.iter().any(|l| l.contains("delete")), "{notices:?}");
+    assert_eq!(kept(&rig).len(), 1);
+}
+
+#[test]
+fn a_run_whose_seeds_used_all_their_branches_still_gets_the_advice_about_a_hang() {
+    let rig = keeping("ks-limit", 2);
+    rig.modes(&["user", "user", "user", "user limit_log", "user limit_log"]);
+    let spec = user_spec(&rig, 1);
+    passed(&rig, &spec, 100);
+    let (out, notices) = run(&rig, &spec, 100);
+    let error = out.error.unwrap();
+    assert!(error.contains("instruction budget"), "{error}");
+    assert!(notices.iter().any(|l| l.contains("hang")), "{notices:?}");
+}
+
+#[test]
+fn a_save_is_left_when_the_output_of_one_seed_was_cut_and_another_met_a_host_error() {
+    let rig = keeping("ks-cut-mixed", 2);
+    rig.modes(&["user", "user", "user", "user", "user rip_mismatch"]);
+    let spec = user_spec(&rig, 1);
+    passed(&rig, &spec, 100);
+    rig.events(&["HS_CUT"]);
+    let (out, notices) = run(&rig, &spec, 100);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(rig.starts().len(), 5, "both seeds were started");
+    assert_eq!(kept(&rig).len(), 1, "{notices:?}");
+}
+
+#[test]
 fn a_save_is_left_when_one_seed_hung_and_another_met_a_host_error() {
     let rig = keeping("ks-mixed", 2);
     rig.modes(&["user", "user hang", "user rip_mismatch"]);

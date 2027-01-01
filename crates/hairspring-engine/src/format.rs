@@ -1,5 +1,5 @@
 //! Human, JUnit and SARIF renderings of run outcomes.
-use crate::no_answer::NoAnswer;
+use crate::no_answer::{why_unusable, NoAnswer};
 use crate::report::{RunOutcome, RunStatus};
 use serde_json::json;
 
@@ -74,7 +74,8 @@ pub fn to_text(target: &str, outcome: &RunOutcome) -> String {
         ));
     }
     if outcome.sweep.is_none() {
-        for line in outcome.no_answer.iter().flat_map(|n| n.lines()) {
+        let counts = outcome.no_answer.iter().flat_map(|n| n.lines());
+        for line in counts.chain(why_unusable(&outcome.trial_log)) {
             out.push_str(&format!("  {line}\n"));
         }
     }
