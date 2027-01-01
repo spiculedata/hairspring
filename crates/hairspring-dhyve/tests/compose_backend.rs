@@ -3,7 +3,7 @@
 mod common;
 use common::{quick, tiny_bounds, Rig};
 use hairspring_core::bundle::Bundle;
-use hairspring_core::faults::FaultKind;
+use hairspring_core::faults::{FaultKind, Schedule};
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::ask::{Ask, End, What};
@@ -11,6 +11,7 @@ use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
 use hairspring_engine::confirm::{CheckKind, CheckStatus, ConfirmRequest};
+use hairspring_engine::kept_faults::{KeptEvents, KeptPlan};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
@@ -792,13 +793,17 @@ const SERVICES: &str = "\
 
 /// `shop` with branch points, its first run (seeds 101 to 103) and a request to branch from the second trial of it.
 fn branching(name: &str, at: PointAt) -> (Shop, BranchRequest) {
-    let mut shop = shop(name);
+    let image = [BASE, b" HS_BRANCH ".as_slice()].concat();
+    branching_of(shop(name), SERVICES, &image, at)
+}
+
+fn branching_of(mut shop: Shop, program: &str, image: &[u8], at: PointAt) -> (Shop, BranchRequest) {
     if let TargetKind::Compose { branch_points, .. } = &mut shop.spec.kind {
         *branch_points = true;
     }
     let base = shop.rig.host.compose_initrd.clone().unwrap();
-    std::fs::write(base, [BASE, b" HS_BRANCH ".as_slice()].concat()).unwrap();
-    std::fs::write(shop.rig.fake.join("timeline"), SERVICES).unwrap();
+    std::fs::write(base, image).unwrap();
+    std::fs::write(shop.rig.fake.join("timeline"), program).unwrap();
     shop.rig.ctl(&["cpu_entry=long"]);
     shop.rig.modes(&["user timeline"]);
     let sweep = RunRequest::new("shop", 101).with_mode(RunMode::Sweep);
@@ -869,6 +874,134 @@ fn other_seeds_of_a_project_run_from_a_moment_inside_one_of_its_trials() {
         "{params:?}"
     );
     assert!(shop.rig.left("cpio").is_empty());
+}
+
+/// A project with both, its first run and a request to branch from the second trial, `at` branches after its save.
+fn branching_with_faults(name: &str, at: u64) -> (Shop, BranchRequest) {
+    let shop = with_faults(shop(name), "level = \"high\"");
+    let program = "150 HS_SVC 2 check\n200 O2 started {seed}\n19000 O2 paid {seed}\n20000 exit\n";
+    let image = [BASE, b" faults-ask faults-next HS_BRANCH ".as_slice()].concat();
+    branching_of(shop, program, &image, PointAt::Branches(at))
+}
+
+/// What the trial of `seed` of `out` kept: the plan, and the events with their detail.
+fn plan_and_events(out: &RunOutcome, seed: u64) -> (KeptPlan, Vec<(String, Option<String>)>) {
+    let trial = out.trial_log.iter().find(|t| t.seed == seed).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(trial.output.as_deref().unwrap()).unwrap();
+    let events: KeptEvents = serde_json::from_value(kept["events"].clone()).unwrap();
+    let events = events.list.into_iter().map(|e| (e.kind, e.detail));
+    let plan = serde_json::from_value(kept["faults"].clone()).unwrap();
+    (plan, events.collect())
+}
+
+#[test]
+fn a_seed_from_a_moment_keeps_the_faults_that_had_begun_and_brings_the_rest() {
+    // 300 branches before the time for faults begins, and a millisecond of it to each after.
+    let (shop, mut request) = branching_with_faults("cb-branch-faults", 1800);
+    let starts = ["user timeline", "timeline exit_odd"];
+    from_now(&shop, &starts);
+    let out = branch(&shop, &request, 2);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    use ReportedVerdict::{Pass, Violation};
+    assert_eq!(verdicts, [(200, Pass), (201, Violation)]);
+    let taken = 1_540_000_000_u64;
+    let own = |seed: u64| {
+        let text = std::fs::read(shop.rig.fake.join(format!("schedule.{seed}"))).unwrap();
+        Schedule::parse(&text).unwrap()
+    };
+    let (plan, events) = plan_and_events(&out, 201);
+    let seeds = plan.seeds.clone().unwrap();
+    assert_eq!(seeds.first, 102);
+    assert_eq!(seeds.taken.len(), 1);
+    assert_eq!(
+        (seeds.taken[0].seed, seeds.taken[0].at.as_str()),
+        (201, taken.to_string().as_str())
+    );
+    // The kept plan is the one that the two seeds give.
+    let merged = own(102).branched(Some(taken), &own(201)).unwrap();
+    let times = |s: &Schedule| -> Vec<(u8, u64)> {
+        s.faults().iter().map(|f| (f.number, f.start_ns)).collect()
+    };
+    let planned = plan.planned.iter().map(|f| (f.number, f.start_ns));
+    assert_eq!(planned.collect::<Vec<_>>(), times(&merged));
+    assert_ne!(times(&merged), times(&own(102)));
+    assert_ne!(times(&merged), times(&own(201)));
+    let said = format!("seed:201,at:{taken}");
+    let of_branch = events.iter().filter(|(kind, _)| kind == "branch");
+    assert_eq!(of_branch.count(), 1);
+    assert!(events.contains(&("branch".into(), Some(said))));
+    assert_eq!(events.last().unwrap().0, "over");
+    let params = params(&out);
+    assert_eq!(
+        params["faults_seeds"],
+        format!("102, then 201 from {taken} ns")
+    );
+
+    // A branch of that branch has three seeds behind its plan.
+    let steps = &out
+        .saved_point
+        .as_ref()
+        .unwrap()
+        .branch
+        .as_ref()
+        .unwrap()
+        .steps;
+    let trial = out.trial_log.iter().find(|t| t.seed == 201).unwrap();
+    request.steps[0].at = PointAt::Branches(steps[0].branches);
+    request.steps.push(BranchStep {
+        seed: 201,
+        at: PointAt::Branches(1200),
+        verdict: trial.verdict,
+        reason: trial.reason.clone(),
+        behaviour: trial.behaviour_hash.clone(),
+    });
+    from_now(&shop, &starts);
+    let out = branch(&shop, &request, 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let (plan, _) = plan_and_events(&out, 200);
+    let seeds = plan.seeds.unwrap();
+    let taken = seeds.taken.iter().map(|t| (t.seed, t.at.as_str()));
+    let taken: Vec<_> = taken.collect();
+    assert_eq!(taken, [(201, "1540000000"), (200, "2740000000")]);
+}
+
+#[test]
+fn a_seed_taken_before_the_time_for_faults_has_only_its_own() {
+    let (shop, request) = branching_with_faults("cb-branch-early", 250);
+    from_now(&shop, &["user timeline", "timeline"]);
+    let out = branch(&shop, &request, 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let (plan, _) = plan_and_events(&out, 200);
+    assert_eq!(plan.seeds.unwrap().taken[0].at, "-");
+    let text = std::fs::read(shop.rig.fake.join("schedule.200")).unwrap();
+    let own = Schedule::parse(&text).unwrap();
+    let starts = own.faults().iter().map(|f| f.start_ns);
+    let planned = plan.planned.iter().map(|f| f.start_ns);
+    assert_eq!(planned.collect::<Vec<_>>(), starts.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_guest_that_does_not_show_the_new_seeds_faults_is_not_believed() {
+    for word in ["no_branch_event", "old_faults"] {
+        let (shop, request) = branching_with_faults(&format!("cb-branch-{word}"), 1800);
+        let start = format!("timeline exit_odd {word}");
+        from_now(&shop, &["user timeline", &start]);
+        let out = branch(&shop, &request, 2);
+        for trial in &out.trial_log {
+            assert_eq!(trial.verdict, ReportedVerdict::Infra, "{word}: {trial:?}");
+            assert!(trial.reason.contains("its faults"), "{}", trial.reason);
+        }
+        assert!(out.failure.is_none());
+    }
+    // An image that can't is refused before anything starts.
+    let (shop, _) = branching_with_faults("cb-branch-oldest", 1800);
+    let image = [BASE, b" faults-ask HS_BRANCH ".as_slice()].concat();
+    std::fs::write(shop.rig.host.compose_initrd.as_ref().unwrap(), image).unwrap();
+    let starts = shop.rig.start_words().len();
+    let said = shop.error();
+    assert!(said.contains("the faults of a new seed"), "{said}");
+    assert_eq!(shop.rig.start_words().len(), starts);
 }
 
 #[test]

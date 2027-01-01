@@ -69,7 +69,10 @@ impl Backend for Machine {
         "dhyve"
     }
     fn supports(&self, kind: &TargetKind) -> bool {
-        matches!(kind, TargetKind::Process { .. })
+        matches!(
+            kind,
+            TargetKind::Process { .. } | TargetKind::Compose { .. }
+        )
     }
     fn takes_branches(&self) -> bool {
         true
@@ -709,4 +712,47 @@ fn a_run_cancelled_while_it_waits_for_an_experiment_keeps_its_lease_until_then_a
     assert!(store.list_failures(&waiting).unwrap().is_empty());
     assert_eq!(store.queued_job_count().unwrap(), 0);
     assert!(!svc.execute_next(&engine, "w2").unwrap(), "it is over");
+}
+
+#[test]
+fn a_trial_is_only_repeated_with_the_faults_it_had() {
+    let (svc, store, _) = setup();
+    let with = |faults: &str| {
+        let text = format!(
+            "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p.hspack\"\nbranch_points = true\n{faults}"
+        );
+        let registry = Arc::new(hairspring_engine::demos::default_registry());
+        Engine::new(registry, Config::parse(&text).unwrap())
+            .with_backend(Arc::new(Machine(Plays::Right)))
+    };
+    let high = with("[target.p.faults]\nlevel = \"high\"\n");
+    let from = parent(&svc, &high);
+    let at = ask(1, PointAt::Branches(5000));
+    let run = branch(&svc, &high, &from.id, &at);
+    assert_eq!(run.state, RunState::Passed, "{:?}", run.error);
+    // So can a trial of the branch, and the run says which faults it had.
+    assert!(run.config_json.contains("\"faults\""));
+    let second = StartBranch {
+        first_seed: Some(900),
+        ..ask(1, PointAt::Branches(5000))
+    };
+    branch(&svc, &high, &run.id, &second);
+
+    let runs = store.list_runs(100).unwrap().len();
+    let refused = |engine: &Engine, id: &str, part: &str| {
+        let e = svc.start_branch(engine, id, &at, "test").unwrap_err();
+        assert!(e.to_string().contains(part), "{e}");
+        assert!(svc.point_lines_request(engine, id, 1).is_err());
+        let points = svc.run_points(engine, id, None).unwrap().unwrap();
+        assert!(serde_json::json!(points).to_string().contains(part));
+    };
+    for other in ["", "[target.p.faults]\nlevel = \"low\"\n"] {
+        refused(&with(other), &from.id, "did not have the faults");
+    }
+    let control = svc
+        .run_sync_without_faults(&high, "p", 100, None, &Default::default())
+        .unwrap()
+        .run;
+    refused(&high, &control.id, "left the target's faults out");
+    assert_eq!(store.list_runs(100).unwrap().len(), runs + 1);
 }

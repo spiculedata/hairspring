@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { resetMeForTests } from '../meStore';
 import type { Target } from '../types';
-import { trialRow } from './fixtures';
+import { SHOP_EVENTS, SHOP_PLAN } from '../timeline/fixtures';
+import { detail, trialRow } from './fixtures';
 import { TrialActions } from './TrialActions';
+import { TrialPage } from './TrialPage';
 
 const target = (faults?: readonly string[]): Target => ({ name: 'shop', kind: 'compose', description: '', faults });
 const NAME = 'Run again without the faults';
@@ -23,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('Run again without the faults', () => {
@@ -69,5 +72,22 @@ describe('Run again without the faults', () => {
     await waitFor(() => expect(api.targets).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: NAME })).toBeNull();
     expect(link.className).not.toContain('secondary');
+  });
+
+  it.each([
+    ['is offered on the page of a trial that started where all do', undefined, true],
+    ['is not offered when the trial went on from a point, as its seed alone is another trial', { first: '102', taken: [{ seed: '1041', at: '1540000000' }] }, false],
+  ])('%s', async (_, seeds, offered) => {
+    const run = { run: { id: 'run_0123', target: 'shop' }, failures: [{ id: 'f_abc' }] };
+    vi.spyOn(api, 'run').mockResolvedValue(run as unknown as Awaited<ReturnType<typeof api.run>>);
+    const plain = detail();
+    const trial = { ...plain, guest: { ...plain.guest, events: SHOP_EVENTS, faults: { ...SHOP_PLAN, seeds } } };
+    vi.stubGlobal('fetch', vi.fn(async (input: string) =>
+      /\/trials\/\d+$/.test(String(input)) ? new Response(JSON.stringify(trial)) : new Response('{"error":"not found"}', { status: 404 })));
+    render(<TrialPage runId="run_0123" seq={16} />);
+    await screen.findByRole('link', { name: SHORTEST });
+    await screen.findByText(offered ? /The same seed always plans the same faults/ : /This trial went on from a point of another/);
+    if (offered) await screen.findByRole('button', { name: NAME });
+    else expect(screen.queryByRole('button', { name: NAME })).toBeNull();
   });
 });

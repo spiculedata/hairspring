@@ -72,10 +72,19 @@ pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
     Err(InfraError::new(InfraKind::Settings, OLD_IMAGE))
 }
 
+/// What had happened when the save that is restored was made.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Before {
+    /// What the console already held.
+    pub console: Vec<u8>,
+    /// The seeds that ran to the save, first to last.
+    pub seeds: Vec<u64>,
+}
+
 /// The console of a run that went on from a save: what it held when the save was made and what the run added, without the
 /// launcher's `HS_BRANCH` lines. The seeds those lines name are given apart, only those the run itself wrote.
-pub(crate) fn joined(before: &[u8], own: &[u8], truncated: bool) -> (Serial, Vec<String>) {
-    let all = [before, own].concat();
+pub(crate) fn joined(before: &Before, own: &[u8], truncated: bool) -> (Serial, Vec<String>) {
+    let all = [&before.console, own].concat();
     let mut kept = Vec::with_capacity(all.len());
     let mut seeds = Vec::new();
     let mut at = 0;
@@ -83,7 +92,7 @@ pub(crate) fn joined(before: &[u8], own: &[u8], truncated: bool) -> (Serial, Vec
         let text = line.strip_suffix(b"\n").unwrap_or(line);
         let text = text.strip_suffix(b"\r").unwrap_or(text);
         match text.strip_prefix(NEW_SEED) {
-            Some(seed) if at >= before.len() => {
+            Some(seed) if at >= before.console.len() => {
                 seeds.push(safe_chars(&String::from_utf8_lossy(seed)));
             }
             Some(_) => {}
@@ -91,7 +100,11 @@ pub(crate) fn joined(before: &[u8], own: &[u8], truncated: bool) -> (Serial, Vec
         }
         at += line.len();
     }
-    (serial::parse(&kept, truncated), seeds)
+    let serial = Serial {
+        seeds_before: before.seeds.clone(),
+        ..serial::parse(&kept, truncated)
+    };
+    (serial, seeds)
 }
 
 /// Whether the launcher took `seed` at the point: said once, and with that seed. The message is an error of the seed.
@@ -182,7 +195,7 @@ impl Walk<'_> {
         let stops = stops_session(self.session, first);
         let mut dirs = RemoveDirs(Vec::new());
         let mut base = first.clone();
-        let mut before: Vec<u8> = Vec::new();
+        let mut before = Before::default();
         let mut run = FIRST_RUN;
         let mut steps: Vec<ReachedStep> = Vec::new();
         let mut same_devices = true;
@@ -190,7 +203,7 @@ impl Walk<'_> {
         let last = self.request.steps.len().saturating_sub(1);
         for (i, step) in self.request.steps.iter().enumerate() {
             let level = Session {
-                console_before: (i > 0).then(|| Arc::new(before.clone())),
+                before: (i > 0).then(|| Arc::new(before.clone())),
                 ..stops.clone()
             };
             // The repeat, the stop and the run on from it all have the number the trial itself had, so that they equal it.
@@ -252,12 +265,13 @@ impl Walk<'_> {
                 branches,
                 behaviour: whole.behaviour,
             });
-            before.extend_from_slice(&part);
+            before.console.extend_from_slice(&part);
+            before.seeds.push(step.seed);
             base = next;
         }
         let session = Session {
             point_dir: Some(base.record.dir.clone()),
-            console_before: Some(Arc::new(before)),
+            before: Some(Arc::new(before)),
             ..self.session.clone()
         };
         let receipt = BranchReceipt {
@@ -606,9 +620,12 @@ mod tests {
 
     #[test]
     fn a_console_that_went_on_is_one_console_without_the_launchers_new_seed_lines() {
-        let before = b"HS_JOB 1 rc=0\nHS_BRANCH 7\nO hal";
+        let before = Before {
+            console: b"HS_JOB 1 rc=0\nHS_BRANCH 7\nO hal".to_vec(),
+            seeds: vec![1, 7],
+        };
         let own = b"f\nHS_BRANCH 9\nO HS_BRANCH 3\nHS_EXIT 0 0\n";
-        let (serial, seeds) = joined(before, own, false);
+        let (serial, seeds) = joined(&before, own, false);
         let lines: Vec<_> = serial
             .lines
             .iter()
@@ -620,7 +637,9 @@ mod tests {
         );
         assert_eq!(seeds, ["9"]);
         assert_eq!(serial.exit.unwrap().code, Some(0));
-        assert_eq!(joined(b"", b"O x\n", true).1, Vec::<String>::new());
+        assert_eq!(serial.seeds_before, [1, 7]);
+        let (serial, seeds) = joined(&Before::default(), b"O x\n", true);
+        assert!(seeds.is_empty() && serial.seeds_before.is_empty());
     }
 
     fn whole(console: &str, end: u64, mem: &str) -> Whole {

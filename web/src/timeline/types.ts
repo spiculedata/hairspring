@@ -32,11 +32,20 @@ export interface PlannedFault {
   readonly length_ns: number;
 }
 
+export interface PlannedSeeds {
+  /** The seed that the first trial started with. */
+  readonly first: string;
+  /** Those taken after it, in order; `at` is a count of nanoseconds into the time for faults, `-` before it began, or `end` after the test. */
+  readonly taken: readonly { readonly seed: string; readonly at: string }[];
+}
+
 export interface FaultPlan {
   /** Every planned fault begins and ends in this time. What the guest did can come a little later. */
   readonly window_ns: number;
   /** `asked` when the time for faults waited for the test's first `go`. Absent: it began with the test. */
   readonly start?: string;
+  /** For a trial that went on from a point of another: the seeds that the plan was drawn from. */
+  readonly seeds?: PlannedSeeds;
   readonly planned: readonly PlannedFault[];
 }
 
@@ -55,7 +64,15 @@ export function isTrialEvents(v: unknown): v is TrialEvents {
 
 export function isFaultPlan(v: unknown): v is FaultPlan {
   if (!isObject(v) || !isCount(v.window_ns) || !isTextOrNone(v.start) || !Array.isArray(v.planned)) return false;
+  if (v.seeds !== undefined && !isPlannedSeeds(v.seeds)) return false;
   return v.planned.every(isPlannedFault);
+}
+
+const isSeed = (v: unknown): boolean => typeof v === 'string' && /^\d{1,20}$/.test(v);
+
+function isPlannedSeeds(v: unknown): boolean {
+  if (!isObject(v) || !isSeed(v.first) || !Array.isArray(v.taken)) return false;
+  return v.taken.every((t) => isObject(t) && isSeed(t.seed) && typeof t.at === 'string' && /^(-|end|\d{1,20})$/.test(t.at));
 }
 
 function isPlannedFault(f: unknown): boolean {

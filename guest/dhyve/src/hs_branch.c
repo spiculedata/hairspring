@@ -96,6 +96,16 @@ static int read_number(const struct hs_ops *ops, uint16_t select, char *text, ui
 	return hs_ready_seed_text(field, text) != 0 || hs_parse_seed(text, value) != 0 ? -1 : 0;
 }
 
+uint64_t hs_branch_given(const hs_branch *b)
+{
+	hs_branch copy = *b;
+	char text[HS_BRANCH_SEED_TEXT];
+	uint64_t number;
+
+	find_fields(&copy);
+	return read_number(copy.ops, copy.select, text, &number) != 0 ? UINT64_MAX : number;
+}
+
 int hs_branch_look(hs_branch *b, char *seed_text)
 {
 	char text[HS_BRANCH_SEED_TEXT];

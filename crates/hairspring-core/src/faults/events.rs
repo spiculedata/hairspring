@@ -49,7 +49,7 @@ pub enum EventKind {
     Go,
     /// The window is over: no fault is active and none will come.
     Over,
-    /// A new seed's schedule was taken; the detail is `at:<ns into the window>`, or `at:-` before it had begun.
+    /// A new seed's schedule was taken: see [`Taken`].
     Branch,
     /// A command helper did something.
     Helper,
@@ -62,6 +62,44 @@ pub enum FaultStep {
     Ended(u8),
     /// It was left out: its service had ended by itself.
     Skipped(u8),
+}
+
+/// What a [`EventKind::Branch`] event says: `seed:<seed>,at:<moment>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    pub seed: u64,
+    pub at: TakenAt,
+}
+
+/// When the schedule of a new seed took the place of the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakenAt {
+    /// Before the window had begun, so all of its faults are the new seed's: `-`.
+    BeforeWindow,
+    /// This many nanoseconds into the window.
+    Window(u64),
+    /// The test had ended, so none of its faults came: `end`.
+    AfterTest,
+}
+
+impl TakenAt {
+    pub fn parse(word: &str) -> Option<TakenAt> {
+        match word {
+            "-" => Some(TakenAt::BeforeWindow),
+            "end" => Some(TakenAt::AfterTest),
+            ns => number(ns).map(TakenAt::Window),
+        }
+    }
+}
+
+impl std::fmt::Display for TakenAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TakenAt::BeforeWindow => f.write_str("-"),
+            TakenAt::Window(ns) => write!(f, "{ns}"),
+            TakenAt::AfterTest => f.write_str("end"),
+        }
+    }
 }
 
 impl EventKind {
@@ -204,12 +242,24 @@ impl Event {
         }
     }
 
+    /// The new seed that the trial went on with, when that is what the event is about.
+    pub fn taken(&self) -> Option<Taken> {
+        let detail = std::str::from_utf8(&self.detail).ok()?;
+        let (seed, at) = detail.strip_prefix("seed:")?.split_once(",at:")?;
+        let taken = Taken {
+            seed: number(seed)?,
+            at: TakenAt::parse(at)?,
+        };
+        (self.kind == EventKind::Branch).then_some(taken)
+    }
+
     /// Whether the kind, the target and the detail go together.
     fn holds_together(&self) -> bool {
         let of_fault = [&b"on:"[..], b"off:", b"skip:"]
             .iter()
             .any(|p| self.detail.starts_with(p));
         self.kind.suits(self.target)
+            && (self.kind != EventKind::Branch || self.taken().is_some())
             && (!of_fault || self.fault().is_some_and(|step| self.kind.may_say(step)))
     }
 }

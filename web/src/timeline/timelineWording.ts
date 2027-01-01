@@ -1,7 +1,7 @@
 /** Every phrase the time line writes itself. Text of the program is never in here. */
 import { formatCount, plural } from '../wording';
 import { atTheEnd, seconds, stepOf, type Away, type Became, type Timeline } from './model';
-import type { FaultPlan, PlannedFault, TrialEvent } from './types';
+import type { FaultPlan, PlannedFault, PlannedSeeds, TrialEvent } from './types';
 
 export const TITLE = 'What happened, in guest time';
 export const NOT_KEPT = 'This trial had faults, but its events were not kept, so there is nothing to draw.';
@@ -88,7 +88,17 @@ export function windowText(plan: FaultPlan): string {
     plan.start === 'asked'
       ? `Faults can happen for ${seconds(plan.window_ns)} from the moment the test asks for them, and planned times count from then.`
       : `Faults can happen in the first ${seconds(plan.window_ns)} of the test.`;
-  return `${when} The same seed always plans the same faults.`;
+  return plan.seeds === undefined ? `${when} The same seed always plans the same faults.` : `${when} ${seedsText(plan.seeds)}`;
+}
+
+/** Whose faults a trial had that went on from a point of another. */
+function seedsText({ first, taken }: PlannedSeeds): string {
+  const parts = taken.map(({ seed, at }) => {
+    if (at === '-') return `Seed ${seed} took over before that time began, so all faults are its own from there.`;
+    if (at === 'end') return `Seed ${seed} took over after the test had ended, so none of its faults came.`;
+    return `Seed ${seed} took over at ${seconds(Number(at))}: what had begun went on to its end, and every later fault is its own.`;
+  });
+  return [`This trial went on from a point of another, which started with seed ${first}.`, ...parts].join(' ');
 }
 
 export const NEVER_ASKED = 'This trial had no faults. They wait until the test asks for them, and it never did.';

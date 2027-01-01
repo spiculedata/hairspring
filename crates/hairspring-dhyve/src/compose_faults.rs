@@ -8,15 +8,18 @@ use crate::judge::Judged;
 use crate::serial::Serial;
 use hairspring_core::faults::{
     Event, EventKind, EventLog, EventTarget, Fault, FaultKind, FaultStep, Level, Link, Schedule,
-    Service, Settings, Start, Target,
+    Service, Settings, Start, TakenAt, Target,
 };
 use hairspring_engine::fault_config::Faults;
-use hairspring_engine::kept_faults::{KeptPlan, Names};
+use hairspring_engine::kept_faults::{KeptPlan, Names, PlannedSeeds, TakenSeed};
 use hairspring_engine::verdict::Verdict;
 use hairspring_pack::plan::{Plan, Role};
 
 /// A word that only a guest image holds whose supervisor can carry out faults and lets the test ask for none.
 pub(crate) const FAULTS_MARK: &[u8] = b"faults-ask";
+
+/// A word that only a guest image holds whose supervisor can take a new seed's faults in the middle of a trial.
+pub(crate) const NEW_FAULTS_MARK: &[u8] = b"faults-next";
 
 /// The bundle's mark of a run that left the target's faults out.
 pub(crate) const FAULTS_LEFT_OUT: &str = "faults_left_out";
@@ -180,6 +183,33 @@ impl Done {
         Some(times.join(", ")).filter(|t| !t.is_empty())
     }
 
+    /// The seeds of a trial that went on from a point, as the host gave them (`before`, then `seed`), with the moment at which the guest
+    /// says that it took each. One in the middle may be missing: the machine can be saved between the look at the seed and the event.
+    /// The last can't. `None` for a trial that started where all do.
+    fn seeds(&self, before: &[u64], seed: u64) -> Result<Option<PlannedSeeds>, String> {
+        let mut said: Vec<_> = self.events.iter().filter_map(Event::taken).collect();
+        let Some((first, middle)) = before.split_first() else {
+            return match said.is_empty() {
+                true => Ok(None),
+                false => Err("it says that it took a new seed, and it was given none".to_string()),
+            };
+        };
+        let last = said.pop().filter(|t| t.seed == seed);
+        let last = last.ok_or("it does not say that it took the new seed's faults")?;
+        let mut taken = vec![TakenSeed::new(seed, last.at)];
+        for given in middle.iter().rev() {
+            if let Some(t) = said.pop_if(|t| t.seed == *given) {
+                taken.push(TakenSeed::new(t.seed, t.at));
+            }
+        }
+        if !said.is_empty() {
+            return Err("it says that it took a seed that it was not given".to_string());
+        }
+        taken.reverse();
+        let first = *first;
+        Ok(Some(PlannedSeeds { first, taken }))
+    }
+
     /// Why this can't be what a guest did that carried out `schedule`; `None` when it can. The faults come in the order of the plan, each
     /// is done to its own target and begins while the clock of the time for faults runs, and at the end of that time none is missing or
     /// still on. Before that, none may be missing or still on whose moment had passed when the last event came; `quiet` is such a moment
@@ -194,16 +224,43 @@ impl Done {
             kills.any(|f| f.number == *n)
         };
         let mut first_steps = faults.iter();
+        let mut latest: Option<&Fault> = None;
+        let mut has_begun = false;
         let mut on: Vec<u8> = Vec::new();
         let mut clock = Clock::default();
         let mut is_over = false;
         for event in &self.events {
             let runs = clock.since_ns.is_some();
+            if let Some(taken) = event.taken() {
+                let now = clock.at(event.vtime_ns).min(schedule.window_ns());
+                let is_right = match taken.at {
+                    TakenAt::BeforeWindow => !has_begun,
+                    TakenAt::Window(at) => {
+                        let has_ended = |n: &u8| {
+                            let of = faults.iter().filter(|f| f.number == *n && !is_kill(n));
+                            of.map(|f| f.start_ns + f.length_ns).all(|end| end <= at)
+                        };
+                        has_begun
+                            && now.abs_diff(at) <= SLACK_NS
+                            && first_steps
+                                .as_slice()
+                                .first()
+                                .is_none_or(|f| f.start_ns > at)
+                            && latest.is_none_or(|f| f.start_ns <= at)
+                            && !on.iter().any(|n| !is_kill(n) && has_ended(n))
+                    }
+                    TakenAt::AfterTest => true,
+                };
+                if !is_right {
+                    return Some("it took a new seed's faults at a wrong moment".to_string());
+                }
+            }
             match event.kind {
                 EventKind::Go | EventKind::Quiet => {
                     if is_over || !clock.take(event) || (!runs && !on.iter().all(is_kill)) {
                         return Some("it does not fit when the test wanted faults".to_string());
                     }
+                    has_begun = true;
                 }
                 EventKind::Over if !runs || is_over => {
                     return Some("its time for faults was over at a wrong moment".to_string());
@@ -217,6 +274,7 @@ impl Done {
             let (number, is_right) = match step {
                 FaultStep::Began(n) | FaultStep::Skipped(n) => {
                     let planned = first_steps.next();
+                    latest = planned.or(latest);
                     let is_next = planned.is_some_and(|f| f.number == n && begins_with(f, event));
                     if matches!(step, FaultStep::Began(_)) {
                         on.push(n);
@@ -300,6 +358,16 @@ fn ends_with(fault: &Fault, event: &Event) -> bool {
 /// `1.204 s`.
 fn seconds(ns: u64) -> String {
     format!("{}.{:03} s", ns / 1_000_000_000, ns / 1_000_000 % 1000)
+}
+
+/// `42, then 77 from 1204000000 ns`: with the target's settings these give the trial's faults again.
+fn words_of_seeds(seeds: &PlannedSeeds) -> String {
+    let words = seeds.taken.iter().map(|t| match t.at() {
+        Some(TakenAt::BeforeWindow) => format!(", then {} before the time for faults", t.seed),
+        Some(TakenAt::AfterTest) => format!(", then {} after the test had ended", t.seed),
+        _ => format!(", then {} from {} ns", t.seed, t.at),
+    });
+    format!("{}{}", seeds.first, words.collect::<String>())
 }
 
 impl FaultPlan {
@@ -429,23 +497,49 @@ impl FaultPlan {
         !self.is_left_out && self.faults.settings().start == Start::WhenAsked
     }
 
+    /// What was planned for the trial of `seed` whose console this is, and the seeds it comes from when there is more than one.
+    fn planned(
+        &self,
+        seed: u64,
+        serial: &Serial,
+        done: &Done,
+    ) -> Result<(Schedule, Option<PlannedSeeds>), String> {
+        let seeds = done.seeds(&serial.seeds_before, seed)?;
+        let schedule = match &seeds {
+            None => Some(self.draw(seed)?),
+            Some(seeds) => seeds.schedule(|s| self.draw(s))?,
+        };
+        let schedule = schedule.ok_or("its seeds do not belong together")?;
+        Ok((schedule, seeds))
+    }
+
     /// Why a trial's console does not show that the guest carried out the faults of `seed`; `None` when it does. Such a trial
     /// is an error of the tooling, whatever else it shows: never a pass, and never a finding.
     pub(crate) fn why_not_done(&self, seed: u64, serial: &Serial) -> Option<String> {
         let has_ended = serial.exit.is_some() && !serial.truncated;
-        let why = match (self.draw(seed), Done::read(serial)) {
-            (Err(why), _) | (_, Err(why)) => Some(why),
-            (Ok(schedule), Ok(done)) => {
+        let why = match Done::read(serial) {
+            Err(why) => Some(why),
+            Ok(done) => {
                 let has_begun = has_ended || done.window_start_ns.is_some();
-                done.disagrees_with(&schedule).filter(|_| has_begun)
+                let why = match self.planned(seed, serial, &done) {
+                    Err(why) => Some(why),
+                    Ok((schedule, _)) => done.disagrees_with(&schedule),
+                };
+                why.filter(|_| has_begun)
             }
         };
         why.map(|why| format!("the guest does not show that it carried out its faults: {why}"))
     }
 
-    /// The plan of `seed`, for the trial's kept output.
-    pub(crate) fn kept(&self, seed: u64, names: Names) -> Option<KeptPlan> {
-        self.draw(seed).ok().map(|s| KeptPlan::new(&s, names))
+    /// The plan of the trial of `seed`, for its kept output. None when the guest does not say where it took a new seed.
+    pub(crate) fn kept(&self, seed: u64, serial: &Serial, names: Names) -> Option<KeptPlan> {
+        // A trial that started where all do has the plan of its seed, whatever its console holds.
+        if serial.seeds_before.is_empty() {
+            return self.draw(seed).ok().map(|s| KeptPlan::new(&s, names));
+        }
+        let done = Done::read(serial).ok()?;
+        let (schedule, seeds) = self.planned(seed, serial, &done).ok()?;
+        Some(KeptPlan::new(&schedule, names).from_seeds(seeds))
     }
 
     /// What is done to which service: `cut web from network back`, `delay web on network back by 12.500 ms`.
@@ -483,7 +577,10 @@ impl FaultPlan {
 
     /// For the bundle of a finding: a line for each fault, with what became of it.
     pub(crate) fn bundle_params(&self, seed: u64, serial: &Serial) -> Vec<(String, String)> {
-        let (Ok(schedule), Ok(done)) = (self.draw(seed), Done::read(serial)) else {
+        let Ok(done) = Done::read(serial) else {
+            return Vec::new();
+        };
+        let Ok((schedule, seeds)) = self.planned(seed, serial, &done) else {
             return Vec::new();
         };
         if self.is_left_out {
@@ -524,6 +621,7 @@ impl FaultPlan {
         if never_asked {
             params.push(("faults_never_asked".to_string(), "yes".to_string()));
         }
+        params.extend(seeds.map(|s| ("faults_seeds".to_string(), words_of_seeds(&s))));
         params.extend(done.quiet_times().map(|t| ("faults_quiet".to_string(), t)));
         params
     }

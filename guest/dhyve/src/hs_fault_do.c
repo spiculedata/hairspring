@@ -4,6 +4,7 @@
 #include "hs_fault_do.h"
 
 #include "hs_box.h"
+#include "hs_branch.h"
 #include "hs_fault_run.h"
 #include "hs_ready_run.h"
 
@@ -23,6 +24,8 @@ static int g_done_fd = -1;
 static hs_ask g_ask;
 static hs_ask_word g_asked; /* a whole line of the test that is not carried out yet */
 static int g_owed;          /* it has asked for quiet and has no answer yet */
+static hs_faults g_new;     /* a new seed's schedule that is not taken yet */
+static char g_new_seed[HS_BRANCH_SEED_TEXT]; /* empty: there is none */
 static unsigned char g_skipped[HS_FAULT_NUMBER_MAX + 1]; /* by the fault's number: it was left out, so its end is no news */
 
 int hs_fault_do_marked(const char *path)
@@ -60,35 +63,97 @@ static int is_on(int service, int network)
 	return 0;
 }
 
-int hs_fault_do_read(const hs_plan *plan, const hs_fault_hands *hands)
+/* The schedule that the machine was given, checked against the plan. 0, or the status to leave with. *number: that of its seed. A machine
+ * that is saved in the middle of this reads the end of another schedule, and then reads it all again. */
+static int read_schedule(hs_faults *faults, uint64_t *number)
 {
 	static char text[HS_FAULTS_FIELD + 1];
-	static hs_faults faults;
+	uint64_t before;
 	size_t i;
 	int line;
+	int rc;
 
-	if (!g_marked)
-		return 0;
-	g_plan = plan;
-	g_hands = hands;
-	if (hs_fw_wide("opt/hs/faults", HS_FAULTS_FIELD, text) != 0)
+	*number = g_hands->given();
+	do {
+		before = *number;
+		rc = hs_fw_wide("opt/hs/faults", HS_FAULTS_FIELD, text);
+		*number = g_hands->given();
+	} while (*number != before);
+	if (rc != 0)
 		return g_hands->fail("faults-field", 0);
-	line = hs_faults_read(text, HS_FAULTS_FIELD, &faults);
+	line = hs_faults_read(text, HS_FAULTS_FIELD, faults);
 	if (line != 0)
 		return g_hands->fail("faults-text", line);
-	for (i = 0; i < faults.n; i++) {
-		const hs_fault *f = &faults.f[i];
+	for (i = 0; i < faults->n; i++) {
+		const hs_fault *f = &faults->f[i];
 
 		if (f->kind == HS_CLOCK) {
 			if (!g_hands->may_clock(f->amount))
 				return g_hands->fail("faults-clock", f->number);
 			continue;
 		}
-		if (f->service >= plan->nservices || (f->network < 0 ? f->service == plan->test : !is_on(f->service, f->network)))
+		if (f->service >= g_plan->nservices || (f->network < 0 ? f->service == g_plan->test : !is_on(f->service, f->network)))
 			return g_hands->fail("faults-target", f->number);
 	}
-	hs_fault_run_init(&g_run, &faults);
 	return 0;
+}
+
+int hs_fault_do_read(const hs_plan *plan, const hs_fault_hands *hands)
+{
+	static hs_faults faults;
+	uint64_t number;
+	int rc;
+
+	if (!g_marked)
+		return 0;
+	g_plan = plan;
+	g_hands = hands;
+	rc = read_schedule(&faults, &number);
+	if (rc == 0)
+		hs_fault_run_init(&g_run, &faults);
+	return rc;
+}
+
+int hs_fault_do_renew(const char *seed, uint64_t number)
+{
+	uint64_t given;
+	int rc;
+
+	if (!g_marked)
+		return 0;
+	rc = read_schedule(&g_new, &given);
+	(void)snprintf(g_new_seed, sizeof(g_new_seed), "%s", given == number ? seed : "");
+	return rc;
+}
+
+static void say_taken(const char *at)
+{
+	char detail[64];
+
+	(void)snprintf(detail, sizeof(detail), "seed:%s,at:%s", g_new_seed, at);
+	g_hands->event("branch", "-", detail);
+	g_new_seed[0] = '\0';
+}
+
+/* Nothing of the old schedule is due at now. */
+static int take_new(int64_t now)
+{
+	char at[24] = "-";
+	uint64_t at_ns;
+	int begun;
+
+	if (hs_fault_take(&g_run, now, &g_new, &begun, &at_ns) != 0)
+		return g_hands->fail("faults-next", 0); /* it has another window */
+	if (begun)
+		(void)snprintf(at, sizeof(at), "%llu", (unsigned long long)at_ns);
+	say_taken(at);
+	return 0;
+}
+
+void hs_fault_do_leave(void)
+{
+	if (g_new_seed[0] != '\0')
+		say_taken("end");
 }
 
 /* Opened for both ways, so that neither end is ever waited for and the pipe never looks closed. */
@@ -335,12 +400,18 @@ static int answer(void)
 int hs_fault_do_next(int *did)
 {
 	hs_fault_act act;
+	int64_t now;
 	int rc;
 
 	*did = 0;
 	if (!g_marked)
 		return 0;
-	if (!hs_fault_next(&g_run, g_hands->now(), &act)) {
+	now = g_hands->now();
+	if (!hs_fault_next(&g_run, now, &act)) {
+		if (g_new_seed[0] != '\0') {
+			*did = 1;
+			return take_new(now);
+		}
 		rc = do_asked(did);
 		return rc != 0 || *did ? rc : answer();
 	}

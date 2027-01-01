@@ -340,8 +340,17 @@ impl Service {
         origin: Option<&Origin>,
     ) -> Option<String> {
         let spec = engine.config().targets.get(&run.target);
-        if !spec.is_some_and(|s| s.kind.branch_points()) {
+        let Some(spec) = spec.filter(|s| s.kind.branch_points()) else {
             return Some(no_branch_points_because(spec.map(|s| &s.kind)).into());
+        };
+        // The trial is repeated with the faults that the target has now.
+        if let Ok(ran) = serde_json::from_str::<JobPayload>(&run.config_json) {
+            if ran.without_faults {
+                return Some(LEFT_FAULTS_OUT.into());
+            }
+            if ran.faults.as_ref() != spec.kind.faults() {
+                return Some(OTHER_FAULTS.into());
+            }
         }
         if !run.state.is_terminal() {
             return Some("the run is not finished yet".into());
@@ -766,6 +775,10 @@ impl Service {
 pub(crate) fn is_dhyve(kind: &TargetKind) -> bool {
     kind.backend_id() == hairspring_engine::config::DHYVE_BACKEND_ID
 }
+
+const LEFT_FAULTS_OUT: &str =
+    "the run left the target's faults out, so a branch would repeat its trial with faults it did not have. Branch from a run with them";
+const OTHER_FAULTS: &str = "the run did not have the faults that the target has in its table: they were chosen on the command line, or the table was changed. Run it again with the table's faults, and branch from that run";
 
 /// Why a target without `branch_points` can't be branched from. Only one that takes the setting is told that it lacks it.
 fn no_branch_points_because(kind: Option<&TargetKind>) -> &'static str {

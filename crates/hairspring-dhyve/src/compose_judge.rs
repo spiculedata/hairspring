@@ -90,7 +90,10 @@ impl Project {
         let events = events_of_trial(&serial.lines);
         KeptHappenings {
             events: Some(KeptEvents::new(&events, names)),
-            faults: self.faults.as_ref().and_then(|f| f.kept(seed, names)),
+            faults: self
+                .faults
+                .as_ref()
+                .and_then(|f| f.kept(seed, serial, names)),
         }
     }
 

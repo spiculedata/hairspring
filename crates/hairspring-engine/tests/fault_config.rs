@@ -38,27 +38,21 @@ fn no_other_kind_of_target_takes_faults_quietly() {
     }
 }
 
-/// The guest does not plan its faults anew yet when a seed starts from a moment inside a trial.
 #[test]
-fn no_target_has_both_faults_and_branch_points() {
+fn a_target_can_have_both_faults_and_branch_points() {
     let compose =
         "[target.shop]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\n";
     let table = "[target.shop.faults]\nlevel = \"low\"\n";
-    assert!(Config::parse(&format!("{compose}{table}")).is_ok());
-    assert!(Config::parse(&format!("{DHYVE}branch_points = true\n")).is_ok());
-    for (target, want) in [
-        (compose, "both faults and `branch_points = true`"),
-        (DHYVE, NOT_HERE),
-    ] {
-        let e = error_of(&format!("{target}branch_points = true\n{table}"));
-        assert!(e.contains(want), "{e}");
-    }
-    // A table that puts no faults anywhere is none, and the command line cannot bring the two together either.
-    let off = table.replace("low", "off");
-    let points = Config::parse(&format!("{compose}branch_points = true\n{off}")).unwrap();
+    let both = Config::parse(&format!("{compose}branch_points = true\n{table}")).unwrap();
+    let kind = &both.targets["shop"].kind;
+    assert!(kind.branch_points() && kind.faults().is_some());
+    // The command line can bring the two together as well.
+    let points = Config::parse(&format!("{compose}branch_points = true\n")).unwrap();
     let low = choice(Some(Level::Low), &[]);
-    let e = points.targets["shop"].with_faults(&low).unwrap_err();
-    assert!(e.to_string().contains("both faults and"), "{e}");
+    let chosen = points.targets["shop"].with_faults(&low).unwrap().kind;
+    assert!(chosen.branch_points() && chosen.faults().is_some());
+    let e = error_of(&format!("{DHYVE}branch_points = true\n{table}"));
+    assert!(e.contains(NOT_HERE), "{e}");
 }
 
 #[test]

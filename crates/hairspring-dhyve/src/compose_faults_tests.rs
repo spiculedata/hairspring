@@ -915,3 +915,230 @@ fn what_the_real_guest_writes_for_every_kind_of_fault_is_judged() {
     assert!(missing.is_empty(), "{missing:?}");
     assert_eq!(quiets, 1, "one of the consoles has a time without faults");
 }
+
+// ---- a trial that went on from a point with other seeds ----
+
+/// The console of a trial that took the seeds `taken` at their moments, on the plan that comes of it, and that plan.
+fn went_on(plan: &FaultPlan, first: u64, taken: &[(u64, u64)]) -> (Vec<(u64, String)>, Schedule) {
+    let mut schedule = plan.schedule(first).unwrap();
+    for (seed, at) in taken {
+        let new = plan.schedule(*seed).unwrap();
+        schedule = schedule.branched(Some(*at), &new).unwrap();
+    }
+    let mut events: Vec<(u64, String)> = console(&schedule, u64::MAX)
+        .iter()
+        .filter_map(|l| {
+            l.strip_prefix("HS_EVENT ")?
+                .split_once(' ')?
+                .1
+                .split_once(' ')
+        })
+        .map(|(at, text)| (at.parse().unwrap(), text.to_string()))
+        .collect();
+    for (seed, at) in taken {
+        // Right after what was due by then: the window begins at 9.
+        let place = events.iter().rposition(|(t, _)| *t <= at + 9).unwrap();
+        events.insert(place + 1, (at + 9, format!("branch - seed:{seed},at:{at}")));
+    }
+    (events, schedule)
+}
+
+fn from_point(before: &[u64], events: &[(u64, String)]) -> Serial {
+    Serial {
+        seeds_before: before.to_vec(),
+        ..serial(&trial_of(events))
+    }
+}
+
+/// Moments of a trial of `seed`: before, at, inside and after its faults.
+fn moments(plan: &FaultPlan, seed: u64) -> Vec<u64> {
+    let schedule = plan.schedule(seed).unwrap();
+    let faults = schedule.faults().iter();
+    let of = faults.flat_map(|f| [f.start_ns, f.start_ns + f.length_ns / 2 + 1]);
+    of.chain([1, schedule.window_ns() - 1]).collect()
+}
+
+const NAMES: [&str; 3] = ["a", "b", "c"];
+
+fn kept(plan: &FaultPlan, seed: u64, serial: &Serial) -> Option<KeptPlan> {
+    let services = NAMES.map(String::from);
+    let networks = ["n".to_string(), "m".to_string()];
+    let names = Names {
+        services: &services,
+        networks: &networks,
+    };
+    plan.kept(seed, serial, names)
+}
+
+#[test]
+fn a_trial_from_a_point_is_judged_on_what_had_begun_and_the_new_seeds_rest() {
+    let plan = plan();
+    let mut mixed = 0;
+    for seed in 0..40 {
+        for at in moments(&plan, seed) {
+            let (events, schedule) = went_on(&plan, seed, &[(seed + 100, at)]);
+            let serial = from_point(&[seed], &events);
+            assert_eq!(
+                plan.why_not_done(seed + 100, &serial),
+                None,
+                "{seed} {at}: {events:#?}"
+            );
+            let (own, new) = (plan.schedule(seed), plan.schedule(seed + 100));
+            mixed += u32::from(schedule != own.unwrap() && schedule != new.unwrap());
+        }
+    }
+    assert!(mixed > 40, "{mixed}");
+}
+
+#[test]
+fn the_stored_record_of_a_trial_from_a_point_gives_its_plan_again() {
+    let plan = plan();
+    for seed in 0..40 {
+        for at in moments(&plan, seed) {
+            let later = at + 1_000_000;
+            let (events, _) = went_on(&plan, seed, &[(seed + 100, at), (u64::MAX, later)]);
+            let serial = from_point(&[seed, seed + 100], &events);
+            let stored = serde_json::to_string(&kept(&plan, u64::MAX, &serial).unwrap()).unwrap();
+            // Only the record and the target's settings are left.
+            let record: KeptPlan = serde_json::from_str(&stored).unwrap();
+            assert!(record.is_sound(), "{stored}");
+            let seeds = record.seeds.clone().unwrap();
+            let again = seeds.schedule(|s| plan.schedule(s)).unwrap().unwrap();
+            let start = from_point(&[], &[]);
+            let names = kept(&plan, 0, &start).unwrap();
+            assert_eq!(names.seeds, None);
+            let services = NAMES.map(String::from);
+            let networks = ["n".to_string(), "m".to_string()];
+            let names = Names {
+                services: &services,
+                networks: &networks,
+            };
+            let again = KeptPlan::new(&again, names).from_seeds(record.seeds.clone());
+            assert_eq!(again, record, "{seed} {at}");
+        }
+    }
+}
+
+#[test]
+fn a_trial_from_a_point_that_does_not_show_its_plan_is_not_believed() {
+    let plan = plan();
+    // A fault that the first seed had begun, one of its that never comes, and one of the new seed's.
+    let (seed, at) = (0..100)
+        .flat_map(|s| moments(&plan, s).into_iter().map(move |at| (s, at)))
+        .find(|(s, at)| {
+            let own = plan.schedule(*s).unwrap();
+            let (_, merged) = went_on(&plan, *s, &[(77, *at)]);
+            let stays = own.faults().iter().filter(|f| f.start_ns <= *at).count();
+            (1..own.faults().len()).contains(&stays) && merged.faults().len() > stays
+        })
+        .unwrap();
+    let (events, _) = went_on(&plan, seed, &[(77, at)]);
+    let says = |before: &[u64], events: &[(u64, String)]| {
+        plan.why_not_done(77, &from_point(before, events))
+    };
+    assert_eq!(says(&[seed], &events), None);
+    let place = events
+        .iter()
+        .position(|(_, t)| t.starts_with("branch"))
+        .unwrap();
+    let with = |text: String| {
+        let mut events = events.clone();
+        events[place].1 = text;
+        events
+    };
+    let mut silent = events.clone();
+    silent.remove(place);
+    assert!(says(&[seed], &silent)
+        .unwrap()
+        .contains("does not say that it took"));
+    assert!(says(&[], &events).unwrap().contains("was given none"));
+    for wrong in [
+        format!("branch - seed:78,at:{at}"),
+        format!("branch - seed:77,at:{}", at + 3_000_000_000),
+        "branch - seed:77,at:-".to_string(),
+    ] {
+        assert!(says(&[seed], &with(wrong.clone())).is_some(), "{wrong}");
+    }
+    // The first seed's plan goes on as if there were no new one.
+    let (old, _) = went_on(&plan, seed, &[]);
+    let mut old = old;
+    let after = old.iter().rposition(|(t, _)| *t <= at + 9).unwrap();
+    old.insert(after + 1, events[place].clone());
+    assert!(says(&[seed], &old).is_some());
+    // What had begun by then comes only after the new seed was taken.
+    let mut late = events.clone();
+    late.swap(place - 1, place);
+    late[place - 1].0 = late[place].0;
+    assert!(says(&[seed], &late).is_some());
+}
+
+#[test]
+fn a_seed_on_the_way_that_was_never_taken_changes_nothing_and_the_last_must_be() {
+    let plan = plan();
+    let (seed, at) = (3, moments(&plan, 3)[1]);
+    let (events, _) = went_on(&plan, seed, &[(77, at)]);
+    // The machine was saved before it could say that it took 50.
+    let serial = from_point(&[seed, 50], &events);
+    assert_eq!(plan.why_not_done(77, &serial), None);
+    let seeds = kept(&plan, 77, &serial).unwrap().seeds.unwrap();
+    assert_eq!((seeds.first, seeds.taken.len()), (seed, 1));
+    // The same number twice, and one of them not taken, is the same plan.
+    let twice = from_point(&[seed, 77], &events);
+    assert_eq!(plan.why_not_done(77, &twice), None);
+    let serial = from_point(&[seed, 77], &events);
+    assert!(plan.why_not_done(50, &serial).is_some());
+    assert_eq!(kept(&plan, 50, &serial), None);
+}
+
+#[test]
+fn a_seed_taken_before_the_time_for_faults_or_after_the_test_is_judged_too() {
+    let plan = plan();
+    let (own, new) = (plan.schedule(3).unwrap(), plan.schedule(77).unwrap());
+    let all = |schedule: &Schedule, place: usize, text: &str| {
+        let (mut events, _) = went_on(&plan, 3, &[]);
+        if schedule != &own {
+            events = went_on(&plan, 77, &[]).0;
+        }
+        let at = events[place.min(events.len() - 1)].0;
+        events.insert(place.min(events.len()), (at, text.to_string()));
+        from_point(&[3], &events)
+    };
+    let early = all(&new, 1, "branch - seed:77,at:-");
+    assert_eq!(plan.why_not_done(77, &early), None);
+    let late = all(&own, usize::MAX, "branch - seed:77,at:end");
+    assert_eq!(plan.why_not_done(77, &late), None);
+    let params = plan.bundle_params(77, &late);
+    let said = params.iter().find(|(k, _)| k == "faults_seeds").unwrap();
+    assert_eq!(said.1, "3, then 77 after the test had ended");
+}
+
+#[test]
+fn a_seed_taken_in_a_time_without_faults_is_judged_on_the_clock_that_stands_still() {
+    let plan = plan();
+    let (seed, schedule) = some_seed(&plan);
+    let first = schedule.faults()[0];
+    let (quiet, long) = (first.start_ns + 1_000_000, 900_000_000);
+    let new = plan.schedule(77).unwrap();
+    let merged = schedule.branched(Some(quiet), &new).unwrap();
+    let mut events = with_quiet(&merged, 1_000_000, long);
+    let place = events
+        .iter()
+        .position(|(_, t)| t.starts_with("quiet"))
+        .unwrap();
+    let next_go = (place..events.len())
+        .find(|i| events[*i].1.starts_with("go"))
+        .unwrap();
+    let middle = events[place].0 + long / 2;
+    let says = |at: u64| {
+        let mut events = events.clone();
+        events.insert(next_go, (middle, format!("branch - seed:77,at:{at}")));
+        plan.why_not_done(77, &from_point(&[seed], &events))
+    };
+    assert_eq!(says(quiet), None, "{events:#?}");
+    assert!(says(quiet + 3_000_000_000).is_some());
+    // Before the fault that had begun.
+    assert!(says(first.start_ns - 1).is_some());
+    events.truncate(next_go);
+    events.push((middle, format!("branch - seed:77,at:{quiet}")));
+    assert_eq!(plan.why_not_done(77, &from_point(&[seed], &events)), None);
+}

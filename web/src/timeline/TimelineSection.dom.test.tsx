@@ -107,6 +107,25 @@ describe('TimelineSection', () => {
     expect(rowsOf('Planned faults')[1]).toEqual(['1', 'cut a network link', 'queue on back', '1.200 s', '0.850 s', '–', 'Over at 2.050 s']);
   });
 
+  it('says whose faults a trial had that went on from a point of another', () => {
+    const shown = (...taken: { seed: string; at: string }[]): string => {
+      cleanup();
+      render(<TimelineSection events={SHOP_EVENTS} faults={{ ...SHOP_PLAN, seeds: { first: '102', taken } }} services={[]} />);
+      return text();
+    };
+    const one = shown({ seed: '201', at: '1540000000' });
+    expect(one).toContain('which started with seed 102. Seed 201 took over at 1.540 s: what had begun went on to its end, and every later fault is its own.');
+    expect(one).not.toContain('The same seed always plans');
+    expect(shown({ seed: '7', at: '-' }, { seed: '8', at: 'end' })).toContain(
+      'Seed 7 took over before that time began, so all faults are its own from there. Seed 8 took over after the test had ended, so none of its faults came.',
+    );
+    const plan = { ...SHOP_PLAN, seeds: { first: '102', taken: [{ seed: '201', at: '-' }] } };
+    expect(isFaultPlan(plan)).toBe(true);
+    for (const seeds of [{ first: '102' }, { first: 102, taken: [] }, { first: '102', taken: [{ seed: '201', at: 'soon' }] }]) {
+      expect(isFaultPlan({ ...SHOP_PLAN, seeds })).toBe(false);
+    }
+  });
+
   it('says that a trial had no faults when the test never asked for them', () => {
     const asked = { ...SHOP_PLAN, start: 'asked' };
     const never = events([[0, 'start', 'tests']]);

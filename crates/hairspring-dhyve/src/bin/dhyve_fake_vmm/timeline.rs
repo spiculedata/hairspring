@@ -10,6 +10,11 @@
 //! of the VM writes that as its memory file, and a restore of the save goes on from it. An image with `hs/branch` looks at the
 //! number `look` after a restore: with another one than before it takes the seed and says so with `HS_BRANCH <seed>`.
 //!
+//! A machine that is given a schedule of faults says that it carries them out, `NS_PER_BRANCH` of the window to a branch, and with a new
+//! seed takes that seed's schedule (`no_branch_event`: without saying so; `old_faults`: it says so and keeps the schedule it had).
+//! The schedule of each seed is kept in the file `schedule.<seed>`. Its lines and the program's follow each other, so one may come later than
+//! its offset says.
+//!
 //! Words that make a VM misbehave: `drift_line` (the output after a restore of a middle stop differs), `drift_mem`, `drift_regs`
 //! and `drift_devices` (the state at the end does), `drift_end` (it ends at another count), `first_drift_mem`
 //! and `first_drift_regs` (the state at the end differs after any restore), `no_branch_line`,
@@ -25,6 +30,7 @@ use super::bhyve::{
 };
 use super::scenario::Fake;
 use super::user;
+use hairspring_core::faults::Schedule;
 use hairspring_dhyve::runlog::stop_text_of;
 use hairspring_dhyve::wire::{Kind, Message};
 use std::io::Write;
@@ -37,6 +43,9 @@ const JOB_LINE: &str = "HS_JOB 00000000000000000001 rc=0";
 /// The offsets of the job line, and of the line that says a new seed was taken, after the restore.
 const JOB_AT: u64 = 60;
 const BRANCH_AT: u64 = 40;
+/// The offset at which the time for faults begins.
+const GO_AT: u64 = 300;
+const NS_PER_BRANCH: u64 = 1_000_000;
 
 /// What the guest holds in memory.
 #[derive(Clone, Default)]
@@ -135,6 +144,67 @@ fn asked(vm: &Vm, guest: &Guest, from: u64, ask: &str) -> (Vec<(u64, String)>, u
     (lines, at + 1, 0)
 }
 
+fn schedule_file(seed: u64) -> String {
+    format!("schedule.{seed}")
+}
+
+/// What is said of the faults, each with the count at which it is due.
+fn fault_lines(vm: &Vm, guest: &Guest) -> Vec<(u64, String)> {
+    let go = guest.origin + GO_AT;
+    let of = |seed: u64| {
+        let text = std::fs::read(vm.fake.dir.join(schedule_file(seed))).ok()?;
+        Schedule::parse(&text).ok()
+    };
+    let mut seeds = guest.seeds.iter();
+    let Some(mut schedule) = seeds.next().and_then(|(_, seed)| of(*seed)) else {
+        return Vec::new();
+    };
+    let mut taken = Vec::new();
+    for (from, seed) in seeds {
+        let count = from + BRANCH_AT;
+        let at = (count >= go).then(|| ((count - go) * NS_PER_BRANCH).min(schedule.window_ns()));
+        if let Some(new) = of(*seed).filter(|_| !vm.has("old_faults")) {
+            schedule = schedule.branched(at, &new).unwrap_or(new);
+        }
+        let at = at.map_or("-".to_string(), |ns| ns.to_string());
+        taken.push((count, format!("branch - seed:{seed},at:{at}")));
+    }
+    let marks = user::fault_marks(&schedule);
+    let marks = marks.into_iter();
+    let mut events: Vec<(u64, String)> = marks
+        .map(|(ns, text)| (go + ns.div_ceil(NS_PER_BRANCH), text))
+        .collect();
+    if !vm.has("no_branch_event") {
+        events.extend(taken);
+    }
+    // What was due by then comes before a new seed's schedule is taken.
+    events.sort_by_key(|(at, _)| *at);
+    let lines = (1..).zip(events);
+    lines
+        .map(|(n, (at, text))| (at, format!("HS_EVENT {n} {} {text}", at * NS_PER_BRANCH)))
+        .collect()
+}
+
+/// `lines` with those of the faults among them, none of them begun before the one before it has ended.
+fn with_faults(
+    lines: Vec<(u64, String)>,
+    faults: Vec<(u64, String)>,
+    end: u64,
+) -> Vec<(u64, String)> {
+    let first = |(at, text): (u64, String)| (at.saturating_sub(text.len() as u64), text);
+    let mut all: Vec<(u64, String)> = lines.into_iter().map(first).chain(faults).collect();
+    all.sort_by_key(|(at, _)| *at);
+    let mut next = 0;
+    all.into_iter()
+        .map(|(at, text)| {
+            let last = at.max(next) + text.len() as u64;
+            next = last + 1;
+            (last, text)
+        })
+        .take_while(|(at, _)| at + 40 < end)
+        .collect()
+}
+
 /// Everything the guest writes, each line with the count its last byte is written at, and the count and code of its exit.
 fn script(vm: &Vm, guest: &Guest, from: u64) -> (Vec<(u64, String)>, u64, i32) {
     if let Some(ask) = vm.p.fwcfg.get("ask") {
@@ -163,6 +233,10 @@ fn script(vm: &Vm, guest: &Guest, from: u64) -> (Vec<(u64, String)>, u64, i32) {
             let text = text.replace("{seed}", &guest.seed_at(at).to_string());
             lines.push((at, text));
         }
+    }
+    let faults = fault_lines(vm, guest);
+    if !faults.is_empty() {
+        lines = with_faults(lines, faults, end);
     }
     let code = i32::from(vm.has("exit_odd") && guest.seed_at(end) % 2 == 1);
     if user::is_ready_image(vm.fake) && !user::is_compose_image(vm.fake) {
@@ -222,6 +296,9 @@ pub fn run(vm: &mut Vm, conn: &mut UnixStream, stop: &Message) -> i32 {
     if guest.seeds.is_empty() || (looks_again && guest.look != look) {
         guest.seeds.push((from, seed));
         guest.look = look;
+    }
+    if let Some(faults) = vm.p.fwcfg.get("faults").filter(|_| !vm.has("no_faults")) {
+        let _ = std::fs::copy(faults, vm.fake.dir.join(schedule_file(seed)));
     }
     vm.fake.append(
         "trials.log",

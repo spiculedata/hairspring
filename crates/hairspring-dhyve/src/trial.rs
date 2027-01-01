@@ -376,7 +376,7 @@ impl Session {
             .flatten();
         let behaviour = match &read {
             Some((own, false)) if c.inputs.look.is_some() => {
-                let before = self.console_before.as_ref().map_or(&[][..], |b| b);
+                let before = self.before.as_ref().map_or(&[][..], |b| &b.console);
                 let console = [before, own.as_slice()].concat();
                 crate::branch::timeline_of(&c.run)
                     .ok()
@@ -384,7 +384,7 @@ impl Session {
             }
             _ => None,
         };
-        let (serial, new_seeds) = match (read, &self.console_before) {
+        let (serial, new_seeds) = match (read, &self.before) {
             (Some((own, cut)), Some(before)) => {
                 let (serial, seeds) = crate::branch::joined(before, &own, cut);
                 (Some(serial), seeds)
