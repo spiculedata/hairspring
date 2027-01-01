@@ -21,7 +21,7 @@ static void write_text(const hs_faults *s, char *out, size_t cap)
 
 	for (i = 0; i < s->n; i++) {
 		const hs_fault *f = &s->f[i];
-		char net[8] = "-";
+		char net[16] = "-";
 		char service[16] = "-";
 
 		if (f->network >= 0)
@@ -81,10 +81,13 @@ static int load(const char *path)
 		if (strncmp(line, "== ", 3) == 0 || strncmp(line, ">> ", 3) == 0 || strncmp(line, "!! ", 3) == 0) {
 			if (g_n == sizeof(g_blocks) / sizeof(g_blocks[0]))
 				return -1;
+			len = strcspn(line, "\n");
+			line[len] = '\0';
+			if (len - 3 >= sizeof(g_blocks[0].words))
+				return -1; /* never cut short: two headings could become the same */
 			b = &g_blocks[g_n++];
 			memcpy(b->mark, line, 2);
-			line[strcspn(line, "\n")] = '\0';
-			snprintf(b->words, sizeof(b->words), "%s", line + 3);
+			memcpy(b->words, line + 3, len - 3 + 1);
 			continue;
 		}
 		if (g_n == 0)
