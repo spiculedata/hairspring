@@ -166,7 +166,7 @@ fn an_old_minimal_bundle_replays_as_recorded_with_pass_env_off() {
     let old = without_the_field(record(&host, MINIMAL, false, SCRIPT));
     let r = engine(&host, MINIMAL, false, SCRIPT).replay(&old).unwrap();
     assert!(r.reproduced, "{r:?}");
-    assert!(!r.environment_changed);
+    assert!(!r.environment_changed, "{:?}", r.warnings);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
 
@@ -177,7 +177,7 @@ fn an_old_host_bundle_still_compares_equal_under_either_setting() {
     for pass_env in [true, false] {
         let r = engine(&host, &[], pass_env, "exit 1").replay(&old).unwrap();
         assert!(r.reproduced, "{r:?}");
-        assert!(!r.environment_changed);
+        assert!(!r.environment_changed, "{:?}", r.warnings);
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     }
 }
@@ -194,7 +194,7 @@ fn a_new_bundle_replayed_with_passing_off_reports_a_changed_environment() {
     let r = engine(&host, MINIMAL, false, &script)
         .replay(&bundle)
         .unwrap();
-    assert!(!r.reproduced);
+    assert!(!r.reproduced, "{r:?}");
     assert!(r.environment_changed, "{r:?}");
     assert!(says_not_evidence(&r), "{:?}", r.steps);
     assert!(
@@ -210,7 +210,7 @@ fn a_hit_across_the_change_still_reproduces_and_still_warns() {
     let old = without_the_field(record(&host, MINIMAL, false, "exit 1"));
     let r = engine(&host, MINIMAL, true, "exit 1").replay(&old).unwrap();
     assert!(r.reproduced, "{r:?}");
-    assert!(r.environment_changed);
+    assert!(r.environment_changed, "{r:?}");
     assert!(warned(&r, "env.guest.passed"), "{:?}", r.warnings);
 }
 
@@ -221,6 +221,6 @@ fn a_new_bundle_replayed_unchanged_has_no_warning() {
     let r = engine(&host, MINIMAL, true, "exit 1")
         .replay(&bundle)
         .unwrap();
-    assert!(r.reproduced);
+    assert!(r.reproduced, "{r:?}");
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
