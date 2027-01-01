@@ -311,8 +311,8 @@ What it is, what it costs, its limits and its log are as for a single program: s
 - The image has to be built with this version's `guest/dhyve/build_image.sh --branch-points --compose MODULES`, for the run the trial belongs to as well. An older one is refused
   before a VM starts.
 
-On a server with `--allow-exec`, an admin names the service in `service`; see [api.md](api.md#apirunsidexperiments). A trial's page has no form for
-a project yet; it lists what was made.
+On a server with `--allow-exec`, an admin names the service in `service`; see [api.md](api.md#apirunsidexperiments). A trial's page has
+a form for it with a list of the services; see [web-ui.md](web-ui.md#ways-of-failing-points-faults-and-services).
 
 ### What a run stores
 

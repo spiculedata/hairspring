@@ -40,20 +40,9 @@ export function useRunContext(runId: string): RunContext | undefined {
   return context;
 }
 
-/** The name of the run's target, for the way back to the run. A failed lookup leaves it out: the page is complete without. */
-export function useRunTarget(runId: string): string | undefined {
-  const [target, setTarget] = useState<string>();
-  useEffect(() => {
-    const ctl = new AbortController();
-    api
-      .run(runId)
-      .then((d) => {
-        if (!ctl.signal.aborted) setTarget(d.run.target);
-      })
-      .catch(() => undefined);
-    return () => ctl.abort();
-  }, [runId]);
-  return target;
+/** The name of the run's target. The page is complete without it, so only the part that needs it says that the lookup failed. */
+export function useRunTarget(runId: string): Polled<string> {
+  return usePolling(async () => (await api.run(runId)).run.target, RETRY_MS, () => true);
 }
 
 type Tails = Partial<Record<StreamName, TailState>>;

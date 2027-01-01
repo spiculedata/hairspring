@@ -15,7 +15,7 @@ export interface ExperimentInput extends MomentInput {
   readonly output: string;
 }
 
-export type ExperimentField = 'program' | 'args' | 'path' | 'time' | 'output' | keyof MomentErrors;
+export type ExperimentField = 'program' | 'args' | 'path' | 'time' | 'output' | 'service' | keyof MomentErrors;
 export type ExperimentErrors = Partial<Record<ExperimentField, string>>;
 export type ExperimentFormResult = { readonly ok: true; readonly body: StartExperiment } | { readonly ok: false; readonly errors: ExperimentErrors };
 
@@ -35,16 +35,23 @@ export const emptyInput = (limits: ExecLimits): ExperimentInput => ({
   count: '',
 });
 
+/** The empty choice of the picker, and what is said when it is still there. */
+export const CHOOSE_SERVICE = 'Choose a service';
+
 const between = (max: number): string => `This must be a whole number from 1 to ${max.toLocaleString('en-GB')}`;
 
-/** What to send. Each word goes as it was typed, spaces too: no shell will split or trim it. */
-export function buildExperiment(trial: number, input: ExperimentInput, limits: ExecLimits): ExperimentFormResult {
+/**
+ * What to send. Each word goes as it was typed, spaces too: no shell will split or trim it. `service` is the chosen one of a Compose
+ * project, empty when none is chosen yet, and undefined for a single program, where the server takes none.
+ */
+export function buildExperiment(trial: number, input: ExperimentInput, limits: ExecLimits, service?: string): ExperimentFormResult {
   const moment = buildMoment(input);
-  const errors: ExperimentErrors = { ...moment.errors };
+  const errors: ExperimentErrors = { ...moment.errors, ...(service === '' ? { service: CHOOSE_SERVICE } : {}) };
+  const where = service === undefined ? {} : { service };
   if (input.what === 'copy') {
     if (!input.path.startsWith('/')) errors.path = 'Give the whole path of the file, starting with /';
-    if (moment.at === undefined || errors.path !== undefined) return { ok: false, errors };
-    return { ok: true, body: { trial, at: moment.at, copy: input.path } };
+    if (moment.at === undefined || Object.keys(errors).length > 0) return { ok: false, errors };
+    return { ok: true, body: { trial, at: moment.at, ...where, copy: input.path } };
   }
   const args = input.args.split(/\r?\n/).filter((line) => line !== '');
   const time_ms = whole(input.time, 1, limits.max_time_ms);
@@ -54,5 +61,5 @@ export function buildExperiment(trial: number, input: ExperimentInput, limits: E
   if (time_ms === undefined) errors.time = between(limits.max_time_ms);
   if (output_kib === undefined) errors.output = between(limits.max_output_kib);
   if (moment.at === undefined || time_ms === undefined || output_kib === undefined || Object.keys(errors).length > 0) return { ok: false, errors };
-  return { ok: true, body: { trial, at: moment.at, command: [input.program, ...args], time_ms, output_kib } };
+  return { ok: true, body: { trial, at: moment.at, ...where, command: [input.program, ...args], time_ms, output_kib } };
 }

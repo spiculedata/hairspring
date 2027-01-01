@@ -18,6 +18,16 @@ describe('buildExperiment', () => {
     expect(build({ what: 'copy', path: '/data/a b', by: 'count', count: '5,000', time: 'x' })).toEqual({ ok: true, body: { trial: 16, at: { branches: 5000 }, copy: '/data/a b' } });
   });
 
+  it('names the service of a project, for a command and for a file', () => {
+    expect(buildExperiment(16, input(), LIMITS, 'db')).toMatchObject({ ok: true, body: { service: 'db', command: ['/bin/ls'] } });
+    expect(buildExperiment(16, input({ what: 'copy', path: '/a' }), LIMITS, 'db')).toEqual({ ok: true, body: { trial: 16, at, service: 'db', copy: '/a' } });
+  });
+
+  it.each(['command', 'copy'] as const)('asks for the service of a project before a %s is sent', (what) => {
+    const built = buildExperiment(16, input({ what, path: '/a' }), LIMITS, '');
+    expect(built.ok ? {} : built.errors).toEqual({ service: 'Choose a service' });
+  });
+
   it('starts within limits that are lower than its own', () => {
     expect(emptyInput({ ...LIMITS, max_time_ms: 100, max_output_kib: 8 })).toMatchObject({ time: '100', output: '8' });
   });

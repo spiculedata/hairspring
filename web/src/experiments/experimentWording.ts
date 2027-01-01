@@ -1,5 +1,7 @@
 import { ApiError } from '../api';
+import { escapeGuest } from '../guest/escape';
 import { formatCount, plural } from '../wording';
+import type { ServiceChoice, ServiceEnd, Standing } from './serviceChoice';
 import { MAX_LISTED, type ExperimentEnd, type ExperimentState } from './experimentsApi';
 
 export const TITLE = 'Experiments';
@@ -16,7 +18,11 @@ export const PROGRAM_LABEL = 'Program';
 export const PROGRAM_HINT = 'For example /bin/ls. It runs as root, beside the program under test. No shell reads it.';
 export const ARGS_LABEL = 'Arguments, one on each line';
 export const ARGS_HINT = 'A line is one argument, with its spaces. Empty lines are left out. For a shell, run /bin/sh with -c on the first line and the command on the second.';
+/** In a Compose project the command is not root's, unless the service is. */
+export const PROGRAM_HINT_IN_SERVICE = 'For example /bin/ls. It runs as the user of the service, with its files and its environment. No shell reads it.';
 export const PATH_LABEL = 'Path of the file in the guest';
+export const PATH_LABEL_IN_SERVICE = 'Path of the file, as the service sees it';
+export const LINE_HINT_IN_PROJECT = 'Each line starts with the name of its service, as in “web: ready”.';
 export const pathHint = (maxBytes: number): string => `One regular file of at most ${sizeOf(maxBytes)}. You can save it afterwards; this page does not open it.`;
 export const TIME_LABEL = 'Time limit in milliseconds of guest time';
 export const OUTPUT_LABEL = 'Output limit in KiB';
@@ -30,7 +36,8 @@ export const LIST_LABEL = 'Experiments with this trial';
 export const NONE = 'No experiment has been made with this trial.';
 export const NOT_ENABLED = 'New experiments are off on this server; those made before can only be read. The server starts them when it is run with “hairspring serve --allow-exec” and has workers of its own (“--workers” above 0).';
 export const CANNOT_USE = 'No experiment can be made with this trial:';
-export const NEEDS_SERVICE = 'This trial is of a Compose project, where the service has to be named. This page cannot do that yet: use “hairspring exec” or the API. What was made there is listed below.';
+export const NO_SERVICES = 'This trial is of a Compose project, and the server does not say which services it has, so nothing can be started here. It may be unable to read the project’s file.';
+export const NO_TARGET = 'This server does not have the target of this trial, so nothing can be started here. The target may have been removed or renamed.';
 export const LIST_CUT = `The server lists the newest ${MAX_LISTED} experiments of a run, so older ones of this trial may be missing.`;
 export const COMMAND_TITLE = 'Command';
 export const FILE_TITLE = 'File';
@@ -64,6 +71,35 @@ export const keptFor = (secs: number): string =>
   `What a command prints and what a file holds are never stored. The server keeps the last few for about ${plural(Math.max(1, Math.round(secs / 60)), 'minute', 'minutes')}, and every admin can read them.`;
 
 export const GONE = 'The server no longer keeps the answer. It is never stored, so only the record is left.';
+
+const NAME_CHARS = 128;
+const endWords = (end: ServiceEnd): string => ('code' in end ? `exit code ${end.code}` : `signal ${end.signal}`);
+
+function standingWords(s: Standing): string {
+  switch (s.kind) {
+    case 'before': return ` (had ended, ${endWords(s.end)})`;
+    case 'during': return ` (ended in this trial, ${endWords(s.end)})`;
+    case 'killed': return ' (killed by a fault in this trial)';
+    case 'test': return ' (the test)';
+    case 'none': return '';
+  }
+}
+
+/** One choice of the picker. An option holds text only, so the name is escaped here as GuestText would. */
+export const serviceOption = ({ name, standing }: ServiceChoice): string =>
+  `${escapeGuest(name, NAME_CHARS).segments.map((part) => part.text).join('')}${standingWords(standing)}`;
+
+const NOT_RUNNING = 'The server refuses a service that is not running, but finds that out only after the trial was run again.';
+
+/** What the stored trial says against the chosen service. The page refuses nothing: the server decides. */
+export function serviceNote(s: Standing | undefined): string | undefined {
+  if (s?.kind === 'before') return `This service did its work and had ended before the test started, so it is not running at any moment of the trial. ${NOT_RUNNING}`;
+  if (s?.kind === 'during' || s?.kind === 'killed') {
+    const how = s.kind === 'during' ? 'ended by itself' : 'was killed by a fault and not started again';
+    return `This service ${how} in this trial. The page does not say whether that was before the moment you choose. ${NOT_RUNNING}`;
+  }
+  return undefined;
+}
 
 type Done = Extract<ExperimentEnd, { kind: 'done' }>;
 

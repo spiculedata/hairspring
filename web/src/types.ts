@@ -35,6 +35,16 @@ export interface DhyveSettings {
 /** The kind of target whose runs start several services in one machine: a Compose project. */
 export const SEVERAL_SERVICES = 'compose';
 
+export interface TargetService {
+  /** Untrusted text. */
+  readonly name: string;
+  readonly networks: readonly string[];
+  /** The services it starts after, and what each has to be by then. */
+  readonly after: readonly { readonly service: string; readonly until: string }[];
+  /** The one that is the test. */
+  readonly test?: boolean;
+}
+
 export interface Target {
   /** The kinds of fault its runs put between its services (experimental); absent when it has none. */
   faults?: readonly string[];
@@ -51,6 +61,8 @@ export interface Target {
   confirm_wall_secs?: number;
   /** Only for a `dhyve` target. */
   dhyve?: DhyveSettings;
+  /** The services of a `compose` target (experimental), in the project's order. Absent when the server cannot tell. Read with `servicesOf`. */
+  services?: readonly TargetService[];
 }
 
 export interface Run {

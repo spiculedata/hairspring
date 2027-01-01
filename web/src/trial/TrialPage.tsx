@@ -26,7 +26,8 @@ const LOOKUP_RETRY_MS = 30_000;
 function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const detail = useTrialDetail(runId, seq);
   const context = useRunContext(runId);
-  const target = useRunTarget(runId);
+  const targetLookup = useRunTarget(runId);
+  const target = targetLookup.data;
   const strip = useStrip(runId, false);
   const search = useSearch();
   const line = outputLineFromSearch(search);
@@ -58,7 +59,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         line={line}
         service={service}
         onService={setService}
-        experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} target={target} hasServices={detail.data.output_services !== undefined} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
+        experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} target={targetLookup} hasServices={detail.data.output_services !== undefined} guest={detail.data.guest} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
         actions={
           <>
             <Trace runId={runId} model={strip} here={seq} />
