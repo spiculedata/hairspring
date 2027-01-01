@@ -3,6 +3,8 @@
 .badge-experiment::before { content: '□' / ''; }
 .experiment-form { border-color: var(--experiment-line); }
 .experiment-form .field label { display: grid; gap: .25rem; }
+.experiment-form .field select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.experiment-form .field select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .experiment-form .field input, .experiment-form textarea { width: 100%; font-family: var(--font-mono); }
 .experiment-form textarea { resize: vertical; }
 .experiment-form textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

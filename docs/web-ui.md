@@ -97,9 +97,9 @@ that no failure of the run is confirmed. The **Properties** tab holds the proper
 three small charts of what was reached and seen. For a simulation target there is nothing to count, and the page says so
 in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can be linked.
 
-![The same run page on the Failures tab, listing the run's one failure record.](images/ui/run-failures-tab-light.png)
+![The same run page on the Failures tab: "1 way of failing in 20 failed trials", one entry with its seeds, an example and a button to its first trial, and below it the heading Stored failures with one failure.](images/ui/run-failures-tab-light.png)
 
-*The Failures tab lists the run's failure records; open one to see its steps.*
+*The Failures tab: the ways in which trials failed (experimental, see [below](#ways-of-failing-points-faults-and-services)), then the run's stored failures. Open a stored failure to see its steps. Simulation data.*
 
 ![The run page in the dark theme at 390 pixels wide: the facts, the trace, the buttons, the outcome panel and the tab row, under a top bar with the search box and the Menu button.](images/ui/run-phone-dark.png)
 
@@ -153,16 +153,16 @@ not captured here because that needs Hermit.
 *The seed explorer, the run's "Seeds and trials" tab: one mark per judged trial, with filters for verdict,
 property and schedule fingerprint. In this simulation sweep all 20 trials failed.*
 
-![A trial page: "Seed 1 failed", a note that no detail was kept for this trial, and the schedule figures from its row.](images/ui/trial-light.png)
+![A trial page: "Seed 1 failed", a line that says there are no properties, threads or processes on record for this trial, and the schedule figures from its row.](images/ui/trial-light.png)
 
-*A trial page. The trace marks the place of this trial, and links lead to the previous and the next failing one. This simulation
-trial kept no detail, and the page says so.*
+*A trial page. The trace marks the place of this trial, and links lead to the previous and the next failing one. A simulation
+trial has no properties, threads or processes on record, and the page says so.*
 
 ### 7. Targets, workers, search and the glossary
 
-![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, budget and description.](images/ui/targets-light.png)
+![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, backend, what the backend can do, budget and description.](images/ui/targets-light.png)
 
-*Targets: name, kind, budget and description, as the server lists them, each with a link that starts a run of it.*
+*Targets, as the server lists them: name, kind, backend, what the backend can do, budget and description. A name leads to the target's own page, and the link under it starts a run.*
 
 ![The Workers page with a read token: a queue line, then a table with embedded-0 (Idle, Trusted) and remote-1 (Idle, Untrusted), their capabilities, what they hold and when they were last seen.](images/ui/workers-light.png)
 
@@ -324,16 +324,19 @@ with the `admin` role, and only when the server says that it has experiments swi
 is a record of its own: who asked, when, for what and how it ended. It is not a run, a trial or a failure, and is in no count and no rate, so it has a colour and a label of its own
 and an exit code is told without a judgement.
 
-- Give the program and its arguments, one on each line; no shell reads them. The command runs as root in the copy. Do not type a password: what you type is stored as it is, every admin can read it, and it stays when the run is removed.
+- Give the program and its arguments, one on each line; no shell reads them. The command runs as root in the copy, and in a Compose project as the user of the service. Do not type a password: what you type is stored as it is, every admin can read it, and it stays when the run is removed.
 - The trial is run again up to the moment and checked first, so it takes about as long as three trials, and first the set-up of the machine, often some minutes, when the server
   keeps no save. It cannot be cancelled. When the answer to the start is lost, the page says that it is not known whether it was started, and asks for the list again. One runs at a time, and none while the server's own machine has
   a run of this backend to do. Another is refused, not queued.
 - What a command prints and what a file holds are never stored. The server keeps the last few for some minutes, and every admin can read them; after that the page says that only the record is left.
 - A file can be saved. The page does not open it.
 - When a trial cannot be used, the page gives the server's reason.
-- For a Compose project there is no form yet, because it has no field for the service. The page says so, and lists what was made with `hairspring exec` or the API, each with its service; see [experimental-compose.md](experimental-compose.md#a-command-or-a-file-at-a-moment-of-a-trial).
+- For a Compose project the form asks first for the **Service**, for a command and for a file. None is chosen for you, unless the project has only one. The list says what the stored trial tells of each: a job that had ended before
+  the test started is marked "had ended", and a service that ended later in the trial "ended in this trial", or "killed by a fault". The trial does not set such an end beside an output line or a count of processor branches, so the page cannot say whether it came before your moment. You can choose
+  these services all the same. The server decides, and it finds out that a service is not running only after the trial was run again. When the server does not list the project's services, or does not have the trial's target any more, the page says so and has no form. See
+  [experimental-compose.md](experimental-compose.md#a-command-or-a-file-at-a-moment-of-a-trial).
 
-This part has been tried with test data only, not with a real machine.
+This part has been tried on a server with stand-in VM programs and a made-up Compose project, not with a real machine.
 
 **A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a Compose project it
 also lists the services that one stored trial of the newest run names: the faults each had, and the exit code of one that ended by itself. When not all events were kept it says that

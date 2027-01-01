@@ -12,9 +12,11 @@ import * as saving from '../saveBlob';
 import { detail } from '../trial/fixtures';
 import { TrialPage } from '../trial/TrialPage';
 import type { Target } from '../types';
-import { admin, DONE, LIMITS, record } from './experimentFixtures';
+import { admin, DONE, LIMITS, record, SHOP_SERVICES } from './experimentFixtures';
 import { experimentsApi, type Experiment, type ExperimentAnswer } from './experimentsApi';
 import { ExperimentsPanel } from './ExperimentsPanel';
+import type { TrialEnds } from './serviceChoice';
+import type { Polled } from '../usePolling';
 
 const HOSTILE = `<img src=x onerror=alert(1)>${CH.ESC}[31m`;
 const running = record({ state: 'running', end: null, finished_at: null });
@@ -25,7 +27,9 @@ const answers = (...all: ExperimentAnswer[]) => {
   return get;
 };
 const output = (...lines: [stream: 'out' | 'err', text: string][]) => ({ lines: lines.map(([stream, text]) => ({ stream, text })), file_bytes: 0 });
-const mount = (more: { target?: string; hasServices?: boolean } = {}) => render(<ExperimentsPanel runId="run_0123" trial={16} limits={LIMITS} {...more} />);
+const looked = (change: Partial<Polled<string>> = {}): Polled<string> => ({ data: undefined, error: undefined, notFound: false, networkError: false, updatedAt: undefined, reload: () => undefined, ...change });
+const mount = ({ target: name = 'one', lookup = looked({ data: name }), ...more }: { target?: string; lookup?: Polled<string>; hasServices?: boolean; guest?: TrialEnds } = {}) =>
+  render(<ExperimentsPanel runId="run_0123" trial={16} limits={LIMITS} target={lookup} {...more} />);
 const target = (name: string, kind: string): Target => ({ name, kind, description: '' });
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const button = (name: string) => screen.getByRole('button', { name });
@@ -129,15 +133,26 @@ describe('who sees the experiments of a trial', () => {
 describe('a trial of a Compose project', () => {
   const inProject = record({ request: { at: { after_line: { text: 'half way', occurrence: 1 } }, service: 'db', command: ['/bin/ls'] } });
 
-  it.each<[string, { target?: string; hasServices?: boolean }]>([
-    ['its target says so', { target: 'shop' }],
-    ['the trial has several services', { target: 'removed since', hasServices: true }],
-  ])('has no form when %s, says what to use, and lists what was made elsewhere', async (_why, more) => {
+  const shop = { ...target('shop', 'compose'), services: SHOP_SERVICES } as Target;
+  const inTargets = (...all: Target[]) => vi.spyOn(api, 'targets').mockResolvedValue(all);
+  const ENDS = { ends: [{ name: 'migrate', code: 0 }, { name: 'web', code: 3 }] };
+  const picker = () => screen.getByLabelText<HTMLSelectElement>(/^Service/);
+  const open = async (guest = {}) => {
+    listed([]);
+    const shown = mount({ target: 'shop', guest });
+    await fill();
+    return shown;
+  };
+
+  it.each<[string, Target, { target?: string; hasServices?: boolean }]>([
+    ['the server does not list its services', target('shop', 'compose'), { target: 'shop' }],
+    ['the server lists none', { ...shop, services: [] }, { target: 'shop' }],
+  ])('has no form when %s, says so, and lists what was made elsewhere', async (_why, listedTarget, more) => {
+    inTargets(listedTarget);
     listed([inProject]);
     const { container } = mount(more);
-    expect(await screen.findByText(/“hairspring exec” or the API/)).toBeTruthy();
+    expect(await screen.findByText(/the server does not say which services it has/)).toBeTruthy();
     expect(container.querySelector('form, details')).toBeNull();
-    expect(screen.queryByText('Run a command or read a file')).toBeNull();
     const item = container.querySelector('li.experiment') as HTMLElement;
     expect(within(item).getByText('Service').nextElementSibling?.textContent).toBe('db');
   });
@@ -145,26 +160,166 @@ describe('a trial of a Compose project', () => {
   it('is told from one of a single program, which has the form and no service', async () => {
     listed([record()]);
     mount({ target: 'one' });
-    expect(await screen.findByText('Run a command or read a file')).toBeTruthy();
+    await fill();
     expect(screen.queryByText('Service')).toBeNull();
-    expect(screen.queryByText(/or the API/)).toBeNull();
+    expect(screen.getByText(/It runs as root/)).toBeTruthy();
   });
 
-  it('leaves it to the server when the targets cannot be had', async () => {
-    vi.spyOn(api, 'targets').mockRejectedValue(new ApiError(500, 'no list'));
+  it('shows no form without the service while the targets are not there yet', async () => {
+    vi.spyOn(api, 'targets').mockReturnValue(new Promise(() => undefined));
     listed([]);
     mount({ target: 'shop' });
-    expect(await screen.findByText('Run a command or read a file')).toBeTruthy();
+    await screen.findByText('No experiment has been made with this trial.');
+    expect(screen.queryByText('Run a command or read a file')).toBeNull();
   });
 
-  it('is known on the trial’s page by its services', async () => {
+  it.each([true, false])('asks on, with no form and no guess, while the run’s target is looked up (services in the trial: %s)', async (hasServices) => {
+    inTargets(shop);
+    listed([]);
+    mount({ hasServices, lookup: looked() });
+    await screen.findByText('No experiment has been made with this trial.');
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText(/^Asking the server whether/)).toBeTruthy();
+    expect(screen.queryByText(/does not say which services/)).toBeNull();
+    expect(screen.queryByText('Run a command or read a file')).toBeNull();
+  });
+
+  it.each([true, false])('says when that lookup failed, and lists what was made (services in the trial: %s)', async (hasServices) => {
+    inTargets(shop);
+    listed([inProject]);
+    const { container } = mount({ hasServices, lookup: looked({ error: 'the store is locked' }) });
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not load the run of this trial, which an experiment needs: the store is locked. This page tries again by itself.');
+    expect(screen.queryByText(/^Asking the server whether/)).toBeNull();
+    expect(container.querySelector('form')).toBeNull();
+    await waitFor(() => expect(container.querySelectorAll('li.experiment')).toHaveLength(1));
+  });
+
+  it.each([true, false])('says when the list of targets could not be had, and does not guess (services in the trial: %s)', async (hasServices) => {
+    vi.spyOn(api, 'targets').mockRejectedValue(new ApiError(500, 'no list'));
+    listed([]);
+    mount({ target: 'shop', hasServices });
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not load the targets, which say what this trial runs: no list. This page tries again by itself.');
+    expect(screen.queryByText(/does not say which services/)).toBeNull();
+    expect(screen.queryByText('Run a command or read a file')).toBeNull();
+  });
+
+  it('asks for the run again on the trial’s page after a failed lookup, and then has the picker', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => (/\/trials\/\d+$/.test(String(url)) ? new Response(JSON.stringify(detail())) : new Response('{"error":"not found"}', { status: 404 }))));
+      vi.spyOn(api, 'me').mockResolvedValue(admin());
+      const run = vi.spyOn(api, 'run').mockRejectedValue(new ApiError(500, 'the store is locked'));
+      inTargets(shop);
+      listed([]);
+      render(<TrialPage runId="run_0123" seq={16} />);
+      await screen.findByText(/Could not load the run of this trial/);
+      run.mockResolvedValue({ run: { id: 'run_0123', target: 'shop' }, failures: [] } as never);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      fireEvent.click(await screen.findByText('Run a command or read a file'));
+      expect(picker().value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lists the services in the project’s order and chooses none', async () => {
+    inTargets(shop);
+    await open(ENDS);
+    expect([...picker().options].map((o) => o.textContent)).toEqual(['Choose a service', 'migrate (had ended, exit code 0)', 'db', 'web (ended in this trial, exit code 3)', 'check (the test)']);
+    expect(picker().value).toBe('');
+    expect(screen.queryByText(/It runs as root/)).toBeNull();
+    expect(screen.getByText(/It runs as the user of the service/)).toBeTruthy();
+  });
+
+  it('has no form for a trial of a target that the server does not have, and lists what was made', async () => {
+    inTargets(shop);
+    listed([inProject]);
+    const { container } = mount({ target: 'removed since' });
+    expect(await screen.findByText(/^This server does not have the target of this trial/)).toBeTruthy();
+    expect(container.querySelector('form, details')).toBeNull();
+    expect(container.querySelectorAll('li.experiment')).toHaveLength(1);
+  });
+
+  it('chooses the only one', async () => {
+    inTargets({ ...shop, services: [SHOP_SERVICES[3]] });
+    await open();
+    expect(picker().value).toBe('check');
+  });
+
+  it('asks for a service, gives it the keyboard, and sends nothing', async () => {
+    inTargets(shop);
+    const start = vi.spyOn(experimentsApi, 'start');
+    await open();
+    fireEvent.click(button('Start the experiment'));
+    expect(screen.getByRole('alert').textContent).toBe('Choose a service');
+    expect(document.activeElement).toBe(picker());
+    expect(picker().getAttribute('aria-invalid')).toBe('true');
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('sends the chosen service, and keeps it from a command to a file', async () => {
+    inTargets(shop);
+    const start = vi.spyOn(experimentsApi, 'start').mockResolvedValue(inProject);
+    answers({ experiment: inProject });
+    await open();
+    type(/^Service/, 'db');
+    fireEvent.click(button('Start the experiment'));
+    await screen.findByText('Started. Its record is the first one below.');
+    expect(start).toHaveBeenLastCalledWith('run_0123', expect.objectContaining({ service: 'db', command: ['/bin/ls'] }));
+    fireEvent.click(screen.getByLabelText('Read a file'));
+    type(/^Path of the file/, '/var/log/app.log');
+    fireEvent.click(button('Start the experiment'));
+    await waitFor(() => expect(start).toHaveBeenLastCalledWith('run_0123', { trial: 16, at: { after_line: { text: 'half way', occurrence: 1 } }, service: 'db', copy: '/var/log/app.log' }));
+  });
+
+  it('says what the trial shows of one that ended, and still lets the server decide', async () => {
+    inTargets(shop);
+    const start = vi.spyOn(experimentsApi, 'start').mockRejectedValue(new ApiError(400, 'the target has no service of that name. It has `db`'));
+    await open(ENDS);
+    type(/^Service/, 'migrate');
+    expect(picker().getAttribute('aria-describedby')).toBe(screen.getByText(/had ended before the test started/).id);
+    type(/^Service/, 'web');
+    expect(screen.getByText(/whether that was before the moment you choose/)).toBeTruthy();
+    fireEvent.click(button('Start the experiment'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Not started: the target has no service of that name. It has `db`');
+    expect(start).toHaveBeenCalledTimes(1);
+    type(/^Service/, 'db');
+    expect(picker().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('shows names as text only', async () => {
+    inTargets({ ...shop, services: [{ name: HOSTILE }, { name: 'db' }] } as unknown as Target);
+    const { container } = await open({ ends: [{ name: HOSTILE, code: 1 }] });
+    fireEvent.change(picker(), { target: { value: HOSTILE } });
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('<img');
+    expect(container.textContent).not.toContain(CH.ESC);
+  });
+
+  it('has a form that a screen reader can use', async () => {
+    inTargets(shop);
+    await open(ENDS);
+    type(/^Service/, 'web');
+    const seen = await axe.run(document.body, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false }, 'heading-order': { enabled: false }, 'page-has-heading-one': { enabled: false }, 'landmark-one-main': { enabled: false } } });
+    expect(seen.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it('has the picker on the trial’s page, with what that trial says of its services', async () => {
+    const d = detail();
     const services = [{ service: 1, guest: { name: 'db' }, output_streams: [], output_omitted_bytes: {} }];
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => (/\/trials\/\d+$/.test(String(url)) ? new Response(JSON.stringify({ ...detail(), output_services: services })) : new Response('{"error":"not found"}', { status: 404 }))));
+    const body = { ...d, output_services: services, guest: { ...d.guest, ...ENDS } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (/\/trials\/\d+$/.test(String(url))) return new Response(JSON.stringify(body));
+      if (/\/runs\/run_0123$/.test(String(url))) return new Response(JSON.stringify({ run: { id: 'run_0123', target: 'shop' }, failures: [] }));
+      return new Response('{"error":"not found"}', { status: 404 });
+    }));
     vi.spyOn(api, 'me').mockResolvedValue(admin());
+    inTargets(shop);
     listed([]);
     render(<TrialPage runId="run_0123" seq={16} />);
-    expect(await screen.findByText(/“hairspring exec” or the API/)).toBeTruthy();
-    expect(screen.queryByText('Run a command or read a file')).toBeNull();
+    fireEvent.click(await screen.findByText('Run a command or read a file'));
+    const form = screen.getByRole('form', { name: 'Start an experiment' });
+    expect(within(form).getByText('web (ended in this trial, exit code 3)')).toBeTruthy();
   });
 });
 

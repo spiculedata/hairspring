@@ -2,27 +2,32 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { ErrorLine } from '../components/ErrorLine';
 import type { ExecLimits } from '../me';
 import * as m from '../savedPoint/branchWording';
-import { buildExperiment, emptyInput, type ExperimentErrors, type ExperimentField, type ExperimentInput } from './buildExperiment';
+import { buildExperiment, CHOOSE_SERVICE, emptyInput, type ExperimentErrors, type ExperimentField, type ExperimentInput } from './buildExperiment';
 import type { StartExperiment } from './experimentsApi';
 import * as w from './experimentWording';
+import type { ServiceChoice } from './serviceChoice';
 
 /** In the order they are drawn, so that the first wrong one gets the keyboard. */
-const FIELDS: readonly ExperimentField[] = ['program', 'args', 'time', 'output', 'path', 'text', 'occurrence', 'count'];
+const FIELDS: readonly ExperimentField[] = ['service', 'program', 'args', 'time', 'output', 'path', 'text', 'occurrence', 'count'];
 
 interface Props {
   readonly trial: number;
   readonly limits: ExecLimits;
+  /** The services of a Compose project, one of which has to be named. Undefined for a single program. */
+  readonly services?: readonly ServiceChoice[];
   readonly start: (body: StartExperiment) => Promise<void>;
 }
 
 /** Asks for one experiment. Its record appears in the list below, so the page does not change. */
-export function ExperimentForm({ trial, limits, start }: Props) {
+export function ExperimentForm({ trial, limits, services, start }: Props) {
   const id = useId();
   const [input, setInput] = useState(() => emptyInput(limits));
+  const [chosen, setChosen] = useState<string>();
   const [errors, setErrors] = useState<ExperimentErrors>({});
   const [refusal, setRefusal] = useState<string>();
   const [hasStarted, setHasStarted] = useState(false);
   const [pending, setPending] = useState(false);
+  const service = services === undefined ? undefined : (chosen ?? (services.length === 1 ? services[0]?.name : undefined) ?? '');
   // A second submit in the same tick does not see new state, so the guard is a ref.
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -31,7 +36,7 @@ export function ExperimentForm({ trial, limits, start }: Props) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (inFlight.current) return;
-    const built = buildExperiment(trial, input, limits);
+    const built = buildExperiment(trial, input, limits, service);
     setRefusal(undefined);
     setHasStarted(false);
     setErrors(built.ok ? {} : built.errors);
@@ -53,7 +58,7 @@ export function ExperimentForm({ trial, limits, start }: Props) {
     }
   }
 
-  const field = (name: ExperimentField, label: string, { hint, kind = 'text' }: { hint?: string; kind?: 'text' | 'number' | 'lines' } = {}) => {
+  const field = (name: Exclude<ExperimentField, 'service'>, label: string, { hint, kind = 'text' }: { hint?: string; kind?: 'text' | 'number' | 'lines' } = {}) => {
     const notes = [hint !== undefined && `${id}-${name}-hint`, errors[name] !== undefined && `${id}-${name}`].filter(Boolean).join(' ');
     const shared = {
       name,
@@ -75,6 +80,8 @@ export function ExperimentForm({ trial, limits, start }: Props) {
       </div>
     );
   };
+  const serviceNote = w.serviceNote(services?.find((s) => s.name === service)?.standing);
+  const serviceNotes = [serviceNote !== undefined && `${id}-service-note`, errors.service !== undefined && `${id}-service`].filter(Boolean).join(' ');
   const choice = (group: string, checked: boolean, change: Partial<ExperimentInput>, label: string) => (
     <label className="choice">
       <input type="radio" name={`${id}-${group}`} checked={checked} onChange={() => set(change)} />
@@ -83,6 +90,21 @@ export function ExperimentForm({ trial, limits, start }: Props) {
   );
   return (
     <form ref={form} className="card start-run experiment-form" aria-label={w.FORM_LABEL} onSubmit={submit} noValidate>
+      {services !== undefined && (
+        <div className="field">
+          <label>
+            {w.SERVICE_TITLE}
+            <select name="service" value={service} aria-invalid={errors.service !== undefined} aria-describedby={serviceNotes === '' ? undefined : serviceNotes} onChange={(e) => setChosen(e.target.value)}>
+              {services.length > 1 && <option value="">{CHOOSE_SERVICE}</option>}
+              {services.map((s) => (
+                <option key={s.name} value={s.name}>{w.serviceOption(s)}</option>
+              ))}
+            </select>
+          </label>
+          {serviceNote !== undefined && <span id={`${id}-service-note`} className="muted">{serviceNote}</span>}
+          {errors.service !== undefined && <span id={`${id}-service`} className="error" role="alert">{errors.service}</span>}
+        </div>
+      )}
       <fieldset>
         <legend>{w.WHAT_LEGEND}</legend>
         {choice('what', input.what === 'command', { what: 'command' }, w.DO_COMMAND)}
@@ -90,13 +112,13 @@ export function ExperimentForm({ trial, limits, start }: Props) {
       </fieldset>
       {input.what === 'command' ? (
         <>
-          {field('program', w.PROGRAM_LABEL, { hint: w.PROGRAM_HINT })}
+          {field('program', w.PROGRAM_LABEL, { hint: services === undefined ? w.PROGRAM_HINT : w.PROGRAM_HINT_IN_SERVICE })}
           {field('args', w.ARGS_LABEL, { hint: w.ARGS_HINT, kind: 'lines' })}
           {field('time', w.TIME_LABEL, { kind: 'number' })}
           {field('output', w.OUTPUT_LABEL, { kind: 'number' })}
         </>
       ) : (
-        field('path', w.PATH_LABEL, { hint: w.pathHint(limits.max_file_bytes) })
+        field('path', services === undefined ? w.PATH_LABEL : w.PATH_LABEL_IN_SERVICE, { hint: w.pathHint(limits.max_file_bytes) })
       )}
       <fieldset>
         <legend>{m.POINT_LEGEND}</legend>
@@ -105,7 +127,7 @@ export function ExperimentForm({ trial, limits, start }: Props) {
       </fieldset>
       {input.by === 'line' ? (
         <>
-          {field('text', m.TEXT_LABEL)}
+          {field('text', m.TEXT_LABEL, services === undefined ? {} : { hint: w.LINE_HINT_IN_PROJECT })}
           {field('occurrence', m.OCCURRENCE_LABEL, { kind: 'number' })}
         </>
       ) : (

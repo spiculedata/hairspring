@@ -45,7 +45,7 @@ export interface ExperimentList {
   readonly unreadable?: number;
 }
 
-export type StartExperiment = { readonly trial: number; readonly at: PointAt } & (
+export type StartExperiment = { readonly trial: number; readonly at: PointAt; /** Only for a Compose project, and needed there. */ readonly service?: string } & (
   | { readonly command: readonly string[]; readonly time_ms: number; readonly output_kib: number }
   | { readonly copy: string }
 );

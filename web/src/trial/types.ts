@@ -150,7 +150,7 @@ export interface TrialDetailResponse extends OutputPart {
   run_id: string;
   trial: TrialRow;
   /** `events` and `faults` only for a guest that runs several services. */
-  guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan };
+  guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan; /** How services ended; checked where it is read. */ ends?: unknown };
   /** The other services; the output fields above are then the test service's. Absent when there is one program. */
   output_services?: readonly ServiceOutput[];
   guest_note: string;

@@ -28,3 +28,11 @@ export const record = (change: Partial<Experiment> = {}): Experiment & { experim
   experiment: true,
   ...change,
 });
+
+/** The services of a made-up project, as `GET /api/targets` lists them: one job, two that stay, and the test. */
+export const SHOP_SERVICES = [
+  { name: 'migrate', networks: ['default'], after: [{ service: 'db', until: 'healthy' }] },
+  { name: 'db', networks: ['default'], after: [] },
+  { name: 'web', networks: ['default'], after: [{ service: 'migrate', until: 'completed' }] },
+  { name: 'check', networks: ['default'], after: [{ service: 'web', until: 'healthy' }], test: true },
+] as const;
