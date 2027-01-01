@@ -309,7 +309,9 @@ trials below what the program printed and what its properties reported. Runs sto
   a program wrote to the console itself (that line is not stored), or the trial did not end by its exit report: the VM
   died, or the time, the branches or the memory ran out. The last thing written may then never have reached the host. Each stream
   then ends with the line `[... some of this trial's output was lost, here or before ...]`, and the trial has
-  `output_incomplete: true` in the API.
+  `output_incomplete: true` in the API. In a Compose project a service whose log was longer than what is kept also has
+  `output_cut_at_ns`, the time from which on only its violations and properties were kept, as far as they fitted, and the trial's page says so. Of the passing
+  trials whose output would not be kept otherwise, the first five with such a cut keep theirs; the run's warning counts them all.
 - *Work operations:* the number that the program reports through an SDK, up to 9223372036854775807.
 - *Only what came after the save:* what a program with `checkpoint_at = "ready"` printed before it said `ready` is the same for
   every seed and is in no trial's output.

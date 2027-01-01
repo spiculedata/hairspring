@@ -270,6 +270,7 @@ fn a_kept_output_may_hold_other_services_and_say_that_more_was_lost() {
         stdout: b"half",
         stderr: b"",
         incomplete: true,
+        cut_at_ns: Some(7),
     };
     let mut report = one(1);
     report.output = Some(output_json(half, &[("db", half)]));

@@ -5,6 +5,7 @@ import type { OutputLine } from '../router';
 import { missingDetailText, OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
 import { AboutSection } from './AboutSection';
 import { rankedCaveats } from './caveats';
+import { CutLogs } from './CutLogs';
 import { failingProperties, laneRows } from './model';
 import { OutputViewer } from './OutputViewer';
 import type { TailState } from './OutputTail';
@@ -86,6 +87,7 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
         <h2 id="output-title" tabIndex={-1}>Output</h2>
         {services.length > 0 && onService !== undefined && <ServicePicker services={services} service={service} onService={onService} />}
         {happened && <p className="muted">{OUTPUT_HAS_NO_TIME}</p>}
+        <CutLogs detail={detail} />
         {part.output_incomplete === true && <p className="note">{OUTPUT_LOST}</p>}
         {streams.length > 0 ? (
           <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={shownLine} onDownload={onDownload} />

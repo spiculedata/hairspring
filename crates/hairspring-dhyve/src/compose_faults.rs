@@ -356,7 +356,7 @@ fn ends_with(fault: &Fault, event: &Event) -> bool {
 }
 
 /// `1.204 s`.
-fn seconds(ns: u64) -> String {
+pub(crate) fn seconds(ns: u64) -> String {
     format!("{}.{:03} s", ns / 1_000_000_000, ns / 1_000_000 % 1000)
 }
 

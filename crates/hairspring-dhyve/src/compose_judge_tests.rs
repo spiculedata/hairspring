@@ -219,6 +219,125 @@ fn a_trial_with_something_missing_is_never_a_pass() {
 }
 
 #[test]
+fn a_cut_log_of_another_service_does_not_cost_the_answer_when_its_reports_are_whole() {
+    let cut = "O1 a\nHS_CUT 1 1000000005\n";
+    assert_eq!(
+        verdict(&format!("{cut}O2 ok\nHS_EXIT 0 0\n")),
+        Verdict::Pass
+    );
+    let event = r#"O1 HAIRSPRING_EVENT {"v":1}"#;
+    for (body, says) in [
+        (
+            "HS_CUT 1 7\nO1 HAIRSPRING_VIOLATION: paid twice\nHS_EXIT 0 0\n",
+            "service web: paid twice",
+        ),
+        (
+            "HS_CUT 1 7\nHS_SVC_END 1 139\nHS_EVENT 2 9 end 1 139\nHS_EXIT 0 0\n",
+            "service web ended with code 139",
+        ),
+        (
+            "HS_CUT 1 7\nHS_SVC_OOM 1 limit 1 100\nHS_EXIT 0 0\n",
+            "service web used all the memory",
+        ),
+        (
+            "HS_CUT 1 7\nHS_EXIT 3 0\n",
+            "service check ended with code 3",
+        ),
+        (
+            "HS_CUT 2 7\nHS_EXIT 3 0\n",
+            "service check ended with code 3",
+        ),
+    ] {
+        let said = finding(verdict(body));
+        assert!(said.contains(says), "{body}: {said}");
+    }
+    for (body, says) in [
+        (
+            "HS_CUT 2 7\nHS_EXIT 0 0\n".to_string(),
+            "service check wrote more output",
+        ),
+        (
+            "HS_CUT 1\nHS_EXIT 0 0\n".to_string(),
+            "service web wrote more output",
+        ),
+        (
+            "HS_CUT 1 7\nHS_LOST 1\nHS_EXIT 0 0\n".to_string(),
+            "a report of service web",
+        ),
+        (
+            "HS_LOST 2\nHS_CUT 2 7\nHS_EXIT 0 0\n".to_string(),
+            "a report of service check",
+        ),
+        (
+            format!("HS_CUT 1 7\n{event}\nHS_EXIT 0 0\n"),
+            "events of service web",
+        ),
+        (
+            "HS_CUT 1 7\nO1+ half\nHS_EXIT 0 0\n".to_string(),
+            "could not be read back",
+        ),
+        (
+            "HS_CUT 1 7\nHS_OOM\nHS_EXIT 0 0\n".to_string(),
+            "ran out of memory",
+        ),
+    ] {
+        let said = unclear(verdict(&body));
+        assert!(said.contains(says), "{body}: {said}");
+    }
+    let no_exit = judged_at("HS_CUT 1 7\n", false, LogEnd::Unchecked);
+    assert_eq!(no_exit.unwrap_err().kind, InfraKind::NoExitStatus);
+    let late = judged_at("HS_CUT 1 7\n", true, LogEnd::Unchecked).unwrap();
+    assert!(matches!(late.verdict, Verdict::Hang(_)));
+    unclear(
+        judged_at("HS_CUT 1 7\n", false, LogEnd::BranchLimit)
+            .unwrap()
+            .verdict,
+    );
+}
+
+#[test]
+fn a_bundle_says_whose_log_was_cut_and_from_when() {
+    let body = "O1 the last that was kept\nHS_CUT 1 1500000005\nHS_SVC_END 1 1\nHS_EVENT 2 1600000005 end 1 1\nHS_CUT 0\nHS_EXIT 0 0\n";
+    let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n{body}");
+    let judged = judged_at(body, false, LogEnd::Exit(0)).unwrap();
+    let params = shop().bundle_params(Some(&parse(text.as_bytes(), false)), 0, &judged);
+    let of = |key: &str| {
+        params
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(
+        of("service_output_cut.web"),
+        Some("from 1.500 s of the test on, except reports")
+    );
+    assert_eq!(
+        of("service_output_cut.db"),
+        Some("from a moment that is not known, and no reports were kept after it")
+    );
+    assert_eq!(of("service_output_cut.check"), None);
+    let said = finding(judged.verdict);
+    assert!(
+        said.contains("running: \"the last that was kept\" (its output was cut)"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_finding_never_says_that_reports_were_kept_when_one_was_lost() {
+    let body = "HS_CUT 1 1500000005\nHS_LOST 1\nHS_EXIT 3 0\n";
+    let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n{body}");
+    let judged = judged_at(body, false, LogEnd::Unchecked).unwrap();
+    let params = shop().bundle_params(Some(&parse(text.as_bytes(), false)), 0, &judged);
+    finding(judged.verdict);
+    let said = params.iter().find(|(k, _)| k == "service_output_cut.web");
+    assert_eq!(
+        said.unwrap().1,
+        "from 1.500 s of the test on, and some of its reports after that were lost too"
+    );
+}
+
+#[test]
 fn a_test_that_could_not_be_started_is_an_error_and_not_a_finding() {
     let body = "HS_SVC_FAIL 2 exec 8\nHS_LAUNCH_FAIL service-setup 8\n";
     let judged = judged_at(body, false, LogEnd::Unchecked).unwrap();

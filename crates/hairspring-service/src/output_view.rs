@@ -18,6 +18,7 @@ pub(crate) struct OutputMeta {
     pub streams: Vec<&'static str>,
     pub omitted: OmittedBytes,
     pub incomplete: bool,
+    pub cut_at_ns: Option<u64>,
     pub services: Vec<ServiceOutput>,
     pub schedule: Option<ScheduleView>,
     pub ends: Option<Value>,
@@ -73,6 +74,7 @@ fn service(part: &Part) -> Option<ServiceOutput> {
         output_streams: streams(part),
         output_omitted_bytes: omitted(part),
         output_incomplete: part.is_incomplete(),
+        output_cut_at_ns: part.cut_at_ns(),
     })
 }
 
@@ -90,6 +92,7 @@ impl OutputMeta {
             streams: streams(main),
             omitted: omitted(main),
             incomplete: main.is_incomplete(),
+            cut_at_ns: main.cut_at_ns(),
             services: parts.iter().filter_map(service).collect(),
             schedule: v.get("schedule").and_then(schedule),
             ends: v.get(ENDS_KEY).filter(|e| are_ends(e)).cloned(),

@@ -107,6 +107,10 @@
 - `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
   what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
   `docs/api.md`.
+- Experimental, off by default: a seed of a Compose project keeps its answer when the log of a service beside the test was longer than what is kept.
+  The run, the finding's bundle and the trial's page say whose log was cut and from when. After a cut violations and properties are still kept, in a small room of their own. That room comes out of the
+  quarter that the services share, so a service that writes more than its own part can be cut a little earlier; the parts that the test and each service are sure of are as large as before. When a violation or property is lost, or the test's own output is cut, a seed without a finding has no answer, as before. This changes the guest image for Compose projects, so
+  **seeds found with the earlier image do not carry over to it**; an earlier image is judged as before. Upgrade the server before its workers. See `docs/experimental-compose.md`.
 - Experimental, off by default: `hairspring test --faults LEVEL`, or a `faults` table in a target of `kind = "compose"`, restarts, pauses and
   cuts off services while the test runs. The kinds `kill`, which stops a service for the rest of a trial, and `delay` and `loss`, which make packets to a service late or lose some, and `clock`, which sets the date and time of the whole guest wrong for a while, have to be asked for. Each seed has its own faults, always the same ones, and they are kept with the trial and named in
   a finding's bundle. The test can ask for a time without faults (`/dev/hs/faults`), for example before its last check, and with

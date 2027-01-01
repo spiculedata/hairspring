@@ -262,6 +262,9 @@ pub struct ServiceOutput {
     pub output_omitted_bytes: OmittedBytes,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_incomplete: bool,
+    /// From when on nothing but reports was kept, in nanoseconds since the start of the test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_cut_at_ns: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -274,6 +277,9 @@ pub struct TrialDetail {
     /// Output was or may have been lost before the host had it, nobody knows how much. Left out when that is not so.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_incomplete: bool,
+    /// From when on nothing but reports was kept, in nanoseconds since the start of the test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_cut_at_ns: Option<u64>,
     /// The other services of a guest that runs several; the three fields above are then the test service's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub output_services: Vec<ServiceOutput>,

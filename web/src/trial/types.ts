@@ -138,6 +138,8 @@ export interface OutputPart {
   output_omitted_bytes: { stdout: number; stderr: number };
   /** Output was or may have been lost before it was recorded, nobody knows how much. */
   output_incomplete?: boolean;
+  /** From when on nothing but reports was kept, in nanoseconds since the start of the test. */
+  output_cut_at_ns?: number;
 }
 
 /** One other service of a guest that runs several. Its name is untrusted. */

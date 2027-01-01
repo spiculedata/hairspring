@@ -104,37 +104,128 @@ int hs_health_result(const hs_service *s, unsigned *failures, long long since_st
 	return *failures >= s->health_retries ? -1 : 0;
 }
 
+#define REPORTS_MAX (4u * 1024u)
+#define REPORTS_ALL (32u * 1024u)
+#define STREAMS 3
+
+static const char TAG[STREAMS + 1] = "OEH";
+
+enum { BETWEEN = 0, IN_TEXT, IN_REPORT, DROPPED }; /* DROPPED: in a line whose rest is not written */
+
 void hs_share_init(hs_share *sh, int nservices, int test)
 {
+	size_t left = HS_SHARE_TOTAL;
+	size_t each = REPORTS_ALL / (size_t)nservices;
 	int i;
 
-	memset(sh, 0, sizeof(*sh));
-	if (nservices < 2) {
-		sh->own[test] = HS_SHARE_TOTAL;
-		return;
+	for (i = 0; i < nservices; i++) {
+		sh->reports[i] = each < REPORTS_MAX ? each : REPORTS_MAX;
+		sh->own[i] = i == test ? HS_SHARE_TOTAL / 2 : HS_SHARE_TOTAL / 4 / (size_t)(nservices - 1);
+		left -= sh->reports[i] + sh->own[i];
+		sh->cut[i] = sh->lost[i] = 0;
 	}
-	for (i = 0; i < nservices; i++)
-		sh->own[i] = i == test ? HS_SHARE_TOTAL / 2 : HS_SHARE_TOTAL / 4 / (unsigned)(nservices - 1);
-	sh->pool = HS_SHARE_TOTAL / 4;
+	sh->pool = left;
 }
 
-int hs_share_take(hs_share *sh, int service, size_t len)
+static int goes_on(const char *frame, size_t len)
 {
-	size_t *own = &sh->own[service];
+	return len > 1 && frame[1] == '+';
+}
 
-	if (sh->cut[service])
-		return 0;
-	if (len > *own + sh->pool) {
-		sh->cut[service] = 1;
-		return 0;
+/* Whether the line that begins with this frame is one that the host could read as a report: one of the words after blanks. An escaped
+ * byte counts as a blank, because some blanks are written so. A line that goes on may have its word, or the end of it, in the next frame. */
+static int is_report(const char *frame, size_t len)
+{
+	static const char *const WORD[] = {"HAIRSPRING_VIOLATION", "ANTHILL_VIOLATION", "HAIRSPRING_EVENT"};
+	size_t at = goes_on(frame, len) ? 2 : 1;
+	size_t i;
+
+	while (at < len) {
+		if (frame[at] == ' ' || frame[at] == '\t')
+			at++;
+		else if (frame[at] == '\\' && at + 3 < len && frame[at + 1] == 'x')
+			at += 4;
+		else
+			break;
 	}
-	if (len <= *own) {
-		*own -= len;
+	for (i = 0; i < sizeof(WORD) / sizeof(WORD[0]); i++) {
+		size_t want = strlen(WORD[i]);
+		size_t have = len > at ? len - at : 0;
+
+		if (have < want ? goes_on(frame, len) && memcmp(frame + at, WORD[i], have) == 0 : memcmp(frame + at, WORD[i], want) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* Gives up the lines that are in state `in`, and says which streams have one to end. */
+static unsigned close_lines(unsigned char *at, int in)
+{
+	unsigned out = 0;
+	int k;
+
+	for (k = 0; k < STREAMS; k++) {
+		if (at[k] == in) {
+			out |= HS_CLOSE_O << k;
+			at[k] = DROPPED;
+		}
+	}
+	return out;
+}
+
+static int take(hs_share *sh, int n, size_t bytes)
+{
+	size_t *own = &sh->own[n];
+
+	if (sh->cut[n] || bytes > *own + sh->pool)
+		return 0;
+	if (bytes <= *own) {
+		*own -= bytes;
 	} else {
-		sh->pool -= len - *own;
+		sh->pool -= bytes - *own;
 		*own = 0;
 	}
 	return 1;
+}
+
+static int take_report(hs_share *sh, int n, size_t bytes)
+{
+	if (sh->lost[n] || bytes > sh->reports[n])
+		return 0;
+	sh->reports[n] -= bytes;
+	return 1;
+}
+
+unsigned hs_share_frame(hs_share *sh, int n, const char *frame, size_t len, size_t bytes)
+{
+	int k = (int)(strchr(TAG, frame[0]) - TAG);
+	unsigned char *at = sh->at[n];
+	int line = at[k];
+	unsigned out = 0;
+
+	if (line == BETWEEN)
+		line = frame[0] != 'H' && is_report(frame, len) ? IN_REPORT : IN_TEXT;
+	if (line == DROPPED && !sh->cut[n])
+		line = IN_TEXT; /* it was cut before the save, and what comes after it is shown */
+	if (take(sh, n, bytes)) {
+		out = HS_TAKE;
+	} else {
+		if (!sh->cut[n]) {
+			sh->cut[n] = 1;
+			out = HS_CUT_NOW | close_lines(at, IN_TEXT);
+		}
+		if (line == IN_REPORT && take_report(sh, n, bytes)) {
+			out |= HS_TAKE;
+		} else {
+			if (line == IN_REPORT && !sh->lost[n]) {
+				sh->lost[n] = 1;
+				out |= HS_LOST_NOW | close_lines(at, IN_REPORT);
+			}
+			line = DROPPED;
+		}
+	}
+	at[k] = (unsigned char)(goes_on(frame, len) ? line : BETWEEN);
+	return out;
 }
 
 static int count_after(const char *text, const char *name, long long *out)

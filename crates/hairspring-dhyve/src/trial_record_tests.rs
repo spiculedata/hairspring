@@ -3,7 +3,9 @@ use super::*;
 use crate::runlog::LogEnd;
 use crate::serial::parse;
 use crate::user_judge::judge_user_log;
-use hairspring_engine::kept_output::{INCOMPLETE_KEY, INCOMPLETE_NOTE, OUTPUT_STREAM_BYTES};
+use hairspring_engine::kept_output::{
+    CUT_AT_KEY, INCOMPLETE_KEY, INCOMPLETE_NOTE, OUTPUT_STREAM_BYTES,
+};
 use hairspring_engine::verdict::Verdict;
 use serde_json::Value;
 
@@ -89,6 +91,28 @@ fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() 
         serde_json::json!([{"name": "db", "code": 1}, {"name": "check", "code": 0}])
     );
     assert_eq!(services[1][INCOMPLETE_KEY], true);
+
+    assert!(
+        services[1].get(CUT_AT_KEY).is_none(),
+        "an older guest does not say when"
+    );
+    let console =
+        "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 50 start 2 -\nO1 a\nHS_CUT 1 70\nHS_EXIT 0 0\n";
+    let serial = parse(console.as_bytes(), false);
+    let evidence = Evidence {
+        serial: Some(&serial),
+        ..evidence
+    };
+    // Of the passes that no other rule keeps, the first with a cut log are kept, so that a page can show it.
+    let v = output(&Records::default().row(5000, 7, PASS, "", 5, &evidence));
+    assert_eq!(
+        (
+            &v["services"][1][CUT_AT_KEY],
+            &v["services"][1][INCOMPLETE_KEY]
+        ),
+        (&20.into(), &true.into())
+    );
+    assert!(v["services"][0].get(CUT_AT_KEY).is_none() && v.get(INCOMPLETE_KEY).is_none());
 
     project.is_job[1] = true;
     let ends = |console: &str| {
@@ -363,6 +387,30 @@ fn only_some_passing_trials_keep_their_output() {
     assert!(row.output.is_none() && row.detail.is_none());
     assert_eq!(row.exit_code, Some(0), "how it ended is always there");
     assert!(row_of(records, 32, 300, PASS, "O a\n").output.is_some());
+}
+
+#[test]
+fn passes_with_a_cut_log_leave_the_runs_allowance_to_a_late_finding() {
+    let project = crate::compose_judge::tests::shop();
+    let noise = format!("O1 {}\n", "x".repeat(999)).repeat(16);
+    let console = format!(
+        "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 50 start 2 -\n{noise}HS_CUT 1 70\nHS_EXIT 0 0\n"
+    );
+    let serial = parse(console.as_bytes(), false);
+    let evidence = Evidence {
+        judged: &judged(0),
+        serial: Some(&serial),
+        framed: false,
+        project: Some(&project),
+    };
+    let mut records = Records::default();
+    let mut row = |seq: u64, verdict| records.row(seq, 100 * seq + 7, verdict, "", 5, &evidence);
+    let size = row(0, PASS).output.unwrap().len() as u64;
+    let trials = MAX_KEPT_BYTES_IN_MEMORY / size + 100;
+    let kept = (40..40 + trials).filter(|seq| row(*seq, PASS).output.is_some());
+    assert_eq!(kept.count(), 5);
+    let finding = row(trials + 40, ReportedVerdict::Violation);
+    assert!(finding.output.is_some() && !finding.kept_dropped);
 }
 
 #[test]

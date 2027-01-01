@@ -59,6 +59,22 @@ describe('the output of a trial with several services', () => {
     expect(outputs.at(-1)).toContain('service=1');
   });
 
+  it('says whose log was cut and from when, whichever service is shown', async () => {
+    const cut = { output_incomplete: true, output_cut_at_ns: 4_807_000_005 };
+    serve({ ...detail(), output_services: [service(1, `db${CH.ESC}`, cut), service(2, 'web')] });
+    mount('');
+    await screen.findAllByText('second of test');
+    const said = () => document.querySelector('.cut-logs')?.textContent ?? '';
+    expect(said()).toContain('The log of db\\u{1B} was cut at 4.807 s of the test');
+    expect(said()).not.toContain('web');
+    fireEvent.change(screen.getByLabelText('Service'), { target: { value: '1' } });
+    await screen.findAllByText('second of 1');
+    expect(said()).toContain('4.807 s');
+    expect(said()).toContain('as far as they fitted');
+    // The cut need not be all that is missing, so the general note stays.
+    expect(screen.getByText(/Some of this output was or may have been lost/)).toBeTruthy();
+  });
+
   it('opens at a line of the service that the address names', async () => {
     serve(several());
     mount('?stream=stderr&line=2&service=2');

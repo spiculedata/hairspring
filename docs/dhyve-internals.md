@@ -382,11 +382,29 @@ finding out of `HS_SVC_END`. All processes are killed at the end, and `HS_EXIT` 
 | `HS_SVC_END <n> <code>` | it ended by itself; never the test service |
 | `HS_SVC_OOM <n> guest` | a process of it was killed because the whole guest was short of memory |
 | `HS_SVC_OOM <n> limit <files> <limit>` | a process of it was killed at its own limit. In bytes: its files, read right after the kill, and the limit. At most ten `HS_SVC_OOM` lines for a service before the save and ten after it; the first kill with files above a tenth of the limit is always said |
-| `HS_CUT <n>` | its output is cut from here on |
+| `HS_CUT <n> <time_ns>` | its output is cut from here on, except for reports (below) |
+| `HS_LOST <n>` | a report of it did not fit the room for reports either, and no more of its output is kept |
 | `HS_EVENT <seq> <time_ns> <kind> <n or n/network> <detail>` | something happened after the save: `start`, `end`, `stop`, `cut`, `heal`, `healthy`, `unhealthy` |
 | `HS_SVC_FAIL <n> <what> <number>`, then `HS_LAUNCH_FAIL <stage> <number>` | the start failed and no seed was run |
 
-A trial's 512 KiB of console output are shared out: half for the test service, a quarter split evenly between the others, and a quarter for whoever needs more.
+A trial's 512 KiB of console output are shared out when it starts:
+
+- half for the test service. No other service can use it, also when the test leaves it empty;
+- a quarter split evenly between the other services. No one else can take a service's part, so one that keeps within it is never cut, however much its neighbours write;
+- a quarter for reports and for whoever needs more. Each service, the test too, has 4 KiB of it for reports after a cut, or an even part of 32 KiB when there are more than eight.
+  The rest goes to whoever needs more than its own part, in the order in which the supervisor reads the output. With three services beside the test
+  that is 112 KiB, and with the test alone all but its room for reports.
+
+The room for reports makes the shared quarter smaller than in earlier images, by 8 KiB for two services and by 32 KiB at most. A service that wrote more than its own part can therefore be cut a little earlier.
+
+What a service gets depends only on what the services wrote and in which order the supervisor read it, never on the host.
+
+A *report* is a line of standard output or standard error that begins, after blanks, with `HAIRSPRING_VIOLATION`, `ANTHILL_VIOLATION` or `HAIRSPRING_EVENT`.
+After a cut only reports are kept. A line that the cut falls in is ended there, so that a report after it stands on a line of its own. How a service
+ended, its memory kills and the events are lines of the supervisor: they count against no share and come after a cut as well.
+
+An image from before these rules writes `HS_CUT <n>` without a time and keeps nothing after it. The host goes by the form of the line: without the time, the seed has
+no answer, whichever service was cut. A host from before these rules does not know the new lines, and gives no answer either.
 
 **Whose memory it was.** The kernel counts how often a service met its own limit, and how many of its processes were killed for whatever
 reason. No more kills are called the service's own than times it met its limit; the rest are the guest's. The kernel's log is asked too, because

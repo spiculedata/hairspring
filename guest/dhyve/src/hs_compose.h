@@ -30,20 +30,36 @@ int hs_all_up(const hs_plan *p, const hs_state *st);
  * 1 healthy, 0 go on, -1 the retries are used up. */
 int hs_health_result(const hs_service *s, unsigned *failures, long long since_start_ms, int code);
 
-/* ---- output: a trial's console bytes, shared out so that no service can use up the test's words ---- */
+/* ---- output: a trial's console bytes, shared out so that no service can use up another's words ----
+ *
+ * What a service gets depends only on what the services wrote, in the order in which the supervisor read it. */
 
 #define HS_SHARE_TOTAL (512u * 1024u)
 
 typedef struct {
-	size_t own[HS_PLAN_SERVICES]; /* what is left of each service's own part */
-	size_t pool;                  /* what is left for whoever needs more */
+	size_t own[HS_PLAN_SERVICES];     /* what is left of each service's own part, which no other can take */
+	size_t reports[HS_PLAN_SERVICES]; /* what is left of its room for reports after a cut */
+	size_t pool;                      /* what is promised to nobody, for whoever needs more */
 	unsigned char cut[HS_PLAN_SERVICES];
+	unsigned char lost[HS_PLAN_SERVICES];  /* a report of it did not fit either */
+	unsigned char at[HS_PLAN_SERVICES][3]; /* of its streams O, E and H: between two lines, or in which kind of line */
 } hs_share;
 
-/* Half for the test, a quarter split evenly between the other services, a quarter for whoever needs more. */
+/* Half for the test, a quarter split evenly between the other services, and a quarter for whoever needs more. Of the last quarter each
+ * service, the test too, has up to 4 KiB for its reports. Zero the whole before the first time. Later it gives new shares, and keeps what line each stream is in. */
 void hs_share_init(hs_share *sh, int nservices, int test);
-/* 1 take it, 0 it does not fit: that service is cut from here on. */
-int hs_share_take(hs_share *sh, int service, size_t len);
+
+/* What to do with a frame of hs_frame.h. */
+#define HS_TAKE 1u     /* write it */
+#define HS_CUT_NOW 2u  /* first say that the service is cut from here on */
+#define HS_LOST_NOW 4u /* say that a report of it was lost */
+#define HS_CLOSE_O 8u  /* before all of that, end the line that stream O, E or H is in: its rest will not come */
+#define HS_CLOSE_E 16u
+#define HS_CLOSE_H 32u
+
+/* `frame` of a service, which takes `bytes` on the console. After a cut only reports are taken: lines of O or E that the host could read
+ * as a violation or as an SDK's event. When in doubt a line counts as one. */
+unsigned hs_share_frame(hs_share *sh, int service, const char *frame, size_t len, size_t bytes);
 
 /* ---- memory kills ---- */
 

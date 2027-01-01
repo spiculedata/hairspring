@@ -249,10 +249,12 @@ the project.
 | A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
 | The whole guest ran out of memory | no answer: raise `memory_mib` |
 | The branches of `branch_limit` or the time were used up | no answer |
-| A service wrote more output than is kept | no answer: make it print less, for example with a higher log level or shorter stack traces. A failure it reported could be in the part that was lost. The text of a run gives such a reason, how many seeds have it and the first of them |
+| The test wrote more output than is kept | no answer, unless the seed has a finding: make it print less, for example with a higher log level or shorter stack traces. The text of a run gives the reason, how many seeds have it and the first of them |
+| Another service wrote more output than is kept | the seed keeps its answer, and the run says whose log was cut, in how many seeds and from when. Violations, properties and how the service ended are still seen |
+| A violation or property of a service did not fit after such a cut, or the guest image is an older one that keeps none | no answer, unless the seed has a finding: make the service print less |
 
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
-has its last lines (`service_output.NAME`). For the test it says `not known` when the
+has its last lines (`service_output.NAME`). When a log was cut, `service_output_cut.NAME` says from when and whether reports were lost too, and the last lines are the last that were kept. For the test it says `not known` when the
 trial did not end in the way that the test reported. What packing left out or changed is repeated beside the finding, because it can be the reason for it.
 
 ### Other seeds from a moment of a trial

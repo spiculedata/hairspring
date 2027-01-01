@@ -49,6 +49,8 @@ struct Streams {
     /// a line on the console was not the program's in a frame, or the program did not end in a way that is believed, so
     /// what it wrote last may never have reached the console.
     incomplete: bool,
+    /// When the guest stopped keeping it, in nanoseconds since the start of the test, when it says so.
+    cut_at_ns: Option<u64>,
 }
 
 impl Streams {
@@ -57,6 +59,7 @@ impl Streams {
             stdout: &self.stdout,
             stderr: &self.stderr,
             incomplete: self.incomplete,
+            cut_at_ns: self.cut_at_ns,
         }
     }
 }
@@ -85,6 +88,7 @@ fn read<'a>(serial: &Serial, evidence: &Evidence<'a>) -> Read<'a> {
                 stdout: stream(&serial.lines),
                 stderr: Vec::new(),
                 incomplete: cut_short,
+                cut_at_ns: None,
             },
             services: Vec::new(),
             ends: None,
@@ -100,6 +104,7 @@ fn read<'a>(serial: &Serial, evidence: &Evidence<'a>) -> Read<'a> {
                 || marks_of(&serial.lines).cut
                 || decoded.malformed > 0
                 || has_stray_line(&serial.lines, true),
+            cut_at_ns: None,
         },
         services: Vec::new(),
         ends: None,
@@ -145,19 +150,20 @@ fn read_services<'a>(
     cut_short: bool,
 ) -> Read<'a> {
     let log = ComposeLog::of_trial(&serial.lines, project.names.len());
-    let streams = |service: &ServiceLog| Streams {
+    let streams = |n: usize, service: &ServiceLog| Streams {
         stdout: stream(&service.stdout),
         stderr: stream(&service.stderr),
+        cut_at_ns: log.cut_at_ns(n),
         // A frame that cannot be read back does not say for certain whose it was.
-        incomplete: cut_short || service.cut || log.malformed > 0 || log.has_stray,
+        incomplete: cut_short || service.cut.is_some() || log.malformed > 0 || log.has_stray,
     };
     let others = project.names.iter().zip(&log.services).enumerate();
     Read {
         props: props_of_lines(&log.services[project.test].output),
-        main: streams(&log.services[project.test]),
+        main: streams(project.test, &log.services[project.test]),
         services: others
             .filter(|(n, _)| *n != project.test)
-            .map(|(_, (name, service))| (name.as_str(), streams(service)))
+            .map(|(n, (name, service))| (name.as_str(), streams(n, service)))
             .collect(),
         ends: ends(serial, judged, &log, project),
     }
@@ -191,12 +197,17 @@ fn has_events(props: &TrialProps) -> bool {
     *props != TrialProps::default()
 }
 
+/// Of the passing trials that no other rule keeps, this many with a cut log keep their output, so that a page shows what the run's warning counts.
+/// No more, because a service that prints much in every seed would use up the allowance that a later finding needs.
+const CUT_PASSES_KEPT: u64 = 5;
+
 /// Makes the records of one run's trials, in judging order.
 pub(crate) struct Records {
     in_rates: bool,
     catalog: RunCatalog,
     kept_bytes: u64,
     digest_bytes: u64,
+    cut_passes_kept: u64,
 }
 
 impl Default for Records {
@@ -217,6 +228,7 @@ impl Records {
             catalog: RunCatalog::new(),
             kept_bytes: 0,
             digest_bytes: 0,
+            cut_passes_kept: 0,
         }
     }
 
@@ -247,7 +259,11 @@ impl Records {
             &read.props,
         );
         if !keeps_detail(seq, seed, verdict, read.props.is_degraded()) {
-            return counted;
+            let is_cut = read.services.iter().any(|(_, s)| s.cut_at_ns.is_some());
+            if !is_cut || self.cut_passes_kept >= CUT_PASSES_KEPT {
+                return counted;
+            }
+            self.cut_passes_kept += 1;
         }
         let happenings = evidence.project.map(|p| p.happenings(seed, serial));
         let others = read.services.iter();
