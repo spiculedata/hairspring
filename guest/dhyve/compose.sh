@@ -3,7 +3,7 @@
 
 # hs-supervise: its sources in src/, and the switches that hs-launch is built without.
 SUPERVISE_SOURCES="hs_supervise.c hs_plan.c hs_compose.c hs_box.c hs_filter.c hs_net.c hs_copy.c hs_rng.c hs_frame.c hs_args.c hs_root.c hs_tree.c
-hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hs_preempt.c hsctl3_core.c hsctl3_real.c"
+hs_ready.c hs_fields.c hs_console.c hs_pump.c hs_oom.c hs_ready_run.c hs_autogroup.c hs_preempt.c hs_seedfile.c hsctl3_core.c hsctl3_real.c"
 SUPERVISE_DEFS="-DHS_PREEMPT_SKIP -DHS_TREE_SHARED"
 
 # The modules of the pinned kernel (6.17.0-42.42), compressed as they are in the package: the kernel unpacks and checks them. The same

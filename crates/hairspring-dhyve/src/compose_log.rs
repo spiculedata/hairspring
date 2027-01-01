@@ -103,7 +103,7 @@ pub(crate) struct ComposeLog {
 }
 
 /// A frame: the letter, the service, whether the line goes on in the next one, and the text.
-fn frame_of(line: &[u8], services: usize) -> Option<(u8, usize, bool, &[u8])> {
+pub(crate) fn frame_of(line: &[u8], services: usize) -> Option<(u8, usize, bool, &[u8])> {
     let (letter, rest) = line.split_first()?;
     if !matches!(letter, b'O' | b'E' | b'H') {
         return None;

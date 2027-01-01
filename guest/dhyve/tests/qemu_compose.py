@@ -473,6 +473,35 @@ def no_io_ports_for_what_starts_after_the_save(a):
 
 
 @case
+def the_seed_is_a_file_in_every_service(a):
+    # with a /run of its own, a read-only root, another user, and started again in the trial
+    look = "cat /run/hairspring/seed; (echo 1 > /run/hairspring/seed) 2>/dev/null || echo kept; "
+    r = boot(a, "seed-file", plan([], [
+        service("web", sh(look + FOREVER), mounts=["tmpfs /run - 0755 rw"], readonly=True),
+        service("check", sh(look + "sleep 4"), test=True, user=(1000, 1000)),
+    ]), [a.image], seed=77, cmdline="HS_SUPERVISE_TEST=restart:0:1000:2000")
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["0", "kept", "77", "kept"] and c.of(1) == ["77", "kept"], dict(r, out=[c.of(0), c.of(1)])
+
+
+@case
+def a_read_only_run_without_a_folder_for_the_seed(a):
+    r = boot(a, "run-readonly", plan([], [service("check", ["true"], test=True, mounts=["bind 0 /run ro"])]), [a.image], binds=[Tree().file("x", "")])
+    c = r["console"]
+    return no_start(c, "service-setup 30") and c.our("HS_SVC_FAIL") == ["HS_SVC_FAIL 0 run-readonly 30"], dict(r, out=c.our("HS_"))
+
+
+@case
+def a_read_only_run_with_a_folder_for_the_seed(a):
+    # what the host tells the user to do when the folder is missing
+    look = "cat /run/hairspring/seed; ls /run; (echo 1 > /run/x) 2>/dev/null || echo kept"
+    r = boot(a, "run-readonly-folder", plan([], [service("check", sh(look), test=True, mounts=["bind 0 /run ro"])]), [a.image],
+             seed=77, binds=[Tree().file("x", "").dir("hairspring")])
+    c = r["console"]
+    return ended(c, 0) and c.of(0) == ["77", "hairspring", "x", "kept"], dict(r, out=c.of(0))
+
+
+@case
 def a_mount_on_etc_hides_no_names(a):
     # both services have the same volume on /etc, and each still has its own names; a file that the plan puts on /etc/hosts itself stays
     look = "cat /etc/hostname; tail -n 1 /etc/hosts; ping -c1 -W3 svc >/dev/null && echo found"
@@ -782,10 +811,11 @@ def a_cut_outlasts_a_restart(a):
 
 @case
 def not_healthy_after_a_restart(a):
-    # it is said, with the check's last words, and the test goes on
+    # it is said, with the check's last words, and the test goes on. What counts is the check's answer, not how soon it comes: with a
+    # limit of 1 s it was cut off once on a busy computer.
     r = boot(a, "unhealthy-again", plan([], [
-        service("svc", sh("echo x >> /count; " + FOREVER), health=(1000, 2, 0, sh("n=$(wc -l < /count); echo start $n; test $n = 1"))),
-        service("check", sh("sleep 12; echo done"), test=True),
+        service("svc", sh("echo x >> /count; " + FOREVER), health=(10000, 2, 0, sh("n=$(wc -l < /count); echo start $n; test $n = 1"))),
+        service("check", sh("sleep 30; echo done"), test=True),
     ]), [a.image], cmdline="HS_SUPERVISE_TEST=restart:0:500:1000")
     c = r["console"]
     return (ended(c, 0) and c.of(1) == ["done"] and c.of(0, "H") == ["start 2"]

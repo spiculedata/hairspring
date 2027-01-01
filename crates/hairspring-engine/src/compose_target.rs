@@ -28,7 +28,6 @@ fn foreign_key(raw: &RawTarget) -> Option<&'static str> {
         (raw.parallelism.is_some_and(|n| n != 1), "parallelism"),
         (raw.pass_env.is_some(), "pass_env"),
         (raw.checkpoint_at.is_some(), "checkpoint_at"),
-        (raw.branch_points.is_some(), "branch_points"),
     ]
     .into_iter()
     .find_map(|(is_set, key)| is_set.then_some(key))
@@ -54,7 +53,6 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
     if let Some(key) = foreign_key(&raw) {
         return Err(refuse(match key {
             "checkpoint_at" => "`checkpoint_at` is not a choice for kind = \"compose\": every seed starts from the services once they are ready".into(),
-            "branch_points" => "`branch_points` is not there yet for kind = \"compose\": no other seeds can be run from a moment inside one of its trials".into(),
             "parallelism" => "`parallelism` is not used by the `dhyve` backend, so it must be 1".into(),
             _ => format!("`{key}` is not used by kind = \"compose\"; the pack holds what each service runs"),
         }));
@@ -80,5 +78,6 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
             .ready_timeout_secs
             .and_then(|s| u16::try_from(s).ok())
             .and_then(NonZeroU16::new),
+        branch_points: raw.branch_points.unwrap_or_default(),
     })
 }

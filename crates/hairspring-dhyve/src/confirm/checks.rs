@@ -632,6 +632,7 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
         TargetKind::Compose {
             memory_mib,
             branch_limit,
+            branch_points,
             // Another backend is refused before this.
             backend: _,
             // The project, which is what a fixed build changes.
@@ -642,6 +643,7 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
         } => Some(vec![
             ("memory", format!("{memory_mib:?}")),
             ("branch limit", format!("{branch_limit:?}")),
+            ("`branch_points` setting", branch_points.to_string()),
         ]),
         TargetKind::Sim { .. } | TargetKind::Wasm { .. } => None,
     }

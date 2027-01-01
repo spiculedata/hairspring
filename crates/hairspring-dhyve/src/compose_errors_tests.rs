@@ -73,6 +73,13 @@ fn other_ends_of_the_start_say_what_happened_and_that_it_is_no_finding() {
             "its /etc cannot be written to",
         ),
         (
+            [
+                "HS_SVC_FAIL 0 run-readonly 30",
+                "HS_LAUNCH_FAIL service-setup 30",
+            ],
+            "Make an empty folder `hairspring` part of what is mounted there",
+        ),
+        (
             ["", "HS_LAUNCH_FAIL plan-key 7"],
             "(stage plan-key, line 7)",
         ),

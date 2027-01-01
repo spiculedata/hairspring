@@ -158,7 +158,7 @@ fn rig(cfg: ServerConfig, remote: bool) -> Rig {
 }
 
 const COMPOSE: &str =
-    "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/shop.hspack\"\n";
+    "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/shop.hspack\"\nbranch_points = true\n";
 
 fn rig_of(cfg: ServerConfig, remote: bool, compose: bool) -> Rig {
     let (go, held) = channel();
@@ -545,7 +545,7 @@ fn what_is_too_large_too_long_or_unknown_is_refused_before_it_is_recorded() {
     assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
 }
 
-/// With a reason of its own, so that it stays refused when such a project can be branched from.
+/// With a reason of its own, because such a project can be branched from.
 #[test]
 fn a_compose_project_is_refused_before_anything_is_recorded_or_started() {
     let rig = rig_of(config(true, 1), false, true);

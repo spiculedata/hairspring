@@ -70,6 +70,10 @@ fn cause_text(failure: &ServiceFailure) -> String {
             "its /etc cannot be written to and does not have the files `hosts`, `hostname` and `resolv.conf`, which the guest fills in. Make them part of what is mounted there"
                 .into()
         }
+        ("run-readonly", _) => {
+            "its /run cannot be written to and has no folder `hairspring`, where the guest puts the seed. Make an empty folder `hairspring` part of what is mounted there"
+                .into()
+        }
         ("cwd", _) => format!(
             "its working directory cannot be used (error {})",
             failure.number

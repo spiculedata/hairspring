@@ -6,6 +6,7 @@ use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
+use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
 use hairspring_engine::confirm::{CheckKind, CheckStatus, ConfirmRequest};
 use hairspring_engine::mode::RunMode;
@@ -37,6 +38,7 @@ fn shop_with(name: &str, pack: &TestPack) -> Shop {
             branch_limit: None,
             trial_timeout_secs: Some(2),
             ready_timeout_secs: None,
+            branch_points: false,
         },
         budget: Budget::default(),
     };
@@ -386,6 +388,47 @@ fn a_finding_of_a_project_is_replayed_and_confirmed_with_a_fixed_project_as_cont
 }
 
 #[test]
+fn the_same_project_with_another_value_of_branch_points_is_not_run_as_the_control() {
+    let shop = shop("cb-control-points");
+    known_host(&shop.rig);
+    let base = shop.rig.host.compose_initrd.clone().unwrap();
+    std::fs::write(base, [BASE, b" HS_BRANCH ".as_slice()].concat()).unwrap();
+    shop.rig.modes(&["user", "user exit=1"]);
+    shop.rig.events(&["HS_SVC 2 check", "O2 paid twice"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+
+    shop.rig.forget_calls();
+    let fails = "user exit=1";
+    // Were it run as the control, it would pass.
+    shop.rig
+        .modes(&["user", fails, fails, fails, fails, "user"]);
+    let mut other = control_with(&shop, &TestPack::shop());
+    if let TargetKind::Compose { branch_points, .. } = &mut other.kind {
+        *branch_points = true;
+    }
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        ..ConfirmRequest::default()
+    };
+    let checks = backend
+        .confirm(&shop.spec, Some(&other), &bundle, &req, &mut |_| true)
+        .unwrap();
+    let control = checks
+        .iter()
+        .find(|c| c.kind == CheckKind::FixedControl)
+        .unwrap();
+    assert_eq!(control.status, CheckStatus::Inconclusive, "{control:?}");
+    let why = &control.detail["inconclusive"];
+    assert!(
+        why.contains("`branch_points`") && why.contains("not a control"),
+        "{why}"
+    );
+    assert_eq!(shop.rig.start_words().len(), 5, "nothing for the control");
+}
+
+#[test]
 fn a_control_whose_pack_differs_only_in_its_notices_is_the_same_program() {
     let shop = shop("cb-same-control");
     known_host(&shop.rig);
@@ -496,4 +539,171 @@ fn services_that_began_before_their_machine_was_set_up_are_started_again() {
         "{said}"
     );
     assert_eq!(shop.rig.start_words().len(), 3, "three starts and no seed");
+}
+
+/// The project's services, as they follow from the count and the seed. The last event tells of nothing that ends.
+const SERVICES: &str = "\
+150 HS_SVC 2 check
+200 O2 started {seed}
+3900 O0+ half of a
+4000 O2 paid {seed}
+9000 O0  long line {seed}
+9500 HS_EVENT 1 9 go - 0
+20000 exit
+";
+
+/// `shop` with branch points, its first run (seeds 101 to 103) and a request to branch from the second trial of it.
+fn branching(name: &str, at: PointAt) -> (Shop, BranchRequest) {
+    let mut shop = shop(name);
+    if let TargetKind::Compose { branch_points, .. } = &mut shop.spec.kind {
+        *branch_points = true;
+    }
+    let base = shop.rig.host.compose_initrd.clone().unwrap();
+    std::fs::write(base, [BASE, b" HS_BRANCH ".as_slice()].concat()).unwrap();
+    std::fs::write(shop.rig.fake.join("timeline"), SERVICES).unwrap();
+    shop.rig.ctl(&["cpu_entry=long"]);
+    shop.rig.modes(&["user timeline"]);
+    let sweep = RunRequest::new("shop", 101).with_mode(RunMode::Sweep);
+    let out = shop.run_as(&shop.backend(), sweep, 3);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let (trial, saved) = (&out.trial_log[1], out.saved_point.as_ref().unwrap());
+    let request = BranchRequest {
+        run_id: "run_a".into(),
+        trial: 1,
+        run_seed: 101,
+        input_id: saved.input_id.clone(),
+        save_count: saved.save_count,
+        steps: vec![BranchStep {
+            seed: 102,
+            at,
+            verdict: trial.verdict,
+            reason: trial.reason.clone(),
+            behaviour: trial.behaviour_hash.clone(),
+        }],
+        check_only: false,
+        ask: None,
+    };
+    (shop, request)
+}
+
+fn from_now(shop: &Shop, starts: &[&str]) {
+    let _ = std::fs::remove_file(shop.rig.fake.join("bhyve.count"));
+    shop.rig.modes(starts);
+}
+
+fn branch(shop: &Shop, request: &BranchRequest, seeds: u64) -> RunOutcome {
+    let asked = RunRequest::new("shop", 200)
+        .with_mode(RunMode::Sweep)
+        .with_branch(request.clone());
+    // Each trial is handed over once, as it is in the outcome, also when its seed was run twice.
+    hairspring_engine::judged::checked(|sink| {
+        let asked = asked.with_judged_sink(sink);
+        Ok::<_, ()>(shop.run_as(&shop.backend(), asked, seeds))
+    })
+}
+
+#[test]
+fn other_seeds_of_a_project_run_from_a_moment_inside_one_of_its_trials() {
+    let line = PointAt::AfterLine {
+        text: "check: paid 102".into(),
+        occurrence: 1,
+    };
+    let (shop, request) = branching("cb-branch", line);
+    assert!(shop
+        .rig
+        .user_image()
+        .iter()
+        .any(|l| l == "hs/branch: seed\\x0a"));
+    from_now(&shop, &["user timeline", "timeline exit_odd"]);
+    let out = branch(&shop, &request, 2);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    use ReportedVerdict::{Pass, Violation};
+    // A pass needs the whole console: the test's start and the first event are from before the point, or the line that was
+    // half out at the point has its beginning there.
+    assert_eq!(verdicts, [(200, Pass), (201, Violation)]);
+    let receipt = out.saved_point.as_ref().unwrap().branch.as_ref().unwrap();
+    assert_eq!(receipt.line.as_deref(), Some("check: paid 102"));
+    let params = params(&out);
+    assert_eq!(params["branch_of"], "run_a/1");
+    assert!(
+        params["service_output.db"].contains("half of a long line 201"),
+        "{params:?}"
+    );
+    assert!(shop.rig.left("cpio").is_empty());
+}
+
+#[test]
+fn a_projects_lines_are_listed_with_the_service_that_printed_them() {
+    let (shop, mut request) = branching("cb-lines", PointAt::Branches(1));
+    request.check_only = true;
+    from_now(&shop, &["user timeline", "timeline"]);
+    let out = branch(&shop, &request, 1);
+    let lines = format!("{:?}", out.saved_point.as_ref().unwrap().lines);
+    for text in [
+        "check: started 102",
+        "check: paid 102",
+        "db: half of a long line 102",
+    ] {
+        assert!(lines.contains(text), "{lines}");
+    }
+    assert!(!lines.contains("HS_"), "{lines}");
+}
+
+#[test]
+fn a_project_whose_supervisor_takes_no_new_seed_is_not_branched() {
+    let (shop, request) = branching("cb-old-image", PointAt::Branches(5000));
+    from_now(&shop, &["user timeline", "timeline no_branch_line"]);
+    let out = branch(&shop, &request, 1);
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Infra, "{out:?}");
+    // An image that was built without it is refused before any VM starts.
+    std::fs::write(shop.rig.host.compose_initrd.as_ref().unwrap(), BASE).unwrap();
+    let starts = shop.rig.start_words().len();
+    let said = shop.error();
+    assert!(said.contains("--branch-points"), "{said}");
+    assert_eq!(shop.rig.start_words().len(), starts);
+}
+
+#[test]
+fn a_finding_of_a_branch_of_a_project_is_not_replayed_or_confirmed() {
+    let (shop, request) = branching("cb-branch-confirm", PointAt::Branches(5000));
+    from_now(&shop, &["user timeline", "timeline exit_odd"]);
+    let out = branch(&shop, &request, 2);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    let starts = shop.rig.start_words().len();
+    let said = shop
+        .backend()
+        .confirm(
+            &shop.spec,
+            None,
+            &bundle,
+            &ConfirmRequest::default(),
+            &mut |_| true,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("moment of an earlier trial"), "{said}");
+    assert_eq!(shop.rig.start_words().len(), starts, "nothing was run");
+}
+
+#[test]
+fn a_projects_seed_from_the_point_is_run_once_more_after_a_wrong_stop() {
+    let (shop, request) = branching("cb-branch-again", PointAt::Branches(5000));
+    let good = "timeline exit_odd";
+    let mut starts = vec!["user timeline"];
+    starts.extend([good; 3]);
+    starts.extend(["timeline exit_odd wrong_stop", good]);
+    from_now(&shop, &starts);
+    let before = shop.rig.trials().len();
+    let out = branch(&shop, &request, 2);
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    use ReportedVerdict::{Pass, Violation};
+    assert_eq!(verdicts, [(200, Pass), (201, Violation)], "{:?}", out.error);
+    let seeds = &shop.rig.trials()[before + 3..];
+    assert_eq!(seeds.len(), 3, "{seeds:?}");
+    // From the save at the point, not from the one before the trial.
+    for (line, seed) in seeds.iter().zip([200, 200, 201]) {
+        let start = format!("seed={seed} from=400000 look=1 ");
+        assert!(line.starts_with(&start), "{line}");
+    }
 }

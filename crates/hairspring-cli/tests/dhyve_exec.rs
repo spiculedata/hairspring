@@ -419,12 +419,12 @@ fn an_experiment_on_the_server_is_in_no_rate_list_report_or_bundle() {
     }
 }
 
-/// With a reason of its own, so that it stays refused when such a project can be branched from.
+/// With a reason of its own, because such a project can be branched from.
 #[test]
 fn a_compose_project_is_refused_before_any_machine_starts() {
     let (rig, run) = rig("exec-compose");
     let before = starts(&rig);
-    let compose = "[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\n";
+    let compose = "[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\nbranch_points = true\n";
     std::fs::write(rig.root.join("hairspring.toml"), compose).unwrap();
     for args in [exec(&run, &["ls"]), copy(&run, &["/a", "local"])] {
         let (code, said) = use_it(&rig, "HS_ASK_END 0 0 0 0 0\n", &args);

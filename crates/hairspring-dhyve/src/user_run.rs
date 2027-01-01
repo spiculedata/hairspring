@@ -138,7 +138,11 @@ pub(crate) fn set_up(session: &Session, program: &Program) -> Result<UserRun, In
 }
 
 /// Builds the image for the Compose project in the file `pack` and returns the session to run it with.
-pub(crate) fn set_up_compose(session: &Session, pack: &str) -> Result<UserRun, InfraError> {
+pub(crate) fn set_up_compose(
+    session: &Session,
+    pack: &str,
+    branch_points: bool,
+) -> Result<UserRun, InfraError> {
     session.check_access()?;
     let base = session.host.compose_initrd.clone();
     let base = base.ok_or_else(compose_errors::no_base_image)?;
@@ -146,7 +150,11 @@ pub(crate) fn set_up_compose(session: &Session, pack: &str) -> Result<UserRun, I
     if !ready_errors::image_has(&base, &marks)? {
         return Err(compose_errors::wrong_base_image());
     }
+    if branch_points {
+        crate::branch::check_image(&base)?;
+    }
     let mut pack = compose_image::check(Path::new(pack))?;
+    pack.branch_points = branch_points;
     let memory_mib = session.host.shape.memory_mib();
     let target = session.layout.image_path(&image_stamp(session)?);
     let archive_bytes = pack.build_image(&base, &target, memory_mib)?;

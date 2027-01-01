@@ -95,6 +95,12 @@
   ids and their results are unchanged. The files go into the machine's image without compression; when
   `memory_mib` is too small for them, the error names one that would do. A finding can be
   replayed and confirmed like one of a single program, also from the server; a control is another target of this kind.
+- Experimental, off by default: other seeds can be run from a chosen moment of a finished trial of a Compose project too, with
+  `branch_points = true` on the target and `hairspring branch`, as for a single program. All services stay as they are at that point. It
+  needs a guest image built with `build_image.sh --branch-points --compose MODULES` and the same VM module as for a single program. Not yet
+  shown on a real machine and not covered by the support matrix. Each service of any Compose target can now read the present seed in
+  `/run/hairspring/seed`; one with a read-only mount at `/run` needs an empty folder `hairspring` in it, or the start is refused with
+  an error that says so. A program of a target with `branch_points = true` has the file too. See `docs/experimental-compose.md`.
 - `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
   what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
   `docs/api.md`.

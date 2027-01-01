@@ -292,13 +292,26 @@ taken a moment after the kill: a service that removes its files in that moment c
 an empty file `hosts`, `hostname` and `resolv.conf` in it (`HS_SVC_FAIL <n> etc-readonly 30`), and a service whose volumes start with more than
 its `mem_limit` (`HS_SVC_FAIL <n> setup-memory 12`).
 
+**The present seed as a file.** Every service sees `/run/hairspring/seed`, in a folder that is mounted read-only on top of whatever the plan puts on `/run`. It holds
+the seed in decimal and a newline: `0` until the machine is saved, the trial's seed after the restore, before the test service starts, and the new seed after each
+`HS_BRANCH`. The file is replaced and never changed in place, so a reader gets the old seed or the new one, whole; a program that wants to follow a branch
+opens it again each time. `HAIRSPRING_SEED` stays the seed the test service was started with. A read-only mount on `/run` must have a folder `hairspring` in it, or
+the start fails (`HS_SVC_FAIL <n> run-readonly 30`). `hs-launch` makes the same file for an ordinary target only when its archive holds `hs/branch`, in an image built
+with `--branch-points`.
+
+**Branch points (only in an image built with `--branch-points`).** The supervisor looks every 10 ms of guest time at a number the host
+gave the machine, as the launcher does, when the target's archive holds `hs/branch`. With a new number it reads the seed again, prints `HS_BRANCH <seed>`, and starts the
+kernel's random numbers, the start phase and the seeded holds again from that seed. Nothing is started again: a service that has read its seed or
+drawn its random numbers before keeps them.
+
 **Not done:** a name server, IPv6, a way out to the internet, publishing ports to the host. Restarts, stops and link cuts of a service are in the supervisor,
 and only tests use them so far.
 
 **Tests.** `guest/dhyve/tests/run_unit.sh` has the rules without Linux calls. `guest/dhyve/tests/qemu_pack.py` boots a file that
 `hairspring compose pack` wrote, with the host's own code to build the image and to judge the console. `guest/dhyve/tests/qemu_compose.py` boots the image with
-plans made by hand; it covers the start order, health checks, networks, memory kills, stops and link cuts, attempts to leave a box, and with `--postgres`, `--java` and `--go` a small shop with a real
-database, the memory limit as Java sees it, and Go programs of 64 and 32 bits. A boot in QEMU has no save and no restore: the trial goes on from `HS_READY`, and time is the computer's own.
+plans made by hand; it covers the start order, health checks, networks, memory kills, stops and link cuts, attempts to leave a box, the I/O ports after the save, the file with the seed, and with `--postgres`, `--java` and `--go` a small shop with a real
+database, the memory limit as Java sees it, and Go programs of 64 and 32 bits. A boot of these has no save and no restore: the trial goes on from `HS_READY`, and time is the computer's own.
+`guest/dhyve/tests/qemu_branch.py` does save and restore, by QEMU's own means: two services go on with new random numbers when they are given another seed.
 
 ## The program's archive and the memory rule
 

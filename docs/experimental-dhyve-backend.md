@@ -674,7 +674,8 @@ processor or core is refused. So a branch costs about three trials, and a prepar
 starts its random stream from it, stirs the kernel's random generator with it and plans the next thread switches from it. It
 says so with the line `HS_BRANCH <seed>`; a trial without that line, or with another seed in it, does not count. A seed the program has already read
 (from `HAIRSPRING_SEED` or `/dev/hs/seed`) does not change, nor do the choices the program makes from it. In ready mode, a program that
-has not read `/dev/hs/seed` yet gets the new seed. A program that ends within about 10 ms of guest time after the point ends before the launcher
+has not read `/dev/hs/seed` yet gets the new seed. A program that wants to follow a branch reads `/run/hairspring/seed` again each time it chooses: the
+file holds the seed now in use and a newline (`0` in ready mode until a trial starts), is read-only, and is there only for these targets. A program that ends within about 10 ms of guest time after the point ends before the launcher
 looks, so those seeds are errors.
 
 **What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
@@ -699,7 +700,7 @@ hand when no run is going on.
 - A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
   ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
   and ordinary runs do not need it.
-- A single program with a `rootfs`. A Compose project (`kind = "compose"`) cannot be branched from yet, and the setting is refused there.
+- A single program with a `rootfs`, or a Compose project; see "Other seeds from a moment of a trial" in [experimental-compose.md](experimental-compose.md).
 - The first run must have been made with `branch_points = true`. The setting is part of the input, so the target gets a new input id and
   its earlier seeds do not carry over. A target without the setting keeps its image, its id and its results.
 

@@ -24,6 +24,7 @@ fn a_compose_target_names_its_backend_and_its_pack() {
             branch_limit: None,
             trial_timeout_secs: None,
             ready_timeout_secs: None,
+            branch_points: false,
         }
     );
     assert_eq!((kind.name(), kind.backend_id()), ("compose", "dhyve"));
@@ -88,7 +89,6 @@ fn keys_that_would_do_nothing_are_refused_by_name() {
         "parallelism = 2",
         "pass_env = true",
         "checkpoint_at = \"start\"",
-        "branch_points = true",
     ] {
         let said = refused(&format!("{LEAST}\n{key}"));
         let name = key.split(' ').next().unwrap();
@@ -106,4 +106,20 @@ fn a_pack_is_refused_for_every_other_kind() {
             "{said}"
         );
     }
+}
+
+#[test]
+fn branch_points_is_off_unless_the_target_asks_for_it() {
+    let kind = |text: &str| {
+        let config = Config::parse(&target(text)).unwrap();
+        config.targets.values().next().unwrap().kind.clone()
+    };
+    let least = kind(LEAST);
+    assert!(!least.branch_points());
+    let on = kind(&format!("{LEAST}\nbranch_points = true"));
+    assert!(on.branch_points());
+    assert_eq!(kind(&format!("{LEAST}\nbranch_points = false")), least);
+    let text = |k: &TargetKind| serde_json::to_string(k).unwrap();
+    assert!(!text(&least).contains("branch_points"));
+    assert!(text(&on).contains("\"branch_points\":true"));
 }

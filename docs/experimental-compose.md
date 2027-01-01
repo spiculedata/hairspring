@@ -189,6 +189,8 @@ file gets its name only once it is whole.
 - `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
   `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
 - Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`, or at or below `/run/hairspring`.
+- A service with something read-only mounted at `/run` needs an empty folder `hairspring` in it, because the guest puts the seed at
+  `/run/hairspring/seed`. Without one the start is refused, and the error says so.
 
 **The most there can be:** 32 services, 16 networks, 4096 arguments and variables in all, 512 mounts, secrets and configs in all,
 64 groups for a user, 256 `extra_hosts` in all, and files that fit in 3072 MiB of memory.
@@ -211,11 +213,12 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 | `branch_limit` | how much one seed may do, counted from the save. Default 4000000000 |
 | `trial_timeout_secs` | how long one seed may take, at most 100, which is also the default |
 | `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
+| `branch_points` | `true` to run other seeds from a moment of a trial, see below. Default `false` |
 
 Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
 with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
 [experimental-dhyve-backend.md](experimental-dhyve-backend.md). Both need the pack as it was. A control is another target of
-`kind = "compose"` with a pack of the fixed project, the same `memory_mib` and `branch_limit`; the services' environment and
+`kind = "compose"` with a pack of the fixed project, the same `memory_mib`, `branch_limit` and `branch_points`; the services' environment and
 directories are in the pack and may differ. `--confirm` on a sweep is refused.
 
 **What happens**
@@ -250,6 +253,23 @@ the project.
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
 has its last lines (`service_output.NAME`). For the test it says `not known` when the
 trial did not end in the way that the test reported. What packing left out or changed is repeated beside the finding, because it can be the reason for it.
+
+### Other seeds from a moment of a trial
+
+With `branch_points = true` a finished trial of the project can be a starting point for other seeds, as for a single program:
+`hairspring branch RUN --trial N --after-line TEXT`. What it checks, what it costs and which VM module it needs is in
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md), "Running other seeds from a chosen moment of a trial". It has been tried with stand-in VM programs, and
+the guest's part in QEMU; not yet shown on a real machine. For a project:
+
+- The image for Compose projects has to be built with `guest/dhyve/build_image.sh --branch-points --compose MODULES`. With another one the run
+  is refused before a VM starts.
+- `--list-lines` shows the lines of all services, each with the name of its service in front (`web: order 17 paid`). `--after-line` looks in the
+  same text, so `--after-line "web: order 17"` takes only a line of `web`.
+- All services stay as they are at the point: their files, their connections, what they hold in memory. Nothing is started again.
+- The new seed is in `/run/hairspring/seed` for every service, and the kernel's random numbers and the order in which threads run follow
+  from it. A service that has read its seed or drawn its random numbers before the point keeps them, and `HAIRSPRING_SEED`
+  of the test stays the first trial's.
+- A finding is judged on everything since the first save, also on what the services printed before the point.
 
 The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
 The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.

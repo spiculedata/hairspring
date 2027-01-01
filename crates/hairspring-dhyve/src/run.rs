@@ -314,7 +314,9 @@ fn build_image(
     ready: bool,
 ) -> Result<Option<UserRun>, InfraError> {
     match kind {
-        TargetKind::Compose { pack, .. } => set_up_compose(session, pack).map(Some),
+        TargetKind::Compose { pack, .. } => {
+            set_up_compose(session, pack, kind.branch_points()).map(Some)
+        }
         TargetKind::Process {
             command,
             env,
