@@ -15,7 +15,7 @@ use hairspring_engine::kept_faults::{
     KeptEvents, KeptPlan, EVENTS_KEY, FAULTS_KEY, MAX_EVENTS_JSON_BYTES,
 };
 use hairspring_engine::kept_output::{
-    ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
+    CUT_AT_KEY, ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
     MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
 };
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport, MAX_COUNTER};
@@ -87,7 +87,7 @@ fn fingerprint_field(value: &Option<String>) -> Result<()> {
 
 /// The kept output must be `{"stdout": text, "stderr": text}`, plus, for a stream the worker had to cut, the number of
 /// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), `incomplete` (only ever
-/// `true`) when more was lost than those say, `services` (the same fields and a `name` for each other service), `ends` (a
+/// `true`) when more was lost than those say, `cut_at_ns` (from when on, as for the byte counts), `services` (the same fields and a `name` for each other service), `ends` (a
 /// name, and a `code` or a `signal`, for each service that ended), `events` and `faults` (a sound [`KeptEvents`] and
 /// [`KeptPlan`]), and an optional `schedule` object. Nothing else.
 fn check_output(text: &str) -> Result<()> {
@@ -124,7 +124,7 @@ fn check_output(text: &str) -> Result<()> {
 fn is_stream_field(key: &str, v: &serde_json::Value) -> bool {
     match key {
         "stdout" | "stderr" => v.is_string(),
-        "stdout_omitted_bytes" | "stderr_omitted_bytes" => v.is_u64(),
+        "stdout_omitted_bytes" | "stderr_omitted_bytes" | CUT_AT_KEY => v.is_u64(),
         INCOMPLETE_KEY => v.as_bool() == Some(true),
         _ => false,
     }

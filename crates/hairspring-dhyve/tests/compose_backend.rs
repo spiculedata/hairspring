@@ -161,6 +161,31 @@ fn the_services_are_saved_once_they_are_ready_and_every_seed_starts_there() {
 }
 
 #[test]
+fn a_cut_log_beside_the_test_keeps_the_answer_and_the_run_says_whose_it_was() {
+    let shop = shop("cb-cut");
+    let start = ["HS_SVC 2 check", "HS_EVENT 1 50 start 2 -"];
+    shop.rig
+        .events(&[&start[..], &["O1 busy", "HS_CUT 1 2000000050"]].concat());
+    let backend = shop.backend();
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 2);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let said = "web in 2 of 2 (first seed 100, from 2.000 s of the test on)";
+    assert!(
+        out.warnings.iter().any(|w| w.contains(said)),
+        "{:?}",
+        out.warnings
+    );
+    let kept: serde_json::Value =
+        serde_json::from_str(out.trial_log[1].output.as_ref().unwrap()).unwrap();
+    assert_eq!(kept["services"][1]["cut_at_ns"], 2_000_000_000u64);
+    // The line of an older guest image, which drops the reports too, still costs the answer.
+    shop.rig.events(&[&start[..], &["HS_CUT 1"]].concat());
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Error);
+    assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Unusable);
+}
+
+#[test]
 fn a_kept_save_is_named_when_its_trials_did_not_come_to_their_end_and_not_when_their_output_was_cut(
 ) {
     for (name, mode, console, why, is_named) in [

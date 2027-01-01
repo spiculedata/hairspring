@@ -10,7 +10,9 @@
 //! HS_SVC_OOM <n> guest                   a process of it was killed, because the whole guest was short of memory
 //! HS_SVC_OOM <n> limit <files> <limit>   a process of it was killed at the service's own limit, with the bytes of its files
 //! HS_SVC_WAIT <n>                        once a minute before the save: the start still waits for it
-//! HS_CUT <n>                             its output is cut from here on
+//! HS_CUT <n> <time>                      its output is cut from here on, except for reports: violations and the SDK's events
+//! HS_CUT <n>                             the same from an older guest, which keeps nothing more, no reports either
+//! HS_LOST <n>                            a report of it did not fit what is kept for them
 //! HS_EVENT <number> <time> <kind> <n, or n/network> <detail>     what it did, and what `crate::compose_faults` reads
 //! HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed
 //! ```
@@ -46,6 +48,15 @@ fn killed_at_limit(files: u64, limit: u64) -> Killed {
     }
 }
 
+/// What is missing of a service's output after a cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// Everything, and nobody knows from when: a guest image that keeps no room for reports.
+    Whole,
+    /// Everything but the reports, from this moment of the guest's clock on.
+    ExceptReports { vtime_ns: u64 },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ServiceLog {
     pub started: bool,
@@ -61,7 +72,9 @@ pub(crate) struct ServiceLog {
     /// The guest said that the start waits for it.
     pub waited_for: bool,
     pub killed: Option<Killed>,
-    pub cut: bool,
+    pub cut: Option<Cut>,
+    /// A report was lost after the cut: a violation, or an event of the SDK.
+    pub lost_report: bool,
 }
 
 impl ServiceLog {
@@ -98,6 +111,8 @@ pub(crate) struct ComposeLog {
     /// Reads the events in their order. One is missing, twice there or back in time, tells of an end that has no line of its own, or of the start
     /// of a service that had ended.
     events: EventLog,
+    /// When the first event was, which is the start of the test.
+    pub began_ns: Option<u64>,
     pub has_event_gap: bool,
     /// Frames that could not be read back, and lines that began and never ended.
     pub malformed: u32,
@@ -266,7 +281,13 @@ impl ComposeLog {
             ["HS_SVC_WAIT", n] => {
                 self.service(n)?.waited_for = true;
             }
-            ["HS_CUT", n] => self.service(n)?.cut = true,
+            ["HS_CUT", n] => self.service(n)?.cut = Some(Cut::Whole),
+            ["HS_CUT", n, time] => {
+                let vtime_ns = bytes_of(time)?;
+                let cut = &mut self.service(n)?.cut;
+                cut.get_or_insert(Cut::ExceptReports { vtime_ns });
+            }
+            ["HS_LOST", n] => self.service(n)?.lost_report = true,
             ["HS_EVENT", _, _, _, target, _] => {
                 if !is_in_project(target, count) {
                     return None;
@@ -292,6 +313,7 @@ impl ComposeLog {
 
     /// The guest writes the end of a service in a line of its own before the event.
     fn event(&mut self, event: &Event) {
+        self.began_ns.get_or_insert(event.vtime_ns);
         if let (EventKind::End, EventTarget::Service(n)) = (event.kind, event.target) {
             let service = self.services.get_mut(usize::from(n));
             let told = service.and_then(|s| s.untold_end.take());
@@ -302,6 +324,16 @@ impl ComposeLog {
         if let (EventKind::Start, EventTarget::Service(n)) = (event.kind, event.target) {
             let service = self.services.get(usize::from(n));
             self.has_event_gap |= service.is_some_and(|s| s.end.is_some());
+        }
+    }
+
+    /// How long after the start of the test the output of service `n` was cut; `None` when it was not, or an older guest does not say when.
+    pub(crate) fn cut_at_ns(&self, n: usize) -> Option<u64> {
+        match self.services[n].cut? {
+            Cut::Whole => None,
+            Cut::ExceptReports { vtime_ns } => {
+                Some(vtime_ns.saturating_sub(self.began_ns.unwrap_or(vtime_ns)))
+            }
         }
     }
 

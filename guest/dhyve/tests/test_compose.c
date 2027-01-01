@@ -95,26 +95,139 @@ static void health(void)
 	CHECK(hs_health_result(s, &failures, 10, 0) == 1); /* a pass counts at any time */
 }
 
+/* One frame, as hs_frame.h makes it, and the bytes it takes on the console with its service's number and a newline. */
+static unsigned put(hs_share *sh, int n, const char *frame)
+{
+	return hs_share_frame(sh, n, frame, strlen(frame), strlen(frame) + 2);
+}
+
+/* `bytes` of text in whole lines of service n: HS_TAKE, or what the line said that did not fit. */
+static unsigned fill(hs_share *sh, int n, size_t bytes)
+{
+	static char line[1000];
+	unsigned r = HS_TAKE;
+
+	memset(line, 'x', sizeof(line));
+	memcpy(line, "O ", 2);
+	while (bytes > 0 && r == HS_TAKE) {
+		size_t part = bytes < sizeof(line) ? bytes : sizeof(line);
+
+		r = hs_share_frame(sh, n, line, sizeof(line), part);
+		bytes -= part;
+	}
+	return r;
+}
+
+static void start(hs_share *sh, int nservices)
+{
+	memset(sh, 0, sizeof(*sh));
+	hs_share_init(sh, nservices, nservices - 1); /* the last one is the test */
+}
+
 static void shares(void)
 {
 	hs_share sh;
-	size_t n = 0;
+	int count;
+	int n;
 
-	hs_share_init(&sh, 5, 3);
-	while (hs_share_take(&sh, 0, 1000))
-		n += 1000;
-	CHECK(n >= HS_SHARE_TOTAL / 4 && n <= HS_SHARE_TOTAL / 4 + HS_SHARE_TOTAL / 16 && sh.cut[0]);
-	CHECK(!hs_share_take(&sh, 0, 1)); /* cut is cut: nothing after the hole */
-	n = 0;
-	while (hs_share_take(&sh, 3, 1000))
-		n += 1000;
-	CHECK(n >= HS_SHARE_TOTAL / 2 - 1000); /* the test still has its half */
-	CHECK(hs_share_take(&sh, 1, 20000) && hs_share_take(&sh, 2, 20000) && !sh.cut[1]); /* and the others their part */
-	hs_share_init(&sh, 1, 0);
-	CHECK(hs_share_take(&sh, 0, HS_SHARE_TOTAL) && !hs_share_take(&sh, 0, 1));
-	hs_share_init(&sh, 32, 31);
-	for (n = 0; n < 32; n++)
-		CHECK(hs_share_take(&sh, (int)n, 4000));
+	for (count = 1; count <= HS_PLAN_SERVICES; count++) {
+		int test = count - 1;
+		size_t given = 0;
+
+		start(&sh, count);
+		for (n = 0; n < count; n++)
+			given += sh.own[n] + sh.reports[n];
+		CHECK(given + sh.pool <= HS_SHARE_TOTAL); /* nothing is promised twice */
+		for (n = 0; n < test; n++)
+			CHECK(sh.own[n] == HS_SHARE_TOTAL / 4 / (size_t)test); /* no less than before there was room for reports */
+		if (count == 1) {
+			CHECK(fill(&sh, 0, HS_SHARE_TOTAL - 8192) == HS_TAKE);
+			continue;
+		}
+		/* one service takes all that it can get, and every other still has its part and the test its half */
+		CHECK(fill(&sh, 0, sh.own[0] + sh.pool) == HS_TAKE && sh.pool == 0);
+		CHECK(fill(&sh, 0, 2) == HS_CUT_NOW && sh.cut[0]);
+		for (n = 1; n < test; n++)
+			CHECK(fill(&sh, n, 3000) == HS_TAKE);
+		CHECK(fill(&sh, test, HS_SHARE_TOTAL / 2) == HS_TAKE && !sh.cut[test]);
+	}
+	/* one that keeps within its part is never cut, however much its neighbours write and whoever comes first */
+	start(&sh, 4);
+	CHECK(fill(&sh, 0, HS_SHARE_TOTAL) == HS_CUT_NOW && fill(&sh, 1, HS_SHARE_TOTAL) == HS_CUT_NOW);
+	CHECK(fill(&sh, 3, HS_SHARE_TOTAL) == HS_CUT_NOW);
+	CHECK(fill(&sh, 2, HS_SHARE_TOTAL / 4 / 3) == HS_TAKE && !sh.cut[2]);
+	CHECK(fill(&sh, 2, 1000) == HS_CUT_NOW);
+}
+
+static hs_share full(size_t left) /* service 0 of three has room for `left` bytes */
+{
+	hs_share sh;
+
+	start(&sh, 3);
+	CHECK(fill(&sh, 0, sh.own[0] + sh.pool - left) == HS_TAKE && sh.own[0] + sh.pool == left);
+	return sh;
+}
+
+static void reports(void)
+{
+	hs_share sh = full(0);
+	char longer[1500];
+	int k;
+
+	CHECK(put(&sh, 0, "O a line") == HS_CUT_NOW && sh.cut[0]);
+	CHECK(put(&sh, 0, "O ") == 0 && put(&sh, 0, "E b") == 0); /* cut is cut: nothing after the hole */
+	CHECK(put(&sh, 0, "O HAIRSPRING_VIOLATION: twice") == HS_TAKE);
+	CHECK(put(&sh, 0, "E  \tANTHILL_VIOLATION") == HS_TAKE);
+	CHECK(put(&sh, 0, "E \\xc2\\xa0HAIRSPRING_VIOLATION") == HS_TAKE); /* the host trims every kind of blank */
+	CHECK(put(&sh, 0, "O HAIRSPRING_EVENT {\"a\":1}") == HS_TAKE);
+	CHECK(put(&sh, 0, "H HAIRSPRING_VIOLATION") == 0); /* what a health check says is no report */
+	CHECK(put(&sh, 1, "O another service") == HS_TAKE);
+
+	/* a report that is the first to find no room is taken whole, and the cut is said */
+	sh = full(0);
+	CHECK(put(&sh, 0, "O+ HAIRSPRING_EVENT {") == (HS_CUT_NOW | HS_TAKE));
+	CHECK(put(&sh, 0, "E noise") == 0);
+	CHECK(put(&sh, 0, "O+ more") == HS_TAKE && put(&sh, 0, "O }") == HS_TAKE && put(&sh, 0, "O noise") == 0);
+
+	/* a report may begin with room and end without */
+	sh = full(24);
+	CHECK(put(&sh, 0, "O+ HAIRSPRING_EVENT {") == HS_TAKE);
+	CHECK(put(&sh, 0, "O and the end of it }") == (HS_CUT_NOW | HS_TAKE));
+
+	/* a line that is cut in its middle is ended, in both streams, so that a later report does not run into it */
+	sh = full(20);
+	CHECK(put(&sh, 0, "O+ half") == HS_TAKE && put(&sh, 0, "E+ other") == HS_TAKE);
+	CHECK(put(&sh, 0, "O+ more of it") == (HS_CUT_NOW | HS_CLOSE_O | HS_CLOSE_E));
+	CHECK(put(&sh, 0, "O HAIRSPRING_VIOLATION") == 0); /* the rest of a line is not a report, whatever it holds */
+	CHECK(put(&sh, 0, "O HAIRSPRING_VIOLATION") == HS_TAKE);
+	CHECK(put(&sh, 0, "E end") == 0 && put(&sh, 0, "E HAIRSPRING_VIOLATION") == HS_TAKE);
+	sh = full(9);
+	CHECK(put(&sh, 0, "O+ half") == HS_TAKE && put(&sh, 0, "E new line") == (HS_CUT_NOW | HS_CLOSE_O));
+
+	/* blanks that go on may lead to a report, and a word may be split between two frames */
+	sh = full(0);
+	CHECK(put(&sh, 0, "O+  \t\\x0b ") == (HS_CUT_NOW | HS_TAKE) && put(&sh, 0, "O HAIRSPRING_VIOLATION") == HS_TAKE);
+	CHECK(put(&sh, 0, "O+ HAIRSPRING_VIO") == HS_TAKE && put(&sh, 0, "O LATION") == HS_TAKE);
+	CHECK(put(&sh, 0, "O+ HAIRSPRINGS") == 0 && put(&sh, 0, "O x") == 0);
+	CHECK(put(&sh, 0, "O HAIRSPRING_VIO") == 0 && put(&sh, 0, "O   ") == 0); /* lines that are whole and no report */
+
+	/* the room for reports is used up: that is said once, a half report is ended, and nothing more is taken */
+	memset(longer, 'y', sizeof(longer) - 1);
+	longer[sizeof(longer) - 1] = '\0';
+	memcpy(longer, "O+ HAIRSPRING_EVENT", 19);
+	sh = full(0);
+	CHECK(put(&sh, 0, longer) == (HS_CUT_NOW | HS_TAKE));
+	memcpy(longer, "O+ yyyyyyyyyyyyyyyy", 19);
+	for (k = 0; k < 10 && !sh.lost[0]; k++)
+		CHECK(put(&sh, 0, longer) == (sh.lost[0] ? (HS_LOST_NOW | HS_CLOSE_O) : HS_TAKE));
+	CHECK(k > 1 && k < 10);
+	CHECK(put(&sh, 0, "O y") == 0 && put(&sh, 0, "O HAIRSPRING_VIOLATION") == 0);
+
+	/* the shares start again at the save, and a line that was begun before it goes on */
+	sh = full(20);
+	CHECK(put(&sh, 0, "O+ begun") == HS_TAKE && fill(&sh, 0, 20) != HS_TAKE && sh.cut[0]);
+	hs_share_init(&sh, 3, 2);
+	CHECK(!sh.cut[0] && !sh.lost[0] && put(&sh, 0, "O HAIRSPRING_VIOLATION") == HS_TAKE);
 }
 
 static void memory(void)
@@ -214,6 +327,7 @@ int main(void)
 	order();
 	health();
 	shares();
+	reports();
 	memory();
 	kernel();
 	agenda();

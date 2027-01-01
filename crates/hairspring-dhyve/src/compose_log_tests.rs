@@ -56,7 +56,17 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
     );
     assert_eq!(read("HS_SVC_OOM 0 guest").short_of_memory(), Some(vec![0]));
     assert_eq!(read("HS_OOM").short_of_memory(), Some(vec![]));
-    assert!(read("HS_CUT 1").services[1].cut);
+    assert_eq!(read("HS_CUT 1").services[1].cut, Some(Cut::Whole));
+    let after = Cut::ExceptReports { vtime_ns: 77 };
+    assert_eq!(read("HS_CUT 1 77").services[1].cut, Some(after));
+    let both = lines(&["HS_JOB 1 rc=0", "HS_CUT 1", "HS_CUT 1 77"]);
+    assert_eq!(
+        ComposeLog::of_trial(&both, 2).services[1].cut,
+        Some(Cut::Whole)
+    );
+    assert!(
+        read("HS_LOST 1").services[1].lost_report && !read("HS_CUT 1 7").services[1].lost_report
+    );
     for good in [
         "HS_SVC 1 check",
         "HS_EVENT 1 123 start 1 -",
@@ -81,6 +91,13 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
         "HS_EVENT 1 1 cut 0/x -",
         "HS_EVENT 1 1 cut 2/0 -",
         "HS_CUT",
+        "HS_CUT 1 x",
+        "HS_CUT 1 -",
+        "HS_CUT 2 7",
+        "HS_CUT 1 7 8",
+        "HS_LOST",
+        "HS_LOST 2",
+        "HS_LOST 1 7",
         "HS_EVENT x 1 a 0 -",
         "HS_EVENT 1 5 cut 0/1 - more",
         "HS_EVENT 1 5 dance 0 -",

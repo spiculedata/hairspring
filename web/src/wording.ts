@@ -285,6 +285,7 @@ export function outputOmitted(bytes: number): string {
 
 export const TEST_SERVICE = 'Test service';
 export const OUTPUT_LOST = 'Some of this output was or may have been lost before it was recorded. How much is not known.';
+export const LOG_CUT_AFTER = 'It was longer than what is kept. Of what came after, only violations and properties were kept, as far as they fitted.';
 export const OUTPUT_ORDER_NOTE =
   'Line numbers count the kept lines of this stream from 1. Lines are in the order they were recorded; no time order between stdout and stderr, or between threads that write to one, is recorded.';
 

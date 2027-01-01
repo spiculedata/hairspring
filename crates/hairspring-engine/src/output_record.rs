@@ -6,6 +6,7 @@
 //!   with a line `[... N bytes omitted ...]` at the cut;
 //! - `incomplete`: true when output was lost before the host had it, nobody knows how much; each stream then ends with
 //!   [`LOST_NOTE`];
+//! - `cut_at_ns`: beside `incomplete`, from when on nothing but reports was kept, when that is known;
 //! - `services`: in a guest with several services, the others, each with a `name` and the keys above. The keys at the top
 //!   are then those of the test service.
 //!
@@ -205,6 +206,11 @@ impl Part<'_> {
         self.fields
             .get("incomplete")
             .is_some_and(|v| v.as_bool() != Some(false))
+    }
+
+    /// From when on the output was not kept, in nanoseconds since the start of the test; `None` when that is not known or nothing was cut.
+    pub fn cut_at_ns(&self) -> Option<u64> {
+        self.fields.get("cut_at_ns").and_then(Value::as_u64)
     }
 
     fn omitted(&self, stream: &str) -> Option<&Value> {

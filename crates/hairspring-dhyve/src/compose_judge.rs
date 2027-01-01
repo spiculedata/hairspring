@@ -2,9 +2,9 @@
 //! it runs. What makes a trial say nothing (no memory left in the guest, no branches, output that is not whole) is never a
 //! finding and never a pass.
 use crate::compose_errors::trial_failure;
-use crate::compose_faults::{events_of_trial, FaultPlan};
+use crate::compose_faults::{events_of_trial, seconds, FaultPlan};
 use crate::compose_image::Pack;
-use crate::compose_log::{ComposeLog, Killed, ServiceLog};
+use crate::compose_log::{ComposeLog, Cut, Killed, ServiceLog};
 use crate::error::{InfraError, InfraKind};
 use crate::judge::{first_marker, infra_of, props_of_lines, Judged};
 use crate::runlog::LogEnd;
@@ -41,10 +41,15 @@ const LAST_LINE_CHARS: usize = 160;
 const KEPT_LINES: usize = 10;
 const KEPT_LINE_CHARS: usize = 200;
 
+/// The last thing that a service said, as far as it was kept.
 fn last_words(service: &ServiceLog) -> String {
+    let (and, kept) = match service.cut {
+        Some(_) => (" (its output was cut)", " that was kept"),
+        None => ("", ""),
+    };
     match service.last_line() {
-        Some(line) => format!(": \"{}\"", shown_up_to(&line, LAST_LINE_CHARS)),
-        None => "; it printed nothing".to_string(),
+        Some(line) => format!(": \"{}\"{and}", shown_up_to(&line, LAST_LINE_CHARS)),
+        None => format!("; it printed nothing{kept}"),
     }
 }
 
@@ -178,7 +183,20 @@ impl Project {
         if serial.truncated {
             return Some("the serial log was longer than the size read".into());
         }
-        if let Some(n) = log.services.iter().position(|s| s.cut) {
+        if let Some(n) = log.services.iter().position(|s| s.lost_report) {
+            return Some(format!(
+                "a report of service {} (a violation or an event of the SDK) did not fit what is kept after its output was cut; make it print less",
+                self.names[n]
+            ));
+        }
+        // What another service prints decides nothing but for its reports, and those are kept after a cut, or said to be lost. An older
+        // guest keeps none.
+        let costs_the_answer = |(n, s): (usize, &ServiceLog)| match s.cut {
+            Some(Cut::Whole) => true,
+            Some(Cut::ExceptReports { .. }) => n == self.test,
+            None => false,
+        };
+        if let Some(n) = log.services.iter().enumerate().position(costs_the_answer) {
             return Some(format!(
                 "service {} wrote more output than was kept; make it print less",
                 self.names[n]
@@ -359,6 +377,20 @@ impl Project {
                 (false, ..) => service.end.map_or("still running".to_string(), code_text),
             };
             params.push((format!("service_end.{name}"), end));
+            if service.cut.is_some() || service.lost_report {
+                let after = match service.lost_report {
+                    true => ", and some of its reports after that were lost too",
+                    false => ", except reports",
+                };
+                let from = log.cut_at_ns(n).map_or_else(
+                    || {
+                        "from a moment that is not known, and no reports were kept after it"
+                            .to_string()
+                    },
+                    |ns| format!("from {} of the test on{after}", seconds(ns)),
+                );
+                params.push((format!("service_output_cut.{name}"), from));
+            }
             let lines = service.output.iter().filter(|l| !l.is_empty());
             let lines: Vec<String> = lines
                 .map(|l| shown_up_to(&String::from_utf8_lossy(l), KEPT_LINE_CHARS))

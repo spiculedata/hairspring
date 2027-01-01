@@ -19,7 +19,8 @@
  *   HS_SVC_OOM <n> limit <files> <limit>      a process of it was killed for the service's own limit; in bytes, its files at that moment
  *                                             (they are in memory here and count, unlike on a disk) and the limit. Files that
  *                                             could not be read are given as the limit, which the host takes for "not the service's doing"
- *   HS_CUT <n>                                the output of service n is cut from here on
+ *   HS_CUT <n> <vtime_ns>                     the output of service n is cut from here on: of it only reports (hs_compose.h) still come
+ *   HS_LOST <n>                               a report of it did not fit either
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, n/network or -> <detail>    after the save: start, end, stop, healthy, unhealthy, cut,
  *                                             heal, pause, resume, quiet, go, over, branch. The detail of a fault is on:, off: or skip: and its number (hs_fault_do.h)
  *   HS_BRANCH <seed>                          only with branch points built in (hs_branch.h): the trial goes on with this seed
@@ -370,15 +371,26 @@ static void emit(void *ctx, const char *frame, size_t len)
 	char line[HS_FRAME_MAX + 8];
 	int head = snprintf(line, 8, "%c%u", frame[0], (unsigned)n & 0xffu);
 	size_t total = (size_t)head + len; /* the frame without its letter, and a newline */
-	int was_cut = g_share.cut[n];
+	unsigned what = hs_share_frame(&g_share, n, frame, len, total);
+	char own[48];
+	int k;
 
-	if (!hs_share_take(&g_share, n, total)) {
-		if (!was_cut) {
-			(void)snprintf(line, sizeof(line), "HS_CUT %d", n);
-			say(line);
+	for (k = 0; k < 3; k++) {
+		if (what & (HS_CLOSE_O << k)) {
+			(void)snprintf(own, sizeof(own), "%c%d ", "OEH"[k], n);
+			say(own);
 		}
-		return;
 	}
+	if (what & HS_CUT_NOW) {
+		(void)snprintf(own, sizeof(own), "HS_CUT %d %lld", n, now_ns());
+		say(own);
+	}
+	if (what & HS_LOST_NOW) {
+		(void)snprintf(own, sizeof(own), "HS_LOST %d", n);
+		say(own);
+	}
+	if (!(what & HS_TAKE))
+		return;
 	memcpy(line + head, frame + 1, len - 1);
 	line[total - 1] = '\n';
 	(void)write_all(1, line, total);

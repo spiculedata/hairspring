@@ -15,6 +15,9 @@ pub const MAX_OUTPUT_JSON_BYTES: usize = 128 * 1024;
 /// The key of a record whose streams may lack more than their counts of omitted bytes say: the guest kept no more, or part of
 /// the output could not be read. Its value is `true`; a record that lacks nothing else has no such key.
 pub const INCOMPLETE_KEY: &str = "incomplete";
+/// Beside [`INCOMPLETE_KEY`], when it is known: from when on the program's output was not kept, in nanoseconds since the start of the test.
+/// Lines that report a violation or a property are kept after it.
+pub const CUT_AT_KEY: &str = "cut_at_ns";
 /// The key of the list of the other services in a guest that runs several, and of each one's name in it. Each has the keys of a
 /// record of its own beside its name.
 pub const SERVICES_KEY: &str = "services";
@@ -48,6 +51,8 @@ pub struct Printed<'a> {
     pub stderr: &'a [u8],
     /// Output was lost before it came here, nobody knows how much.
     pub incomplete: bool,
+    /// See [`CUT_AT_KEY`].
+    pub cut_at_ns: Option<u64>,
 }
 
 /// How a service ended.
@@ -140,6 +145,9 @@ fn record(printed: Printed, limit: usize) -> serde_json::Value {
     if printed.incomplete {
         record[INCOMPLETE_KEY] = true.into();
     }
+    if let Some(at) = printed.cut_at_ns {
+        record[CUT_AT_KEY] = at.into();
+    }
     record
 }
 
@@ -153,6 +161,7 @@ mod tests {
             stdout,
             stderr,
             incomplete,
+            cut_at_ns: None,
         };
         let text = output_json(main, &[]);
         assert!(text.len() <= MAX_OUTPUT_JSON_BYTES, "{}", text.len());
@@ -292,6 +301,7 @@ mod tests {
             stdout: &loud,
             stderr: &loud,
             incomplete: false,
+            cut_at_ns: None,
         };
         let text = output_json(printed, &[("s", printed); MAX_SERVICES]);
         assert!(text.len() <= MAX_OUTPUT_JSON_BYTES);

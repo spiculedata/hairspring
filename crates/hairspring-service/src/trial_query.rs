@@ -270,6 +270,7 @@ impl Service {
             output_streams: meta.streams,
             output_omitted_bytes: meta.omitted,
             output_incomplete: meta.incomplete,
+            output_cut_at_ns: meta.cut_at_ns,
             output_services: meta.services,
             guest_note: GUEST_NOTE,
         }))

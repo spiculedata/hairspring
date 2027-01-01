@@ -67,7 +67,7 @@ and the one `HS_EXIT <code> <signal>`, last. `HS_EXIT <code> 0` is an exit, `HS_
 Framed: `O <text>` and `E <text>` for the program's stdout and stderr; `O+`/`E+` when the line continues in the next frame
 of the same tag. At most 2,000 encoded bytes of text per frame. Escapes: `\\`, `\xNN` for bytes outside 0x20 to 0x7e
 (tab excepted), and `\x5f` for the underscore of any `HS_READY`. An escape is never split across frames.
-Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarded.
+Output is cut after 512 KiB of console bytes: `HS_CUT`, and the rest is discarded. With several services (below) the 512 KiB are shared out and reports are kept after a cut; see `docs/dhyve-internals.md`.
 
 ## Several services in one guest
 

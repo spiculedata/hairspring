@@ -451,7 +451,7 @@ searches at once, and at most 2 for one caller (a token, or an address when the 
 line of another service than the test service has `service`, its number in the record from 1, the name under `guest.service`, and
 `&service=N` in its `path`; `first` in `seeds` has the same. Without these fields the line is from the test service, or from the
 only program. Only a Compose project on the `dhyve` backend (experimental) stores such records. `GET /api/runs/{id}/trials/{seq}` lists the other services in
-`output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. Both are left out when they do not apply.
+`output_services`, and says `output_incomplete` when output was or may have been lost before it was recorded. `output_cut_at_ns` beside it says from when on, in nanoseconds since the start of the test, nothing but violations and properties was kept, as far as they fitted. All three are left out when they do not apply. Upgrade the server before its workers: an older server refuses a record that has the new time.
 
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
 No time order between the two streams, or between threads or processes that share one, is recorded, so none is given.

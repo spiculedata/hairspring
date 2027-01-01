@@ -5,6 +5,7 @@
 //! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
 //! is judged from the program's framed output. A target with none runs the program built into the guest image.
 use crate::branch::{took_seed, NoPoint, Walk, Way};
+use crate::compose_cut::CutTally;
 use crate::compose_faults::AskTally;
 use crate::compose_judge::Project;
 use crate::ending::Ending;
@@ -529,6 +530,7 @@ fn run_prepared(
 ) -> RunOutcome {
     let mut seeds = SeedTally::default();
     let mut asks = AskTally::default();
+    let mut cuts = CutTally::default();
     let mut saved_point = None;
     let outcome = run_loop(
         session,
@@ -541,6 +543,7 @@ fn run_prepared(
         progress,
         &mut seeds,
         &mut asks,
+        &mut cuts,
         &mut saved_point,
     );
     let outcome = RunOutcome {
@@ -558,6 +561,7 @@ fn run_prepared(
         None => Vec::new(),
     };
     new.extend(asks.warning());
+    new.extend(cuts.warning());
     new.extend(devices.map(String::from));
     let mut warnings = outcome.warnings.clone();
     for text in new {
@@ -711,6 +715,7 @@ fn run_loop(
     progress: &mut dyn FnMut(Progress) -> bool,
     seeds: &mut SeedTally,
     asks: &mut AskTally,
+    cuts: &mut CutTally,
     saved_point: &mut Option<SavedPoint>,
 ) -> RunOutcome {
     let mut tally = Tally::default();
@@ -960,6 +965,7 @@ fn run_loop(
         streak: InfraStreak::default(),
         seeds,
         asks,
+        cuts,
         held,
         trials_started: Instant::now(),
         wall: Duration::from_secs(budget.wall_secs),
@@ -1182,6 +1188,7 @@ struct Count<'a> {
     streak: InfraStreak,
     seeds: &'a mut SeedTally,
     asks: &'a mut AskTally,
+    cuts: &'a mut CutTally,
     held: Option<crate::kept::InUse<'a>>,
     trials_started: Instant,
     wall: Duration,
@@ -1323,6 +1330,9 @@ impl Count<'_> {
         let faults = project.and_then(|p| p.faults.as_ref());
         if let (Some(faults), Some(serial)) = (faults, trial.serial.as_ref()) {
             self.asks.add(&judged, faults, serial);
+        }
+        if let (Some(project), Some(serial)) = (project, trial.serial.as_ref()) {
+            self.cuts.add(seed, &judged, project, serial);
         }
         let (kind, reason) = reported(&judged.verdict);
         let evidence = Evidence {
