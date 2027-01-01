@@ -23,6 +23,9 @@ int hs_preempt_point(const hs_point *point);
 /* Processes that are never picked: helpers of ours that are not the program's. The list stays the caller's and is read at every
  * change point. */
 void hs_preempt_skip(const pid_t *pids, size_t n);
+/* Ends the present hold early, before the caller waits for a process to end: a thread that is held back hardly runs, and a killed
+ * one must run to end. 0, or -1 with errno set. */
+int hs_preempt_release(void);
 #endif
 
 #endif

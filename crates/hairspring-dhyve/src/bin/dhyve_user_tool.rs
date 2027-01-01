@@ -5,8 +5,9 @@
 //! dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env NAME=VALUE]... [--memory-mib N] -- COMMAND [ARG]...
 //! dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]
 //! dhyve-user-tool check-prepare LOG
-//! dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N]
-//! dhyve-user-tool judge-compose PACK LOG [--cap]
+//! dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N] [--faults LEVEL]
+//! dhyve-user-tool judge-compose PACK LOG [--cap] [--faults LEVEL --seed N]
+//! dhyve-user-tool faults-compose PACK OUT --faults LEVEL --seed N
 //! ```
 //!
 //! `build-image` writes BASE followed by the archive of ROOTFS (and prints the totals the guest will recount); it refuses
@@ -15,6 +16,7 @@
 //! the trial ended because its time ran out; `--ready` says it is a ready-mode trial, whose log may hold the seed line. `check-prepare` reads the console log of a prepare and prints `ok <features>
 //! <off>` or `error <reason>`, the way a run reads it before any trial. Exit 0 when it printed a line, 2 for bad use.
 //! `build-compose` and `judge-compose` do the same for a packed Compose project; that LOG holds the start as well as the trial.
+//! `faults-compose` writes the faults of a seed as the guest is given them; the image and the judge have to be asked for them too.
 //! Built only with the `driver` feature.
 use hairspring_dhyve::compose_tool;
 use hairspring_dhyve::image::build_image;
@@ -23,12 +25,13 @@ use hairspring_dhyve::rootwalk::walk_for;
 use hairspring_dhyve::serial;
 use hairspring_dhyve::user_judge::judge_user_log_as;
 use hairspring_dhyve::userdata::user_files;
+use hairspring_engine::fault_config::Faults;
 use hairspring_engine::verdict::Verdict;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 5;
-const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG\n       dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N]\n       dhyve-user-tool judge-compose PACK LOG [--cap]";
+const USAGE: &str = "usage: dhyve-user-tool build-image BASE OUT ROOTFS [--cwd DIR] [--env N=V]... [--memory-mib N] -- COMMAND...\n       dhyve-user-tool judge LOG [--cap] [--ready] [--timeout SECS]\n       dhyve-user-tool check-prepare LOG\n       dhyve-user-tool build-compose BASE OUT PACK [--memory-mib N] [--faults LEVEL]\n       dhyve-user-tool judge-compose PACK LOG [--cap] [--faults LEVEL --seed N]\n       dhyve-user-tool faults-compose PACK OUT --faults LEVEL --seed N";
 
 fn kind_and_reason(v: &Verdict) -> (&'static str, String) {
     match v {
@@ -121,29 +124,75 @@ fn check_prepare(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn build_compose(args: &[String]) -> Result<(), String> {
-    let (base, out, pack, memory_mib) = match args {
-        [base, out, pack] => (base, out, pack, 256),
-        [base, out, pack, flag, n] if flag == "--memory-mib" => {
-            let n = n.parse().map_err(|_| "--memory-mib wants a number")?;
-            (base, out, pack, n)
-        }
-        _ => return Err(USAGE.to_string()),
+/// The options of the commands for Compose projects.
+struct ComposeOptions {
+    memory_mib: u32,
+    is_over_time: bool,
+    faults: Option<Faults>,
+    seed: u64,
+}
+
+fn compose_options(args: &[String]) -> Result<ComposeOptions, String> {
+    let mut options = ComposeOptions {
+        memory_mib: 256,
+        is_over_time: false,
+        faults: None,
+        seed: 0,
     };
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--cap" {
+            options.is_over_time = true;
+            continue;
+        }
+        let value = it.next().ok_or(USAGE)?;
+        let number = || format!("{flag} wants a number");
+        match flag.as_str() {
+            "--memory-mib" => options.memory_mib = value.parse().map_err(|_| number())?,
+            "--seed" => options.seed = value.parse().map_err(|_| number())?,
+            "--faults" => {
+                let table =
+                    serde_json::json!({"level": value, "kinds": ["restart", "pause", "cut"]});
+                let faults = serde_json::from_value(table).map_err(|e| e.to_string())?;
+                options.faults = Some(faults);
+            }
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    Ok(options)
+}
+
+fn build_compose(args: &[String]) -> Result<(), String> {
+    let [base, out, pack, rest @ ..] = args else {
+        return Err(USAGE.to_string());
+    };
+    let o = compose_options(rest)?;
     let (base, out, pack) = (Path::new(base), Path::new(out), Path::new(pack));
-    let bytes = compose_tool::build(base, out, pack, memory_mib).map_err(|e| e.to_string())?;
+    let bytes = compose_tool::build(base, out, pack, o.memory_mib, o.faults.as_ref())
+        .map_err(|e| e.to_string())?;
     println!("built archive_bytes={bytes}");
     Ok(())
 }
 
-fn judge_compose(args: &[String]) -> Result<(), String> {
-    let (pack, log, cap) = match args {
-        [pack, log] => (pack, log, false),
-        [pack, log, flag] if flag == "--cap" => (pack, log, true),
-        _ => return Err(USAGE.to_string()),
+fn faults_compose(args: &[String]) -> Result<(), String> {
+    let [pack, out, rest @ ..] = args else {
+        return Err(USAGE.to_string());
     };
+    let o = compose_options(rest)?;
+    let faults = o.faults.ok_or(USAGE)?;
+    let field = compose_tool::fault_field(Path::new(pack), &faults, o.seed);
+    let field = field.map_err(|e| e.to_string())?;
+    std::fs::write(out, field.bytes()).map_err(|e| format!("cannot write the faults: {e}"))
+}
+
+fn judge_compose(args: &[String]) -> Result<(), String> {
+    let [pack, log, rest @ ..] = args else {
+        return Err(USAGE.to_string());
+    };
+    let o = compose_options(rest)?;
     let console = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
-    match compose_tool::judge(Path::new(pack), &console, cap) {
+    let faults = o.faults.as_ref();
+    match compose_tool::judge(Path::new(pack), &console, o.is_over_time, faults, o.seed) {
         Ok(verdict) => {
             let (kind, reason) = kind_and_reason(&verdict);
             println!("{kind} {reason}");
@@ -160,6 +209,7 @@ fn main() {
         Some("judge") => judge(&args[1..]),
         Some("build-compose") => build_compose(&args[1..]),
         Some("judge-compose") => judge_compose(&args[1..]),
+        Some("faults-compose") => faults_compose(&args[1..]),
         Some("check-prepare") => check_prepare(&args[1..]),
         _ => Err(USAGE.to_string()),
     };

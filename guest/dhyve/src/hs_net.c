@@ -10,12 +10,16 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <linux/ethtool.h>
 #include <linux/if_link.h>
 #include <linux/netlink.h>
+#include <linux/pkt_sched.h>
 #include <linux/rtnetlink.h>
+#include <linux/sockios.h>
 #include <linux/veth.h>
 
 typedef struct {
@@ -184,21 +188,60 @@ int hs_net_cable(int network, int service, int index, pid_t pid)
 	return talk(&r);
 }
 
-int hs_net_cable_set(int network, int service, int up)
+/* Plugs the bridge's end of a cable into its bridge, or takes it out. */
+static int plug(int ifindex, uint32_t bridge)
 {
 	struct ifinfomsg ifi;
-	char name[IFNAMSIZ];
 	request r;
 
-	cable_name(name, network, service);
 	memset(&ifi, 0, sizeof(ifi));
-	ifi.ifi_index = (int)if_nametoindex(name);
-	if (ifi.ifi_index == 0)
-		return -1;
-	ifi.ifi_flags = up ? IFF_UP : 0;
-	ifi.ifi_change = IFF_UP;
+	ifi.ifi_index = ifindex;
 	begin(&r, RTM_NEWLINK, 0, &ifi, sizeof(ifi));
+	put(&r, IFLA_MASTER, &bridge, sizeof(bridge));
 	return talk(&r);
+}
+
+/* The kernel tells the rest of itself that a cable is up in its own time. Until then the bridge keeps the port shut and
+ * packets to the service are dropped. Asking for the state of the link makes it do that now. */
+static int settle(const char *name)
+{
+	struct ethtool_value v;
+	struct ifreq ifr;
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	int rc;
+	int e;
+
+	if (fd < 0)
+		return -1;
+	memset(&v, 0, sizeof(v));
+	memset(&ifr, 0, sizeof(ifr));
+	v.cmd = ETHTOOL_GLINK;
+	(void)snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
+	ifr.ifr_data = (char *)&v;
+	rc = ioctl(fd, SIOCETHTOOL, &ifr);
+	e = errno;
+	(void)close(fd);
+	errno = e;
+	return rc;
+}
+
+int hs_net_cable_set(int network, int service, int up)
+{
+	char name[IFNAMSIZ];
+	unsigned cable;
+	unsigned bridge;
+
+	cable_name(name, network, service);
+	cable = if_nametoindex(name);
+	if (cable == 0)
+		return -1;
+	if (!up)
+		return plug((int)cable, 0);
+	if (settle(name) != 0)
+		return -1;
+	bridge_name(name, network);
+	bridge = if_nametoindex(name);
+	return bridge == 0 ? -1 : plug((int)cable, bridge);
 }
 
 int hs_net_cable_remove(int network, int service)
@@ -245,5 +288,39 @@ int hs_net_address(int network, int service, int index)
 	ifi.ifi_flags = IFF_UP;
 	ifi.ifi_change = IFF_UP;
 	begin(&r, RTM_NEWLINK, 0, &ifi, sizeof(ifi));
+	return talk(&r);
+}
+
+/* TCA_NETEM_PRNG_SEED. The build's headers can be older than the guest's kernel. */
+#define NETEM_SEED 14
+
+int hs_net_cable_shape(int network, int service, uint32_t delay_us, uint32_t permille, uint64_t seed)
+{
+	struct tcmsg t;
+	struct tc_netem_qopt opt;
+	int64_t delay_ns = (int64_t)delay_us * 1000;
+	char name[IFNAMSIZ];
+	struct rtattr *options;
+	unsigned cable;
+	request r;
+
+	cable_name(name, network, service);
+	cable = if_nametoindex(name);
+	if (cable == 0)
+		return -1;
+	memset(&t, 0, sizeof(t));
+	t.tcm_ifindex = (int)cable;
+	t.tcm_parent = TC_H_ROOT;
+	t.tcm_handle = 0x10000; /* 1:, by which the kernel changes the one that is there and keeps its packets */
+	memset(&opt, 0, sizeof(opt));
+	opt.limit = 10000; /* packets under way at once */
+	opt.loss = permille * (UINT32_MAX / 1000);
+	begin(&r, RTM_NEWQDISC, NLM_F_CREATE | NLM_F_REPLACE, &t, sizeof(t));
+	put(&r, TCA_KIND, "netem", 6);
+	options = put(&r, TCA_OPTIONS, &opt, sizeof(opt));
+	put(&r, TCA_NETEM_LATENCY64, &delay_ns, sizeof(delay_ns));
+	if (permille != 0)
+		put(&r, NETEM_SEED, &seed, sizeof(seed));
+	end_nest(&r, options);
 	return talk(&r);
 }

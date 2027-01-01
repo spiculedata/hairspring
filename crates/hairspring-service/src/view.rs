@@ -230,6 +230,12 @@ pub struct GuestDetail {
     /// `signal`. One that is not listed had not ended. Left out when it is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ends: Option<Value>,
+    /// What the guest says happened to its services, for a target with several (experimental).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<hairspring_engine::kept_faults::KeptEvents>,
+    /// The faults that the trial's seed planned, for a target with faults (experimental). The host wrote this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub faults: Option<hairspring_engine::kept_faults::KeptPlan>,
 }
 
 /// Bytes the capture had to cut from the middle of each kept output stream, whose head and tail halves are kept (zero

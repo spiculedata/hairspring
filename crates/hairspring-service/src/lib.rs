@@ -46,7 +46,7 @@ pub mod view;
 mod workers_view;
 
 pub use bugs::{
-    BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
+    Again, BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
     MAX_GROUP_SIGNS,
 };
 pub use claim_view::ClaimView;
@@ -93,7 +93,9 @@ pub use workers_view::{
 use hairspring_core::bundle::Bundle;
 pub use hairspring_engine::backend::ReplayOptions;
 use hairspring_engine::branch::BranchRequest;
+use hairspring_engine::config::{Budget, TargetKind};
 use hairspring_engine::engine::Engine;
+use hairspring_engine::fault_config::NO_FAULTS_TO_LEAVE_OUT;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{FailureReport, ReplayOutcome, RunOutcome, RunStatus, Step};
 use hairspring_store::{
@@ -200,6 +202,20 @@ fn summary(f: &FailureRecord) -> FailureSummary {
     }
 }
 
+/// The kinds of fault that a target's runs draw from.
+fn fault_kinds(kind: &TargetKind) -> Vec<String> {
+    let kinds = kind.faults().into_iter().flat_map(|f| &f.settings().kinds);
+    kinds.map(|k| k.as_str().to_string()).collect()
+}
+
+/// What sets a new run apart from an ordinary one of its target.
+enum Apart {
+    No,
+    WithoutFaults,
+    /// Its seeds start from a point of an earlier run's trial.
+    FromAPoint(BranchRequest),
+}
+
 impl Service {
     pub fn new(store: Arc<dyn Store>) -> Service {
         Service {
@@ -246,6 +262,7 @@ impl Service {
                 capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
                 services: engine.target_services(t),
+                faults: fault_kinds(&t.kind),
             })
             .collect()
     }
@@ -275,7 +292,42 @@ impl Service {
         mode: RunMode,
         range_named: bool,
     ) -> Result<RunRecord> {
-        self.queue_run(engine, req, mode, range_named, None, |_| Ok(()))
+        self.queue_run(engine, req, mode, range_named, Apart::No, |_| Ok(()))
+    }
+
+    /// Starts a run of one seed that leaves the target's faults out and has all else as a run with them, the saved machine too:
+    /// to see whether what the seed showed needs a fault. It is a search of one trial, so it has no rate of its own, and the trial
+    /// counts in none. Refused for a target without faults.
+    pub fn start_without_faults(
+        &self,
+        engine: &Engine,
+        target: &str,
+        seed: u64,
+        budget: Option<Budget>,
+    ) -> Result<RunRecord> {
+        let spec = engine.config().targets.get(target);
+        if spec.is_some_and(|s| s.kind.faults().is_none()) {
+            return Err(ServiceError::InvalidRequest(
+                NO_FAULTS_TO_LEAVE_OUT.to_string(),
+            ));
+        }
+        let budget = budget.or(spec.map(|s| s.budget)).unwrap_or_default();
+        let req = StartRun {
+            target: target.to_string(),
+            seed: Some(seed),
+            budget: Some(Budget {
+                max_trials: 1,
+                ..budget
+            }),
+        };
+        self.queue_run(
+            engine,
+            &req,
+            RunMode::Search,
+            false,
+            Apart::WithoutFaults,
+            |_| Ok(()),
+        )
     }
 
     /// Creates the run and queues its job. `link` is called between the two; when it fails the run ends as an error, and
@@ -286,7 +338,7 @@ impl Service {
         req: &StartRun,
         mode: RunMode,
         range_named: bool,
-        branch: Option<BranchRequest>,
+        apart: Apart,
         link: impl FnOnce(&RunRecord) -> Result<()>,
     ) -> Result<RunRecord> {
         if req.target.is_empty() || req.target.len() > MAX_TARGET_LEN {
@@ -314,7 +366,12 @@ impl Service {
             ),
             mode,
             range_named,
-            branch,
+            faults: spec.kind.faults().cloned(),
+            without_faults: matches!(apart, Apart::WithoutFaults),
+            branch: match apart {
+                Apart::FromAPoint(branch) => Some(branch),
+                Apart::No | Apart::WithoutFaults => None,
+            },
         };
         let json = serde_json::to_string(&payload)
             .map_err(|e| ServiceError::InvalidRequest(e.to_string()))?;

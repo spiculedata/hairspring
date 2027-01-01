@@ -6,6 +6,7 @@ import { detail } from '../trial/fixtures';
 import { TrialView } from '../trial/TrialView';
 import { isTrialDetail } from '../trial/types';
 import { events, planned, SHOP_EVENTS, SHOP_PLAN } from './fixtures';
+import { neverAsked } from './model';
 import { TimelineSection } from './TimelineSection';
 import { isFaultPlan } from './types';
 
@@ -106,6 +107,29 @@ describe('TimelineSection', () => {
     expect(rowsOf('Planned faults')[1]).toEqual(['1', 'cut a network link', 'queue on back', '1.200 s', '0.850 s', '–', 'Over at 2.050 s']);
   });
 
+  it('says that a trial had no faults when the test never asked for them', () => {
+    const asked = { ...SHOP_PLAN, start: 'asked' };
+    const never = events([[0, 'start', 'tests']]);
+    render(<TimelineSection events={never} faults={asked} services={[]} />);
+    expect(text()).toContain('This trial had no faults. They wait until the test asks for them, and it never did.');
+    expect(text()).toContain('from the moment the test asks for them');
+    expect(rowsOf('Planned faults')[1]?.at(-1)).toBe('Never came: the test did not ask for faults');
+    // It asked, faults began with the test, or nobody knows.
+    expect(neverAsked(asked, SHOP_EVENTS) || neverAsked(SHOP_PLAN, never) || neverAsked(asked, { ...never, lost: 1 }) || neverAsked(asked, undefined)).toBe(false);
+    expect(isFaultPlan({ ...SHOP_PLAN, start: 7 })).toBe(false);
+  });
+
+  it('shows the times without faults, and the fault that such a time ended', () => {
+    const at = (ms: number) => ms * 1e6;
+    const list = events([
+      [0, 'go'], [7, 'cut', 'web', { fault: 1, detail: 'on:1' }], [9, 'quiet'], [9.000001, 'heal', 'web', { fault: 1, detail: 'off:1' }],
+      [2500, 'go'], [3000, 'quiet'],
+    ]);
+    render(<TimelineSection events={list} faults={{ window_ns: 5e9, planned: [planned(1, 'cut', 'web', at(7), at(1204))] }} services={[]} />);
+    expect(text()).toContain('The test asked for a time without faults: 0.009 s to 2.500 s, 3.000 s to the end of the trial. Planned times do not count that time');
+    expect(rowsOf('Planned faults')[1]?.at(-1)).toBe('Ended early at 0.009 s: the test asked for quiet');
+  });
+
   it('says so when a trial had faults and its events were not kept, and still lists the plan', () => {
     render(<TimelineSection faults={SHOP_PLAN} services={[]} />);
     expect(text()).toContain('its events were not kept');
@@ -115,7 +139,8 @@ describe('TimelineSection', () => {
 
   it('shows the text of the program as text, an unknown kind too', () => {
     const bad = '<img src=x>\u202e';
-    render(<TimelineSection events={events([[0, 'zap', bad, { detail: bad, network: bad }]])} services={[bad]} />);
+    const plan = { window_ns: 5e9, planned: [planned(1, 'cut', bad, 1, 2)] };
+    render(<TimelineSection events={events([[0, 'zap', bad, { detail: bad, network: bad }]])} faults={plan} services={[bad]} />);
     expect(document.querySelector('img')).toBeNull();
     expect(text()).not.toContain('\u202e');
     expect(text()).toContain('zap');

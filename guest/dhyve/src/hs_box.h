@@ -19,6 +19,8 @@
 #define HS_TREES "/hs/root"
 #define HS_RUN "/hs/run"
 #define HS_CGROUPS "/sys/fs/cgroup"
+#define HS_ASK_PIPE "/dev/hs/faults"
+#define HS_ASK_DONE_PIPE "/dev/hs/faults-done"
 
 /* What a new process tells the supervisor: that the box is set up (stage is empty), or what failed. When its program starts the
  * pipe closes without a word. */
@@ -39,6 +41,8 @@ typedef struct {
 	int word_fd; /* write end of the hs_word pipe */
 	int out_fd;
 	int err_fd;
+	int end_fd; /* write end of a pipe on which an init (`init: true`) says how its program ended: the int of wait(), once. Else -1 */
+	int asks;   /* the service may ask for a time without faults: its /dev gets the two pipes HS_ASK_PIPE and HS_ASK_DONE_PIPE */
 	const unsigned char *volume_used; /* for each volume: it has had its first content */
 	const sigset_t *mask;             /* the signal mask the program starts with */
 } hs_box;

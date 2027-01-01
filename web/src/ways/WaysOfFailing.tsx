@@ -31,11 +31,10 @@ function NewLine({ runId, line, of }: { runId: string; line: WayLine; of: number
   );
 }
 
-function WayItem({ runId, target, way, open }: { runId: string; target: string; way: Way; open: boolean }) {
+function WayItem({ runId, way, open }: { runId: string; way: Way; open: boolean }) {
   const [title, ...others] = way.guest.failed;
   const unnamed = way.failed_in_all - way.guest.failed.length;
   const trial = trialPath(runId, way.first_seq);
-  const again = w.againCommand(target, way.seeds[0]);
   return (
     <li className="way">
       <h3>
@@ -69,10 +68,10 @@ function WayItem({ runId, target, way, open }: { runId: string; target: string; 
           <p className="muted">{w.LINES_HINT}</p>
         </details>
       )}
-      {again !== undefined && (
+      {way.run_again !== null && (
         <details>
           <summary>{w.AGAIN_SUMMARY}</summary>
-          <pre className="log log-wrap">{again}</pre>
+          <pre className="log log-wrap">{way.run_again}</pre>
         </details>
       )}
     </li>
@@ -97,9 +96,10 @@ export function WaysView({ runId, ways }: { runId: string; ways: RunWays }) {
       )}
       <ol className="ways">
         {ways.groups.map((g, i) => (
-          <WayItem key={`${g.first_seq}-${g.guest.failed[0]}`} runId={runId} target={ways.target} way={g} open={i === 0} />
+          <WayItem key={`${g.first_seq}-${g.guest.failed[0]}`} runId={runId} way={g} open={i === 0} />
         ))}
       </ol>
+      {ways.no_command !== null && <p className="muted">{ways.no_command}</p>}
     </section>
   );
 }

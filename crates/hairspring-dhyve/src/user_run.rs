@@ -1,5 +1,6 @@
 //! Setting a run of a user's program up: the files that say what to run, the tree, the image they make with the base, and
 //! a session whose guest image is that image. Nothing here starts a VM.
+use crate::compose_faults::{FaultPlan, FAULTS_MARK};
 use crate::compose_judge::Project;
 use crate::error::{InfraError, InfraKind};
 use crate::host::HostConfig;
@@ -11,6 +12,7 @@ use crate::userdata::user_files;
 use crate::vmname::Stamp;
 use crate::{compose_errors, compose_image, ready_errors};
 use hairspring_core::environment::sha256_file;
+use hairspring_engine::fault_config::Faults;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -142,6 +144,8 @@ pub(crate) fn set_up_compose(
     session: &Session,
     pack: &str,
     branch_points: bool,
+    faults: Option<&Faults>,
+    without_faults: bool,
 ) -> Result<UserRun, InfraError> {
     session.check_access()?;
     let base = session.host.compose_initrd.clone();
@@ -153,13 +157,22 @@ pub(crate) fn set_up_compose(
     if branch_points {
         crate::branch::check_image(&base)?;
     }
+    if faults.is_some() && !ready_errors::image_has(&base, &[FAULTS_MARK])? {
+        return Err(compose_errors::base_image_without_faults());
+    }
     let mut pack = compose_image::check(Path::new(pack))?;
     pack.branch_points = branch_points;
+    let fault_plan = faults.map(|f| FaultPlan::new(f, &pack.plan)).transpose()?;
+    let fault_plan = fault_plan.map(|plan| plan.leaving_out(without_faults));
+    pack.has_faults = fault_plan.is_some();
     let memory_mib = session.host.shape.memory_mib();
     let target = session.layout.image_path(&image_stamp(session)?);
     let archive_bytes = pack.build_image(&base, &target, memory_mib)?;
     let image = ImageFile(target.clone());
-    let project = Project::new(&pack, hashed("read the guest image", &base)?);
+    let project = Project {
+        faults: fault_plan,
+        ..Project::new(&pack, hashed("read the guest image", &base)?)
+    };
     let kernel = hashed("read the kernel", &session.host.kernel)?;
     let params = vec![
         ("base_initrd_sha256", project.base_sha256.clone()),

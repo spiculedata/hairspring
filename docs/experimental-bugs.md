@@ -32,6 +32,9 @@ Over HTTP the same answer is `GET /api/runs/{id}/bugs` (role `read`). The server
 four requests that read kept output at once, this one and searches of output together, two of them for one caller, and refuses more with 429.
 The command exits 0 whether or not anything failed, and 2 on an error.
 
+The command for the first seed has the run's own options about faults, if it had any (see [experimental-compose.md](experimental-compose.md)). If the
+target's faults were changed since in a way that no option gives back, or the run went on from a point of another trial, it says so and shows no command.
+
 A run that stored no trials can't be put together: a search on a `sim` target, for example, stores only its failure. The answer then says so
 and points to `hairspring show`.
 

@@ -188,7 +188,7 @@ file gets its name only once it is whole.
 - Services find each other by service name, `container_name`, aliases, `hostname`, and the name that Compose gives a container, such as `shop-web-1`.
 - `HAIRSPRING_SEED` and `HAIRSPRING_PROC` belong to Hairspring, and a service that sets one is refused. The test may set
   `HAIRSPRING_SEED`, so that the same file works with Docker alone: that value isn't packed, and each run gives it the seed.
-- Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`, or at or below `/run/hairspring`.
+- Nothing can be mounted over `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`, or at or below `/dev/hs` or `/run/hairspring`.
 - A service with something read-only mounted at `/run` needs an empty folder `hairspring` in it, because the guest puts the seed at
   `/run/hairspring/seed`. Without one the start is refused, and the error says so.
 
@@ -214,6 +214,7 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 | `trial_timeout_secs` | how long one seed may take, at most 100, which is also the default |
 | `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
 | `branch_points` | `true` to run other seeds from a moment of a trial, see below. Default `false` |
+| `faults` | a table: see [Faults between the services](#faults-between-the-services). Default off |
 
 Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
 with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
@@ -270,6 +271,7 @@ the guest's part in QEMU; not yet shown on a real machine. For a project:
   from it. A service that has read its seed or drawn its random numbers before the point keeps them, and `HAIRSPRING_SEED`
   of the test stays the first trial's.
 - A finding is judged on everything since the first save, also on what the services printed before the point.
+- A target with `branch_points = true` cannot have [faults](#faults-between-the-services) yet, from the file or from `--faults`, and is refused. Use two targets.
 
 The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
 The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.
@@ -279,6 +281,113 @@ The test's output is the trial's own, and the other services are listed by name 
 after the save is in it. In the trial's record only the test's SDK properties are kept, though a failed one in any service is a finding.
 
 A seed repeats only with the same input: the file, the guest image, the memory and the versions. The start of a run prints a short id of all that.
+
+### Faults between the services
+
+Experimental, not covered by the support matrix, no results published. Off by default. While the test runs, Hairspring can disturb the other services:
+
+| Kind | What happens to a service |
+|---|---|
+| `restart` | all of its processes are killed (with `init: true` its program first, and the others a moment later), and it is started again a little later with the files it had written |
+| `kill` | its processes are killed as for a restart, and it is not started again in that trial. At most one in a trial, and only when you ask for it by name |
+| `pause` | it stands still for a while |
+| `cut` | nothing gets through between it and one of its networks for a while |
+| `delay` | what comes to it from one of its networks comes 1 to 256 ms later for a while. What it sends is not held up. Only when you ask for it by name |
+| `loss` | 1% to 50% of the packets that come to it from one of its networks are dropped for a while. TCP sends lost packets again, so over TCP it looks like a slow network. Only when you ask for it by name |
+| `clock` | the date and time are wrong for a while, 0.1 s to an hour ahead or back, for all services and the test at once. Only when you ask for it by name |
+
+Each seed draws its own faults, and the same seed always draws the same ones. A target with `branch_points = true` cannot have them yet. Switch them on for one run, or in the target:
+
+```bash
+hairspring test shop --sweep --trials 50 --faults medium
+hairspring test shop --sweep --trials 50 --faults high --fault-kinds cut
+```
+
+```toml
+[target.shop]
+kind = "compose"
+backend = "dhyve"
+pack = "shop.hspack"
+
+[target.shop.faults]
+level = "medium"                      # off, low, medium or high
+kinds = ["restart", "pause", "cut"]   # which kinds; these three when left out
+window_ms = 5000                      # faults happen in this time from the start of the test
+quiet_ms = 2000                       # time that must be left after it
+start = "test"                        # when that time begins; "asked": when the test asks for it
+
+[target.shop.faults.services]
+db = "off"                            # another level for one service
+```
+
+The options replace `level` and `kinds` of the table for that run. The service with the test in it is left alone unless you name it in the table.
+One that did its one job before the test started (`service_completed_successfully`) always is: it has ended.
+A fault lasts at most about a second, and the test should go on longer than `window_ms`: one that ends earlier meets fewer faults. `window_ms`
+and `quiet_ms` together must fit into the target's `branch_limit`.
+
+- **What counts as a finding stays the same.** A service that Hairspring stops for a restart or a kill is no finding. One that ends by itself is, also when a
+  fault caused it, for example because its database was gone for a moment. A
+  service that was ending already when its restart or kill came counts as ended by itself.
+- **A finding's bundle** names each fault of its seed and what became of it, such as `fault.1 = restart db at 1.204 s for 0.310 s; over at 1.514 s`.
+- **The trial's page** in the web UI lists the faults, with how strong each delay, loss or jump of the clock was, and the events of the services.
+- **A trial that does not show that its faults were carried out** is an error, never a pass. A fault may be up to two seconds late. When the
+  guest reports nothing more after a fault's moment, the trial is taken to have ended before it, and the bundle and the page say so.
+- **The plan depends on the pack.** A service or network more, or in another order, gives every seed other faults.
+- **A replay and a confirmation** run the seed with the same faults. The target has to ask for them as it did: when they came from `--faults` or
+  `--fault-kinds`, put them into the target's table first, or the replay is refused. The control needs the same table, and the same services and networks;
+  with others its seed has other faults, and the check says that it shows nothing. A finding of a run with `--without-faults` is run again without them.
+
+**What a `clock` fault does and does not do.** Programs see the date jump, and jump back when the fault is over. That reaches expiry times,
+leases, certificates, file times and rules such as "the newest wins". A program that sleeps until a time of day wakes up early or late.
+
+- The clock that measures how much time has passed (`CLOCK_MONOTONIC`) never jumps, and an ordinary sleep takes as long as ever.
+  Measure time in your test with that clock, or the test itself is fooled: `time.monotonic()` in Python, `performance.now()` in Node.
+- All services share the one clock, so this can't show what happens when two machines disagree about the time.
+- When the clock can't be set, or can't be set right again, the trial is an error, never a pass and never a finding. When the test ends while the
+  clock is wrong, the trial ends as usual, with the test's own answer, and the bundle and the page say `still on when the trial ended`.
+- It has not been shown yet on the dhyve backend that a seed with this kind of fault repeats exactly.
+
+**A time without faults, when the test asks for it.** Many checks only make sense when nothing is broken, such as "every order is there in the end".
+In the service with the test, and only for a target with faults, there are two pipes:
+
+| The test does this | What happens |
+|---|---|
+| writes the line `quiet` to `/dev/hs/faults` | every fault but a `kill` ends now, a stopped service is started now, and no new fault comes |
+| then reads a line from `/dev/hs/faults-done` | it gets `quiet` when all that is done, and each service that was started again is healthy, has failed its health checks for good, or has ended |
+| writes the line `go` to `/dev/hs/faults` | faults go on where they stopped, so none is lost. There is no answer |
+
+```sh
+if [ -p /dev/hs/faults ]; then
+  echo quiet > /dev/hs/faults
+  read answer < /dev/hs/faults-done
+fi
+./check-that-nothing-was-lost
+```
+
+- **Try again in the check.** A service without a health check counts as up as soon as its program runs, and one that was killed stays away. Programs may also
+  need a moment to connect again.
+- Read the answer to each `quiet` before you ask for anything else. A `go` before the answer takes the question back, and no answer comes. A second `quiet` changes
+  nothing and is answered too.
+- Time without faults is not part of `window_ms`, so the trial gets longer by it, and it counts against `branch_limit`. Waiting for a health check takes at least a second.
+- Any other line stops the trial with an error, so that a misspelt `quiet` is never taken for a time without faults. One that the test writes
+  just before it ends can go unseen, because nobody reads the pipe any more.
+- With `start = "asked"` no fault comes before the test writes its first `go`. **If it never does, the trial had no faults.** The run warns about it beside its result, and the trial's page
+  and a finding's bundle (`faults_never_asked = yes`) say so.
+- The bundle names these times (`faults_quiet = 2.100 s to 3.400 s`) and each fault that ended early, and so does the page. The times planned for faults do not count them.
+  With `start = "asked"` the two do not count from the same moment: the bundle counts from the first `go`, and the page gives events and times without faults from the start of the test.
+- The same seed still draws the same faults. That a seed whose test asks for quiet repeats exactly has not been shown yet on the dhyve backend.
+
+**Does a finding need its faults?** Run its seed again without them. Everything else stays as it was: the same image, and the
+save of an earlier run when saves are kept. Give the `--faults` and `--fault-kinds` of the first run too, if it had them:
+
+```bash
+hairspring test shop --seed 1041 --faults medium --without-faults
+```
+
+If the seed fails with the same message, it needs no fault. If it passes, that holds for this seed only: the faults also change when things happen. The
+result is named as such and counts in no rate. Over HTTP it is `"without_faults": true` on `POST /api/runs`, with a `seed`.
+
+The guest image has to come from the same version of Hairspring. With an older one the run stops with `The guest image ... cannot carry out faults`.
 
 **When it doesn't get that far**
 
@@ -293,6 +402,8 @@ These are errors, not findings, and no seed has run:
 | A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The run's line `dhyve room:` says about how much is left to write. Raise `memory_mib` if your services write more |
 | `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |
 | `The pack of this target cannot be used: ...` | The file is damaged, or of another version. Copy it or pack it again |
+| `The faults of this target cannot be used: there is nothing they could be done to. ...` | Every service is `off` or has done its one job, the project has only the test service, or only `cut`, `delay` and `loss` are allowed and no service is on a network |
+| ``The faults of this target cannot be used: `delay` needs a service on a network, ...`` | You named a kind that nothing in the project can use. Take it out of `kinds`. When you name none, or exactly the usual three, they are used as far as they can be, and the run says at its start which can't |
 | `kind = "compose" needs a guest image of its own.` | Set `HAIRSPRING_DHYVE_COMPOSE_INITRD`, see above |
 
 ## The keys

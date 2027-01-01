@@ -264,6 +264,8 @@ impl Service {
                 detail,
                 schedule: meta.schedule,
                 ends: meta.ends,
+                events: meta.events,
+                faults: meta.faults,
             },
             output_streams: meta.streams,
             output_omitted_bytes: meta.omitted,

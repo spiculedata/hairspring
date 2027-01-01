@@ -2,6 +2,7 @@
 //! it runs. What makes a trial say nothing (no memory left in the guest, no branches, output that is not whole) is never a
 //! finding and never a pass.
 use crate::compose_errors::trial_failure;
+use crate::compose_faults::{events_of_trial, FaultPlan};
 use crate::compose_image::Pack;
 use crate::compose_log::{ComposeLog, Killed, ServiceLog};
 use crate::error::{InfraError, InfraKind};
@@ -11,6 +12,7 @@ use crate::serial::{GuestExit, Serial};
 use crate::session::Ended;
 use crate::trial::TrialRun;
 use crate::user_judge::{end_agrees, shown_up_to, MANY_EXITS, STRAY_TEXT, UNREADABLE_TEXT};
+use hairspring_engine::kept_faults::{KeptEvents, KeptHappenings, Names};
 use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
 use hairspring_pack::plan::{Role, Service, Until};
 
@@ -19,6 +21,8 @@ use hairspring_pack::plan::{Role, Service, Until};
 pub(crate) struct Project {
     /// The services' names, by their numbers in the plan.
     pub names: Vec<String>,
+    /// The networks' names, by their numbers.
+    pub networks: Vec<String>,
     /// The number of the test.
     pub test: usize,
     /// Which services have a health check.
@@ -28,6 +32,8 @@ pub(crate) struct Project {
     pub pack_sha256: String,
     /// The guest image that the project's files were added to.
     pub base_sha256: String,
+    /// Set for a target with faults.
+    pub faults: Option<FaultPlan>,
 }
 
 /// How much of a service's last line a finding shows, and how much of its output a bundle keeps.
@@ -51,7 +57,7 @@ pub(crate) fn code_text(code: i32) -> String {
 }
 
 /// Which services another one waits for until they have completed.
-fn jobs(services: &[Service]) -> Vec<bool> {
+pub(crate) fn jobs(services: &[Service]) -> Vec<bool> {
     let is_job = |n| {
         let waits = |s: &Service| s.after.contains(&(n, Until::Completed));
         services.iter().any(waits)
@@ -65,11 +71,26 @@ impl Project {
         let is_test = |s: &Service| s.role == Role::Test;
         Project {
             names: services.iter().map(|s| s.name.clone()).collect(),
+            networks: pack.plan.networks.clone(),
             test: services.iter().position(is_test).unwrap_or_default(),
             has_check: services.iter().map(|s| s.health.is_some()).collect(),
             is_job: jobs(services),
             pack_sha256: pack.sha256.clone(),
             base_sha256,
+            faults: None,
+        }
+    }
+
+    /// What the guest says happened to the services in the trial of `seed`, and the faults that the seed planned.
+    pub(crate) fn happenings(&self, seed: u64, serial: &Serial) -> KeptHappenings {
+        let names = Names {
+            services: &self.names,
+            networks: &self.networks,
+        };
+        let events = events_of_trial(&serial.lines);
+        KeptHappenings {
+            events: Some(KeptEvents::new(&events, names)),
+            faults: self.faults.as_ref().and_then(|f| f.kept(seed, names)),
         }
     }
 
@@ -165,7 +186,10 @@ impl Project {
             return Some("the console does not show that the test was started".into());
         }
         if log.has_event_gap {
-            return Some("the console lacks a line about the services, or has one twice".into());
+            return Some(
+                "the console lacks a line about the services, or has one twice or out of order"
+                    .into(),
+            );
         }
         for (n, service) in log.services.iter().enumerate() {
             let props = props_of_lines(&service.output);
@@ -197,16 +221,24 @@ impl Project {
         }
         let serial = run.serial.as_ref();
         let serial = serial.ok_or_else(|| InfraError::bare(InfraKind::SerialMissing))?;
-        self.judge_log(serial, run.ended == Ended::Cap, run.log_end, timeout_secs)
+        let is_over_time = run.ended == Ended::Cap;
+        self.judge_log(
+            serial,
+            is_over_time,
+            run.log_end,
+            timeout_secs,
+            run.inputs.seed,
+        )
     }
 
-    /// What the console of a trial means. `is_over_time` says that its time ran out, `end` how the VM ended.
+    /// What the console of the trial of `seed` means. `is_over_time` says that its time ran out, `end` how the VM ended.
     pub(crate) fn judge_log(
         &self,
         serial: &Serial,
         is_over_time: bool,
         end: LogEnd,
         timeout_secs: u64,
+        seed: u64,
     ) -> Result<Judged, InfraError> {
         let log = ComposeLog::of_trial(&serial.lines, self.names.len());
         let without_exit = |verdict, started| {
@@ -231,6 +263,10 @@ impl Project {
         }
         if let Some(text) = self.full_of_files(&log) {
             return without_exit(Verdict::Inconclusive(text), true);
+        }
+        let faults = self.faults.as_ref();
+        if let Some(why) = faults.and_then(|f| f.why_not_done(seed, serial)) {
+            return without_exit(Verdict::Infra(why), true);
         }
         let (reports, ends) = (self.reports(&log), self.ends(&log));
         if is_over_time {
@@ -292,13 +328,15 @@ impl Project {
     pub(crate) fn bundle_params(
         &self,
         serial: Option<&Serial>,
+        seed: u64,
         judged: &Judged,
     ) -> Vec<(String, String)> {
         let Some(serial) = serial else {
             return Vec::new();
         };
         let log = ComposeLog::of_trial(&serial.lines, self.names.len());
-        let mut params = Vec::new();
+        let faults = self.faults.as_ref();
+        let mut params = faults.map_or_else(Vec::new, |f| f.bundle_params(seed, serial));
         for (n, service) in log.services.iter().enumerate() {
             let name = &self.names[n];
             let end = match (n == self.test, judged.signal, judged.exit_code) {

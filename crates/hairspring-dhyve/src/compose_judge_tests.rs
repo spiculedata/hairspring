@@ -10,12 +10,14 @@ pub(crate) fn shop() -> Project {
         is_job: vec![false; 3],
         pack_sha256: "ab".into(),
         base_sha256: "cd".into(),
+        faults: None,
+        networks: vec!["back".into()],
     }
 }
 
 fn judged_at(body: &str, is_over_time: bool, end: LogEnd) -> Result<Judged, InfraError> {
     let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n{body}");
-    shop().judge_log(&parse(text.as_bytes(), false), is_over_time, end, 30)
+    shop().judge_log(&parse(text.as_bytes(), false), is_over_time, end, 30, 0)
 }
 
 fn verdict(body: &str) -> Verdict {
@@ -103,7 +105,7 @@ fn a_service_that_others_wait_for_to_complete_may_end_with_0_and_with_nothing_el
     let verdict = |body: &str| {
         let text = format!("HS_JOB 1 rc=0\nHS_SVC 2 check\n{body}HS_EXIT 0 0\n");
         let serial = parse(text.as_bytes(), false);
-        let judged = project.judge_log(&serial, false, LogEnd::Unchecked, 30);
+        let judged = project.judge_log(&serial, false, LogEnd::Unchecked, 30, 0);
         judged.unwrap().verdict
     };
     assert_eq!(verdict("HS_SVC_END 0 0\n"), Verdict::Pass);
@@ -231,7 +233,7 @@ fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
     let body = "O0 one\nE0 two\nHS_SVC_END 0 1\nHS_EXIT 4 0\n";
     let serial = parse(format!("HS_JOB 1 rc=0\n{body}").as_bytes(), false);
     let judged = judged_at(body, false, LogEnd::Exit(4)).unwrap();
-    let params = shop().bundle_params(Some(&serial), &judged);
+    let params = shop().bundle_params(Some(&serial), 0, &judged);
     let pairs: Vec<(&str, &str)> = params
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -249,7 +251,7 @@ fn a_bundle_has_the_end_and_the_last_output_of_every_service() {
         .map(|i| format!("O0 {i} {}\n", "x".repeat(500)))
         .collect();
     let serial = parse(long.as_bytes(), false);
-    let params = shop().bundle_params(Some(&serial), &judged);
+    let params = shop().bundle_params(Some(&serial), 0, &judged);
     let output = &params
         .iter()
         .find(|(k, _)| k == "service_output.db")
@@ -286,7 +288,7 @@ fn a_bundle_says_of_the_test_only_what_the_judge_believed() {
             "{judged:?}"
         );
         let serial = parse(format!("HS_JOB 1 rc=0\n{body}").as_bytes(), false);
-        let params = shop().bundle_params(Some(&serial), &judged);
+        let params = shop().bundle_params(Some(&serial), 0, &judged);
         let end_of = |key: &str| params.iter().find(|(k, _)| k == key).unwrap().1.as_str();
         assert_eq!(end_of("service_end.check"), says, "{body} {end:?}");
         assert_eq!(end_of("service_end.db"), "code 1");
@@ -295,7 +297,7 @@ fn a_bundle_says_of_the_test_only_what_the_judge_believed() {
 
 fn verdict_of(console: &str) -> Option<Verdict> {
     let serial = parse(console.as_bytes(), false);
-    let judged = shop().judge_log(&serial, false, LogEnd::Exit(0), 30);
+    let judged = shop().judge_log(&serial, false, LogEnd::Exit(0), 30, 0);
     judged.ok().map(|j| j.verdict)
 }
 
@@ -310,6 +312,10 @@ fn a_console_that_says_otherwise_or_is_not_whole_is_never_a_pass() {
         ("a gap in the events", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 3 6 healthy 0 -\n"),
         ("no first event", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 2 6 healthy 0 -\n"),
         ("an event twice", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 1 5 start 2 -\n"),
+        ("events that go back in time", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 2 4 healthy 0 -\n"),
+        ("an event whose parts do not go together", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 2 6 start 0 on:1\n"),
+        ("an event of an unknown kind", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_EVENT 2 6 dance 0 -\n"),
+        ("a start of a service that had ended", "HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\nHS_SVC_END 0 0\nHS_EVENT 2 6 end 0 0\nHS_EVENT 3 7 start 0 off:1\n"),
         ("a test that never started", "HS_JOB 1 rc=0\n"),
         ("no job line", "HS_READY\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n"),
         ("no job line and a stray one", "HS_READY\nHS_SVC 2 check\nkernel: BUG\n"),

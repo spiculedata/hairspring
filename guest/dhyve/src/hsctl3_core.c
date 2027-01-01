@@ -10,7 +10,11 @@
 #define FW_CFG_DATA 0x511
 #define FW_CFG_FILE_DIR 0x19
 #define FW_NAME_BYTES 56
+#ifdef HS_FW_WIDE
+#define MAX_WIDTH HS_FW_WIDE
+#else
 #define MAX_WIDTH 256
+#endif
 #define LINE_BYTES 8192
 #define RUNNER_FIELD "opt/hs/runner"
 #define RUNNER_WIDTH 20

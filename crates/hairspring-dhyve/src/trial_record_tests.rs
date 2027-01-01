@@ -168,7 +168,9 @@ fn the_ends_never_say_more_than_the_judge_believed() {
         ),
     ] {
         let serial = parse(format!("{START}{trial}").as_bytes(), false);
-        let judged = project.judge_log(&serial, is_over_time, end, 30).unwrap();
+        let judged = project
+            .judge_log(&serial, is_over_time, end, 30, 7)
+            .unwrap();
         let evidence = Evidence {
             judged: &judged,
             serial: Some(&serial),
@@ -410,6 +412,45 @@ fn a_trial_with_no_console_has_its_verdict_only() {
     let row = Records::default().row(0, 7, ReportedVerdict::Infra, "no", 5, &evidence);
     assert!(row.output.is_none() && row.detail.is_none());
     assert_eq!(row.reason, "no");
+}
+
+/// How each service stood when the test ended: a stop by a fault is no end, and neither is the time in which it was down.
+#[test]
+fn a_service_that_a_fault_stopped_and_started_has_no_end_of_its_own() {
+    let project = crate::compose_judge::tests::shop();
+    let ends = |events: &str| {
+        let console =
+            format!("HS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 5 start 2 -\n{events}HS_EXIT 0 0\n");
+        let (serial, judged) = (parse(console.as_bytes(), false), judged(0));
+        let evidence = Evidence {
+            judged: &judged,
+            serial: Some(&serial),
+            framed: true,
+            project: Some(&project),
+        };
+        output(&Records::default().row(0, 7, PASS, "", 5, &evidence))["ends"].clone()
+    };
+    let test = serde_json::json!({"name": "check", "code": 0});
+    let restart = "HS_EVENT 2 6 stop 0 on:1\nHS_EVENT 3 7 start 0 off:1\n";
+    assert_eq!(ends(restart), serde_json::json!([test]));
+    assert_eq!(
+        ends("HS_EVENT 2 6 stop 0 on:1\n"),
+        serde_json::json!([test]),
+        "down when the test ended"
+    );
+    let later =
+        format!("{restart}HS_SVC_END 0 3\nHS_EVENT 4 8 end 0 3\nHS_EVENT 5 9 stop 0 skip:2\n");
+    let db = serde_json::json!({"name": "db", "code": 3});
+    assert_eq!(
+        ends(&later),
+        serde_json::json!([db, test]),
+        "it ended by itself after its restart"
+    );
+    let never = "HS_SVC_END 0 3\nHS_EVENT 2 6 end 0 3\nHS_EVENT 3 7 start 0 off:1\n";
+    assert!(
+        ends(never).is_null(),
+        "no guest does this, so nothing is said"
+    );
 }
 
 #[test]

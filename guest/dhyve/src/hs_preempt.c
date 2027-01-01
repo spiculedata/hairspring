@@ -196,6 +196,18 @@ static int set_policy(pid_t tid, int policy)
 	return 0;
 }
 
+#ifdef HS_PREEMPT_SKIP
+int hs_preempt_release(void)
+{
+	size_t i;
+
+	for (i = 0; i < g_ndemoted; i++) /* they stay on the list, so that a child made while they were held is put back too */
+		if (set_policy(g_demoted[i], SCHED_OTHER) != 0)
+			return -1;
+	return 0;
+}
+#endif
+
 int hs_preempt_point(const hs_point *point)
 {
 	size_t i;

@@ -120,15 +120,37 @@ export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; 
   return { active: open.filter((f) => f.kind !== KILL), killed: open.filter((f) => f.kind === KILL), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
 }
 
-/** `unkept` and `lost`: not known, as no events or not all were kept. `unmet`: all were kept and none is of this fault. */
-export type Became = { readonly kind: 'over'; readonly at: number } | { readonly kind: 'unkept' | 'skipped' | 'lost' | 'unmet' | 'killed' | 'on' };
+const isAsk = (e: TrialEvent): boolean => e.kind === 'go' || e.kind === 'quiet';
 
-export function becameOf(fault: PlannedFault, events: TrialEvents | undefined): Became {
+/** Whether faults waited for the test and it never asked for them. Not known, so false, when events are missing. */
+export function neverAsked(plan: FaultPlan | undefined, events: TrialEvents | undefined): boolean {
+  return plan?.start === 'asked' && events !== undefined && events.lost === 0 && !events.list.some((e) => e.kind === 'go');
+}
+
+/** The times in which the test wanted no faults, after they had begun. */
+export function quietTimes(events: TrialEvents | undefined): readonly Away[] {
+  const asks = (events?.list ?? []).filter(isAsk);
+  return asks.flatMap((e, i) => (e.kind === 'quiet' && i > 0 ? [{ from: e.at_ns, to: asks[i + 1]?.at_ns }] : []));
+}
+
+/**
+ * `unkept` and `lost`: not known, as no events or not all were kept. `unmet`: all were kept and none is of this fault. `unasked`: the
+ * test never asked for faults. `early`: over, because the test asked for quiet.
+ */
+export type Became =
+  | { readonly kind: 'over' | 'early'; readonly at: number }
+  | { readonly kind: 'unkept' | 'skipped' | 'lost' | 'unmet' | 'unasked' | 'killed' | 'on' };
+
+export function becameOf(fault: PlannedFault, events: TrialEvents | undefined, plan?: FaultPlan): Became {
   if (events === undefined) return { kind: 'unkept' };
+  if (neverAsked(plan, events)) return { kind: 'unasked' };
   const own = events.list.filter((e) => e.fault === fault.number);
   if (own.some((e) => stepOf(e) === 'skipped')) return { kind: 'skipped' };
   const end = own.find((e) => stepOf(e) === 'ends');
-  if (end !== undefined) return { kind: 'over', at: end.at_ns };
+  if (end !== undefined) {
+    const inQuiet = events.list.filter((e) => isAsk(e) && e.seq < end.seq).at(-1)?.kind === 'quiet';
+    return { kind: inQuiet ? 'early' : 'over', at: end.at_ns };
+  }
   if (events.lost > 0) return { kind: 'lost' };
   if (own.length === 0) return { kind: 'unmet' };
   return { kind: fault.kind === KILL ? 'killed' : 'on' };

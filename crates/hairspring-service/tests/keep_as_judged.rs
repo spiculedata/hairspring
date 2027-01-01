@@ -226,7 +226,7 @@ fn trials_and_findings_can_be_read_while_the_run_goes_on() {
         });
         let bugs = r
             .svc
-            .run_bugs(&r.run, BugLimits::default())
+            .run_bugs(&setup().2, &r.run, BugLimits::default())
             .unwrap()
             .unwrap();
         gate.open();
@@ -362,7 +362,7 @@ fn a_finding_of_a_crashed_attempt_is_not_hidden_by_a_later_attempt_that_passes()
     assert_eq!(outcome.failure.unwrap().message, "seed 3 failed");
     let bugs = r
         .svc
-        .run_bugs(&r.run, BugLimits::default())
+        .run_bugs(&setup().2, &r.run, BugLimits::default())
         .unwrap()
         .unwrap();
     assert_eq!(

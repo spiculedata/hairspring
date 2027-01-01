@@ -6,6 +6,7 @@ use crate::confirm::{
     RAN_KEY,
 };
 use crate::erased::Registry;
+use crate::fault_config::{FaultChoice, NO_FAULTS_TO_LEAVE_OUT};
 use crate::probe::ProbeReport;
 use crate::report::{DoctorReport, ReplayOutcome, RunOutcome};
 use crate::sim_backend::SimBackend;
@@ -75,6 +76,21 @@ impl Engine {
 
     pub(crate) fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// The same engine with the faults of `target` as `choice` says (see `TargetSpec::with_faults`).
+    pub fn with_faults(self, target: &str, choice: &FaultChoice) -> Result<Engine, EngineError> {
+        let spec = self.config.targets.get(target);
+        let spec = spec.ok_or_else(|| EngineError::UnknownTarget(target.to_string()))?;
+        let spec = spec
+            .with_faults(choice)
+            .map_err(|e| EngineError::InvalidRequest(e.to_string()))?;
+        let mut config = Config::clone(&self.config);
+        config.targets.insert(target.to_string(), spec);
+        Ok(Engine {
+            config: Arc::new(config),
+            ..self
+        })
     }
 
     pub fn config(&self) -> &Config {
@@ -188,6 +204,9 @@ impl Engine {
             .targets
             .get(&req.target)
             .ok_or_else(|| EngineError::UnknownTarget(req.target.clone()))?;
+        if req.without_faults && spec.kind.faults().is_none() {
+            return Err(EngineError::InvalidRequest(NO_FAULTS_TO_LEAVE_OUT.into()));
+        }
         let backend = self.backend_for(spec)?;
         if req.branch.is_some() && !(backend.takes_branches() && spec.kind.branch_points()) {
             return Err(EngineError::InvalidRequest(format!(

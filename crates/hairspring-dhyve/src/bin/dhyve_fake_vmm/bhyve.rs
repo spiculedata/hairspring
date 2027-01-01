@@ -344,8 +344,10 @@ pub fn run(fake: &Fake, args: &[String]) -> i32 {
     };
     if VmName::parse(&p.name).is_none()
         || p.fwcfg.len()
-            != 6 + usize::from(p.fwcfg.contains_key("look"))
-                + usize::from(p.fwcfg.contains_key("ask"))
+            != 6 + ["ask", "faults", "look"]
+                .iter()
+                .filter(|f| p.fwcfg.contains_key(**f))
+                .count()
     {
         eprintln!("bad name or input files");
         return 64;
@@ -900,6 +902,19 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     let user_guest = !vm.fake.read("user_image.log").is_empty();
     if user_guest {
         vm.uart_line("HS_JOB 00000000000000000001 rc=0");
+    }
+    if let Some(file) = vm.p.fwcfg.get("faults").filter(|_| !vm.has("no_faults")) {
+        let text = std::fs::read(file).unwrap_or_default();
+        vm.fake.append(
+            "faults.log",
+            &format!(
+                "seed={seed} {}",
+                String::from_utf8_lossy(&text).trim_end().replace('\n', "|")
+            ),
+        );
+        for line in user::fault_lines(&text) {
+            vm.uart_line(&line);
+        }
     }
     if !vm.has("empty_uart") && !user_guest {
         vm.uart_line("guest started");

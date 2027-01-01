@@ -35,6 +35,8 @@ export interface PlannedFault {
 export interface FaultPlan {
   /** Every planned fault begins and ends in this time. What the guest did can come a little later. */
   readonly window_ns: number;
+  /** `asked` when the time for faults waited for the test's first `go`. Absent: it began with the test. */
+  readonly start?: string;
   readonly planned: readonly PlannedFault[];
 }
 
@@ -52,7 +54,7 @@ export function isTrialEvents(v: unknown): v is TrialEvents {
 }
 
 export function isFaultPlan(v: unknown): v is FaultPlan {
-  if (!isObject(v) || !isCount(v.window_ns) || !Array.isArray(v.planned)) return false;
+  if (!isObject(v) || !isCount(v.window_ns) || !isTextOrNone(v.start) || !Array.isArray(v.planned)) return false;
   return v.planned.every(isPlannedFault);
 }
 

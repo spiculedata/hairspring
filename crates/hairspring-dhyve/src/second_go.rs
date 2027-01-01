@@ -11,17 +11,23 @@ use std::time::Instant;
 pub(crate) struct SeedStart<'a> {
     pub session: &'a Session,
     pub prepared: &'a Prepared,
-    /// What each seed is given, but for its number.
-    pub inputs: Inputs,
+    /// The number the seeds look at, when it is not the one of a machine that goes on as it was saved.
+    pub look: Option<u64>,
     /// The absolute branch limit, when it is not the target's own.
     pub limit: Option<u64>,
 }
 
 impl SeedStart<'_> {
+    /// What the trial of `seed` is given here.
+    pub(crate) fn inputs(&self, seed: u64) -> Result<Inputs, InfraError> {
+        let inputs = self.session.inputs_of(seed)?;
+        Ok(self.look.map_or(inputs, |look| inputs.with_look(look)))
+    }
+
     /// Runs `seed` a second time, under a name of its own.
     pub(crate) fn again(&self, seed: u64) -> Result<TrialRun, InfraError> {
         self.session
-            .restore_again(self.prepared, self.inputs.with_seed(seed), self.limit)
+            .restore_again(self.prepared, self.inputs(seed)?, self.limit)
     }
 }
 

@@ -27,6 +27,8 @@ export interface Way {
   readonly seeds: readonly string[];
   readonly outputs_read: number;
   readonly failed_in_all: number;
+  /** The command that runs the first seed again as it ran; `no_command` of the run says why there is none. */
+  readonly run_again: string | null;
   readonly guest: { readonly failed: readonly string[]; readonly example: string; readonly new_lines: readonly WayLine[] };
 }
 
@@ -43,10 +45,13 @@ export interface RunWays {
   /** All ways of failing; `groups` has the largest of them. */
   readonly ways: number;
   readonly groups: readonly Way[];
+  /** Why no way has a command, when that holds for the whole run. */
+  readonly no_command: string | null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isTextOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
 const areTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((t) => typeof t === 'string');
 const isOutputs = (v: unknown): boolean => isObject(v) && isCount(v.trials) && isCount(v.outputs_read) && isCount(v.outputs_incomplete);
 
@@ -59,12 +64,12 @@ function isLine(v: unknown): boolean {
 function isWay(v: unknown): boolean {
   if (!isObject(v) || !isObject(v.guest)) return false;
   const { failed, example, new_lines } = v.guest;
-  if (!areTexts(failed) || failed.length === 0 || typeof example !== 'string') return false;
+  if (!areTexts(failed) || failed.length === 0 || typeof example !== 'string' || !isTextOrNull(v.run_again)) return false;
   return [v.trials, v.first_seq, v.outputs_read, v.failed_in_all].every(isCount) && areTexts(v.seeds) && Array.isArray(new_lines) && new_lines.every(isLine);
 }
 
 export function isRunWays(v: unknown): v is RunWays {
-  if (!isObject(v) || typeof v.target !== 'string' || typeof v.finished !== 'boolean' || typeof v.can_compare !== 'boolean') return false;
+  if (!isObject(v) || typeof v.target !== 'string' || typeof v.finished !== 'boolean' || typeof v.can_compare !== 'boolean' || !isTextOrNull(v.no_command)) return false;
   return isCount(v.no_answer) && isCount(v.ways) && isOutputs(v.passing) && isOutputs(v.failing) && areTexts(v.limits) && Array.isArray(v.groups) && v.groups.every(isWay);
 }
 

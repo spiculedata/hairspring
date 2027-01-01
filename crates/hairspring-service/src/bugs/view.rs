@@ -63,6 +63,8 @@ pub struct BugGroup {
     pub outputs_read: u64,
     /// How many things its trials have in common; `guest.failed` names the first.
     pub failed_in_all: u64,
+    /// The command that runs the first seed again as it ran; `no_command` of the run says why there is none.
+    pub run_again: Option<String>,
     pub guest: GuestBug,
 }
 
@@ -91,6 +93,8 @@ pub struct RunBugs {
     /// How many ways of failing there are. `groups` has the largest of them.
     pub ways: u64,
     pub groups: Vec<BugGroup>,
+    /// Why no group has a command that runs its first seed again.
+    pub no_command: Option<&'static str>,
     pub guest_note: &'static str,
 }
 
@@ -120,7 +124,7 @@ pub(super) fn names(way: &Way) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn group(g: Group, failed: &[FailedTrial]) -> BugGroup {
+pub(super) fn group(g: Group, failed: &[FailedTrial], run_again: Option<String>) -> BugGroup {
     let members = &g.way.members;
     let first = &failed[members[0]];
     let seeds = members.iter().take(MAX_GROUP_SEEDS);
@@ -130,6 +134,7 @@ pub(super) fn group(g: Group, failed: &[FailedTrial]) -> BugGroup {
         seeds: seeds.map(|i| failed[*i].seed.to_string()).collect(),
         outputs_read: g.outputs_read,
         failed_in_all: g.way.signs.len() as u64,
+        run_again,
         guest: GuestBug {
             failed: names(&g.way),
             example: shown(&first.reason),

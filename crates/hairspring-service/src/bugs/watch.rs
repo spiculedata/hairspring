@@ -1,4 +1,5 @@
 //! Putting failures together while trials come in, over one run or several that follow each other.
+use super::again::Again;
 use super::output::{lines, may_have_held_any_line, whole_lines};
 use super::view::{group as view, names};
 use super::{BugGroup, BugLimits, OutputsRead};
@@ -243,12 +244,17 @@ impl BugWatch {
     }
 
     /// Everything that failed so far, by what failed: how many ways there are, and the largest.
-    pub fn groups(&self) -> (u64, Vec<BugGroup>) {
+    pub fn groups(&self, target: &str, again: &Again) -> (u64, Vec<BugGroup>) {
         let groups = group(&self.failed, &self.printed, &self.passed);
         let shown = groups.shown.into_iter();
         (
             groups.total as u64,
-            shown.map(|g| view(g, &self.failed)).collect(),
+            shown
+                .map(|g| {
+                    let first = self.failed[g.way.members[0]].seed;
+                    view(g, &self.failed, again.command(target, first))
+                })
+                .collect(),
         )
     }
 

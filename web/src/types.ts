@@ -26,11 +26,15 @@ export interface DhyveSettings {
   checkpoint_at: 'start' | 'ready';
   /** Only with `checkpoint_at` = `ready`. */
   ready_timeout_secs?: number;
+  /** The faults between the services of a compose target (experimental), when it has any. */
+  faults?: { level?: string; kinds?: readonly string[] };
   /** Experimental: other seeds can be run from a moment of a trial. Absent when not. */
   branch_points?: boolean;
 }
 
 export interface Target {
+  /** The kinds of fault its runs put between its services (experimental); absent when it has none. */
+  faults?: readonly string[];
   name: string;
   kind: string;
   description: string;
@@ -42,8 +46,6 @@ export interface Target {
   capabilities?: Capabilities | null;
   /** How long one confirmation started here may take, when the backend states its own; else `/api/me` says it. */
   confirm_wall_secs?: number;
-  /** The kinds of fault its runs can put between its services. Absent means none. */
-  faults?: readonly string[];
   /** Only for a `dhyve` target. */
   dhyve?: DhyveSettings;
 }

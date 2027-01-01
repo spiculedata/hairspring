@@ -14,6 +14,7 @@ mod compare;
 mod pace;
 mod start;
 
+use crate::compose_faults::FAULTS_LEFT_OUT;
 use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
 use crate::run::{input_now, set_up_target, Machine, NotSetUp, BRANCH_OF, MAX_TRIAL_SECS};
@@ -87,9 +88,15 @@ enum NotOpened {
 fn machine_for(
     session: &Session,
     spec: &TargetSpec,
+    bundle: &Bundle,
     pace: &mut Pace,
 ) -> Result<Machine, NotOpened> {
-    set_up_target(session, spec, &mut |text| pace.next(text).is_ok()).map_err(|e| match e {
+    // A finding of a run without the target's faults did not need them, and is looked for without them.
+    let without_faults = bundle.params.contains_key(FAULTS_LEFT_OUT);
+    set_up_target(session, spec, without_faults, &mut |text| {
+        pace.next(text).is_ok()
+    })
+    .map_err(|e| match e {
         NotSetUp::Kind(e) => NotOpened::Refused(e),
         NotSetUp::Stopped => NotOpened::Stopped(pace.stop().unwrap_or(Stop::Cancelled)),
         NotSetUp::Failed(text) => NotOpened::Refused(EngineError::Backend(text)),
@@ -125,7 +132,7 @@ impl<'a> Case<'a> {
                 OF_A_BRANCH.to_string(),
             )));
         }
-        let machine = machine_for(session, spec, pace)?;
+        let machine = machine_for(session, spec, bundle, pace)?;
         let input = input_now(&machine.session, machine.ready);
         let host = host_of(bundle, &input, allow_environment_change).map_err(NotOpened::Refused)?;
         // The recorded limit, so that a seed is not cut sooner than it was.

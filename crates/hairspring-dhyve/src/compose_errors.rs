@@ -36,6 +36,13 @@ pub(crate) fn wrong_base_image() -> InfraError {
     )
 }
 
+pub(crate) fn base_image_without_faults() -> InfraError {
+    InfraError::new(
+        InfraKind::Compose,
+        format!("The guest image that {ENV_COMPOSE_INITRD} names cannot carry out faults. Build initrd-compose.cpio again from this version of Hairspring, or turn the faults of this target off. No service was started."),
+    )
+}
+
 /// `text`, and the end of what the service printed, in the length that a message may have.
 fn with_output(text: String, log: &ComposeLog, project: &Project, service: usize) -> InfraError {
     let heading = format!(" The last output of {}: ", project.names[service]);
@@ -135,6 +142,17 @@ fn of_guest(stage: &str, number: &str) -> String {
         stage if stage.starts_with("plan-") => format!(
             "The guest did not take the plan of the services (stage {stage}, line {number}). {NO_SEED} {versions}"
         ),
+        "faults-kernel" => {
+            let number: u32 = number.parse().unwrap_or(0);
+            let found = match (number / 1000, number % 1000) {
+                (0, _) => String::new(),
+                (major, minor) => format!(", and it has {major}.{minor}"),
+            };
+            format!("The guest needs Linux 6.7 or later for faults{found}: an older one would lose other packets in every run. {NO_SEED} Take the kernel that the guest image was made for, or leave the faults out.")
+        }
+        "faults-pipe" => format!(
+            "The guest could not make `/dev/hs` in the service with the test (error {number}). {NO_SEED} If the project mounts something there, pack it again: the packer now says so."
+        ),
         "modules" | "cgroup" | "network" => format!(
             "The guest could not make what the services run in (stage {stage}, error {number}). {NO_SEED} {image}"
         ),
@@ -164,9 +182,13 @@ pub(crate) fn trial_failure(log: &ComposeLog, project: &Project) -> Option<Strin
         ));
     }
     let (stage, number) = log.launch_failure.as_ref()?;
-    Some(format!(
-        "the guest could not go on after the save (stage {stage}, error {number})"
-    ))
+    Some(match stage.as_str() {
+        "faults-clock" => format!(
+            "the guest's clock cannot go back as far as fault {number} asks, because the guest has no date of its own. Leave the kind `clock` out"
+        ),
+        "faults-ask" => "the test wrote something else than the line `quiet` or `go` to /dev/hs/faults".to_string(),
+        _ => format!("the guest could not go on after the save (stage {stage}, error {number})"),
+    })
 }
 
 /// The services that were waited for, and the one of them to show the output of.

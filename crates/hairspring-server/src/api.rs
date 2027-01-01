@@ -205,6 +205,9 @@ pub struct CreateRun {
     budget: Option<BudgetBody>,
     /// `search` (the default: stop at the first confirmed failure) or `sweep` (run the whole trial budget).
     mode: Option<RunMode>,
+    /// Run the one `seed` with the target's faults left out and all else as it is.
+    #[serde(default)]
+    without_faults: bool,
 }
 
 /// A budget as a caller sends it. A limit left out is the default one, as in [`Budget`], but that it was left out is
@@ -244,13 +247,24 @@ pub async fn create_run(
     caller.need(Role::Run)?;
     let who = caller.who();
     let run = blocking(move || {
+        let budget = body.budget.as_ref().map(BudgetBody::budget);
+        if body.without_faults {
+            let (Some(seed), None) = (body.seed, body.mode) else {
+                return Err(ServiceError::InvalidRequest(
+                    "`without_faults` runs one seed: give `seed` and no `mode`".into(),
+                ));
+            };
+            return s
+                .svc
+                .start_without_faults(&s.engine, &body.target, seed, budget);
+        }
         let trials_named = body.budget.as_ref().is_some_and(|b| b.max_trials.is_some());
         s.svc.start_run_in(
             &s.engine,
             &StartRun {
                 target: body.target,
                 seed: body.seed,
-                budget: body.budget.as_ref().map(BudgetBody::budget),
+                budget,
             },
             body.mode.unwrap_or_default(),
             trials_named,

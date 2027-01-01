@@ -10,6 +10,8 @@ README.md#0
 ok {"targets":{"checkout":{"name":"checkout","description":"","kind":"process","command":["/opt/app/bin/checkout","--self-test"],"env":{},"cwd":null,"hermit_args":[],"trial_timeout_secs":120,"scheduler":{"heuristic":null,"sticky_permille":null,"chaos":false,"max_timeslice_ns":null,"skid_margin":null},"hang_is_violation":false,"parallelism":1,"pass_env":true,"budget":{"max_steps":200000,"max_trials":100,"wall_secs":60}}}}
 docs/experimental-compose.md#0
 ok {"targets":{"shop":{"name":"shop","description":"","kind":"compose","backend":"dhyve","pack":"shop.hspack","memory_mib":1024,"budget":{"max_steps":200000,"max_trials":200,"wall_secs":60}}}}
+docs/experimental-compose.md#1
+ok {"targets":{"shop":{"name":"shop","description":"","kind":"compose","backend":"dhyve","pack":"shop.hspack","faults":{"level":"medium","kinds":["restart","pause","cut"],"window_ms":5000,"quiet_ms":2000,"start":"test","services":{"db":"off"}},"budget":{"max_steps":200000,"max_trials":200,"wall_secs":60}}}}
 docs/experimental-dhyve-backend.md#0
 ok {"targets":{"myapp":{"name":"myapp","description":"","kind":"process","command":["/usr/bin/myapp","--check"],"env":{"MODE":"test"},"cwd":"/work","hermit_args":[],"trial_timeout_secs":30,"scheduler":{"heuristic":null,"sticky_permille":null,"chaos":false,"max_timeslice_ns":null,"skid_margin":null},"hang_is_violation":false,"parallelism":1,"pass_env":true,"backend":"dhyve","rootfs":"/srv/myapp-root","memory_mib":512,"branch_limit":4000000000,"budget":{"max_steps":200000,"max_trials":200,"wall_secs":60}}}}
 docs/experimental-dhyve-backend.md#1

@@ -1,0 +1,23 @@
+# A small project with a planted bug that only a restart of db can show (see db.sh). SAVE=all packs it with the bug mended.
+#   hairspring compose pack compose.yaml --profile test --test check -o counter.hspack
+# With faults some seeds must find it; without them, and with SAVE=all, none may. In QEMU: ../qemu_pack.py --faults high
+services:
+  db:
+    image: busybox:1.36.1
+    platform: linux/amd64
+    environment: {SAVE: "${SAVE:-some}"}
+    command: ["sh", "/app/db.sh"]
+    volumes: ["data:/data", "./db.sh:/app/db.sh:ro"]
+    healthcheck: {test: ["CMD-SHELL", "nc -w 1 127.0.0.1 5000 < /dev/null | grep -q ."], interval: 1s, retries: 60}
+  web:
+    image: busybox:1.36.1
+    platform: linux/amd64
+    command: ["sh", "-c", "while :; do sleep 1; done"]
+  check:
+    image: busybox:1.36.1
+    platform: linux/amd64
+    profiles: [test]
+    command: ["sh", "/app/check.sh"]
+    volumes: ["./check.sh:/app/check.sh:ro"]
+    depends_on: {db: {condition: service_healthy}}
+volumes: {data: {}}

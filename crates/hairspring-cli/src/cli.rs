@@ -1,5 +1,6 @@
 use crate::seed_range::SeedRange;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use hairspring_core::faults::{FaultKind, Level};
 use hairspring_engine::config::MAX_TRIALS_CAP;
 use std::path::PathBuf;
 
@@ -11,6 +12,16 @@ pub const VERSION: &str = concat!(
     env!("HAIRSPRING_BUILD_ID"),
     ")"
 );
+
+fn fault_level(word: &str) -> Result<Level, String> {
+    let known = || Level::ALL.map(Level::as_str).join(", ");
+    Level::parse(word).ok_or_else(|| format!("a level is one of {}", known()))
+}
+
+fn fault_kind(word: &str) -> Result<FaultKind, String> {
+    let known = || FaultKind::ALL.map(FaultKind::as_str).join(", ");
+    FaultKind::parse(word).ok_or_else(|| format!("a kind is one of {}", known()))
+}
 
 #[derive(Parser)]
 #[command(
@@ -166,6 +177,17 @@ pub struct TestArgs {
     /// only: servers and workers do not do this.
     #[arg(long, requires = "sweep")]
     pub confirm: bool,
+    /// Experimental: put faults between the services of a kind = "compose" target, in place of what its `faults` table says: off, low,
+    /// medium or high. Each seed draws its own faults, always the same ones.
+    #[arg(long, value_name = "LEVEL", value_parser = fault_level)]
+    pub faults: Option<Level>,
+    /// Experimental: the kinds of fault, separated by commas (kill, restart, pause, cut, delay, loss, clock), in place of the table's.
+    #[arg(long, value_name = "KIND,...", value_delimiter = ',', value_parser = fault_kind)]
+    pub fault_kinds: Vec<FaultKind>,
+    /// Experimental: run the one --seed again with the target's faults left out and all else as it was, to see whether a finding needs
+    /// them. Give the --faults and --fault-kinds of the first run too, if it had them. The result counts in no rate.
+    #[arg(long, requires = "seed", conflicts_with = "sweep")]
+    pub without_faults: bool,
     #[arg(long, value_enum, default_value = "text")]
     pub format: Format,
     /// Where to write bundle files for failures.

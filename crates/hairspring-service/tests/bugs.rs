@@ -29,7 +29,9 @@ fn stored(trials: &[TrialReport]) -> (Service, String) {
 
 fn bugs(trials: &[TrialReport]) -> RunBugs {
     let (svc, run) = stored(trials);
-    svc.run_bugs(&run, BugLimits::default()).unwrap().unwrap()
+    svc.run_bugs(&setup().2, &run, BugLimits::default())
+        .unwrap()
+        .unwrap()
 }
 
 fn seeds(b: &RunBugs) -> Vec<Vec<&str>> {
@@ -45,10 +47,13 @@ use ReportedVerdict::{Inconclusive, Infra, Pass, Violation};
 fn an_unknown_run_has_no_answer_and_a_run_with_no_failure_has_no_group() {
     let (svc, run) = stored(&[plain(0, Pass, "", None)]);
     assert!(svc
-        .run_bugs("run_0000000000000000", BugLimits::default())
+        .run_bugs(&setup().2, "run_0000000000000000", BugLimits::default())
         .unwrap()
         .is_none());
-    let b = svc.run_bugs(&run, BugLimits::default()).unwrap().unwrap();
+    let b = svc
+        .run_bugs(&setup().2, &run, BugLimits::default())
+        .unwrap()
+        .unwrap();
     assert!(b.groups.is_empty());
     assert_eq!((b.trials, b.failing.trials, b.passing.trials), (1, 0, 1));
     assert!(b.whole);
@@ -147,7 +152,7 @@ fn why_an_output_is_missing_is_told() {
     store
         .ingest_trials(&job.job_id, &local(), true, &batch, now)
         .unwrap();
-    let found = svc.run_bugs(&job.run_id, BugLimits::default());
+    let found = svc.run_bugs(&setup().2, &job.run_id, BugLimits::default());
     let b = found.unwrap().unwrap();
     let f = &b.failing;
     assert_eq!((f.over_allowance, f.unreadable, f.not_kept), (1, 1, 0));
@@ -191,7 +196,7 @@ fn reading_stops_when_the_time_is_up_and_the_answer_says_so() {
         time: std::time::Duration::ZERO,
         ..BugLimits::default()
     };
-    let b = svc.run_bugs(&run, limits).unwrap().unwrap();
+    let b = svc.run_bugs(&setup().2, &run, limits).unwrap().unwrap();
     assert_eq!((b.trials, b.whole), (1, false));
     assert_eq!(b.limits, ["trials"]);
 }
@@ -206,7 +211,7 @@ fn a_failed_run_with_no_trials_is_not_shown_as_one_with_no_failure() {
     };
     let run = svc.run_sync(&engine, &start).unwrap().run;
     let b = svc
-        .run_bugs(&run.id, BugLimits::default())
+        .run_bugs(&setup().2, &run.id, BugLimits::default())
         .unwrap()
         .unwrap();
     assert_eq!((b.state, b.trials, b.ways), ("failed", 0, 0));
@@ -284,7 +289,7 @@ fn a_limit_on_what_is_read_is_kept_to_and_said() {
         failing_bytes: 3000,
         ..BugLimits::default()
     };
-    let b = svc.run_bugs(&run, limits).unwrap().unwrap();
+    let b = svc.run_bugs(&setup().2, &run, limits).unwrap().unwrap();
     assert!(!b.whole);
     assert_eq!(b.limits, ["passing_output"]);
     assert!(b.passing.not_read > 0);

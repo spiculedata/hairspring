@@ -20,7 +20,8 @@
  *                                             (they are in memory here and count, unlike on a disk) and the limit. Files that
  *                                             could not be read are given as the limit, which the host takes for "not the service's doing"
  *   HS_CUT <n>                                the output of service n is cut from here on
- *   HS_EVENT <seq> <vtime_ns> <kind> <n, or n/network> <detail>    after the save: start, end, stop, cut, heal
+ *   HS_EVENT <seq> <vtime_ns> <kind> <n, n/network or -> <detail>    after the save: start, end, stop, healthy, unhealthy, cut,
+ *                                             heal, pause, resume, quiet, go, over. The detail of a fault is on:, off: or skip: and its number (hs_fault_do.h)
  *   HS_BRANCH <seed>                          only with branch points built in (hs_branch.h): the trial goes on with this seed
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
  *   HS_OOM                                    something was killed because the whole guest was short of memory: said when it is seen, before
@@ -36,6 +37,7 @@
 #include "hs_compose.h"
 #include "hs_console.h"
 #include "hs_entropy.h"
+#include "hs_fault_do.h"
 #include "hs_net.h"
 #include "hs_oom.h"
 #include "hs_plan.h"
@@ -47,6 +49,7 @@
 #include "hs_tree.h"
 #include "hsctl3_real.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -60,6 +63,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -102,11 +106,17 @@ typedef struct {
 	int ooms_said; /* since the start, or since the save */
 	int many_files_said;
 	long long own_kills; /* its processes that were killed for its own limit */
+	int memory_killed;   /* the kernel's log says that its first process, or the program of its init, was killed for memory */
+	pid_t program;       /* the program that its init started, or 0: there is no init, or the program had gone before it was looked for */
+	int program_fd;      /* the same as a pidfd, else -1 */
+	int end_fd;          /* what its init says of the program's end (hs_box.h), else -1 */
 	unsigned failures;
 	pid_t check; /* a health check that is running, or 0 */
 	int check_fd;
 	int check_late;
 	long long check_ns; /* when it began */
+	int checking;       /* it has neither passed nor been given up on */
+	long long held_ns;  /* since when its checks are held */
 	char said[HEALTH_KEEP];
 	size_t nsaid;
 	int last_check;
@@ -125,6 +135,11 @@ static int g_own_pids = -1;  /* the supervisor's own process namespace */
 static pid_t g_skip[HS_PLAN_SERVICES];
 static int g_trial;          /* after the restore */
 static unsigned char g_cut[HS_PLAN_SERVICES][HS_PLAN_NETWORKS]; /* cables that are down on purpose, whether there is one now or not */
+static struct {
+	uint32_t delay_us;
+	uint32_t permille;
+	uint64_t seed;
+} g_shape[HS_PLAN_SERVICES][HS_PLAN_NETWORKS]; /* and those that delay or lose packets */
 static unsigned long long g_seq;
 static int g_vmstat = -1;
 static long long g_oom_before;
@@ -237,7 +252,23 @@ static int load_plan(void)
 		return report_fail("plan-read", errno);
 	if (hs_plan_parse(g_text, n, &g_plan, &e) != 0)
 		return report_fail(e.stage, (int)e.line);
-	return 0;
+	return hs_fault_do_marked(DATA "/faults") != 0 ? report_fail("faults-mode", errno) : 0;
+}
+
+/* An older kernel takes the seed of a loss without an error and does not use it, so its losses would differ from run to run. */
+#define FAULTS_KERNEL 6007 /* 6.7 */
+
+static int check_kernel(void)
+{
+	struct utsname u;
+	int number;
+
+	if (!hs_fault_do_is_marked())
+		return 0;
+	if (uname(&u) != 0)
+		return report_fail("faults-kernel", 0);
+	number = hs_kernel_number(u.release);
+	return number >= FAULTS_KERNEL ? 0 : report_fail("faults-kernel", number);
 }
 
 /* The kernel drops, without an error, what does not fit when it unpacks the archive: recount what arrived. */
@@ -297,7 +328,7 @@ static int check_parts(void)
 	return 0;
 }
 
-/* In the order they need each other. sch_netem is not used yet: it is loaded so that a later use does not change the start. */
+/* In the order they need each other. sch_netem is for faults only, and is loaded for every target, so that the start is the same. */
 static const char *const MODULE[] = {"llc", "stp", "bridge", "veth", "overlay", "sch_netem"};
 #define NMODULES (sizeof(MODULE) / sizeof(MODULE[0]))
 
@@ -314,6 +345,8 @@ static int check_mode(void)
 	if (hs_root_resize(&f) != 0)
 		return report_fail(f.stage, f.err);
 	rc = load_plan();
+	if (rc == 0)
+		rc = check_kernel();
 	if (rc != 0)
 		return rc;
 	for (i = 0; i < NMODULES; i++) {
@@ -402,7 +435,7 @@ static void say_if_short(void);
 /* Waits up to ns for output, for a process to end or for a memory kill, and reads what is there. 1 when there was something to read. */
 static int pump(long long ns)
 {
-	struct pollfd pf[HS_PLAN_SERVICES * 4];
+	struct pollfd pf[HS_PLAN_SERVICES * 4 + 1];
 	struct {
 		int n;
 		int i; /* 0 output, 1 errors, 2 health check, 3 memory kills */
@@ -426,7 +459,11 @@ static int pump(long long ns)
 			who[count].n = n;
 			who[count++].i = i;
 		}
-	if (ppoll(pf, count, &ts, &g_mask) <= 0)
+	/* The test's wishes about faults only wake the loop, which looks at them when all that was due is done. */
+	pf[count].fd = g_trial ? hs_fault_do_fd() : -1;
+	pf[count].events = POLLIN;
+	pf[count].revents = 0;
+	if (ppoll(pf, count + 1, &ts, &g_mask) <= 0)
 		return 0;
 	for (k = 0; k < count; k++)
 		if (pf[k].revents != 0) {
@@ -536,13 +573,15 @@ static void look_at_memory(int n)
 	}
 }
 
-/* Reads on in the kernel's log. 1 when it has said, now or before, that it killed for want of memory in the whole guest, or when records
- * were lost and it may have. */
+/* Reads on in the kernel's log, and notes the services whose first process it says it killed for memory. 1 when it has said, now or before,
+ * that it killed for want of memory in the whole guest, or when records were lost and it may have. */
 static int kernel_said_short(void)
 {
 	static int said;
 	char record[8192];
+	long killed;
 	ssize_t n;
+	int i;
 
 	for (;;) {
 		n = read(g_kmsg, record, sizeof(record) - 1);
@@ -558,6 +597,10 @@ static int kernel_said_short(void)
 			return said;
 		record[n] = '\0';
 		said |= hs_kmsg_guest_kill(record);
+		killed = hs_kmsg_killed(record);
+		for (i = 0; i < g_plan.nservices; i++)
+			if (g_svc[i].pid > 0 && killed != 0 && (killed == (long)g_svc[i].pid || killed == (long)g_svc[i].program))
+				g_svc[i].memory_killed = 1;
 	}
 }
 
@@ -598,6 +641,7 @@ static void kill_all(void)
 	int idle = 0;
 	int n;
 
+	hs_fault_do_close();
 	(void)kill(-1, SIGKILL);
 	for (;;) {
 		int open_pipes = 0;
@@ -676,7 +720,8 @@ static int make_cables(int n, pid_t pid)
 	return 0;
 }
 
-/* Cuts what is to be cut in a box that is set up and whose program has not started: by then the service's end of the cable is up. */
+/* Cuts what is to be cut in a box that is set up and whose program has not started: by then the service's end of the cable is up. The
+ * others are healed, so that they work from the program's first moment. */
 static int cut_again(int n)
 {
 	int i;
@@ -684,7 +729,10 @@ static int cut_again(int n)
 	for (i = 0; i < g_plan.services[n].nnets; i++) {
 		int network = g_plan.services[n].nets[i].network;
 
-		if (g_cut[n][network] && hs_net_cable_set(network, n, 0) != 0)
+		if ((g_shape[n][network].delay_us != 0 || g_shape[n][network].permille != 0) &&
+		    hs_net_cable_shape(network, n, g_shape[n][network].delay_us, g_shape[n][network].permille, g_shape[n][network].seed) != 0)
+			return -1;
+		if (hs_net_cable_set(network, n, !g_cut[n][network]) != 0)
 			return -1;
 	}
 	return 0;
@@ -711,6 +759,7 @@ static int set_up_box(int n, hs_word *w)
 	int wordp[2];
 	int outp[2];
 	int errp[2];
+	int endp[2] = {-1, -1};
 	char path[64];
 	pid_t pid;
 	int i;
@@ -744,7 +793,8 @@ static int set_up_box(int n, hs_word *w)
 		s->prepared = 1;
 	}
 	(void)snprintf(w->stage, sizeof(w->stage), "pipe");
-	if (pipe2(gop, O_CLOEXEC) != 0 || pipe2(wordp, O_CLOEXEC) != 0 || pipe2(outp, O_CLOEXEC) != 0 || pipe2(errp, O_CLOEXEC) != 0) {
+	if (pipe2(gop, O_CLOEXEC) != 0 || pipe2(wordp, O_CLOEXEC) != 0 || pipe2(outp, O_CLOEXEC) != 0 || pipe2(errp, O_CLOEXEC) != 0 ||
+	    (g_plan.services[n].init && pipe2(endp, O_CLOEXEC) != 0)) {
 		w->err = errno;
 		return -1;
 	}
@@ -754,6 +804,8 @@ static int set_up_box(int n, hs_word *w)
 	b.word_fd = wordp[1];
 	b.out_fd = outp[1];
 	b.err_fd = errp[1];
+	b.end_fd = endp[1];
+	b.asks = n == g_plan.test && hs_fault_do_is_marked();
 	b.volume_used = g_volume_used;
 	b.mask = &g_mask;
 	pid = (pid_t)syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWUTS | CLONE_NEWIPC | SIGCHLD, NULL, NULL, NULL, 0);
@@ -764,15 +816,19 @@ static int set_up_box(int n, hs_word *w)
 	(void)close(wordp[1]);
 	(void)close(outp[1]);
 	(void)close(errp[1]);
+	if (endp[1] >= 0)
+		(void)close(endp[1]);
 	if (pid < 0) {
 		(void)snprintf(w->stage, sizeof(w->stage), "clone");
 		return -1;
 	}
 	s->pid = pid;
+	s->memory_killed = 0;
 	s->go_fd = gop[1];
 	s->word_fd = wordp[0];
 	s->fd[0] = outp[0];
 	s->fd[1] = errp[0];
+	s->end_fd = endp[0];
 	hs_lines_init(&s->lines[0], 'O', emit, s);
 	hs_lines_init(&s->lines[1], 'E', emit, s);
 	(void)snprintf(w->stage, sizeof(w->stage), "cable");
@@ -800,8 +856,62 @@ static int set_up_box(int n, hs_word *w)
 	return 0;
 }
 
-/* Lets the program of a box that is set up start. 0, or -1 with *w saying what failed. */
-static int start_program(int n, const char *seed, hs_word *w)
+/* Finds the program that the init of service n has started: the second process of its process namespace. 0, also when it has gone already,
+ * or -1 with errno set. */
+static int find_program_of_init(int n)
+{
+	service *s = &g_svc[n];
+	char path[64];
+	char status[4096];
+	FILE *f;
+	int failed = 0; /* a process that has gone is passed over; anything else must not look like a program that has gone */
+	int pid;
+
+	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.procs", n);
+	f = fopen(path, "re");
+	if (f == NULL)
+		return -1;
+	while (failed == 0 && s->program == 0 && fscanf(f, "%d", &pid) == 1) {
+		size_t got;
+		int fd = (int)syscall(SYS_pidfd_open, pid, 0); /* before the look, so that it is the process that is looked at */
+
+		if (fd < 0) {
+			failed = errno == ESRCH || errno == EINVAL ? 0 : errno; /* EINVAL: it has gone, but its session or group has not */
+			continue;
+		}
+		(void)snprintf(path, sizeof(path), "/proc/%d/status", pid);
+		if (read_text(path, status, sizeof(status) - 1, &got) != 0) {
+			failed = errno == ENOENT || errno == ESRCH ? 0 : errno;
+		} else {
+			status[got] = '\0';
+			if (hs_second_pid(status) == 2) {
+				s->program = pid;
+				s->program_fd = fd;
+				continue;
+			}
+		}
+		(void)close(fd);
+	}
+	if (failed == 0 && ferror(f))
+		failed = EIO;
+	(void)fclose(f);
+	errno = failed;
+	return failed != 0 ? -1 : 0;
+}
+
+/* The first process of a service has been collected. */
+static void forget_processes(service *s)
+{
+	if (s->program_fd >= 0)
+		(void)close(s->program_fd);
+	if (s->end_fd >= 0)
+		(void)close(s->end_fd);
+	s->program_fd = s->end_fd = -1;
+	s->pid = s->program = 0;
+}
+
+/* Lets the program of a box that is set up start. why is the detail of the event. 0, or -1 with *w saying what failed. */
+static int start_program(int n, const char *seed, const char *why, hs_word *w)
 {
 	service *s = &g_svc[n];
 	char line[HS_PLAN_NAME_MAX + 24];
@@ -813,7 +923,6 @@ static int start_program(int n, const char *seed, hs_word *w)
 	(void)snprintf(go.seed, sizeof(go.seed), "%s", seed);
 	(void)snprintf(line, sizeof(line), "HS_SVC %d %s", n, g_plan.services[n].name);
 	say(line);
-	event("start", n, "-");
 	if (write(s->go_fd, &go, sizeof(go)) != (ssize_t)sizeof(go)) {
 		(void)snprintf(w->stage, sizeof(w->stage), "go");
 		w->err = errno;
@@ -824,6 +933,12 @@ static int start_program(int n, const char *seed, hs_word *w)
 	(void)close(s->word_fd);
 	if (rc != 0)
 		return -1;
+	if (g_plan.services[n].init && find_program_of_init(n) != 0) {
+		(void)snprintf(w->stage, sizeof(w->stage), "init");
+		w->err = errno;
+		return -1;
+	}
+	event("start", n, why); /* its program runs: only now is it true */
 	s->started_ns = now_ns();
 	s->failures = 0;
 	s->last_check = -1;
@@ -838,31 +953,137 @@ static void drop_checks(int n)
 {
 	hs_agenda_drop(&g_agenda, DO_HEALTH, n);
 	hs_agenda_drop(&g_agenda, DO_HEALTH_LIMIT, n);
+	g_svc[n].checking = 0;
 	if (g_svc[n].check != 0)
 		end_check(&g_svc[n]);
 }
 
-/* Stops a service whatever it is doing. This is ours, so it is an event and not an end. What it wrote is shown. */
-static int stop_service(int n)
+/* Stops a check that is running and collects it: it is in the service's process namespace, whose first process is not gone before that. */
+static void kill_check(service *s)
+{
+	if (s->check == 0)
+		return;
+	(void)kill(-s->check, SIGKILL);
+	(void)kill(s->check, SIGKILL); /* it may not have its session yet */
+	while (waitpid(s->check, NULL, 0) < 0 && errno == EINTR)
+		;
+}
+
+static int service_ended(int n, int status);
+
+/* Whether a first process that is gone was not taken by our kill. A process can take long to end, for all of its children go first, and
+ * then our kill comes too late to change how it ends: it keeps the status that it had begun to leave with. SIGKILL can only
+ * come from outside of the service, so from us or from the kernel when memory is short, and that is in the kernel's log. The program of an
+ * init is not a first process: another process of the service can kill it so. `was_leaving` says that it was ending before our kill. */
+static int ended_by_itself(int n, int status, int was_leaving)
 {
 	service *s = &g_svc[n];
+
+	if (g_plan.services[n].init && !WIFSIGNALED(status)) { /* the init left as it always does: what counts is how its program ended */
+		if (s->program == 0 || read(s->end_fd, &status, sizeof(status)) != (ssize_t)sizeof(status))
+			return 1;
+	}
+	if (was_leaving || !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+		return 1;
+	(void)kernel_said_short();
+	return g_svc[n].memory_killed;
+}
+
+/* 1 when this thread is ending or gone, 0, or -1 with errno set. */
+static int thread_is_leaving(int pid, int tid)
+{
 	char path[64];
+	char stat[1024];
+	char status[4096];
+	size_t got;
+
+	(void)snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+	if (read_text(path, stat, sizeof(stat) - 1, &got) != 0)
+		return errno == ENOENT || errno == ESRCH ? 1 : -1;
+	stat[got] = '\0';
+	(void)snprintf(path, sizeof(path), "/proc/%d/task/%d/status", pid, tid);
+	if (read_text(path, status, sizeof(status) - 1, &got) != 0)
+		return errno == ENOENT || errno == ESRCH ? 1 : -1;
+	status[got] = '\0';
+	return hs_thread_is_leaving(stat, status);
+}
+
+/* Whether the program that service n's init started is ending already: all of its threads are. (Its first thread can be gone while the others
+ * go on.) 1, 0, or -1 with errno set. */
+static int program_is_leaving(int n)
+{
+	char path[64];
+	const struct dirent *d;
+	DIR *dir;
+	int leaving = 1;
+	int e;
+
+	if (!g_plan.services[n].init || g_svc[n].program == 0)
+		return 0;
+	(void)snprintf(path, sizeof(path), "/proc/%d/task", (int)g_svc[n].program);
+	dir = opendir(path);
+	if (dir == NULL)
+		return errno == ENOENT ? 1 : -1; /* its init has collected it */
+	for (;;) {
+		errno = 0;
+		d = readdir(dir);
+		if (d == NULL) {
+			if (errno != 0 && errno != ENOENT)
+				leaving = -1;
+			break;
+		}
+		if (d->d_name[0] == '.')
+			continue;
+		leaving = thread_is_leaving((int)g_svc[n].program, atoi(d->d_name));
+		if (leaving != 1)
+			break;
+	}
+	e = errno;
+	(void)closedir(dir);
+	errno = e;
+	return leaving;
+}
+
+/* Kills all processes of a service, which no pause holds just now; with an init its program alone, whose end takes the init and the others along. The init must live to
+ * collect it, or nobody learns how the program ended. A program that had gone when it was looked for has that way behind it. */
+static int kill_service(int n)
+{
+	char path[64];
+
+	if (g_plan.services[n].init)
+		return g_svc[n].program == 0 || syscall(SYS_pidfd_send_signal, g_svc[n].program_fd, SIGKILL, NULL, 0) == 0 || errno == ESRCH ? 0 : -1;
+	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.kill", n);
+	return write_word(path, "1");
+}
+
+/* Stops a service whatever it is doing. This is ours, so it is an event (with why as its detail) and not an end. What it
+ * wrote is shown. One that was ending by itself is reported as any other end, and there is no event of ours: its state says which it was.
+ * 0, -1 with errno set, or the status to leave with. */
+static int stop_service(int n, const char *why)
+{
+	service *s = &g_svc[n];
 	int status;
+	int was_leaving;
 
 	if (s->pid == 0)
 		return 0;
-	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.kill", n);
-	if (write_word(path, "1") != 0)
+	look_at_memory(n); /* a kill of one of its other processes: while its files are still there to be counted */
+	say_if_short();
+	kill_check(s);
+	was_leaving = program_is_leaving(n); /* nothing else runs between this look and our kill: we are real-time, on the one core */
+	if (was_leaving < 0 || kill_service(n) != 0)
 		return -1;
 	while (waitpid(s->pid, &status, 0) < 0)
 		if (errno != EINTR)
 			return -1;
-	s->pid = 0;
+	if (ended_by_itself(n, status, was_leaving))
+		return service_ended(n, status);
+	forget_processes(s);
 	drop_checks(n);
 	set_state(n, HS_WAITING);
 	finish_output(s);
 	never_pick_helpers();
-	event("stop", n, "-");
+	event("stop", n, why);
 	return remove_cables(n);
 }
 
@@ -898,7 +1119,7 @@ static int start_check(int n)
 	memset(&b, 0, sizeof(b));
 	b.plan = &g_plan;
 	b.n = n;
-	b.go_fd = b.word_fd = -1;
+	b.go_fd = b.word_fd = b.end_fd = -1;
 	b.out_fd = b.err_fd = p[1];
 	b.volume_used = g_volume_used;
 	b.mask = &g_mask;
@@ -935,6 +1156,25 @@ static void end_check(service *s)
 	s->check = 0;
 }
 
+/* While a service is paused its checks can only fail, and that would say nothing about it: they are held. One that is running is thrown
+ * away without a result. After the pause there is one at once, and the time of the pause does not count as time since the start. */
+static int hold_checks(int n, int on)
+{
+	service *s = &g_svc[n];
+
+	if (!s->checking)
+		return 0;
+	if (!on) {
+		s->started_ns += now_ns() - s->held_ns;
+		return hs_agenda_add(&g_agenda, now_ns(), DO_HEALTH, n) != 0 ? stop_run("agenda", 0) : 0;
+	}
+	s->held_ns = now_ns();
+	kill_check(s);
+	drop_checks(n);
+	s->checking = 1;
+	return 0;
+}
+
 /* A check has ended. 0, or the status to leave with. */
 static int check_ended(int n, int status)
 {
@@ -963,6 +1203,8 @@ static int check_result(int n, int code)
 	if (s->state != HS_RUNNING)
 		return 0;
 	verdict = hs_health_result(cfg, &s->failures, (s->check_ns - s->started_ns) / MS, s->last_check);
+	if (verdict != 0)
+		s->checking = 0;
 	if (verdict > 0) {
 		set_state(n, HS_HEALTHY); /* once is enough: the checks stop, so that none is running when the machine is saved */
 		event("healthy", n, "-");
@@ -999,7 +1241,7 @@ static int service_ended(int n, int status)
 	int code = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 	char text[48];
 
-	s->pid = 0;
+	forget_processes(s);
 	drop_checks(n);
 	finish_output(s);
 	never_pick_helpers();
@@ -1123,15 +1365,16 @@ static int box_failed(int n, hs_word *w)
 	return stop_run_for(n, w->stage, "service-setup", w->err);
 }
 
-static int start_or_fail(int n)
+static int start_or_fail(int n, const char *why)
 {
 	hs_word w;
 
 	if (set_up_box(n, &w) != 0)
 		return box_failed(n, &w);
-	if (start_program(n, "", &w) != 0)
+	if (start_program(n, "", why, &w) != 0)
 		return stop_run_for(n, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
-	if (g_plan.services[n].has_health && hs_agenda_add(&g_agenda, now_ns() + HEALTH_EVERY_NS, DO_HEALTH, n) != 0)
+	g_svc[n].checking = g_plan.services[n].has_health;
+	if (g_svc[n].checking && hs_agenda_add(&g_agenda, now_ns() + HEALTH_EVERY_NS, DO_HEALTH, n) != 0)
 		return stop_run("agenda", 0);
 	return 0;
 }
@@ -1158,7 +1401,12 @@ static int health_step(const hs_item *it)
 static long long next_wait(void)
 {
 	long long next = hs_agenda_next(&g_agenda);
-	long long left = next < 0 ? TICK_NS : next - now_ns();
+	int64_t fault;
+	long long left;
+
+	if (hs_fault_do_deadline(&fault) && (next < 0 || fault < next))
+		next = fault;
+	left = next < 0 ? TICK_NS : next - now_ns();
 
 	return left < 0 ? 0 : left > TICK_NS ? TICK_NS : left;
 }
@@ -1206,7 +1454,7 @@ static int bring_up(void)
 		for (n = 0; n < g_plan.nservices; n++) {
 			if (n == g_plan.test || g_state[n] != HS_WAITING || !hs_may_start(&g_plan, g_state, n))
 				continue;
-			rc = start_or_fail(n);
+			rc = start_or_fail(n, "-");
 			if (rc != 0)
 				return rc;
 		}
@@ -1226,6 +1474,8 @@ static int bring_up(void)
 	return 0;
 }
 
+static const hs_fault_hands HANDS;
+
 /* Everything is up: the test's box, a last look at the others, and the line at which the machine is saved. */
 static int reach_ready(void)
 {
@@ -1237,6 +1487,9 @@ static int reach_ready(void)
 
 	if (set_up_box(g_plan.test, &w) != 0)
 		return box_failed(g_plan.test, &w);
+	rc = hs_fault_do_open(g_svc[g_plan.test].pid, &HANDS);
+	if (rc != 0)
+		return rc;
 	(void)pump(0);
 	rc = reap(&done, &status);
 	if (rc != 0)
@@ -1251,6 +1504,116 @@ static int reach_ready(void)
 	say("HS_READY");
 	(void)tcdrain(1);
 	return 0;
+}
+
+/* ---- faults: hs_fault_do.c decides, and does it with these ---- */
+
+static int stop_or_fail(int n, const char *why)
+{
+	int rc = stop_service(n, why);
+
+	return rc < 0 ? stop_run_for(n, "stop", "service-stop", errno) : rc;
+}
+
+static int stop_for_fault(int n, const char *why)
+{
+	if (hs_preempt_release() != 0)
+		return stop_run("preempt", errno);
+	return stop_or_fail(n, why);
+}
+
+static int set_cable_for_fault(int n, int network, int up)
+{
+	return set_cable(n, network, up) != 0 ? stop_run_for(n, "cable", "service-setup", errno) : 0;
+}
+
+/* As set_cable: it holds for the cable that the service gets when it is started again, too. */
+static int shape_cable_for_fault(int n, int network, uint32_t delay_us, uint32_t permille, uint64_t seed)
+{
+	g_shape[n][network].delay_us = delay_us;
+	g_shape[n][network].permille = permille;
+	g_shape[n][network].seed = seed;
+	if (g_svc[n].pid == 0 || hs_net_cable_shape(network, n, delay_us, permille, seed) == 0 || errno == ENODEV)
+		return 0;
+	return stop_run_for(n, "shape", "service-setup", errno);
+}
+
+/* How far the wall clock is before the monotonic one, in ns. Nothing here uses the wall clock but to set it. */
+static int wall_offset(long long *out)
+{
+	struct timespec wall;
+
+	if (clock_gettime(CLOCK_REALTIME, &wall) != 0)
+		return -1;
+	*out = (long long)wall.tv_sec * 1000000000ll + wall.tv_nsec - now_ns();
+	return 0;
+}
+
+#define CLOCK_NEAR_NS 10000000ll /* the time between two looks at the two clocks is in what is read, and that is far less */
+
+static int g_clock_is_wrong;
+static long long g_right_offset; /* while it is wrong: what the offset has to be again */
+
+/* The kernel refuses a wall-clock time that is before the machine's start, as 1970 plus the time since. */
+static int may_set_clock(int step_ms)
+{
+	long long offset;
+
+	return wall_offset(&offset) == 0 && offset + step_ms * 1000000ll > CLOCK_NEAR_NS;
+}
+
+/* Sets the wall clock step_ms from the right time, or right again with 0, and looks whether it is so. The monotonic clock is not touched. */
+static int set_clock_for_fault(int step_ms)
+{
+	struct timespec to;
+	long long offset;
+	long long want;
+
+	if (!g_clock_is_wrong && wall_offset(&g_right_offset) != 0)
+		return stop_run("clock", errno);
+	g_clock_is_wrong = step_ms != 0;
+	want = g_right_offset + step_ms * 1000000ll;
+	offset = want + now_ns();
+	to.tv_sec = offset / 1000000000ll;
+	to.tv_nsec = offset % 1000000000ll;
+	if (clock_settime(CLOCK_REALTIME, &to) != 0 || wall_offset(&offset) != 0)
+		return stop_run("clock", errno);
+	return llabs(offset - want) <= CLOCK_NEAR_NS ? 0 : stop_run("clock", 0);
+}
+
+static int is_gone(int n)
+{
+	return g_state[n] == HS_DONE;
+}
+
+/* Nobody waits for a service that was started again: it is healthy, or has been given up on, or has ended. One without a health check is
+ * up as soon as its program runs. */
+static int all_settled(void)
+{
+	int n;
+
+	for (n = 0; n < g_plan.nservices; n++)
+		if (g_svc[n].checking)
+			return 0;
+	return 1;
+}
+
+static const hs_fault_hands HANDS = {now_ns, event_about, is_gone, stop_for_fault, start_or_fail, set_cable_for_fault, shape_cable_for_fault, set_clock_for_fault, may_set_clock, hold_checks,
+				      all_settled, stop_run, stop_run_for};
+
+/* Collects what has ended, then carries out all that is due. The look at what has ended comes before every single fault: a service
+ * that had ended by itself must be reported, and not taken for one that the fault stopped. 0, or the status to leave with. */
+static int reap_and_carry_out(int *test_done, int *test_status)
+{
+	for (;;) {
+		int did = 0;
+		int rc = reap(test_done, test_status);
+
+		if (rc == 0 && !*test_done)
+			rc = hs_fault_do_next(&did);
+		if (rc != 0 || !did)
+			return rc;
+	}
 }
 
 /* ---- the trial ---- */
@@ -1294,8 +1657,6 @@ static int plan_test_steps(void)
 
 static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 {
-	int status;
-
 	switch (it->kind) {
 	case DO_HEALTH:
 	case DO_HEALTH_LIMIT:
@@ -1307,12 +1668,9 @@ static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 		hs_plan_point(rng, pt);
 		return hs_agenda_add(&g_agenda, now_ns() + (long long)pt->interval_ns, DO_PREEMPT, 0) != 0 ? stop_run("agenda", 0) : 0;
 	case DO_STOP:
-		/* One that has just ended by itself did not end because of us. */
-		if (g_svc[it->arg].pid != 0 && waitpid(g_svc[it->arg].pid, &status, WNOHANG) == g_svc[it->arg].pid)
-			return service_ended(it->arg, status);
-		return stop_service(it->arg) != 0 ? stop_run_for(it->arg, "stop", "service-stop", errno) : 0;
+		return stop_or_fail(it->arg, "-");
 	case DO_START:
-		return g_svc[it->arg].pid != 0 ? 0 : start_or_fail(it->arg); /* its cut cables stay cut, and its checks begin again */
+		return g_svc[it->arg].pid != 0 ? 0 : start_or_fail(it->arg, "-"); /* its cut cables stay cut, and its checks begin again */
 	case DO_CUT:
 	case DO_HEAL:
 	{
@@ -1406,12 +1764,15 @@ static int trial(unsigned off)
 	if (g_look_on && hs_branch_start(&g_look, &hs_real_ops, seed) != 0)
 		return stop_run("branch", EPERM);
 #endif
+	rc = hs_fault_do_read(&g_plan, &HANDS);
+	if (rc != 0)
+		return rc;
 	/* These reads took the I/O ports. A health check or a service that is started from now on would have them too. */
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
 	if (hs_seedfile_put(g_seed_dir, seed) != 0)
 		return stop_run("seed-file", errno);
-	if (start_program(g_plan.test, seed, &w) != 0) {
+	if (start_program(g_plan.test, seed, "-", &w) != 0) {
 		(void)stop_run_for(g_plan.test, w.stage[0] != '\0' ? w.stage : "start", "service-setup", w.err);
 		return RC_NOSTART;
 	}
@@ -1422,6 +1783,7 @@ static int trial(unsigned off)
 	}
 	if (plan_test_steps() != 0)
 		return stop_run("test-steps", EINVAL);
+	hs_fault_do_go();
 	for (;;) {
 		hs_item it;
 
@@ -1431,7 +1793,7 @@ static int trial(unsigned off)
 		if (rc != 0)
 			return rc;
 #endif
-		rc = reap(&done, &status);
+		rc = reap_and_carry_out(&done, &status);
 		if (rc != 0)
 			return rc;
 		if (done)
@@ -1478,7 +1840,7 @@ static int run_mode(unsigned off)
 		return report_fail("branch", errno);
 #endif
 	for (n = 0; n < HS_PLAN_SERVICES; n++)
-		g_svc[n].fd[0] = g_svc[n].fd[1] = g_svc[n].check_fd = g_svc[n].events_fd = -1;
+		g_svc[n].fd[0] = g_svc[n].fd[1] = g_svc[n].program_fd = g_svc[n].end_fd = g_svc[n].check_fd = g_svc[n].events_fd = -1;
 	hs_share_init(&g_share, g_plan.nservices, g_plan.test);
 	if (hs_autogroup_off(HS_AUTOGROUP_PATH) != 0)
 		return report_fail("autogroup", errno);

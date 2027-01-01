@@ -22,6 +22,7 @@ pub mod checkpoint;
 pub mod ckptmeta;
 pub mod commands;
 mod compose_errors;
+mod compose_faults;
 mod compose_image;
 mod compose_judge;
 mod compose_log;

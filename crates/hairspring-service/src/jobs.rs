@@ -169,6 +169,7 @@ impl Service {
                 seed: payload.seed,
                 budget: payload.budget,
                 mode: payload.mode,
+                without_faults: payload.without_faults,
                 branch: payload.branch,
             }));
         }
@@ -665,6 +666,7 @@ impl Service {
             mode: job.mode,
             finding_sink: None,
             judged_sink: Some(JudgedSink::new(&judged)),
+            without_faults: job.without_faults,
             branch: job.branch.clone(),
         };
         let abort = Cell::new(Abort::None);
@@ -814,6 +816,19 @@ impl Service {
         stop: &AtomicBool,
     ) -> Result<RunDetail> {
         let run = self.start_run_in(engine, req, mode, range_named)?;
+        self.drive_until_finished(engine, &run.id, stop)
+    }
+
+    /// [`Service::start_without_faults`], run here to its end (see [`Service::run_sync_until`] for `stop`).
+    pub fn run_sync_without_faults(
+        &self,
+        engine: &Engine,
+        target: &str,
+        seed: u64,
+        budget: Option<Budget>,
+        stop: &AtomicBool,
+    ) -> Result<RunDetail> {
+        let run = self.start_without_faults(engine, target, seed, budget)?;
         self.drive_until_finished(engine, &run.id, stop)
     }
 

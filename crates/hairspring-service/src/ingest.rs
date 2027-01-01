@@ -11,6 +11,9 @@ use crate::sweep::RowRules;
 use crate::types::IngestReceipt;
 use crate::{Result, Service, ServiceError};
 use hairspring_engine::config::MAX_TRIALS_CAP;
+use hairspring_engine::kept_faults::{
+    KeptEvents, KeptPlan, EVENTS_KEY, FAULTS_KEY, MAX_EVENTS_JSON_BYTES,
+};
 use hairspring_engine::kept_output::{
     ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
     MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
@@ -84,8 +87,9 @@ fn fingerprint_field(value: &Option<String>) -> Result<()> {
 
 /// The kept output must be `{"stdout": text, "stderr": text}`, plus, for a stream the worker had to cut, the number of
 /// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), `incomplete` (only ever
-/// `true`) when more was lost than those say, `services` (the same fields and a `name` for each other service), and an
-/// optional `schedule` object, and `ends` (a name, and a `code` or a `signal`, for each service that ended). Nothing else.
+/// `true`) when more was lost than those say, `services` (the same fields and a `name` for each other service), `ends` (a
+/// name, and a `code` or a `signal`, for each service that ended), `events` and `faults` (a sound [`KeptEvents`] and
+/// [`KeptPlan`]), and an optional `schedule` object. Nothing else.
 fn check_output(text: &str) -> Result<()> {
     if text.len() > MAX_KEPT_OUTPUT_BYTES {
         return Err(invalid("kept output is too large"));
@@ -101,13 +105,18 @@ fn check_output(text: &str) -> Result<()> {
         "schedule" => v.is_object(),
         SERVICES_KEY => are_services(v),
         ENDS_KEY => are_ends(v),
+        EVENTS_KEY => {
+            serde_json::from_value::<KeptEvents>(v.clone()).is_ok_and(|e| e.is_sound())
+                && v.to_string().len() <= MAX_EVENTS_JSON_BYTES + 64
+        }
+        FAULTS_KEY => serde_json::from_value::<KeptPlan>(v.clone()).is_ok_and(|f| f.is_sound()),
         _ => is_stream_field(k, v),
     });
     if shaped {
         Ok(())
     } else {
         Err(invalid(
-            "kept output may hold only stdout and stderr text, their omitted byte counts, the same for other services, and how services ended",
+            "kept output may hold only stdout and stderr text, their omitted byte counts, the same for other services, how services ended, and sound records of events and faults",
         ))
     }
 }
@@ -244,6 +253,7 @@ fn refused(r: &TrialReport, rule: &str) -> NewTrial {
 /// The rule a record breaks, or the row to store and the catalog after it (`None` when it is as it was).
 fn check_report(
     r: &TrialReport,
+    rules: RowRules,
     catalog: &RunCatalog,
 ) -> std::result::Result<(Checked, Option<RunCatalog>), String> {
     let text = |e: ServiceError| match e {
@@ -285,7 +295,11 @@ fn check_report(
         return Err("the digest refers to an id the catalog does not hold".into());
     }
     let f = digest.flags;
-    let rated = !f.excluded && !f.inconclusive && !f.degraded && !f.report_missing;
+    if rules.in_no_rate && !f.excluded {
+        return Err("a run without the target's faults counts in no rate".into());
+    }
+    let rated =
+        !rules.in_no_rate && !f.excluded && !f.inconclusive && !f.degraded && !f.report_missing;
     let trial = NewTrial {
         seq: r.seq,
         seed: r.seed,
@@ -442,7 +456,7 @@ impl Service {
         let mut refused_rows = 0;
         for r in reports {
             check_place(r, rules)?;
-            match check_report(r, &catalog) {
+            match check_report(r, rules, &catalog) {
                 Ok((checked, next)) => {
                     catalog = next.unwrap_or(catalog);
                     rows.extend(checked.rows);

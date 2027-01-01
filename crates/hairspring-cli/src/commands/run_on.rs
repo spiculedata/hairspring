@@ -4,7 +4,7 @@
 //! A run holds at most 10,000 trials, so a long time is several runs, one after another, each stored and readable like any
 //! other. The grouping goes on over all of them.
 use super::bugs::{counted, trials, write_groups, write_outputs};
-use super::test::write_failure_bundles;
+use super::test::{faults_asked, write_failure_bundles};
 use crate::cli::TestArgs;
 use crate::ctx::{CmdResult, Ctx};
 use hairspring_engine::config::{
@@ -13,7 +13,7 @@ use hairspring_engine::config::{
 use hairspring_engine::engine::Engine;
 use hairspring_engine::mode::RunMode;
 use hairspring_hermit::interrupt;
-use hairspring_service::{BugLimits, BugWatch, Service, StartRun};
+use hairspring_service::{Again, BugLimits, BugWatch, Service, StartRun};
 use hairspring_store::{random_seed, RunState};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -316,7 +316,8 @@ impl Search<'_> {
             trials(ran),
             length(self.started.elapsed())
         )?;
-        let (ways, groups) = self.watch.groups();
+        let again = Again::With(faults_asked(self.args).1);
+        let (ways, groups) = self.watch.groups(&self.spec.name, &again);
         if groups.is_empty() {
             writeln!(out, "  no trial failed")?;
         } else {
@@ -351,7 +352,7 @@ impl Search<'_> {
                 trials(undecided)
             )?;
         }
-        write_groups(ways, &groups, &self.spec.name, out)?;
+        write_groups(ways, &groups, out)?;
         if !groups.is_empty() {
             writeln!(out, "Bundles are in {}.", self.args.bundle_dir.display())?;
         }

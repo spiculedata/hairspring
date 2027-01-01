@@ -1,5 +1,6 @@
 #include "hs_compose.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -183,15 +184,77 @@ void hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, 
 	w->unspent -= *own;
 }
 
-int hs_kmsg_guest_kill(const char *record)
+/* Each longer than any name of a process, which other records begin with. */
+static const char GUEST_KILL[] = "Out of memory: Killed process ";
+static const char LIMIT_KILL[] = "Memory cgroup out of memory: Killed process ";
+
+/* The text of a record that the kernel itself wrote, or NULL. */
+static const char *kernel_text(const char *record)
 {
-	static const char SAYS[] = "Out of memory: Killed process "; /* longer than any name of a process, which other records begin with */
 	const char *text = strchr(record, ';');
 	char *end;
 	unsigned long level = strtoul(record, &end, 10);
 
 	/* `level,number,time,flags;text`. The kernel's own have a level below 8; what a program writes there never does. */
-	return text != NULL && end != record && *end == ',' && level < 8 && strncmp(text + 1, SAYS, sizeof(SAYS) - 1) == 0;
+	return text != NULL && end != record && *end == ',' && level < 8 ? text + 1 : NULL;
+}
+
+static int begins(const char *text, const char *with)
+{
+	return strncmp(text, with, strlen(with)) == 0;
+}
+
+int hs_kmsg_guest_kill(const char *record)
+{
+	const char *text = kernel_text(record);
+
+	return text != NULL && begins(text, GUEST_KILL);
+}
+
+long hs_kmsg_killed(const char *record)
+{
+	const char *text = kernel_text(record);
+
+	if (text != NULL && begins(text, GUEST_KILL))
+		return strtol(text + sizeof(GUEST_KILL) - 1, NULL, 10);
+	if (text != NULL && begins(text, LIMIT_KILL))
+		return strtol(text + sizeof(LIMIT_KILL) - 1, NULL, 10);
+	return 0;
+}
+
+long hs_second_pid(const char *status)
+{
+	static const char KEY[] = "\nNSpid:";
+	const char *at = strstr(status, KEY); /* a line of its own: a name in this file has no line ends */
+	char *end;
+
+	if (at == NULL)
+		return 0;
+	(void)strtol(at + sizeof(KEY) - 1, &end, 10);
+	return strtol(end, NULL, 10);
+}
+
+int hs_thread_is_leaving(const char *stat, const char *status)
+{
+	static const char KEY[] = "\nSigPnd:";
+	const char *at = strrchr(stat, ')'); /* the name before it can hold anything, the numbers after it hold no bracket */
+	unsigned long flags;
+
+	/* after the name: state, parent, group, session, terminal, its group, flags */
+	if (at != NULL && sscanf(at + 1, " %*c %*d %*d %*d %*d %*d %lu", &flags) == 1 && (flags & 0x4ul) != 0) /* PF_EXITING */
+		return 1;
+	at = strstr(status, KEY);
+	return at != NULL && (strtoull(at + sizeof(KEY) - 1, NULL, 16) & 0x100ull) != 0; /* signal 9 */
+}
+
+int hs_kernel_number(const char *release)
+{
+	int major;
+	int minor;
+
+	if (sscanf(release, "%3d.%3d", &major, &minor) != 2 || major < 0 || minor < 0)
+		return 0;
+	return major * 1000 + minor;
 }
 
 int hs_agenda_add(hs_agenda *a, long long when_ns, int kind, int arg)

@@ -702,13 +702,16 @@ static void __attribute__((noreturn)) be_init(const hs_box *b, char **argv)
 	if (hs_preempt_leave() != 0 || sigprocmask(SIG_SETMASK, b->mask, NULL) != 0)
 		_exit(125);
 	for (fd = 0; fd < FD_SCAN_MAX; fd++) /* the program's pipes end when the program does */
-		(void)close(fd);
+		if (fd != b->end_fd)
+			(void)close(fd);
 	if (hs_filter_calls() != 0 || limit_rights(0) != 0)
 		_exit(125);
 	for (;;) {
 		int status;
 		pid_t w = wait(&status);
 
+		if (w == g_program && write(b->end_fd, &status, sizeof(status)) != (ssize_t)sizeof(status))
+			_exit(125);
 		if (w == g_program)
 			_exit(WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status));
 		if (w < 0 && errno != EINTR)
@@ -722,7 +725,7 @@ static void close_others(const hs_box *b)
 	int fd;
 
 	for (fd = 3; fd < FD_SCAN_MAX; fd++)
-		if (fd != b->go_fd && fd != b->word_fd && fd != b->out_fd && fd != b->err_fd)
+		if (fd != b->go_fd && fd != b->word_fd && fd != b->out_fd && fd != b->err_fd && fd != b->end_fd)
 			(void)close(fd);
 }
 
@@ -737,6 +740,13 @@ static void join(const hs_box *b)
 	if (set_kernel(path, "0") != 0 || unshare(CLONE_NEWCGROUP) != 0)
 		give_up(b, "cgroup");
 	close_others(b);
+}
+
+/* The test writes to the one and reads from the other. Whoever runs in this service may. */
+static int make_ask_pipes(void)
+{
+	return mkdir("/dev/hs", 0755) != 0 || chmod("/dev/hs", 0755) != 0 || mkfifo(HS_ASK_PIPE, 0222) != 0 || chmod(HS_ASK_PIPE, 0222) != 0 ||
+	       mkfifo(HS_ASK_DONE_PIPE, 0444) != 0 || chmod(HS_ASK_DONE_PIPE, 0444) != 0;
 }
 
 void hs_box_child(const hs_box *b)
@@ -764,6 +774,8 @@ void hs_box_child(const hs_box *b)
 		errno = f.err;
 		give_up(b, f.stage);
 	}
+	if (b->asks && make_ask_pipes() != 0)
+		give_up(b, "ask-pipes");
 	/* Its own part of the cgroup tree and nothing above it, read only: programs such as a Java machine read their memory limit there. */
 	if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL) != 0 ||
 	    attach(g_controllers, CONTROLLERS, 1) != 0)

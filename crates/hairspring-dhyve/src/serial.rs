@@ -22,6 +22,8 @@ pub struct Serial {
     pub lines: Vec<Vec<u8>>,
     /// The log was longer than the size it was read to.
     pub truncated: bool,
+    /// The last line has no line end, so it may be a part of one.
+    pub is_last_line_open: bool,
 }
 
 /// A whole number written with digits only: no sign, no space, no exponent.
@@ -70,6 +72,7 @@ pub fn parse(bytes: &[u8], truncated: bool) -> Serial {
         .and_then(parse_exit);
     Serial {
         exit,
+        is_last_line_open: bytes.last().is_some_and(|b| *b != b'\n'),
         lines,
         truncated,
     }
@@ -134,6 +137,13 @@ mod tests {
                 .code,
             Some(0)
         );
+    }
+
+    #[test]
+    fn a_last_line_without_its_end_is_marked() {
+        assert!(!parse(b"", false).is_last_line_open);
+        assert!(!parse(b"a\nb\r\n", false).is_last_line_open);
+        assert!(parse(b"a\nb", false).is_last_line_open);
     }
 
     #[test]

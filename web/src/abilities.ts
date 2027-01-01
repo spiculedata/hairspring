@@ -25,6 +25,11 @@ export function abilitiesText(c: Capabilities | null | undefined): string {
   return has.length === 0 ? NO_ABILITIES : has.map((k) => ABILITY_LABELS[k]).join(', ');
 }
 
+function faultsLine(f: NonNullable<DhyveSettings['faults']>): string {
+  const kinds = f.kinds === undefined || f.kinds.length === 0 ? '' : ` (${f.kinds.join(', ')})`;
+  return `faults between the services: ${f.level === undefined || f.level === 'off' ? 'only for services that are named' : f.level}${kinds}, experimental`;
+}
+
 /** One line for each setting of a `dhyve` target's machine. */
 export function machineLines(d: DhyveSettings): string[] {
   const within = d.ready_timeout_secs === undefined ? '' : ` (within ${d.ready_timeout_secs.toLocaleString('en-GB')} seconds)`;
@@ -32,6 +37,7 @@ export function machineLines(d: DhyveSettings): string[] {
     `${d.memory_mib.toLocaleString('en-GB')} MiB of memory`,
     `${d.branch_limit.toLocaleString('en-GB')} branches at most`,
     d.checkpoint_at === 'ready' ? `saved when the program says it is ready${within}` : 'saved before the program starts',
+    ...(d.faults === undefined ? [] : [faultsLine(d.faults)]),
     ...(d.branch_points === true ? ['other seeds can be run from a moment of a trial'] : []),
   ];
 }

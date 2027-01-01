@@ -6,7 +6,7 @@ import { ApiError } from '../api';
 import { isRunWays, waysApi } from './api';
 import { runWays, way, wayLine } from './fixtures';
 import { WaysOfFailing, WaysView } from './WaysOfFailing';
-import { againCommand, comparedWith, leftOut, seedsOf, waysTitle } from './waysWording';
+import { comparedWith, leftOut, seedsOf, waysTitle } from './waysWording';
 
 const text = (): string => document.body.textContent ?? '';
 
@@ -57,6 +57,18 @@ describe('WaysOfFailing', () => {
     expect(text().match(/No output of a passing trial could be read/g)).toHaveLength(1);
     expect(text()).not.toContain('Lines that no passing trial printed');
   });
+
+  it('shows the command that the server gives, and why there is none', () => {
+    const asked = 'hairspring test shop --seed 1003 --without-faults';
+    render(<WaysView runId="run_1" ways={runWays({ groups: [way({ run_again: asked })] })} />);
+    expect([...document.querySelectorAll('pre')].map((p) => p.textContent)).toEqual([asked]);
+    cleanup();
+    const why = 'No command is given for a seed: this run went on from a point of another trial.';
+    render(<WaysView runId="run_1" ways={runWays({ groups: [way({ run_again: null })], no_command: why })} />);
+    expect(text()).toContain(why);
+    expect(document.querySelector('pre')).toBeNull();
+    expect(text()).not.toContain('--sweep');
+  });
 });
 
 describe('the words', () => {
@@ -76,13 +88,6 @@ describe('the words', () => {
 
   it('names why passing output cannot be compared with', () => {
     expect(comparedWith(runWays({ can_compare: false, passing: { trials: 9, outputs_read: 5, outputs_incomplete: 1 } }))).toMatch(/lost part of its output/);
-  });
-
-  it('gives a command only for a seed whose range can be written', () => {
-    expect(againCommand('shop', '1003')).toBe('hairspring test shop --sweep --seeds 1003..1004');
-    expect(againCommand('shop', '18446744073709551614')).toBe('hairspring test shop --sweep --seeds 18446744073709551614..18446744073709551615');
-    expect(againCommand('shop', '18446744073709551615')).toBeUndefined();
-    expect(againCommand('shop', 'x')).toBeUndefined();
   });
 });
 

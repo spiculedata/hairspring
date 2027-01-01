@@ -86,6 +86,18 @@ fn other_ends_of_the_start_say_what_happened_and_that_it_is_no_finding() {
         (["", "HS_LAUNCH_FAIL network 95"], "stage network, error 95"),
         (["", "HS_LAUNCH_FAIL unpack 0"], "did not unpack all"),
         (
+            ["", "HS_LAUNCH_FAIL faults-kernel 6002"],
+            "needs Linux 6.7 or later for faults, and it has 6.2:",
+        ),
+        (
+            ["", "HS_LAUNCH_FAIL faults-kernel 0"],
+            "needs Linux 6.7 or later for faults: an older one",
+        ),
+        (
+            ["", "HS_LAUNCH_FAIL faults-pipe 95"],
+            "could not make `/dev/hs`",
+        ),
+        (
             ["", "HS_LAUNCH_FAIL oom-before-ready 0"],
             "ran out of memory",
         ),
@@ -100,6 +112,18 @@ fn other_ends_of_the_start_say_what_happened_and_that_it_is_no_finding() {
         assert!(said.chars().count() <= 500, "{}", said.len());
     }
     assert!(start_failure(&log(&["HS_READY"]), &shop()).is_none());
+}
+
+#[test]
+fn a_clock_that_cannot_go_back_says_which_fault_and_what_to_do() {
+    let said = |items: &[&str]| trial_failure(&log(items), &shop()).unwrap();
+    let text = said(&["HS_LAUNCH_FAIL faults-clock 4"]);
+    assert!(
+        text.contains("fault 4") && text.contains("Leave the kind `clock` out"),
+        "{text}"
+    );
+    assert!(said(&["HS_LAUNCH_FAIL faults-ask 0"]).contains("the line `quiet` or `go`"));
+    assert!(said(&["HS_LAUNCH_FAIL clock 22"]).contains("stage clock, error 22"));
 }
 
 #[test]

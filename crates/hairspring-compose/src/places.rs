@@ -10,6 +10,8 @@ const GUESTS_OWN: [&str; 5] = [
     "/",
 ];
 const KERNELS: [&str; 2] = ["/proc", "/sys"];
+/// The guest makes the pipes here on which a test asks for quiet. A pack does not know whether its target has faults, so this holds for all.
+const PIPES: &str = "/dev/hs";
 /// The guest puts the present seed here, in every service.
 const HAIRSPRINGS: &str = "/run/hairspring";
 
@@ -37,6 +39,12 @@ impl Places {
         if GUESTS_OWN.contains(&path.as_str()) || KERNELS.iter().any(below) {
             return Err(
                 "something is mounted over a place that the guest makes itself: `/`, `/dev`, `/proc`, `/sys`, `/etc/hosts`, `/etc/hostname` or `/etc/resolv.conf`"
+                    .into(),
+            );
+        }
+        if below(&PIPES) {
+            return Err(
+                "something is mounted at `/dev/hs`, which belongs to Hairspring: a test asks there for a time without faults. Use another path"
                     .into(),
             );
         }
@@ -83,6 +91,11 @@ mod tests {
         for bad in ["/", "/dev", "/proc", "/proc/x", "/sys/fs", "/etc/hosts"] {
             assert!(places.take(bad).unwrap_err().contains("itself"), "{bad}");
         }
+        for bad in ["/dev/hs", "/dev//hs/", "/dev/hs/faults"] {
+            let said = places.take(bad).unwrap_err();
+            assert!(said.contains("without faults"), "{bad}: {said}");
+        }
+        assert!(places.take("/dev/hsx").is_ok());
         for bad in [
             "/run/hairspring",
             "/run//hairspring/",

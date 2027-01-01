@@ -106,8 +106,8 @@ def newc(entries):
     return bytes(out)
 
 
-def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None, branch=None):
-    """The archive of one target: hs/plan.txt, hs/ready, hs/tree, hs/branch when it is given and hs/root/{images,binds,files}/<k>."""
+def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None, branch=None, faults=None):
+    """The archive of one target: hs/plan.txt, hs/ready, hs/tree, hs/branch and hs/faults when they are given, and hs/root/{images,binds,files}/<k>."""
     d = (stat.S_IFDIR | 0o755, 0, 0, 0, b"")
     f = lambda text: (stat.S_IFREG | 0o600, 0, 0, 0, text if isinstance(text, bytes) else text.encode())
     below = []
@@ -123,8 +123,8 @@ def archive(plan, images, binds=(), files=(), ready="compose\n", tree=None, bran
     # every name is an entry; the bytes of a file with several names count once
     nbytes = sum(-(-len(e[4]) // PAGE) * PAGE if stat.S_ISREG(e[0]) else PAGE if stat.S_ISLNK(e[0]) else 0 for _, e in below if not isinstance(e, str))
     counted = tree if tree is not None else "entries=%d bytes=%d\n" % (len(below), nbytes)
-    return newc([("hs", d), ("hs/plan.txt", f(plan)), ("hs/ready", f(ready)), ("hs/tree", f(counted))]
-                + ([("hs/branch", f(branch))] if branch is not None else []) + [("hs/root", d)] + below)
+    extra = [("hs/" + name, f(text)) for name, text in (("branch", branch), ("faults", faults)) if text is not None]
+    return newc([("hs", d), ("hs/plan.txt", f(plan)), ("hs/ready", f(ready))] + extra + [("hs/tree", f(counted)), ("hs/root", d)] + below)
 
 
 def service(name, args, image=0, test=False, env=(), cwd=None, user=None, groups=None, hostname=None, nets=(), hosts=(), mounts=(), readonly=False,
@@ -192,7 +192,7 @@ class Console:
         return [(int(s), int(t), k, int(n) if n.isdigit() else n, d) for _, s, t, k, n, d in (l.split(" ", 5) for l in self.our("HS_EVENT "))]
 
 
-def boot(a, name, plan_text, images, seed=42, off=None, timeout=240, cmdline="", memory="512M", **kw):
+def boot(a, name, plan_text, images, seed=42, off=None, timeout=240, cmdline="", memory="512M", fields=None, icount=None, date="2026-01-01T00:00:00", **kw):
     d = os.path.join(a.scratch, "img-" + name)
     os.makedirs(d, exist_ok=True)
     initrd = os.path.join(d, "initrd.cpio")
@@ -200,7 +200,8 @@ def boot(a, name, plan_text, images, seed=42, off=None, timeout=240, cmdline="",
         with open(os.path.join(a.image_dir, "initrd-compose.cpio"), "rb") as f:
             out.write(f.read())
         out.write(archive(plan_text, images, **kw))
-    r = qemu_boot.run_qemu(a.qemu, a.kernel, a.scratch, name, initrd, seed=seed, off=off, timeout=timeout, extra_cmdline=cmdline, memory=memory)
+    r = qemu_boot.run_qemu(a.qemu, a.kernel, a.scratch, name, initrd, seed=seed, off=off, timeout=timeout, extra_cmdline=cmdline, memory=memory,
+                           fields=fields, icount=icount, date=date)
     os.unlink(initrd)  # large, and made again from the same inputs
     r["console"] = Console(r["text"])
     return r

@@ -55,7 +55,10 @@ impl<'m> Start<'m> {
         machine.session.say(
             "getting the virtual machine ready from the beginning (this takes minutes)".to_string(),
         );
-        let inputs = machine.inputs(prepare_seed);
+        let inputs = match machine.session.inputs_before_the_save(prepare_seed) {
+            Ok(inputs) => inputs,
+            Err(e) => return Ok(Err(text_of(&e))),
+        };
         let made = prepare_stoppable(&machine.session, inputs, &mut |p| pace.step(p));
         let prepared = match made {
             Ok(prepared) => prepared,
@@ -82,9 +85,8 @@ impl<'m> Start<'m> {
         let session = &case.machine.session;
         let recorded = case.bundle.params.get("checkpoint_sha256")?;
         let store = Store::for_run(session, &case.input)?;
-        let (prepared, held) = store
-            .find(session, case.machine.inputs(case.prepare_seed))
-            .ok()??;
+        let inputs = session.inputs_before_the_save(case.prepare_seed).ok()?;
+        let (prepared, held) = store.find(session, inputs).ok()??;
         (prepared.record.hashes.join(",") == *recorded).then_some(Start {
             machine: &case.machine,
             prepared,
@@ -105,15 +107,15 @@ impl<'m> Start<'m> {
         let machine = self.machine;
         let ordinal = self.next;
         self.next += 1;
-        let inputs = machine.inputs(seed);
         let session = &machine.session;
-        let first = session.restore_trial(&self.prepared, ordinal, inputs);
         let from = SeedStart {
             session,
             prepared: &self.prepared,
-            inputs,
+            look: None,
             limit: None,
         };
+        let first = from.inputs(seed);
+        let first = first.and_then(|inputs| session.restore_trial(&self.prepared, ordinal, inputs));
         let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, || {
             pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
         });

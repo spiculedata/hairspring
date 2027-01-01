@@ -282,6 +282,7 @@ impl Rig {
             "kld.count",
             "user_image.log",
             "groups.log",
+            "faults.log",
         ] {
             let _ = std::fs::remove_file(self.fake.join(f));
         }

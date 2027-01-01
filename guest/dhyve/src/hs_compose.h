@@ -70,6 +70,15 @@ void hs_memory_look(hs_memory_watch *w, const hs_memory *now, long long now_ns, 
 /* A record of the kernel's log (what one read of /dev/kmsg gives): 1 when it says that a process was killed because the whole guest was
  * short of memory. The kernel writes one for each such kill, however many there are. A program cannot write one that counts. */
 int hs_kmsg_guest_kill(const char *record);
+/* The number of the process that such a record says was killed for want of memory, the whole guest's or that of a cgroup; else 0. */
+long hs_kmsg_killed(const char *record);
+
+/* The number that a process has in the second of its process namespaces, seen from the first, out of its /proc/<pid>/status. 0: none. */
+long hs_second_pid(const char *status);
+
+/* Whether a thread is ending and nothing can change that any more, out of its /proc/<pid>/task/<tid>/stat and status: it has begun to exit,
+ * or a SIGKILL waits for it, which is also what the kernel gives each thread when another one ends the program. */
+int hs_thread_is_leaving(const char *stat, const char *status);
 
 /* The bytes of files in the text of a cgroup's memory.stat, or -1 when they are not there. Every file of a guest is in memory. */
 long long hs_memory_files(const char *text);
@@ -90,6 +99,9 @@ typedef struct {
 	int n;
 	unsigned long long next_order;
 } hs_agenda;
+
+/* A kernel's release as one number, 6017 for `6.17.0-42-generic`; 0 when it does not begin with two numbers. */
+int hs_kernel_number(const char *release);
 
 int hs_agenda_add(hs_agenda *a, long long when_ns, int kind, int arg); /* 0, or -1 when full */
 void hs_agenda_drop(hs_agenda *a, int kind, int arg);                 /* arg -1: every item of the kind */
