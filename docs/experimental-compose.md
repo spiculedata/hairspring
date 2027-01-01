@@ -249,7 +249,7 @@ the project.
 | A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
 | The whole guest ran out of memory | no answer: raise `memory_mib` |
 | The branches of `branch_limit` or the time were used up | no answer |
-| A service wrote more output than is kept | no answer: make it print less. A failure it reported could be in the part that was lost |
+| A service wrote more output than is kept | no answer: make it print less, for example with a higher log level or shorter stack traces. A failure it reported could be in the part that was lost. The text of a run gives such a reason, how many seeds have it and the first of them |
 
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
 has its last lines (`service_output.NAME`). For the test it says `not known` when the

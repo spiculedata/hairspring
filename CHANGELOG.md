@@ -132,6 +132,9 @@
 
 ### Fixed
 
+- The text of a run says why a seed that ended gave no answer, such as output that was cut, how many seeds have that reason and the first of
+  them; before, it gave only the count. So does the error of a run in which no seed gave an answer. The dhyve backend (experimental, off by default) no longer advises deleting a
+  kept save when the program came to its end and only its output could not be used.
 - Experimental, off by default: `packaging/dhyve/dhyve-build.sh` compiles `bhyve`, `bhyvectl` and their libraries with the kernel headers of
   the patched source. Before, most of them came from `/usr/include`, and the build said nothing. In `bhyvectl`, `--run` then printed
   wrong details of an exit, and `--getcap` and `--get-all` left out two entries. Hairspring uses none of the three. The script now stops

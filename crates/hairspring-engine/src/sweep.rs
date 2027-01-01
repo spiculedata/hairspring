@@ -10,6 +10,7 @@
 //! - A seed that gave no answer (its own time limit, unusable output, a failure in the host) is not a pass either: a
 //!   sweep with no violation and at least one such seed is inconclusive. A seed the run's own limit cut short did not
 //!   run, which the coverage of the run says; it is not one that gave no answer.
+use crate::no_answer::with_first_reason;
 use crate::report::{FailureReport, RunOutcome};
 use crate::trial_log::{decimal_list, ReportedVerdict, TrialReport};
 use hairspring_props::run_rate::RunCounts;
@@ -181,9 +182,11 @@ pub fn assemble(end: SweepEnd) -> RunOutcome {
     let trials = summary.trials;
     let base = match end.failure {
         Some(failure) => RunOutcome::failed(end.steps_executed, trials, end.elapsed_ms, failure),
-        None if summary.rated() == 0 => RunOutcome::error(nothing_tested(&summary))
-            .with_trials_attempted(trials)
-            .with_elapsed_ms(end.elapsed_ms),
+        None if summary.rated() == 0 => {
+            RunOutcome::error(with_first_reason(nothing_tested(&summary), &end.rows))
+                .with_trials_attempted(trials)
+                .with_elapsed_ms(end.elapsed_ms)
+        }
         None if summary.undecided() > 0 => {
             RunOutcome::passed(end.steps_executed, trials, end.elapsed_ms).undecided()
         }

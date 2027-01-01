@@ -25,7 +25,7 @@ use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
 use hairspring_engine::branch::{same_input, BranchReceipt, SavedPoint};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
-use hairspring_engine::no_answer::NoAnswer;
+use hairspring_engine::no_answer::{with_first_reason, NoAnswer};
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FIRST_FAILING_SEEDS};
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
@@ -106,8 +106,9 @@ impl Tally {
         let elapsed = started.elapsed().as_millis() as u64;
         let nothing = match (self.trials, self.inconclusive) {
             (0, _) => Some("no trial was judged; nothing was tested".to_string()),
-            (n, i) if n == i => Some(format!(
-                "all {n} trials were inconclusive (timed out, or their output could not be used); nothing was tested"
+            (n, i) if n == i => Some(with_first_reason(
+                format!("all {n} trials were inconclusive (timed out, or their output could not be used); nothing was tested"),
+                &self.log,
             )),
             _ => None,
         };
@@ -1290,7 +1291,7 @@ impl Count<'_> {
                     | Verdict::Violation(_)
                     | Verdict::Deadlock(_)
                     | Verdict::Infra(_) => held.judged(),
-                    Verdict::Hang(_) | Verdict::Inconclusive(_) => held.undecided(),
+                    Verdict::Hang(_) | Verdict::Inconclusive(_) => held.no_answer(j),
                 },
                 Err(e) => held.errored(e),
             }

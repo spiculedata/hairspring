@@ -292,12 +292,13 @@ impl Tally {
             return "the wall-clock budget ran out before any trial finished; nothing was tested (raise wall_secs or lower trial_timeout_secs)".to_string();
         }
         if self.timed_out < self.trials {
-            return format!(
+            let text = format!(
                 "all {} trials were inconclusive ({} timed out, {} had unusable events or output); nothing was tested",
                 self.trials,
                 self.timed_out,
                 self.trials - self.timed_out
             );
+            return hairspring_engine::no_answer::with_first_reason(text, &self.log);
         }
         format!(
             "all {} trials timed out; nothing was tested (raise trial_timeout_secs, or set hang_is_violation = true if a hang is the bug)",

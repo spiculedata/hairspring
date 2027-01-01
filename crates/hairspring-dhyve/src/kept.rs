@@ -19,12 +19,14 @@ use crate::fwcfg::Inputs;
 use crate::host::ENV_KEEP_SAVES;
 use crate::image_info::{parse_image_line, GuestImage};
 use crate::input_id::{InputId, UNKNOWN};
+use crate::judge::Judged;
 use crate::prepare::{Prepared, PREPARE_RUN};
 use crate::safe_open::open_regular;
 use crate::session::Session;
 use crate::vmname::{Stamp, VmName};
 use crate::wire::Kind;
 use hairspring_core::point::encoding::sha256_hex;
+use hairspring_engine::verdict::Verdict;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -62,6 +64,7 @@ pub(crate) struct InUse<'a> {
     judged: bool,
     failed: bool,
     undecided: bool,
+    unusable: bool,
     wrong_stop: bool,
 }
 
@@ -86,9 +89,14 @@ impl InUse<'_> {
         }
     }
 
-    /// A trial from the save gave no answer, such as a hang. That can be the program's own doing.
-    pub(crate) fn undecided(&mut self) {
-        self.undecided = true;
+    /// A trial from the save gave no answer. One whose program came to its end shows that the save can be restored, and the run says
+    /// itself why there is no answer. Any other, such as one that used all its time or its branches, can be the program's own doing or the save's.
+    pub(crate) fn no_answer(&mut self, judged: &Judged) {
+        let has_ended = judged.exit_code.is_some() || judged.signal.is_some();
+        match judged.verdict {
+            Verdict::Inconclusive(_) if has_ended => self.unusable = true,
+            _ => self.undecided = true,
+        }
     }
 }
 
@@ -104,7 +112,7 @@ impl Drop for InUse<'_> {
             ));
             return;
         }
-        if !self.failed {
+        if !self.failed || self.unusable {
             if self.wrong_stop {
                 self.session.say(format!(
                     "no seed gave an answer from the kept save {}: the machine did not stop at the count it was told to, so the save was left; if this happens again, delete that directory and run again",
@@ -251,6 +259,7 @@ impl Store {
             judged: false,
             failed: false,
             undecided: false,
+            unusable: false,
             wrong_stop: false,
         }
     }

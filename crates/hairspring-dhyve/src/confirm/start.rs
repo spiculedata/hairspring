@@ -145,7 +145,7 @@ impl<'m> Start<'m> {
         if let Some(held) = &mut self.held {
             match (&seen, &judged) {
                 (Seen::Ended(_), _) => held.judged(),
-                (Seen::NoAnswer(_), Ok(j)) if j.started => held.undecided(),
+                (Seen::NoAnswer(_), Ok(j)) if j.started => held.no_answer(j),
                 (Seen::NoAnswer(_), Ok(_)) => held.failed(),
                 (Seen::NoAnswer(_), Err(e)) => held.errored(e),
             }

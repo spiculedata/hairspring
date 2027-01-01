@@ -4,8 +4,9 @@
 //! failed. A run with no violation and at least one of them is not a pass, whether it was a sweep or a search. A trial
 //! the run's own limit cut short did not run, and is not one of them.
 use crate::sweep::{SweepSummary, UNPROVEN_MARKER};
-use crate::trial_log::{ReportedVerdict, TrialReport};
+use crate::trial_log::{one_line_marked, ReportedVerdict, TrialReport};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// How many of the trials that ran gave no answer, and why.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +96,54 @@ impl NoAnswer {
             ));
         }
         lines
+    }
+}
+
+/// Most different reasons [`why_unusable`] gives.
+const MAX_REASONS: usize = 3;
+
+/// Why some seeds ended without an answer, or with output that could not be used: a line for each reason, the commonest first, with how many seeds have it and
+/// the first of them. At most three, then a line that says how many reasons were left out.
+pub fn why_unusable(rows: &[TrialReport]) -> Vec<String> {
+    let mut reasons: Vec<(&str, u64, u64)> = Vec::new(); // the reason, its first seed, how many seeds
+    let mut place: HashMap<&str, usize> = HashMap::new();
+    for row in rows {
+        if row.verdict != ReportedVerdict::Unusable || row.reason.is_empty() {
+            continue;
+        }
+        let at = *place.entry(&row.reason).or_insert(reasons.len());
+        match reasons.get_mut(at) {
+            Some((_, _, seeds)) => *seeds += 1,
+            None => reasons.push((&row.reason, row.seed, 1)),
+        }
+    }
+    reasons.sort_by_key(|(_, _, seeds)| std::cmp::Reverse(*seeds)); // stable: as they were met when equal
+    let left_out = reasons.len().saturating_sub(MAX_REASONS);
+    let mut lines: Vec<String> = reasons
+        .iter()
+        .take(MAX_REASONS)
+        .map(|(why, first, seeds)| {
+            let who = match seeds {
+                1 => format!("seed {first}"),
+                n => format!("{n} seeds, the first {first}"),
+            };
+            format!("no answer from {who}: {}", one_line_marked(why))
+        })
+        .collect();
+    if left_out > 0 {
+        let s = if left_out == 1 { "" } else { "s" };
+        lines.push(format!(
+            "no answer from others for {left_out} other reason{s}"
+        ));
+    }
+    lines
+}
+
+/// `text`, the error of a run that tested nothing, and the commonest of those reasons, if there is one.
+pub fn with_first_reason(text: String, rows: &[TrialReport]) -> String {
+    match why_unusable(rows).into_iter().next() {
+        Some(why) => format!("{text}; {why}"),
+        None => text,
     }
 }
 
