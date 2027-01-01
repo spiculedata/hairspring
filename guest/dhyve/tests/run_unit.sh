@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host unit tests: framing, escaping, the seeded stream, the schedule plan, the data-file parsing and the fault schedule. Plain C11, no
-# Linux calls, so they run on macOS and on Linux. Usage: run_unit.sh [CC]   (default cc)
+# Linux calls, so they run on macOS and on Linux; the last one (box_enter) is for Linux only. Usage: run_unit.sh [CC]   (default cc)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 CC=${1:-cc}
@@ -26,8 +26,9 @@ for t in frame rng args tree ready autogroup fields branch ask plan compose copy
 	branch) srcs="$HERE/../src/hs_branch.c $HERE/../src/hs_ready.c $HERE/../src/hs_rng.c" ;;
 	esac
 	libs=""
+	defs="-D_GNU_SOURCE=" # glibc hides mkstemp, O_CLOEXEC and others with -std=c11; the same words as in the files that define it
 	{ [ "$t" = rng ] || [ "$t" = branch ]; } && libs="-lm"
-	$CC -std=c11 -O1 -Wall -Wextra -Werror -o "$OUT/test_$t" "$HERE/test_$t.c" $srcs $libs
+	$CC -std=c11 -O1 -Wall -Wextra -Werror $defs -o "$OUT/test_$t" "$HERE/test_$t.c" $srcs $libs
 	if [ "$t" = tree ]; then
 		"$OUT/test_$t" "$HERE/tree_fixtures.txt" || fail=1
 	elif [ "$t" = faults ]; then
@@ -36,4 +37,10 @@ for t in frame rng args tree ready autogroup fields branch ask plan compose copy
 		"$OUT/test_$t" || fail=1
 	fi
 done
+if [ "$(uname)" = Linux ]; then
+	S="$HERE/../src"
+	$CC -std=c11 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE= -DHS_PREEMPT_SKIP -o "$OUT/test_box_enter" "$HERE/test_box_enter.c" "$S/hs_box.c" "$S/hs_compose.c" \
+		"$S/hs_copy.c" "$S/hs_filter.c" "$S/hs_net.c" "$S/hs_plan.c" "$S/hs_preempt.c" "$S/hs_root.c" "$S/hs_seedfile.c"
+	"$OUT/test_box_enter" || fail=1
+fi
 exit $fail

@@ -117,7 +117,7 @@ impl BranchRequest {
             }
         }
         if let Some(ask) = &self.ask {
-            return ask.field().map(|_| ());
+            return ask.check();
         }
         if self.check_only {
             return Ok(());
@@ -347,6 +347,7 @@ mod tests {
         let mut asked = request();
         asked.ask = Some(crate::ask::Ask {
             what: crate::ask::What::Run(vec!["secret".into()]),
+            service: None,
             time_ms: 1,
             limit: 1,
         });

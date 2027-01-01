@@ -248,6 +248,9 @@ pub struct PointArgs {
     /// Which of the lines that hold the text, counted from 1.
     #[arg(long, default_value_t = 1, requires = "after_line")]
     pub occurrence: u32,
+    /// In which service, for a target with several (a Compose project). It must be running at that moment.
+    #[arg(long, value_name = "NAME")]
+    pub service: Option<String>,
 }
 
 #[derive(Args)]

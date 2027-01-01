@@ -105,8 +105,17 @@ pub(crate) struct ComposeLog {
 
 /// A frame: the letter, the service, whether the line goes on in the next one, and the text.
 pub(crate) fn frame_of(line: &[u8], services: usize) -> Option<(u8, usize, bool, &[u8])> {
+    frame_among(line, b"OEH", services)
+}
+
+/// The same for a frame with one of `letters`.
+pub(crate) fn frame_among<'a>(
+    line: &'a [u8],
+    letters: &[u8],
+    services: usize,
+) -> Option<(u8, usize, bool, &'a [u8])> {
     let (letter, rest) = line.split_first()?;
-    if !matches!(letter, b'O' | b'E' | b'H') {
+    if !letters.contains(letter) {
         return None;
     }
     let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();

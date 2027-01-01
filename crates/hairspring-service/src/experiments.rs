@@ -40,6 +40,9 @@ pub struct StartExperiment {
     /// The absolute path of a file in the guest.
     #[serde(default)]
     pub copy: Option<String>,
+    /// In which service, by its name: needed for a target that starts several, and refused for any other.
+    #[serde(default)]
+    pub service: Option<String>,
     /// The limits of a command.
     #[serde(default)]
     pub time_ms: Option<u32>,
@@ -52,6 +55,7 @@ impl StartExperiment {
         let ask = match (&self.command, &self.copy) {
             (Some(command), None) => Ask {
                 what: What::Run(command.clone()),
+                service: self.service.clone(),
                 time_ms: self.time_ms.unwrap_or(DEFAULT_TIME_MS),
                 limit: self
                     .output_kib
@@ -63,12 +67,13 @@ impl StartExperiment {
             }
             (None, Some(path)) => Ask {
                 what: What::Copy(path.clone()),
+                service: self.service.clone(),
                 time_ms: MAX_TIME_MS,
                 limit: MAX_FILE_BYTES,
             },
             _ => return Err("give either `command` or `copy`".into()),
         };
-        ask.field()?;
+        ask.check()?;
         Ok(ask)
     }
 }
@@ -211,6 +216,9 @@ pub fn described(at: &PointAt, ask: &Ask) -> Value {
         What::Run(command) => v["command"] = json!(command),
         What::Copy(path) => v["copy"] = json!(path),
     }
+    if let Some(service) = &ask.service {
+        v["service"] = json!(service);
+    }
     v
 }
 
@@ -266,6 +274,9 @@ pub fn why_not(step: &str, errno: u32) -> String {
         ("type", 21) => "that is a folder: one file is read at a time".into(),
         ("type", _) => "that is not a regular file".into(),
         ("size", _) => format!("the file is larger than {MAX_FILE_BYTES} bytes"),
+        ("gone", _) => "the service is not running at that moment: it has ended, or it is not started".into(),
+        ("held", _) => "a fault has paused the service at that moment, and a command in it would stand still too: take another moment or another service. Its files can be copied".into(),
+        ("enter", _) => format!("the service could not be entered at that moment, so nothing was run or read there (Linux error {errno})"),
         ("time", _) => "the file could not be read in time".into(),
         _ => format!("the guest could not do it: step `{step}`, Linux error {errno}"),
     }
@@ -300,6 +311,11 @@ mod tests {
         assert_eq!((run.time_ms, run.limit), (5000, 65536));
         let copy = ask(json!({"trial": 0, "at": at, "copy": "/a"})).unwrap();
         assert_eq!((copy.time_ms, copy.limit), (MAX_TIME_MS, MAX_FILE_BYTES));
+        assert_eq!(copy.service, None);
+        let point: PointAt = serde_json::from_value(at.clone()).unwrap();
+        assert!(described(&point, &copy).get("service").is_none());
+        let named = ask(json!({"trial": 0, "at": at, "copy": "/a", "service": "db"})).unwrap();
+        assert_eq!(described(&point, &named)["service"], "db");
         for (body, part) in [
             (json!({"trial": 0, "at": at}), "either"),
             (

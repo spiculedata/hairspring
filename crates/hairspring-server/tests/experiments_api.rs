@@ -2,6 +2,7 @@
 //! only answers; the machine side has its own tests, and `dhyve_exec.rs` of the command line runs the whole way.
 use hairspring_engine::ask::{Answer, AnswerLine, End, What};
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
+use hairspring_engine::backend_info::TargetService;
 use hairspring_engine::branch::{BranchReceipt, ReachedStep, SavedPoint};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
@@ -35,7 +36,19 @@ impl Backend for Answers {
         "dhyve"
     }
     fn supports(&self, kind: &TargetKind) -> bool {
-        matches!(kind, TargetKind::Process { .. })
+        matches!(
+            kind,
+            TargetKind::Process { .. } | TargetKind::Compose { .. }
+        )
+    }
+    fn services(&self, spec: &TargetSpec) -> Option<Vec<TargetService>> {
+        let named = |name: &str| TargetService {
+            name: name.into(),
+            test: false,
+            networks: vec![],
+            after: vec![],
+        };
+        matches!(spec.kind, TargetKind::Compose { .. }).then(|| vec![named("db"), named("web")])
     }
     fn takes_branches(&self) -> bool {
         true
@@ -157,15 +170,16 @@ fn rig(cfg: ServerConfig, remote: bool) -> Rig {
     rig_of(cfg, remote, false)
 }
 
-const COMPOSE: &str =
-    "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/shop.hspack\"\nbranch_points = true\n";
-
 fn rig_of(cfg: ServerConfig, remote: bool, compose: bool) -> Rig {
     let (go, held) = channel();
     let ran = Arc::new(AtomicUsize::new(0));
     let runs = Arc::new(AtomicUsize::new(0));
     let registry = Arc::new(hairspring_engine::demos::default_registry());
-    let config = Config::parse("[target.p]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"r\"\ncommand = [\"/p\"]\nbranch_points = true\n").unwrap();
+    let config = Config::parse(match compose {
+        false => "[target.p]\nkind = \"process\"\nbackend = \"dhyve\"\nrootfs = \"r\"\ncommand = [\"/p\"]\nbranch_points = true\n",
+        true => "[target.p]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"/srv/shop.hspack\"\nbranch_points = true\n",
+    })
+    .unwrap();
     let engine = Engine::new(registry, config).with_backend(Arc::new(Answers {
         ran: ran.clone(),
         runs: runs.clone(),
@@ -193,14 +207,6 @@ fn rig_of(cfg: ServerConfig, remote: bool, compose: bool) -> Rig {
         ..RunOutcome::passed(0, 1, 5)
     };
     svc.complete(&job.job_id, &worker, &outcome).unwrap();
-    // What the target is now, in the configuration of the server that is asked.
-    let engine = match compose {
-        false => engine,
-        true => {
-            let registry = Arc::new(hairspring_engine::demos::default_registry());
-            Engine::new(registry, Config::parse(COMPOSE).unwrap())
-        }
-    };
     Rig {
         server: start(cfg, svc, engine).expect("server starts"),
         run: run.id,
@@ -545,19 +551,45 @@ fn what_is_too_large_too_long_or_unknown_is_refused_before_it_is_recorded() {
     assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
 }
 
-/// With a reason of its own, because such a project can be branched from.
 #[test]
-fn a_compose_project_is_refused_before_anything_is_recorded_or_started() {
+fn in_a_project_the_service_is_named_and_recorded_or_nothing_starts() {
     let rig = rig_of(config(true, 1), false, true);
-    for body in [run(&["ls"]), copy("/a")] {
+    let within = |mut body: Value, service: &str| {
+        body["service"] = json!(service);
+        body
+    };
+    for (body, part) in [
+        (run(&["ls"]), "name the one to use, `db`, `web`"),
+        (copy("/a"), "name the one to use, `db`, `web`"),
+        (within(run(&["ls"]), "dbs"), "no service of that name"),
+    ] {
         let r = rig.post(body);
         assert_eq!(r.status, 400, "{}", r.json());
         let why = r.json()["error"].as_str().unwrap().to_string();
-        assert!(
-            why.contains("Compose project") && why.contains("not supported yet"),
-            "{why}"
-        );
+        assert!(why.contains(part), "{why}");
     }
+    assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
+    for token in [READ, RUN] {
+        let body = within(run(&["ls"]), "db").to_string();
+        assert_eq!(rig.call(Some(token), &rig.path(), Some(&body)).status, 403);
+    }
+    for body in [within(run(&["ls"]), "db"), within(copy("/a"), "web")] {
+        let id = rig.started(body.clone());
+        let v = rig.ended(&id);
+        assert_eq!(v["experiment"]["request"]["service"], body["service"]);
+        assert_eq!(v["experiment"]["end"]["code"], 7, "{v}");
+    }
+}
+
+#[test]
+fn a_service_is_refused_for_a_target_that_is_one_program() {
+    let rig = rig(config(true, 1), false);
+    let mut body = run(&["ls"]);
+    body["service"] = json!("db");
+    let r = rig.post(body);
+    assert_eq!(r.status, 400, "{}", r.json());
+    let why = r.json()["error"].as_str().unwrap().to_string();
+    assert!(why.contains("has no services"), "{why}");
     assert_eq!((rig.ran.load(Ordering::SeqCst), rig.records()), (0, 0));
 }
 

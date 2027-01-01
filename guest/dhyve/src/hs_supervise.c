@@ -23,6 +23,7 @@
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, n/network or -> <detail>    after the save: start, end, stop, healthy, unhealthy, cut,
  *                                             heal, pause, resume, quiet, go, over. The detail of a fault is on:, off: or skip: and its number (hs_fault_do.h)
  *   HS_BRANCH <seed>                          only with branch points built in (hs_branch.h): the trial goes on with this seed
+ *   HS_ASK_OF <services>                      only there too: the machine was asked for a command. It answers (hs_ask_run.h) and ends
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
  *   HS_OOM                                    something was killed because the whole guest was short of memory: said when it is seen, before
  *                                             the HS_SVC_END that it led to. It counts more than any HS_SVC_OOM line
@@ -30,6 +31,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "hs_ask_run.h"
 #include "hs_autogroup.h"
 #include "hs_box.h"
 #include "hs_branch.h"
@@ -55,6 +57,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1691,6 +1694,114 @@ static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 static hs_branch g_look;
 static int g_look_on;
 
+/* ---- a command from the host (hs_ask_run.h) ---- */
+
+_Static_assert(sizeof(hs_ask_word) == sizeof(hs_word) && offsetof(hs_ask_word, err) == offsetof(hs_word, err), "a box's word is the command's");
+_Static_assert(HS_ASK_FDS_MAX >= 2 * HS_PLAN_SERVICES, "two pipes for each service");
+
+static int ask_pipes(int *fd, int max)
+{
+	int count = 0;
+	int n;
+
+	for (n = 0; n < g_plan.nservices && count + 2 <= max; n++) {
+		if (g_svc[n].fd[0] >= 0)
+			fd[count++] = g_svc[n].fd[0];
+		if (g_svc[n].fd[1] >= 0)
+			fd[count++] = g_svc[n].fd[1];
+	}
+	return count;
+}
+
+static void ask_pump(void)
+{
+	(void)pump(0);
+}
+
+/* A namespace of the first process of a service. -1 with ESRCH when the service does not run. */
+static int space_of(int n, const char *which)
+{
+	char path[64];
+
+	if (g_svc[n].pid == 0 || has_ended(g_svc[n].pid)) {
+		errno = ESRCH;
+		return -1;
+	}
+	(void)snprintf(path, sizeof(path), "/proc/%d/ns/%s", (int)g_svc[n].pid, which);
+	return open(path, O_RDONLY | O_CLOEXEC);
+}
+
+/* Whether a fault holds the service still. A command in its cgroup would stand still too, and to let the service go on would change
+ * what is looked at. What cannot be read counts as held. */
+static int is_held(int n)
+{
+	char path[64];
+	char text[8];
+	size_t len;
+
+	(void)snprintf(path, sizeof(path), HS_CGROUPS "/s%d/cgroup.freeze", n);
+	return read_text(path, text, sizeof(text), &len) != 0 || text[0] != '0';
+}
+
+/* As for a health check: only this one child goes into the service's process namespace. */
+static pid_t ask_start(int n, char **argv, int out, int err, int word)
+{
+	int theirs = space_of(n, "pid");
+	hs_box b;
+	pid_t pid;
+	int saved;
+
+	if (theirs < 0)
+		return -1;
+	if (is_held(n)) {
+		(void)close(theirs);
+		errno = EBUSY;
+		return -1;
+	}
+	memset(&b, 0, sizeof(b));
+	b.plan = &g_plan;
+	b.n = n;
+	b.go_fd = b.end_fd = -1;
+	b.word_fd = word;
+	b.out_fd = out;
+	b.err_fd = err;
+	b.volume_used = g_volume_used;
+	b.mask = &g_mask;
+	if (setns(theirs, CLONE_NEWPID) != 0)
+		return -1;
+	pid = fork();
+	if (pid == 0) {
+		g_plan.services[n].hargv = argv; /* only in this process: the command runs exactly as a health check would */
+		hs_box_health_child(&b, g_svc[n].pid);
+	}
+	saved = errno;
+	(void)close(theirs);
+	if (setns(g_own_pids, CLONE_NEWPID) != 0)
+		return -1;
+	errno = saved;
+	return pid;
+}
+
+/* To the files as the service sees them. */
+static int ask_enter(int n)
+{
+	int theirs = space_of(n, "mnt");
+
+	return theirs < 0 ? -1 : setns(theirs, CLONE_NEWNS);
+}
+
+/* The line before the answer is the supervisor's own: the host looks for it in an image, because the launcher in the same image has the
+ * others too. */
+static int answer_ask(void)
+{
+	const hs_ask_guest several = {g_plan.nservices, ask_pipes, ask_pump, ask_start, ask_enter, &g_mask};
+	char line[32];
+
+	(void)snprintf(line, sizeof(line), "HS_ASK_OF %d", g_plan.nservices);
+	say(line);
+	return hs_ask_serve(&several);
+}
+
 /* The second look at the seed, as in hs-launch. With a new number every seeded part starts again from the seed now given, in the
  * order of a start; the services go on as they are and keep the seed they have read. The ports are ours only while we look.
  * What else is planned from the seed (faults) has to be planned anew here too, after the random stream. */
@@ -1698,6 +1809,7 @@ static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
 {
 	char seed[HS_BRANCH_SEED_TEXT];
 	hs_prelude pre;
+	int asked = 0;
 	int fresh;
 
 	if (!g_look_on || now_ns() < g_look.next_ns)
@@ -1705,8 +1817,12 @@ static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
 	if (iopl(3) != 0)
 		return stop_run("ports", errno);
 	fresh = hs_branch_look(&g_look, seed);
+	if (fresh > 0)
+		asked = hs_ask_fetch(&hs_real_ops);
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
+	if (asked != 0)
+		exit(answer_ask());
 	if (fresh <= 0)
 		return fresh < 0 ? stop_run("branch", EIO) : 0;
 	if (hs_seedfile_put(g_seed_dir, seed) != 0)

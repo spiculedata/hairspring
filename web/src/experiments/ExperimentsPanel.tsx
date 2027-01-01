@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { api } from '../api';
 import { ErrorLine } from '../components/ErrorLine';
 import { GuestText } from '../components/GuestText';
 import type { ExecLimits } from '../me';
 import { branchesApi } from '../savedPoint/branches';
+import { SEVERAL_SERVICES } from '../types';
 import { usePolling } from '../usePolling';
 import { ExperimentForm } from './ExperimentForm';
 import { ExperimentItem } from './ExperimentItem';
@@ -17,12 +19,19 @@ interface Props {
   readonly trial: number;
   /** What the server allows. Without it there is no panel: see `execAccess`. */
   readonly limits: ExecLimits;
+  /** The name of the run's target, once it is known. */
+  readonly target?: string;
+  /** The trial has the output of several services. */
+  readonly hasServices?: boolean;
 }
 
 /** Experiments with one trial: the form that starts one, and the records of those made. For an admin of a server that has them switched on. */
-export function ExperimentsPanel({ runId, trial, limits }: Props) {
+export function ExperimentsPanel({ runId, trial, limits, target, hasServices = false }: Props) {
   const points = usePolling(() => branchesApi.points(runId), LONG_MS, () => true);
   const list = usePolling(() => experimentsApi.list(runId), LONG_MS, () => true);
+  const targets = usePolling(api.targets, LONG_MS, () => true).data;
+  // In a project the service has to be named, and the form has no field for it. A target that is not known leaves it to the server.
+  const isProject = hasServices || targets?.find((t) => t.name === target)?.kind === SEVERAL_SERVICES;
   const [started, setStarted] = useState<string>();
   const here = list.data?.experiments.filter((e) => e.trial === trial) ?? [];
   const unreadable = list.data?.unreadable ?? 0;
@@ -48,6 +57,8 @@ export function ExperimentsPanel({ runId, trial, limits }: Props) {
         <p className="note">
           {w.CANNOT_USE} <GuestText text={points.data.why_not ?? ''} />
         </p>
+      ) : isProject ? (
+        <p className="note">{w.NEEDS_SERVICE}</p>
       ) : isAsked ? (
         <details className="experiment-new">
           <summary>{w.FORM_SUMMARY}</summary>

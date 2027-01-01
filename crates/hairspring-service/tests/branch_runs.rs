@@ -526,6 +526,7 @@ fn an_experiment_waits_for_no_run_and_a_dhyve_run_waits_for_the_experiment() {
         at: PointAt::Branches(5000),
         command: Some(vec!["ls".into()]),
         copy: None,
+        service: None,
         time_ms: None,
         output_kib: None,
     };
@@ -603,6 +604,7 @@ fn a_run_that_waits_for_an_experiment_goes_back_to_the_queue_when_the_server_sto
         at: PointAt::Branches(5000),
         command: Some(vec!["ls".into()]),
         copy: None,
+        service: None,
         time_ms: None,
         output_kib: None,
     };
@@ -660,6 +662,7 @@ fn a_run_cancelled_while_it_waits_for_an_experiment_keeps_its_lease_until_then_a
         at: PointAt::Branches(5000),
         command: Some(vec!["ls".into()]),
         copy: None,
+        service: None,
         time_ms: None,
         output_kib: None,
     };

@@ -273,6 +273,40 @@ the guest's part in QEMU; not yet shown on a real machine. For a project:
 - A finding is judged on everything since the first save, also on what the services printed before the point.
 - A target with `branch_points = true` cannot have [faults](#faults-between-the-services) yet, from the file or from `--faults`, and is refused. Use two targets.
 
+### A command or a file at a moment of a trial
+
+Experimental, not covered by the support matrix, no results published. Off unless `HAIRSPRING_ALLOW_EXEC=1` is in the environment of the command. Tried with stand-in
+VM programs, and the guest's part in QEMU; not on a real machine.
+
+With `branch_points = true` you can also run one command in one service of a finished trial, or read one of its files out:
+
+```sh
+export HAIRSPRING_ALLOW_EXEC=1
+hairspring exec run_0123456789abcdef --trial 7 --after-line "web: order 17" --service db -- psql -U app -c "select count(*) from orders"
+hairspring copy run_0123456789abcdef --trial 7 --at 2500000000 --service web /var/log/app.log app.log
+```
+
+What it is, what it costs, its limits and its log are as for a single program: see "Running a command, or reading a file, at a chosen moment of a trial" in
+[experimental-dhyve-backend.md](experimental-dhyve-backend.md). For a project:
+
+- `--service` is needed, with the name in the Compose file; the test is a service too. Without it, or with a name that the project does not have, the command is refused before a
+  machine starts, and the message lists the names.
+- The service must be running at that moment. One that has ended, such as a job that is done, is refused. That is known only in the copy of the machine, so the trial is repeated first.
+- No command runs in a service that a `pause` fault holds still at that moment, because it would stand still too. Its files can be read.
+- The command runs as the service's health check would: with its files, user, working folder, environment, networks and limits, and it sees only its
+  processes. So it is root only where the service is. The memory it takes counts against the service's limit. `HAIRSPRING_SEED` is not set for it; the seed is in `/run/hairspring/seed`.
+- The services go on beside a command, but what Hairspring itself does between them waits until it has ended, for at most `--time-ms` (up to 10 s of guest time): no health check
+  starts, no planned step is taken, and a service that ends is not noticed. What the command sees can therefore differ from what the trial would have come to.
+- Everything stands still while a file is read.
+- A file is read as the service sees it, also one that only root may read. Nothing can be put in.
+- The image has to be built with this version's `guest/dhyve/build_image.sh --branch-points --compose MODULES`, for the run the trial belongs to as well. An older one is refused
+  before a VM starts.
+
+On a server with `--allow-exec`, an admin names the service in `service`; see [api.md](api.md#apirunsidexperiments). A trial's page has no form for
+a project yet; it lists what was made.
+
+### What a run stores
+
 The run also stores what the services printed, for the seeds and in the sizes that [the dhyve page](experimental-dhyve-backend.md) gives.
 The stored trial says how each service ended (`ends`: a name, with a `code` or a `signal`). A service that is not in that list had not ended.
 Without the list nobody knows, for example because part of the console was missing.

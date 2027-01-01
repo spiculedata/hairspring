@@ -139,6 +139,21 @@ fn without_the_switch_or_the_log_nothing_is_run() {
             "run_no",
         ),
         (exec(&run, &[""]), "which command"),
+        (
+            vec![
+                "exec",
+                &run,
+                "--trial",
+                "1",
+                "--at",
+                "1",
+                "--service",
+                "db",
+                "--",
+                "ls",
+            ],
+            "has no services",
+        ),
         (copy(&run, &["etc/passwd", "local"]), "absolute"),
     ] {
         let (code, said) = use_it(&rig, "", &args);
@@ -419,22 +434,125 @@ fn an_experiment_on_the_server_is_in_no_rate_list_report_or_bundle() {
     }
 }
 
-/// With a reason of its own, because such a project can be branched from.
+const SERVICES: &str = "150 HS_SVC 2 check\n200 O2 started {seed}\n4000 O2 half way {seed}\n9500 HS_EVENT 1 9 go - 0\n20000 exit\n";
+
+/// A rig whose run is of a project with the services `db`, `web` and `check`, and the id of the run.
+fn project(name: &str) -> (Rig, String) {
+    let rig = Rig::new(name, &["user timeline img_features=both"]);
+    let put = |path: &str, bytes: &[u8]| std::fs::write(rig.root.join(path), bytes).unwrap();
+    put("hairspring.toml", b"[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\ntrial_timeout_secs = 3\nbranch_points = true\n");
+    put(
+        "shop.hspack",
+        &hairspring_dhyve::test_pack::TestPack::shop().bytes(),
+    );
+    put(
+        "img/compose",
+        b"busybox init HS_READY_FILE supervisor HS_SVC_FAIL HS_BRANCH HS_ASK_END HS_ASK_OF end",
+    );
+    put("fake/timeline", SERVICES.as_bytes());
+    put("fake/ctl", b"cpu_entry=long\n");
+    let args = ["test", "t", "--sweep", "--seeds", "101..105"];
+    let o = in_project(&rig, &args).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let said = text(&rig.command(&["results"]).output().unwrap());
+    let id = said.split_whitespace().find(|w| w.starts_with("run_"));
+    let id = id.unwrap_or_else(|| panic!("{said}")).to_string();
+    (rig, id)
+}
+
+fn in_project(rig: &Rig, args: &[&str]) -> std::process::Command {
+    let mut c = rig.command(args);
+    c.env(
+        "HAIRSPRING_DHYVE_COMPOSE_INITRD",
+        rig.root.join("img/compose"),
+    );
+    c.env("HAIRSPRING_ALLOW_EXEC", "1");
+    c
+}
+
 #[test]
-fn a_compose_project_is_refused_before_any_machine_starts() {
-    let (rig, run) = rig("exec-compose");
-    let before = starts(&rig);
-    let compose = "[target.t]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"shop.hspack\"\nbranch_points = true\n";
-    std::fs::write(rig.root.join("hairspring.toml"), compose).unwrap();
-    for args in [exec(&run, &["ls"]), copy(&run, &["/a", "local"])] {
-        let (code, said) = use_it(&rig, "HS_ASK_END 0 0 0 0 0\n", &args);
+fn in_a_project_the_command_and_the_file_are_of_the_named_service() {
+    let (rig, run) = project("exec-compose");
+    let answered = |answer: &str, args: &[&str]| {
+        std::fs::write(rig.root.join("fake/ask_answer"), answer).unwrap();
+        let o = in_project(&rig, args).output().unwrap();
+        (o.status.code(), text(&o))
+    };
+    let at = ["--trial", "1", "--at", "5000"];
+    let of = |service: &'static str| {
+        [
+            &["exec", &run],
+            &at[..],
+            &["--service", service, "--", "ls"],
+        ]
+        .concat()
+    };
+    let (code, said) = answered(
+        "HS_ASK_OF 3\nO2 the test's\nA0 a table\nHS_ASK_END 0 0 8 0 0\n",
+        &of("db"),
+    );
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("branches after the save, in the service db. It is no run"),
+        "{said}"
+    );
+    assert!(
+        said.contains("out | a table\n") && !said.contains("the test's"),
+        "{said}"
+    );
+    assert_eq!(
+        log(&rig)[0]["what"],
+        serde_json::json!({"command": ["ls"], "service": "db"})
+    );
+
+    let (code, said) = answered("HS_ASK_OF 3\nHS_ASK_FAIL gone 3\n", &of("web"));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(
+        said.contains("the service is not running at that moment"),
+        "{said}"
+    );
+    let (code, said) = answered("HS_ASK_OF 3\nHS_ASK_FAIL held 16\n", &of("web"));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(
+        said.contains("a fault has paused the service at that moment"),
+        "{said}"
+    );
+    let (code, said) = answered("HS_ASK_OF 3\nHS_ASK_FAIL enter 2\n", &of("web"));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(
+        said.contains("could not be entered at that moment, so nothing was run")
+            && !said.contains("xit code"),
+        "{said}"
+    );
+
+    let file = [
+        &["copy", &run],
+        &at[..],
+        &["--service", "db", "/data/a", "local"],
+    ]
+    .concat();
+    let (code, said) = answered("HS_ASK_OF 3\nF Zg==\nHS_ASK_END 0 0 1 0 0\n", &file);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(std::fs::read(rig.root.join("local")).unwrap(), b"f");
+
+    // Nothing is started or logged for a service that is not there, or that was not named.
+    let (before, logged) = (starts(&rig), log(&rig).len());
+    for (args, part) in [
+        (
+            of("dbs"),
+            "no service of that name. It has `db`, `web`, `check`",
+        ),
+        (
+            exec(&run, &["ls"]),
+            "name the one to use, `db`, `web`, `check`",
+        ),
+    ] {
+        let (code, said) = answered("", &args);
         assert_eq!(code, Some(2), "{said}");
-        assert!(
-            said.contains("Compose project") && said.contains("not supported yet"),
-            "{said}"
-        );
+        assert!(said.contains(part), "{said}");
     }
-    assert_eq!(starts(&rig), before);
-    assert!(log(&rig).is_empty());
-    assert!(!rig.root.join("local").exists());
+    let mut c = in_project(&rig, &of("db"));
+    let o = c.env_remove("HAIRSPRING_ALLOW_EXEC").output().unwrap();
+    assert!(text(&o).contains("HAIRSPRING_ALLOW_EXEC=1"), "{}", text(&o));
+    assert_eq!((starts(&rig), log(&rig).len()), (before, logged));
 }

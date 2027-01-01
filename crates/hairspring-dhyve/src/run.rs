@@ -480,7 +480,7 @@ pub(crate) fn run_trials(
             return Ok(Tally::default().errored(why, started));
         }
         if request.ask.is_some() {
-            if let Err(e) = crate::ask::check_image(&session.host.initrd) {
+            if let Err(e) = crate::ask::check_image(session, &spec.kind) {
                 return Ok(Tally::default().errored(e.to_string(), started));
             }
         }
@@ -498,6 +498,11 @@ pub(crate) fn run_trials(
         }
         Err(NotSetUp::Failed(text)) => return Ok(Tally::default().errored(text, started)),
     };
+    if let Some(ask) = req.branch.as_ref().and_then(|b| b.ask.as_ref()) {
+        if let Err(why) = crate::ask::place(&machine.session, ask) {
+            return Ok(Tally::default().errored(why, started));
+        }
+    }
     Ok(run_prepared(
         &machine.session,
         spec,

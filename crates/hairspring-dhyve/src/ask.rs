@@ -2,34 +2,65 @@
 //! for a branch (see `branch`), and one more machine is started from its save, with the request beside its other inputs. That
 //! machine ends after the answer. It is not judged and not counted.
 use crate::branch::{NoPoint, Reached, RunFiles};
+use crate::compose_log::frame_among;
 use crate::error::{InfraError, InfraKind};
 use crate::frames::{self, frame_of};
 use crate::ready_errors::image_has;
 use crate::session::{Ended, Session};
 use crate::user_judge::safe_chars;
 use hairspring_engine::ask::{Answer, AnswerLine, Ask, End, What};
-use std::path::Path;
+use hairspring_engine::config::TargetKind;
 use std::sync::Arc;
 
 const DONE: &[u8] = b"HS_ASK_END ";
 const NOT_DONE: &[u8] = b"HS_ASK_FAIL ";
 const FILE_LINE: &[u8] = b"F ";
+/// The supervisor of several services says it, with their number, before it answers. The launcher in the same image does not.
+const SEVERAL: &[u8] = b"HS_ASK_OF ";
 const OLD_IMAGE: &str = "this guest image's launcher cannot run a command at a chosen moment. Build an image with this version's `guest/dhyve/build_image.sh --branch-points`, use that one, and run the trial again with it";
+const OLD_COMPOSE_IMAGE: &str = "this guest image's supervisor of services cannot run a command at a chosen moment. Build an image with this version's `guest/dhyve/build_image.sh --branch-points --compose MODULES`, use that one, and run the trial again with it";
+const OTHER_SERVICES: &str = "the guest does not have the services of the target";
 const NO_ANSWER: &str =
     "the machine ended, or its time, its branch limit or the room for its logs ran out, before there was a whole answer";
 const NOT_TAKEN: &str = "the program's launcher did not say that it saw the request";
 
-/// Refuses, before any VM starts, a guest image whose launcher does not know what a command is.
-pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
-    if image_has(base, &[DONE])? {
-        return Ok(());
+/// Refuses, before any VM starts, a guest image whose launcher does not know what a command is. That no image is set for Compose
+/// projects is said when the target is set up.
+pub(crate) fn check_image(session: &Session, kind: &TargetKind) -> Result<(), InfraError> {
+    let host = &session.host;
+    let (base, mark, old) = match kind {
+        TargetKind::Compose { .. } => match &host.compose_initrd {
+            Some(base) => (base, SEVERAL, OLD_COMPOSE_IMAGE),
+            None => return Ok(()),
+        },
+        _ => (&host.initrd, DONE, OLD_IMAGE),
+    };
+    match image_has(base, &[DONE, mark])? {
+        true => Ok(()),
+        false => Err(InfraError::new(InfraKind::Settings, old)),
     }
-    Err(InfraError::new(InfraKind::Settings, OLD_IMAGE))
+}
+
+/// The service a request is for, among those of a target that has several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
+    number: usize,
+    services: usize,
+}
+
+/// Where `ask` is to be done in the machine of `session`, or why the request does not fit it.
+pub(crate) fn place(session: &Session, ask: &Ask) -> Result<Option<Place>, String> {
+    let names = session.project.as_ref().map_or(&[][..], |p| &p.names);
+    let services = names.len();
+    Ok(ask.place(names)?.map(|number| Place { number, services }))
 }
 
 /// Starts one machine from the point, with the seed of the trial, and reads its answer.
 pub(crate) fn answer(reached: &Reached, ask: &Ask) -> Result<Answer, NoPoint> {
-    let field = ask.field().map_err(NoPoint::Because)?;
+    let place = place(&reached.session, ask).map_err(NoPoint::Because)?;
+    let field = ask
+        .field(place.map(|p| p.number))
+        .map_err(NoPoint::Because)?;
     let session = Session {
         ask: Some(Arc::from(field)),
         ..reached.session.with_keep_all()
@@ -50,12 +81,12 @@ pub(crate) fn answer(reached: &Reached, ask: &Ask) -> Result<Answer, NoPoint> {
     let whole = matches!(trial.ended, Ended::Exited(Some(_)));
     let serial = trial.serial.as_ref().filter(|s| whole && !s.truncated);
     let lines = serial.map_or(&[][..], |s| &s.lines);
-    read(lines, ask).map_err(NoPoint::Because)
+    read(lines, ask, place).map_err(NoPoint::Because)
 }
 
 /// The answer among the lines of the console. The program and the command run as root and could write to the console themselves, so
 /// this is what the guest said, and nothing more is claimed for it.
-fn read(lines: &[Vec<u8>], ask: &Ask) -> Result<Answer, String> {
+fn read(lines: &[Vec<u8>], ask: &Ask, place: Option<Place>) -> Result<Answer, String> {
     let is_end = |l: &&Vec<u8>| l.starts_with(DONE) || l.starts_with(NOT_DONE);
     let mut ends = lines.iter().filter(is_end);
     let end = match (ends.next(), ends.next()) {
@@ -65,6 +96,13 @@ fn read(lines: &[Vec<u8>], ask: &Ask) -> Result<Answer, String> {
         (None, _) => return Err(NO_ANSWER.into()),
         _ => return Err("the guest said more than once how it ended".into()),
     };
+    if let Some(place) = place {
+        let wanted = [SEVERAL, place.services.to_string().as_bytes()].concat();
+        let mut said = lines.iter().filter(|l| l.starts_with(SEVERAL));
+        if (said.next(), said.next()) != (Some(&wanted), None) {
+            return Err(OTHER_SERVICES.into());
+        }
+    }
     let mut answer = Answer {
         end,
         lines: Vec::new(),
@@ -78,7 +116,7 @@ fn read(lines: &[Vec<u8>], ask: &Ask) -> Result<Answer, String> {
     }
     match ask.what {
         What::Run(_) => {
-            answer.lines = output(lines);
+            answer.lines = output(lines, place);
             let shown: usize = answer.lines.iter().map(|l| l.text.len()).sum();
             if shown > bytes as usize {
                 return Err("the guest sent more output than it said".into());
@@ -125,12 +163,22 @@ fn parse_end(line: &[u8]) -> Option<End> {
     }
 }
 
+/// A frame of the command's: which stream, whether the line goes on in the next one, and the text. In a machine with several services it
+/// has the number of the service too.
+fn frame(line: &[u8], place: Option<Place>) -> Option<(u8, bool, &[u8])> {
+    let Some(place) = place else {
+        return frame_of(line, *b"AB");
+    };
+    let (stream, number, continues, text) = frame_among(line, b"AB", place.services)?;
+    (number == place.number).then_some((stream, continues, text))
+}
+
 /// The lines the command wrote, of both streams in the order they came, long ones joined from their parts.
-fn output(lines: &[Vec<u8>]) -> Vec<AnswerLine> {
+fn output(lines: &[Vec<u8>], place: Option<Place>) -> Vec<AnswerLine> {
     let mut out = Vec::new();
     let mut open: [Option<Vec<u8>>; 2] = [None, None];
     for line in lines {
-        let Some((stream, continues, text)) = frame_of(line, *b"AB") else {
+        let Some((stream, continues, text)) = frame(line, place) else {
             continue;
         };
         let stderr = stream == b'B';
@@ -194,17 +242,18 @@ mod tests {
     fn ask(what: What, limit: u32) -> Ask {
         Ask {
             what,
+            service: None,
             time_ms: 1,
             limit,
         }
     }
 
     fn run(items: &[&str]) -> Result<Answer, String> {
-        read(&lines(items), &ask(What::Run(vec!["a".into()]), 100))
+        read(&lines(items), &ask(What::Run(vec!["a".into()]), 100), None)
     }
 
     fn copy(items: &[&str]) -> Result<Answer, String> {
-        read(&lines(items), &ask(What::Copy("/a".into()), 100))
+        read(&lines(items), &ask(What::Copy("/a".into()), 100), None)
     }
 
     #[test]
@@ -237,6 +286,39 @@ mod tests {
             }
         );
         assert!(got.file.is_empty());
+    }
+
+    #[test]
+    fn in_a_project_only_the_lines_of_the_named_service_are_the_answer() {
+        let place = Some(Place {
+            number: 1,
+            services: 12,
+        });
+        let run = |items: &[&str]| {
+            let ask = ask(What::Run(vec!["a".into()]), 100);
+            read(&lines(items), &ask, place)
+        };
+        let end = "HS_ASK_END 0 0 20 0 0";
+        let said = [
+            "HS_ASK_OF 12",
+            "O1 the service's",
+            "A1+ one ",
+            "B1 careful",
+            "A11 of another",
+            "A no number",
+            "A1 line",
+            end,
+        ];
+        let got = run(&said).unwrap();
+        let texts: Vec<_> = got.lines.iter().map(|l| (l.stderr, &l.text[..])).collect();
+        assert_eq!(texts, [(true, &b"careful"[..]), (false, b"one line")]);
+        for wrong in [
+            &[end][..],
+            &["HS_ASK_OF 1", end],
+            &["HS_ASK_OF 12", "HS_ASK_OF 12", end],
+        ] {
+            assert_eq!(run(wrong).unwrap_err(), OTHER_SERVICES);
+        }
     }
 
     #[test]

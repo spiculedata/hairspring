@@ -10,12 +10,10 @@ import { useReportMissing } from '../PageStatus';
 import { startPath, TARGETS_PATH } from '../router';
 import { ServicesSection } from '../services/ServicesSection';
 import { faultKindsText } from '../services/servicesWording';
-import type { Target } from '../types';
+import { SEVERAL_SERVICES, type Target } from '../types';
 import { usePolling } from '../usePolling';
 import { plural } from '../wording';
 
-/** The kind of target whose runs start several services in one machine: a Compose project. */
-const SEVERAL_SERVICES = 'compose';
 const RUNS_SHOWN = 5;
 const POLL_MS = 10_000;
 

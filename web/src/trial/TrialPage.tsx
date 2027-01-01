@@ -57,7 +57,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         line={line}
         service={service}
         onService={setService}
-        experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
+        experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} target={target} hasServices={detail.data.output_services !== undefined} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
         actions={
           <>
             <Trace runId={runId} model={strip} here={seq} />

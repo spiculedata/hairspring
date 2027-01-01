@@ -108,7 +108,7 @@ COMPOSE_OUT=()
 if [ -n "$MODULES" ]; then
 	SUPPATHS=(); for s in $SUPERVISE_SOURCES; do SUPPATHS+=("$HERE/src/$s"); done
 	# shellcheck disable=SC2086
-	[ "$BRANCH" = 0 ] || SUPPATHS+=("$HERE/src/hs_branch.c")
+	[ "$BRANCH" = 0 ] || SUPPATHS+=("$HERE/src/hs_branch.c" "$HERE/src/hs_ask.c" "$HERE/src/hs_ask_run.c")
 	"$CC" "${CFLAGS[@]}" "${DEFS[@]}" $SUPERVISE_DEFS -o "$OUT/bin/hs-supervise" "${SUPPATHS[@]}" "${LDFLAGS[@]}"
 	mkdir -p "$OUT/root-compose/hs-modules"
 	install -m 0755 "$OUT/bin/hs-supervise" "$OUT/root-compose/hs-supervise"

@@ -46,6 +46,9 @@
 - Experimental, off by default: `hairspring serve --allow-exec` gives callers with the `admin` role the same over HTTP (`/api/runs/{id}/experiments`). It needs
   tokens and the server's own workers. Each use is recorded with who made it before it starts, in a table of its own that no list or report reads. It never goes
   beside a dhyve run of the server's workers. See `docs/api.md`.
+- Experimental, off in the same way: `hairspring exec`, `hairspring copy` and the API also work on a trial of a Compose project with `branch_points = true`. `--service NAME`
+  (`service` in the API) says in which service; one that has ended, or that the project does not have, is refused. The command runs as a health check of that
+  service would. The image for Compose projects must be built again with `--branch-points`. Not yet shown on a real machine; see `docs/experimental-compose.md`.
 - A run's **Seeds and trials** tab in the web UI shows what its seeds start from: for the dhyve backend (experimental, off by default),
   its one saved point with a line to each seed, labelled with the seed's result, or one line for each result when there are many.
   See `docs/web-ui.md`.

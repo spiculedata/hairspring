@@ -71,7 +71,9 @@ static void takes_a_command_apart(void)
 	CHECK(parse("hs-ask 1\nrun\narg psql\narg -c\narg select%201%0A\narg \ntime 5000\noutput 65536\nend\n", &a) == 0);
 	CHECK(a.path == NULL && a.argc == 4 && a.argv[4] == NULL);
 	CHECK(strcmp(a.argv[0], "psql") == 0 && strcmp(a.argv[2], "select 1\n") == 0 && a.argv[3][0] == '\0');
-	CHECK(a.time_ms == 5000 && a.limit == 65536);
+	CHECK(a.time_ms == 5000 && a.limit == 65536 && a.service == -1);
+	CHECK(parse("hs-ask 1\nservice 0\nrun\narg a\ntime 1\noutput 1\nend\n", &a) == 0 && a.service == 0);
+	CHECK(parse("hs-ask 1\nservice 31\ncopy /a\ntime 1\noutput 1\nend\n", &a) == 0 && a.service == 31 && a.path != NULL);
 	CHECK(parse("hs-ask 1\ncopy /var/log/a%25b\ntime 1\noutput 1048576\nend\n", &a) == 0);
 	CHECK(a.path != NULL && strcmp(a.path, "/var/log/a%b") == 0 && a.argc == 0);
 }
@@ -81,6 +83,11 @@ static void refuses_everything_else(void)
 	static const char *const BAD[] = {
 		"",
 		"hs-ask 2\nrun\narg a\ntime 1\noutput 1\nend\n",
+		"hs-ask 1\nservice \nrun\narg a\ntime 1\noutput 1\nend\n",
+		"hs-ask 1\nservice 32\nrun\narg a\ntime 1\noutput 1\nend\n",
+		"hs-ask 1\nservice 00\nrun\narg a\ntime 1\noutput 1\nend\n",
+		"hs-ask 1\nservice 1\nservice 1\nrun\narg a\ntime 1\noutput 1\nend\n",
+		"hs-ask 1\nrun\nservice 1\narg a\ntime 1\noutput 1\nend\n",
 		"hs-ask 1\nrun\ntime 1\noutput 1\nend\n",          /* no program */
 		"hs-ask 1\nrun\narg \ntime 1\noutput 1\nend\n",     /* an empty one */
 		"hs-ask 1\nrun x\narg a\ntime 1\noutput 1\nend\n",

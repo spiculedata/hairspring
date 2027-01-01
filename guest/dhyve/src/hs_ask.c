@@ -137,10 +137,23 @@ int hs_ask_parse(char *buf, hs_ask *ask)
 	char *line = line_of(&at);
 	char *word;
 	size_t time_ms;
+	size_t service;
 
 	memset(ask, 0, sizeof(*ask));
+	ask->service = -1;
 	if (line == NULL || strcmp(line, "hs-ask 1") != 0 || (line = line_of(&at)) == NULL)
 		return -1;
+	word = after(line, "service");
+	if (word != NULL) {
+		if (strcmp(word, "0") == 0)
+			service = 0;
+		else if (number(word, HS_ASK_SERVICES - 1, &service) != 0)
+			return -1;
+		ask->service = (int)service;
+		line = line_of(&at);
+		if (line == NULL)
+			return -1;
+	}
 	if (strcmp(line, "run") == 0) {
 		while ((word = after(line = line_of(&at), "arg")) != NULL) {
 			if (ask->argc == HS_ASK_ARGS_MAX || decode(word) != 0)

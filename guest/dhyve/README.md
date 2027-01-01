@@ -83,7 +83,7 @@ prints and what it does not do is in [dhyve-internals.md](../../docs/dhyve-inter
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.
 - `tests/qemu_branch.py`: an image built with `--branch-points` (experimental) is saved in QEMU while its program runs and started again with the same seed and with others; the launcher takes a new seed once and says `HS_BRANCH <seed>`. With an image that was built with `--compose` too, the same for the supervisor and two services. Same limits as `qemu_boot.py`.
-- `tests/qemu_ask.py`: the same kind of image runs one command, or reads one file out, when the restored machine was asked to (`src/hs_ask.h`, `src/hs_ask_run.h`; experimental). Same limits as `qemu_boot.py`.
+- `tests/qemu_ask.py`: the same kind of image runs one command, or reads one file out, when the restored machine was asked to; with `--compose` and `--base` also in one named service of several (`src/hs_ask.h`, `src/hs_ask_run.h`; experimental). Same limits as `qemu_boot.py`.
 - `tests/qemu_ready_docs.py`: takes the wrapper script out of `docs/experimental-dhyve-backend.md` and runs it in QEMU with the stand-ins in `programs/doc_demo.c`, and runs `programs/ready_server.c` over several seeds; so that a change to the document that breaks the script is noticed. Same limits as `qemu_boot.py`.
 - `tests/qemu_faults.py`: the faults that the supervisor carries out by a schedule, in QEMU with images made by hand. Function only, like the others.
 - `python3 -B tests/test_cpio_newc.py`: the archive writer, a pinned digest, and (with `HS_REFERENCE_CPIO_TOOL`) byte equality with the earlier tool.

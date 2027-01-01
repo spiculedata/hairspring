@@ -3,6 +3,7 @@
  * command. The field is HS_ASK_BYTES bytes: the lines below, in this order, then spaces.
  *
  *   hs-ask 1
+ *   service <n>            only in a guest with several services: in which one
  *   run                    then one `arg <word>` for each argument, the first one the program
  *   copy <word>            or this: one file to read out, and no `arg`
  *   time <ms>              how long it may take, in the guest's time
@@ -19,6 +20,7 @@
 
 #define HS_ASK_BYTES 8192
 #define HS_ASK_ARGS_MAX 64
+#define HS_ASK_SERVICES 32
 #define HS_ASK_TIME_MAX_MS 10000
 #define HS_ASK_OUTPUT_MAX (256u * 1024u)
 #define HS_ASK_FILE_MAX (1024u * 1024u)
@@ -26,6 +28,7 @@
 #define HS_ASK_B64_MAX (HS_ASK_B64_RAW / 3 * 4 + 1)
 
 typedef struct {
+	int service;                     /* -1 when none is named */
 	char *path;                      /* the file to read out; NULL for a command */
 	char *argv[HS_ASK_ARGS_MAX + 1]; /* ends with NULL */
 	int argc;
