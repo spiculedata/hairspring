@@ -49,11 +49,8 @@ pub fn is_ready_image(fake: &Fake) -> bool {
         .any(|l| l.starts_with("hs/ready mode="))
 }
 
-/// The lines of a supervisor that carries out every fault of the schedule `text`, from the test's start to the end of the window.
-pub fn fault_lines(text: &[u8]) -> Vec<String> {
-    let Ok(schedule) = Schedule::parse(text) else {
-        return vec!["HS_LAUNCH_FAIL faults-text 1".to_string()];
-    };
+/// What a supervisor says that carries out every fault of `schedule`, in order, each with its moment in the window.
+pub fn fault_marks(schedule: &Schedule) -> Vec<(u64, String)> {
     let mut marks: Vec<(u64, String)> = Vec::new();
     for f in schedule.faults() {
         let target = match f.target {
@@ -78,9 +75,18 @@ pub fn fault_lines(text: &[u8]) -> Vec<String> {
     }
     marks.push((schedule.window_ns(), "over - -".to_string()));
     marks.sort_by_key(|(at, _)| *at);
-    let first = (0, "go - -".to_string());
-    let lines = (1..).zip(std::iter::once(&first).chain(&marks));
-    lines
+    marks.insert(0, (0, "go - -".to_string()));
+    marks
+}
+
+/// The lines of such a supervisor for the schedule `text`, from the test's start to the end of the window.
+pub fn fault_lines(text: &[u8]) -> Vec<String> {
+    let Ok(schedule) = Schedule::parse(text) else {
+        return vec!["HS_LAUNCH_FAIL faults-text 1".to_string()];
+    };
+    let marks = fault_marks(&schedule);
+    (1..)
+        .zip(&marks)
         .map(|(n, (at, what))| format!("HS_EVENT {n} {} {what}", 1_000_000_000 + at))
         .collect()
 }

@@ -24,6 +24,9 @@ pub struct Serial {
     pub truncated: bool,
     /// The last line has no line end, so it may be a part of one.
     pub is_last_line_open: bool,
+    /// For a trial that went on from a point of another: the seeds that ran to it, first to last. They are the host's own, never read from
+    /// the log.
+    pub seeds_before: Vec<u64>,
 }
 
 /// A whole number written with digits only: no sign, no space, no exponent.
@@ -75,6 +78,7 @@ pub fn parse(bytes: &[u8], truncated: bool) -> Serial {
         is_last_line_open: bytes.last().is_some_and(|b| *b != b'\n'),
         lines,
         truncated,
+        seeds_before: Vec::new(),
     }
 }
 

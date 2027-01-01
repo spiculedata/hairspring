@@ -1,6 +1,6 @@
 //! Setting a run of a user's program up: the files that say what to run, the tree, the image they make with the base, and
 //! a session whose guest image is that image. Nothing here starts a VM.
-use crate::compose_faults::{FaultPlan, FAULTS_MARK};
+use crate::compose_faults::{FaultPlan, FAULTS_MARK, NEW_FAULTS_MARK};
 use crate::compose_judge::Project;
 use crate::error::{InfraError, InfraKind};
 use crate::host::HostConfig;
@@ -159,6 +159,9 @@ pub(crate) fn set_up_compose(
     }
     if faults.is_some() && !ready_errors::image_has(&base, &[FAULTS_MARK])? {
         return Err(compose_errors::base_image_without_faults());
+    }
+    if faults.is_some() && branch_points && !ready_errors::image_has(&base, &[NEW_FAULTS_MARK])? {
+        return Err(compose_errors::base_image_without_new_faults());
     }
     let mut pack = compose_image::check(Path::new(pack))?;
     pack.branch_points = branch_points;

@@ -152,6 +152,10 @@ def held(a, check, machines):
     ask = asker(a, check, machines, initrd, save, "512M", faults)
     ask("held: a command", [r"^HS_ASK_FAIL held 16$"], run=["true"], service=0)
     ask("held: a command in another service", [r"^HS_ASK_END 0 0 0 0 0$"], run=["true"], service=1)
+    # The command's machine is asked before it reads any faults: a schedule that could not be used doesn't keep it from answering.
+    first_asked = asker(a, check, machines, initrd, save, "512M", "nothing\n")
+    text = first_asked("held: it answers before it takes the new seed's faults", [r"^HS_ASK_END 0 0 0 0 0$"], run=["true"], service=1)
+    check("held: it took none", "faults" not in text and " branch " not in text, text)
     ask("held: a file", [r"^F bWluZQo=$", r"^HS_ASK_END 0 0 5 0 0$"], copy="/tmp/own", service=0)
 
 

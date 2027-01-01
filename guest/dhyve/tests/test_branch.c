@@ -178,8 +178,10 @@ int main(void)
 	CHECK(hs_branch_look(&b, text) == 0);
 	g_now += HS_BRANCH_LOOK_NS;
 	CHECK(hs_branch_look(&b, text) == -1 && b.number == 3 && strcmp(text, "0") == 0);
+	CHECK(hs_branch_given(&b) == 4 && b.number == 3); /* nothing is taken */
 	g_dir[3] = 2;
 	CHECK(hs_branch_start(&b, &OPS, "1") == 0);
 	CHECK(hs_branch_look(&b, text) == -1); /* no such field */
+	CHECK(hs_branch_given(&b) == UINT64_MAX);
 	TEST_DONE("branch");
 }

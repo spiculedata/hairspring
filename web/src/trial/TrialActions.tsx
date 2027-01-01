@@ -44,7 +44,7 @@ interface Props {
   context: RunContext | undefined;
   /** The run's target, once it is known. */
   target?: string;
-  /** Faults were planned for this trial. */
+  /** Faults were planned for this trial, and its seed alone is the same trial. */
   hadFaults?: boolean;
 }
 

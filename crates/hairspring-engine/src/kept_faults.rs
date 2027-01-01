@@ -2,9 +2,11 @@
 //! `events` and `faults` in the trial's kept output. A backend writes them, and the service checks them before it stores or serves them.
 //!
 //! Every time is guest time in nanoseconds since the test started, which follows the read of the seed at once.
+use crate::branch::MAX_BRANCH_LEVELS;
 use crate::kept_output::MAX_SERVICE_NAME_BYTES;
+use crate::trial_log::decimal;
 use hairspring_core::faults::{
-    Event, EventTarget, FaultKind, FaultStep, Schedule, Start, Target, CLOCK_MS, DELAY_US,
+    Event, EventTarget, FaultKind, FaultStep, Schedule, Start, TakenAt, Target, CLOCK_MS, DELAY_US,
     LOSS_PERMILLE, MAX_FAULTS,
 };
 use serde::{Deserialize, Serialize};
@@ -160,7 +162,8 @@ impl KeptEvents {
 /// The only word that [`KeptPlan::start`] may hold.
 pub const ASKED: &str = "asked";
 
-/// The faults that a trial's seed planned. The host writes it from its own schedule, never from what the guest says.
+/// The faults that a trial's seed planned. The host writes it from its own schedule. Of the guest's words only the moments in
+/// `seeds` take part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeptPlan {
@@ -169,7 +172,73 @@ pub struct KeptPlan {
     /// [`ASKED`] when it begins at the test's first `go`. A trial without that event then met no fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// For a trial that went on from a point of another. With the target's settings it gives `planned` again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeds: Option<PlannedSeeds>,
     pub planned: Vec<PlannedFault>,
+}
+
+/// The seeds that `planned` was drawn from: what had begun when a seed was taken stays, and what comes later is that seed's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedSeeds {
+    /// The one that the first trial started with.
+    #[serde(with = "decimal")]
+    pub first: u64,
+    /// Those that were taken after it, in order. The last is the trial's own.
+    pub taken: Vec<TakenSeed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakenSeed {
+    #[serde(with = "decimal")]
+    pub seed: u64,
+    /// The moment on the clock of the time for faults: a whole number of nanoseconds, `-` before that time had begun, or `end` when
+    /// the test had ended.
+    pub at: String,
+}
+
+impl TakenSeed {
+    pub fn new(seed: u64, at: TakenAt) -> TakenSeed {
+        TakenSeed {
+            seed,
+            at: at.to_string(),
+        }
+    }
+
+    pub fn at(&self) -> Option<TakenAt> {
+        TakenAt::parse(&self.at)
+    }
+}
+
+impl PlannedSeeds {
+    fn is_sound(&self) -> bool {
+        (1..=MAX_BRANCH_LEVELS).contains(&self.taken.len())
+            && self.taken.iter().all(|t| t.at().is_some())
+    }
+
+    /// The schedule of a trial that took these seeds, when `draw` gives a seed's own. `None` when they can't belong together.
+    pub fn schedule<E>(
+        &self,
+        mut draw: impl FnMut(u64) -> Result<Schedule, E>,
+    ) -> Result<Option<Schedule>, E> {
+        let mut schedule = draw(self.first)?;
+        for taken in &self.taken {
+            let new = draw(taken.seed)?;
+            let next = match taken.at() {
+                Some(TakenAt::BeforeWindow) => schedule.branched(None, &new),
+                Some(TakenAt::Window(ns)) => schedule.branched(Some(ns), &new),
+                Some(TakenAt::AfterTest) => Some(schedule),
+                None => None,
+            };
+            let Some(next) = next else {
+                return Ok(None);
+            };
+            schedule = next;
+        }
+        Ok(Some(schedule))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,12 +302,18 @@ impl KeptPlan {
         KeptPlan {
             window_ns: schedule.window_ns(),
             start: (schedule.start() == Start::WhenAsked).then(|| ASKED.to_string()),
+            seeds: None,
             planned: planned.collect(),
         }
     }
 
+    pub fn from_seeds(self, seeds: Option<PlannedSeeds>) -> KeptPlan {
+        KeptPlan { seeds, ..self }
+    }
+
     pub fn is_sound(&self) -> bool {
         self.start.as_deref().is_none_or(|s| s == ASKED)
+            && self.seeds.as_ref().is_none_or(PlannedSeeds::is_sound)
             && self.planned.len() <= MAX_FAULTS
             && self.planned.iter().all(PlannedFault::is_sound)
     }
@@ -336,6 +411,32 @@ mod tests {
         assert!(!plan(&|p| p.planned[0].service = Some("a\u{7}".into())));
         assert!(!plan(&|p| p.planned = vec![p.planned[0].clone(); 33]));
         assert!(!plan(&|p| p.planned[0].amount = Some(5)));
+    }
+
+    #[test]
+    fn the_seeds_of_a_trial_from_a_point_are_kept_and_checked() {
+        let seeds = PlannedSeeds {
+            first: u64::MAX,
+            taken: vec![TakenSeed::new(7, TakenAt::Window(1_204_000_000))],
+        };
+        let plan = some().1.from_seeds(Some(seeds.clone()));
+        assert!(plan.is_sound());
+        let json = serde_json::json!(plan);
+        let wanted = serde_json::json!({
+            "first": "18446744073709551615",
+            "taken": [{"seed": "7", "at": "1204000000"}],
+        });
+        assert_eq!(json["seeds"], wanted);
+        assert_eq!(serde_json::from_value::<KeptPlan>(json).unwrap(), plan);
+        let with = |change: &dyn Fn(&mut PlannedSeeds)| {
+            let mut seeds = seeds.clone();
+            change(&mut seeds);
+            plan.clone().from_seeds(Some(seeds)).is_sound()
+        };
+        assert!(!with(&|s| s.taken.clear()));
+        assert!(!with(&|s| s.taken = vec![s.taken[0].clone(); 3]));
+        assert!(!with(&|s| s.taken[0].at = "soon".into()));
+        assert!(with(&|s| s.taken[0].at = "end".into()));
     }
 
     #[test]

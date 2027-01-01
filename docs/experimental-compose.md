@@ -271,7 +271,13 @@ the guest's part in QEMU; not yet shown on a real machine. For a project:
   from it. A service that has read its seed or drawn its random numbers before the point keeps them, and `HAIRSPRING_SEED`
   of the test stays the first trial's.
 - A finding is judged on everything since the first save, also on what the services printed before the point.
-- A target with `branch_points = true` cannot have [faults](#faults-between-the-services) yet, from the file or from `--faults`, and is refused. Use two targets.
+- With [faults](#faults-between-the-services), a fault that had begun at the point goes on to its end, and every later one comes from the new seed. A later fault of
+  the new seed is left out when it would clash with one that is still on. A time without faults that the test asked for goes on.
+  The stored trial holds the seeds and the moment at which each took over (`faults.seeds`), which with the target's settings give its faults
+  again, and a finding's bundle has the same on one line (`faults_seeds = 102, then 201 from 1540000000 ns`). A trial whose guest does not say where it took the new
+  seed is an error, never a pass. The image has to be built from this version or a later one.
+- The trial is repeated with the faults in the target's table. So a run that was given others with `--faults` or `--fault-kinds`, a run with
+  `--without-faults`, and a run from before the table was changed are refused.
 
 ### A command or a file at a moment of a trial
 
@@ -296,7 +302,8 @@ What it is, what it costs, its limits and its log are as for a single program: s
 - The command runs as the service's health check would: with its files, user, working folder, environment, networks and limits, and it sees only its
   processes. So it is root only where the service is. The memory it takes counts against the service's limit. `HAIRSPRING_SEED` is not set for it; the seed is in `/run/hairspring/seed`.
 - The services go on beside a command, but what Hairspring itself does between them waits until it has ended, for at most `--time-ms` (up to 10 s of guest time): no health check
-  starts, no planned step is taken, and a service that ends is not noticed. What the command sees can therefore differ from what the trial would have come to.
+  starts, no planned step is taken, and a service that ends is not noticed. A [fault](#faults-between-the-services) that is on at that moment, such as a cut, a delay or a wrong clock, stays on for the whole command, and no new one comes.
+  A command in a service that a fault has paused is refused. What the command sees can therefore differ from what the trial would have come to.
 - Everything stands still while a file is read.
 - A file is read as the service sees it, also one that only root may read. Nothing can be put in.
 - The image has to be built with this version's `guest/dhyve/build_image.sh --branch-points --compose MODULES`, for the run the trial belongs to as well. An older one is refused
@@ -330,7 +337,7 @@ Experimental, not covered by the support matrix, no results published. Off by de
 | `loss` | 1% to 50% of the packets that come to it from one of its networks are dropped for a while. TCP sends lost packets again, so over TCP it looks like a slow network. Only when you ask for it by name |
 | `clock` | the date and time are wrong for a while, 0.1 s to an hour ahead or back, for all services and the test at once. Only when you ask for it by name |
 
-Each seed draws its own faults, and the same seed always draws the same ones. A target with `branch_points = true` cannot have them yet. Switch them on for one run, or in the target:
+Each seed draws its own faults, and the same seed always draws the same ones. Switch them on for one run, or in the target:
 
 ```bash
 hairspring test shop --sweep --trials 50 --faults medium

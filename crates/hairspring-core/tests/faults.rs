@@ -2,8 +2,8 @@
 //! that must be refused are in guest/dhyve/tests/fault_fixtures.txt, which the guest's C test reads too.
 use hairspring_core::faults::{
     reduce, Carries, Event, EventKind, EventLog, EventTarget, Fault, FaultKind, FaultStep, Level,
-    Link, PlanError, Reduction, Schedule, Service, Settings, Start, Target, FIELD_BYTES,
-    MAX_FAULTS,
+    Link, PlanError, Reduction, Schedule, Service, Settings, Start, Taken, TakenAt, Target,
+    FIELD_BYTES, MAX_FAULTS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -497,7 +497,7 @@ fn event_lines_are_read() {
             None,
         ]
     );
-    let branch = log(&["HS_EVENT 1 5 branch - at:7"]).unwrap();
+    let branch = log(&["HS_EVENT 1 5 branch - seed:7,at:7"]).unwrap();
     assert_eq!(branch[0].kind, EventKind::Branch);
 }
 
@@ -539,7 +539,6 @@ fn a_fault_says_when_it_began_and_ended_in_the_words_of_its_kind() {
         "go -",
         "quiet -",
         "over -",
-        "branch -",
     ];
     let takes = |what: &str, detail: &str| log(&[&format!("HS_EVENT 1 5 {what} {detail}")]).is_ok();
     for (words, on, off) in [
@@ -585,7 +584,15 @@ fn other_lines_are_no_events_and_a_bad_event_line_is_an_error() {
         "HS_EVENT 1 5 cut 1/0/0 -",
         "HS_EVENT 1 5 end - -",
         "HS_EVENT 1 5 quiet 1 -",
-        "HS_EVENT 1 5 branch 1 at:7",
+        "HS_EVENT 1 5 branch 1 seed:7,at:7",
+        "HS_EVENT 1 5 branch - -",
+        "HS_EVENT 1 5 branch - at:7",
+        "HS_EVENT 1 5 branch - seed:7",
+        "HS_EVENT 1 5 branch - seed:07,at:7",
+        "HS_EVENT 1 5 branch - seed:7,at:07",
+        "HS_EVENT 1 5 branch - seed:7,at:start",
+        "HS_EVENT 1 5 branch - seed:7,at:7,at:8",
+        "HS_EVENT 1 5 branch - seed:18446744073709551616,at:7",
         "HS_EVENT 1 5 cut 1/0 a%2",
         "HS_EVENT 1 5 cut 1/0 a%zz",
         "HS_EVENT 1 5 cut 1/0 a%41",
@@ -596,6 +603,25 @@ fn other_lines_are_no_events_and_a_bad_event_line_is_an_error() {
     }
     let long = format!("HS_EVENT 1 5 cut 1/0 {}", "a".repeat(600));
     assert!(log(&[&long]).is_err());
+}
+
+#[test]
+fn a_new_seed_says_which_it_is_and_when_it_was_taken() {
+    for (words, seed, at) in [
+        ("seed:0,at:-", 0, TakenAt::BeforeWindow),
+        (
+            "seed:18446744073709551615,at:1204000000",
+            u64::MAX,
+            TakenAt::Window(1_204_000_000),
+        ),
+        ("seed:77,at:end", 77, TakenAt::AfterTest),
+    ] {
+        let events = log(&[&format!("HS_EVENT 1 5 branch - {words}")]).unwrap();
+        assert_eq!(events[0].taken(), Some(Taken { seed, at }), "{words}");
+        assert_eq!(TakenAt::parse(&at.to_string()), Some(at));
+    }
+    let other = log(&["HS_EVENT 1 5 start 1 seed:7,at:7"]).unwrap();
+    assert_eq!(other[0].taken(), None);
 }
 
 #[test]

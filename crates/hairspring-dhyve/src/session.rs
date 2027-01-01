@@ -113,7 +113,7 @@ pub struct Session {
     /// The kept save that this session's stops may start from.
     pub(crate) stop_base: Option<PathBuf>,
     /// What the console already held when the save that is restored was made (see `branch`).
-    pub(crate) console_before: Option<Arc<Vec<u8>>>,
+    pub(crate) before: Option<Arc<crate::branch::Before>>,
     /// The request the one restore of a command is given beside its inputs (see `ask`).
     pub(crate) ask: Option<Arc<str>>,
     /// The guest image is a user-program one: a prepare is refused unless its serial log says so, and says what the
@@ -176,7 +176,7 @@ impl Session {
             stops: false,
             point_dir: None,
             stop_base: None,
-            console_before: None,
+            before: None,
             ask: None,
             user_guest: false,
             ready_timeout_secs: None,

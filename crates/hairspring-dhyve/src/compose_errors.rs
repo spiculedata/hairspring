@@ -43,6 +43,13 @@ pub(crate) fn base_image_without_faults() -> InfraError {
     )
 }
 
+pub(crate) fn base_image_without_new_faults() -> InfraError {
+    InfraError::new(
+        InfraKind::Compose,
+        format!("The guest image that {ENV_COMPOSE_INITRD} names cannot take the faults of a new seed in the middle of a trial. Build initrd-compose.cpio again from this version of Hairspring with `--branch-points`, or turn the faults or the `branch_points` of this target off. No service was started."),
+    )
+}
+
 /// `text`, and the end of what the service printed, in the length that a message may have.
 fn with_output(text: String, log: &ComposeLog, project: &Project, service: usize) -> InfraError {
     let heading = format!(" The last output of {}: ", project.names[service]);

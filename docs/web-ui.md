@@ -316,7 +316,7 @@ says that its seeds start there only once that check is stored.
 slowed or lost packets, or whose clock was wrong, and in the shaded time no fault begins. A fault of the whole machine, such as a wrong clock, has a line of its own. The sentence above the drawing says how many of the planned faults were
 carried out, and whether one was still going on at the last event. **Planned faults** under it lists what the seed planned: when, for how long, how strong, and what became of it. A planned fault that no event tells of
 is taken to have come after the end of the trial; when events were lost, or none were kept, the page says that it is not known. The last table has every event in order. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
-**Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
+**Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed. A trial that went on from a point of another trial does not have the button: its seed alone, from the start, is a different trial.
 That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
 
 **Experiments**, on a trial's page, runs one command, or reads one file, in a copy of the trial's machine at a moment you choose. It is there only for a caller

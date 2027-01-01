@@ -42,4 +42,8 @@ int hs_branch_start(hs_branch *b, const struct hs_ops *ops, const char *seed_tex
  * field cannot be read. */
 int hs_branch_look(hs_branch *b, char *seed_text);
 
+/* The number that the machine is given now; UINT64_MAX when it cannot be read. Nothing is taken, so the next look still sees a new one. For
+ * who reads something long: when it is another one after that than before, the machine was saved in the middle and has read two things. */
+uint64_t hs_branch_given(const hs_branch *b);
+
 #endif

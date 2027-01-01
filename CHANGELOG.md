@@ -110,7 +110,8 @@
 - Experimental, off by default: `hairspring test --faults LEVEL`, or a `faults` table in a target of `kind = "compose"`, restarts, pauses and
   cuts off services while the test runs. The kinds `kill`, which stops a service for the rest of a trial, and `delay` and `loss`, which make packets to a service late or lose some, and `clock`, which sets the date and time of the whole guest wrong for a while, have to be asked for. Each seed has its own faults, always the same ones, and they are kept with the trial and named in
   a finding's bundle. The test can ask for a time without faults (`/dev/hs/faults`), for example before its last check, and with
-  `start = "asked"` no fault comes before it says so. `compose pack` refuses a mount at or below `/dev/hs`. Not covered by the support matrix; see "Faults between the services" in `docs/experimental-compose.md`.
+  `start = "asked"` no fault comes before it says so. With `branch_points = true` as well, a seed that runs from a moment of a trial keeps the faults that had begun and
+  brings its own later ones. `compose pack` refuses a mount at or below `/dev/hs`. Not covered by the support matrix; see "Faults between the services" in `docs/experimental-compose.md`.
 - A run's page says under **Now** what a run is doing before its first trial, and shows the run's **Input id**, for a backend that
   reports them; today that is the dhyve backend (experimental, off by default), which can take minutes to get ready. Both are in the
   run's `progress` events, the id as `input_id`; a remote worker passes the id on when both it and the server are of this version. A

@@ -11,7 +11,6 @@ use std::num::NonZeroU16;
 pub const COMPOSE_BACKENDS: [&str; 1] = [DHYVE_BACKEND_ID];
 
 const NOT_A_COMPOSE_TARGET: &str = "only a target of kind = \"compose\" can have faults";
-const FAULTS_OR_POINTS: &str = "a target cannot have both faults and `branch_points = true` yet: a seed that starts from a moment of a trial would keep that trial's faults. Use two targets";
 
 /// The first key in `raw` that a compose target does not take. The pack says what each service runs, so nothing here may say
 /// it a second time.
@@ -78,8 +77,6 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
             "kind = \"compose\" needs `pack`, the file that `hairspring compose pack` wrote".into(),
         )
     })?;
-    let branch_points = raw.branch_points.unwrap_or_default();
-    check_faults_or_points(branch_points, faults.is_some()).map_err(refuse)?;
     Ok(TargetKind::Compose {
         backend,
         pack,
@@ -91,7 +88,7 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
             .ready_timeout_secs
             .and_then(|s| u16::try_from(s).ok())
             .and_then(NonZeroU16::new),
-        branch_points,
+        branch_points: raw.branch_points.unwrap_or_default(),
         faults,
     })
 }
@@ -99,14 +96,6 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
 /// The one backend of [`COMPOSE_BACKENDS`] says what it carries out.
 fn carries(branch_limit: Option<u64>) -> Carries {
     dhyve_carries(branch_limit.unwrap_or(DHYVE_DEFAULT_BRANCH_LIMIT))
-}
-
-/// The guest does not plan its faults anew yet when a seed starts from a moment inside a trial.
-fn check_faults_or_points(branch_points: bool, has_faults: bool) -> Result<(), String> {
-    match branch_points && has_faults {
-        true => Err(FAULTS_OR_POINTS.to_string()),
-        false => Ok(()),
-    }
 }
 
 /// A trial's room comes from `branch_limit`, which the reason itself can't know.
@@ -124,7 +113,6 @@ pub(super) fn with_faults(kind: &TargetKind, choice: &FaultChoice) -> Result<Tar
     let TargetKind::Compose {
         faults,
         branch_limit,
-        branch_points,
         ..
     } = &mut kind
     else {
@@ -132,6 +120,5 @@ pub(super) fn with_faults(kind: &TargetKind, choice: &FaultChoice) -> Result<Tar
     };
     let chosen = choice.over(faults.as_ref(), &carries(*branch_limit));
     *faults = chosen.map_err(|why| faults_text(&why))?;
-    check_faults_or_points(*branch_points, faults.is_some())?;
     Ok(kind)
 }

@@ -12,6 +12,7 @@ import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
+import { canLeaveOut } from '../timeline/model';
 import { trialApi } from './api';
 import { FailingNeighbours } from './FailingNeighbours';
 import { TrialActions } from './TrialActions';
@@ -62,7 +63,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
           <>
             <Trace runId={runId} model={strip} here={seq} />
             <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
-            <TrialActions runId={runId} trial={detail.data.trial} context={context} target={target} hadFaults={(detail.data.guest.faults?.planned.length ?? 0) > 0} />
+            <TrialActions runId={runId} trial={detail.data.trial} context={context} target={target} hadFaults={canLeaveOut(detail.data.guest.faults)} />
           </>
         }
       />

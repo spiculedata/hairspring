@@ -11,7 +11,9 @@ mod plan;
 mod reduce;
 mod text;
 
-pub use events::{Event, EventError, EventKind, EventLog, EventTarget, FaultStep, MAX_EVENT_LINE};
+pub use events::{
+    Event, EventError, EventKind, EventLog, EventTarget, FaultStep, Taken, TakenAt, MAX_EVENT_LINE,
+};
 pub use plan::PlanError;
 pub use reduce::{reduce, Reduction};
 pub use text::{TextError, FIELD_BYTES};

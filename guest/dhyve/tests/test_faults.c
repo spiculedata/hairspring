@@ -290,6 +290,17 @@ static void test_take(void)
 	CHECK(hs_fault_take(&g_run, T, &n, &begun, &where) == 0 && begun == 0);
 	CHECK(hs_fault_go(&g_run, T) == 0 && strcmp(at(T + (int64_t)(100 * MS)), "+1-1+2-2.") == 0);
 
+	/* in a time without faults: the clock stands still, what had begun is over, and the rest is the new seed's */
+	begin_run("hs-faults 1\nrun 100000000 test\n" TWO);
+	CHECK(hs_fault_go(&g_run, T) == 0 && strcmp(at(T + (int64_t)(11 * MS)), "+1") == 0);
+	CHECK(hs_fault_quiet(&g_run, T + (int64_t)(11 * MS)) == 0);
+	CHECK(hs_fault_take(&g_run, T + (int64_t)(11 * MS), &n, &begun, &where) == -1);
+	CHECK(strcmp(at(T + (int64_t)(11 * MS)), "~1") == 0);
+	CHECK(hs_fault_take(&g_run, T + (int64_t)(500 * MS), &n, &begun, &where) == 0);
+	CHECK(begun == 1 && where == 11 * MS && strcmp(at(T + (int64_t)(800 * MS)), "") == 0);
+	CHECK(hs_fault_go(&g_run, T + (int64_t)(900 * MS)) == 0);
+	CHECK(strcmp(at(T + (int64_t)(989 * MS)), "+3-3.") == 0);
+
 	/* another window is refused and nothing changes */
 	n.asked = 1;
 	CHECK(hs_fault_take(&g_run, T, &n, &begun, &where) == -1);

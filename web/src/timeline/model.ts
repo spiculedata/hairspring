@@ -120,6 +120,9 @@ export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; 
   return { active: open.filter((f) => f.kind !== KILL), killed: open.filter((f) => f.kind === KILL), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };
 }
 
+/** Whether the trial can be run again without its faults: its seed alone is not the trial when it went on from a point of another. */
+export const canLeaveOut = (plan: FaultPlan | undefined): boolean => plan !== undefined && plan.planned.length > 0 && plan.seeds === undefined;
+
 const isAsk = (e: TrialEvent): boolean => e.kind === 'go' || e.kind === 'quiet';
 
 /** Whether faults waited for the test and it never asked for them. Not known, so false, when events are missing. */

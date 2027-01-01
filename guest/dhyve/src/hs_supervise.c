@@ -21,7 +21,7 @@
  *                                             could not be read are given as the limit, which the host takes for "not the service's doing"
  *   HS_CUT <n>                                the output of service n is cut from here on
  *   HS_EVENT <seq> <vtime_ns> <kind> <n, n/network or -> <detail>    after the save: start, end, stop, healthy, unhealthy, cut,
- *                                             heal, pause, resume, quiet, go, over. The detail of a fault is on:, off: or skip: and its number (hs_fault_do.h)
+ *                                             heal, pause, resume, quiet, go, over, branch. The detail of a fault is on:, off: or skip: and its number (hs_fault_do.h)
  *   HS_BRANCH <seed>                          only with branch points built in (hs_branch.h): the trial goes on with this seed
  *   HS_ASK_OF <services>                      only there too: the machine was asked for a command. It answers (hs_ask_run.h) and ends
  *   HS_SVC_FAIL <n> <what> <number>, then HS_LAUNCH_FAIL <stage> <number>    the start failed: no seed was run
@@ -1557,12 +1557,13 @@ static int wall_offset(long long *out)
 static int g_clock_is_wrong;
 static long long g_right_offset; /* while it is wrong: what the offset has to be again */
 
-/* The kernel refuses a wall-clock time that is before the machine's start, as 1970 plus the time since. */
+/* The kernel refuses a wall-clock time that is before the machine's start, as 1970 plus the time since. The step counts from the right
+ * time, also while a fault is on: a new seed's schedule is checked then too. */
 static int may_set_clock(int step_ms)
 {
-	long long offset;
+	long long offset = g_right_offset;
 
-	return wall_offset(&offset) == 0 && offset + step_ms * 1000000ll > CLOCK_NEAR_NS;
+	return (g_clock_is_wrong || wall_offset(&offset) == 0) && offset + step_ms * 1000000ll > CLOCK_NEAR_NS;
 }
 
 /* Sets the wall clock step_ms from the right time, or right again with 0, and looks whether it is so. The monotonic clock is not touched. */
@@ -1601,7 +1602,21 @@ static int all_settled(void)
 	return 1;
 }
 
-static const hs_fault_hands HANDS = {now_ns, event_about, is_gone, stop_for_fault, start_or_fail, set_cable_for_fault, shape_cable_for_fault, set_clock_for_fault, may_set_clock, hold_checks,
+#if HS_BRANCH_POINTS
+static hs_branch g_look;
+static int g_look_on;
+#endif
+
+static uint64_t seed_number(void)
+{
+#if HS_BRANCH_POINTS
+	return g_look_on ? hs_branch_given(&g_look) : 0;
+#else
+	return 0;
+#endif
+}
+
+static const hs_fault_hands HANDS = {now_ns, event_about, is_gone, stop_for_fault, start_or_fail, set_cable_for_fault, shape_cable_for_fault, set_clock_for_fault, may_set_clock, seed_number, hold_checks,
 				      all_settled, stop_run, stop_run_for};
 
 /* Collects what has ended, then carries out all that is due. The look at what has ended comes before every single fault: a service
@@ -1691,8 +1706,6 @@ static int trial_step(const hs_item *it, hs_rng *rng, hs_point *pt)
 }
 
 #if HS_BRANCH_POINTS
-static hs_branch g_look;
-static int g_look_on;
 
 /* ---- a command from the host (hs_ask_run.h) ---- */
 
@@ -1804,13 +1817,14 @@ static int answer_ask(void)
 
 /* The second look at the seed, as in hs-launch. With a new number every seeded part starts again from the seed now given, in the
  * order of a start; the services go on as they are and keep the seed they have read. The ports are ours only while we look.
- * What else is planned from the seed (faults) has to be planned anew here too, after the random stream. */
+ * The new seed's faults are read here and taken by reap_and_carry_out, which comes next. */
 static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
 {
 	char seed[HS_BRANCH_SEED_TEXT];
 	hs_prelude pre;
 	int asked = 0;
 	int fresh;
+	int rc;
 
 	if (!g_look_on || now_ns() < g_look.next_ns)
 		return 0;
@@ -1819,6 +1833,9 @@ static int look_again(unsigned off, hs_rng *rng, hs_point *pt)
 	fresh = hs_branch_look(&g_look, seed);
 	if (fresh > 0)
 		asked = hs_ask_fetch(&hs_real_ops);
+	rc = fresh > 0 && asked == 0 ? hs_fault_do_renew(seed, g_look.number) : 0;
+	if (rc != 0)
+		return rc;
 	if (iopl(0) != 0)
 		return stop_run("ports", errno);
 	if (asked != 0)
@@ -1920,6 +1937,7 @@ static int trial(unsigned off)
 				return rc;
 		}
 	}
+	hs_fault_do_leave();
 	/* Every service that had ended by now has been reported: what follows is our own doing. */
 	kill_all();
 	for (n = 0; n < g_plan.nservices; n++)

@@ -257,6 +257,16 @@ db = "off"              # a level for one service; the test service is left alon
   don't fit, the trial is an error, whatever else it showed. The trial's kept output has two keys for it (`kept_faults.rs`): `faults`, the plan from the host's own schedule, and
   `events`, up to 512 of the guest's `HS_EVENT` lines and how many more there were. Their times count from the start of the test. Events are kept for every
   Compose target.
+- **A new seed in the middle of a trial** (`branch_points = true`). When the supervisor takes a new seed, it reads that seed's schedule too. First it does all that is
+  due, then it takes the new one at that same moment (`hs_faults_branch`, on the host `Schedule::branched`): faults that have begun stay with their ends, those that have not are
+  dropped, and of the new ones those come that begin later and don't clash with what stays. Their numbers run on from the highest that stays. It says `HS_EVENT .. branch -
+  seed:<seed>,at:<ns>`, counted on the clock of the window; `at:-` before the window, `at:end` when the test ended first. Another window or start is `HS_LAUNCH_FAIL faults-next 0`.
+  A machine that was saved while it read a schedule would read the end of another one, so it looks at the number before and after, and reads again when that has changed. A machine that
+  is asked for a command answers before it reads any schedule.
+  The host takes the seeds from its own request and only the moments from the guest. The last seed must have its event. One before it can lack it, when the machine was
+  saved again between the look and the event; such a seed changed nothing. Each moment has to fit the host's own clock of the window, and
+  at that event no fault whose moment had passed may be missing, and none of a later one may have begun. `faults` in the kept output has
+  `seeds` for such a trial: the first seed, and each later one with its moment. With the target's settings that gives the plan again, without the console.
 - **A run without the faults.** `--without-faults` keeps the image, the save and the input id of the target and gives the guest a schedule without faults. Its trial
   counts in no rate, and the server refuses figures for one.
 - **Events.** `EventLog` reads the guest's `HS_EVENT <seq> <vtime_ns> <kind> <service or link> <detail>` lines. The time is the monotonic clock that programs in the guest
@@ -401,7 +411,7 @@ with `--branch-points`.
 
 **Branch points (only in an image built with `--branch-points`).** The supervisor looks every 10 ms of guest time at a number the host
 gave the machine, as the launcher does, when the target's archive holds `hs/branch`. With a new number it reads the seed again, prints `HS_BRANCH <seed>`, and starts the
-kernel's random numbers, the start phase and the seeded holds again from that seed. Nothing is started again: a service that has read its seed or
+kernel's random numbers, the start phase and the seeded holds again from that seed. A target with faults gets that seed's later faults too (see above). Nothing is started again: a service that has read its seed or
 drawn its random numbers before keeps them.
 
 **Not done:** a name server, IPv6, a way out to the internet, publishing ports to the host. Restarts, stops and link cuts of a service are in the supervisor,
