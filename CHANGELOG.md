@@ -54,6 +54,9 @@
 - dhyve backend (experimental, off by default): a trial whose VM did not end in one of its two normal ways is an error and no longer a
   finding, whatever the program had printed. A machine that did not stop at the count it was told to has an error of its own, and its seed is run once
   more. See `docs/dhyve-internals.md`.
+- dhyve backend (experimental, off by default): `hairspring replay` and `hairspring confirm` also run a seed once more when the machine did not stop at the
+  count it was told to, and the answer says so. A kept save is no longer removed because every run from it ended that way.
+  See `docs/experimental-dhyve-backend.md`.
 - Experimental: `hairspring bugs <run id>` and `GET /api/runs/{id}/bugs` show each way a stored run failed once, with its seeds, the lines
   that were in none of the passing outputs read and the command that runs the first seed again. They read what is stored and change no result. Not covered
   by the support matrix; see `docs/experimental-bugs.md`.

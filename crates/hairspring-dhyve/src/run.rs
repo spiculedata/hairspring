@@ -12,6 +12,7 @@ use crate::fwcfg::{Inputs, GUEST_JOB};
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::ready_seed::SeedTally;
+use crate::second_go::{once_more_after_wrong_stop, SeedStart};
 use crate::session::{Ended, Session};
 use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
@@ -977,7 +978,7 @@ fn run_loop(
         if let [seed] = seeds[..] {
             let mut began = Instant::now();
             let inputs = start.inputs.with_seed(seed);
-            let mut trial = match &from_point {
+            let first = match &from_point {
                 Some((p, _)) => {
                     p.session
                         .restore_at(&p.base, p.first_run, ordinal32, inputs, p.limit)
@@ -986,11 +987,12 @@ fn run_loop(
                 None => session.restore_trial(&prepared, ordinal32, inputs),
             };
             let mut cancelled = false;
-            if let Some(why) = wrong_stop_of(&trial) {
-                if count.may_go_again(progress, &mut cancelled) {
-                    began = Instant::now();
-                    trial = count.once_more(&start, seed, trial, &why);
-                }
+            let (trial, second_go) =
+                once_more_after_wrong_stop(session, &start, seed, first, || {
+                    count.may_go_again(progress, &mut cancelled)
+                });
+            if let Some(second) = second_go {
+                began = second.began;
             }
             let stop = count.one(seed, trial, began, None);
             match stop.or_else(|| cancelled.then(|| Stop::Sweep(CANCELLED.to_string()))) {
@@ -1006,24 +1008,6 @@ fn run_loop(
         }
     }
     count.end(None)
-}
-
-/// Where the seeds of a run start: the run's save, or the point of a branch.
-struct SeedStart<'a> {
-    session: &'a Session,
-    prepared: &'a crate::prepare::Prepared,
-    /// What each seed is given, but for its number.
-    inputs: Inputs,
-    /// The absolute branch limit, when it is not the target's own.
-    limit: Option<u64>,
-}
-
-impl SeedStart<'_> {
-    /// Runs `seed` a second time, under a name of its own.
-    fn again(&self, seed: u64) -> Result<TrialRun, InfraError> {
-        self.session
-            .restore_again(self.prepared, self.inputs.with_seed(seed), self.limit)
-    }
 }
 
 /// Why no trial is started after this one.
@@ -1113,11 +1097,11 @@ fn count_group(
             // An error does not say how long its seed took. It is no more than the group did.
             Err(_) => began = before(group_took),
         }
-        if let Some(why) = wrong_stop_of(&run) {
-            if !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled) {
-                began = Instant::now();
-                run = count.once_more(start, *seed, run, &why);
-            }
+        let (run, second_go) = once_more_after_wrong_stop(count.session, start, *seed, run, || {
+            !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled)
+        });
+        if let Some(second) = second_go {
+            began = second.began;
         }
         match count.one(*seed, run, began, no_second_go) {
             Some(Stop::Now(outcome)) => return Some(Stop::Now(outcome)),
@@ -1128,11 +1112,6 @@ fn count_group(
     }
     let was_cancelled = || Stop::Sweep(CANCELLED.to_string());
     stop.or_else(|| cancelled.then(was_cancelled))
-}
-
-/// Why nothing of `trial` may be used, when its VM did not stop where it was told to.
-fn wrong_stop_of(trial: &Result<TrialRun, InfraError>) -> Option<InfraError> {
-    trial.as_ref().ok()?.wrong_stop.clone()
 }
 
 /// The judgement of a trial that ran out of time beside others and was not run again alone, for `why`. What its own judgement says of
@@ -1197,35 +1176,18 @@ impl Count<'_> {
         })
     }
 
-    /// Whether a seed whose VM did not stop where it was told to gets its second trial now. A session whose stamp is given has no
-    /// name for one. `cancelled` is set when the run was asked to stop.
+    /// Whether a seed whose VM did not stop where it was told to gets its second trial now.
+    /// `cancelled` is set when the run was asked to stop.
     fn may_go_again(
         &self,
         progress: &mut dyn FnMut(Progress) -> bool,
         cancelled: &mut bool,
     ) -> bool {
-        if self.session.host.session_stamp.is_some() || self.time_is_used() {
+        if self.time_is_used() {
             return false;
         }
         *cancelled = !self.say_next(progress, ", once more");
         !*cancelled
-    }
-
-    /// The second and last trial of such a seed, from the same start; `first` gave no answer, for `why`, and only its logs are kept.
-    fn once_more(
-        &self,
-        start: &SeedStart,
-        seed: u64,
-        first: Result<TrialRun, InfraError>,
-        why: &InfraError,
-    ) -> Result<TrialRun, InfraError> {
-        if let Ok(first) = &first {
-            self.session.clean_trial(first, true);
-        }
-        self.session.say(format!(
-            "seed {seed}: {why}. It is run once more, and only that counts"
-        ));
-        start.again(seed)
     }
 
     /// The end of the run after its last trial, or for `why`.
@@ -1300,7 +1262,7 @@ impl Count<'_> {
                     | Verdict::Infra(_) => held.judged(),
                     Verdict::Hang(_) | Verdict::Inconclusive(_) => held.undecided(),
                 },
-                Err(_) => held.failed(),
+                Err(e) => held.errored(e),
             }
         }
         let passed = matches!(

@@ -489,6 +489,45 @@ fn a_save_is_left_when_one_seed_hung_and_another_met_a_host_error() {
 }
 
 #[test]
+fn a_run_whose_every_machine_stopped_at_a_wrong_count_leaves_the_save() {
+    let rig = keeping("ks-wrong", 2);
+    let spec = user_spec(&rig, 2);
+    // The save is made, and both goes of the only seed judged from it stop at a wrong count.
+    rig.modes(&[
+        "user",
+        "user wrong_stop",
+        "user wrong_stop",
+        "user wrong_stop",
+        "user wrong_stop",
+        "user",
+        "user",
+    ]);
+    for from in ["the save this run made", "the save it found"] {
+        let (out, notices) = run(&rig, &spec, 100);
+        assert_eq!(out.status, RunStatus::Error);
+        assert_eq!(kept(&rig).len(), 1, "{from}: {notices:?}");
+        assert!(!notices.iter().any(|l| l.contains("removed")), "{from}");
+        let dir = kept(&rig)[0].display().to_string();
+        let named: Vec<_> = notices.iter().filter(|l| l.contains(&dir)).collect();
+        assert_eq!(named.len(), 1, "{from}: {notices:?}");
+        assert!(named[0].contains("did not stop at the count"), "{named:?}");
+        assert!(!named[0].contains("hang"), "{named:?}");
+    }
+    passed(&rig, &spec, 100);
+    // The save was good all along. (A second go has the first name of a stamp too, so `prepares` would count it.)
+    assert_eq!(rig.starts().len(), 7, "one prepare, four goes, two passes");
+}
+
+#[test]
+fn a_wrong_count_does_not_save_a_save_that_a_host_error_speaks_against() {
+    let rig = keeping("ks-wrong-mixed", 2);
+    rig.modes(&["user", "user wrong_stop", "user rip_mismatch"]);
+    let (out, notices) = run(&rig, &user_spec(&rig, 2), 100);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(kept(&rig).is_empty(), "{notices:?}");
+}
+
+#[test]
 fn a_program_that_lacks_a_library_does_not_cost_the_save_it_ran_from() {
     let rig = keeping("ks-library", 2);
     rig.modes(&["user", "user exit=127"]);

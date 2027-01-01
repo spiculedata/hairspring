@@ -6,9 +6,10 @@ use crate::error::{InfraError, InfraKind};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
 use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
+use crate::second_go::{once_more_after_wrong_stop, SeedStart};
 use hairspring_engine::verdict::Verdict;
 
-/// What to do about a machine that did not stop where it was told to. A sweep runs such a seed once more by itself; here the user does.
+/// What to do about a machine that did not stop where it was told to, once its seed has had its second go or could not have one.
 const RUN_IT_AGAIN: &str = "You can simply run it again";
 
 /// Why a machine gave no answer, with what to do when that is known.
@@ -24,6 +25,13 @@ pub(super) enum Seen {
     Ended(Ending),
     /// The trial was not judged a pass or a failure, for a reason of the program or of the host.
     NoAnswer(String),
+}
+
+/// One run of a seed.
+pub(super) struct Ran {
+    pub seen: Seen,
+    /// Set when the seed had a second go, which is then the one that `seen` is of: why it had one.
+    pub second_go: Option<String>,
 }
 
 pub(super) struct Start<'m> {
@@ -91,18 +99,31 @@ impl<'m> Start<'m> {
         &self.prepared.record.hashes[0]
     }
 
-    /// Runs `seed` once from this start, and removes what the trial left.
-    pub(super) fn run(&mut self, seed: u64) -> Seen {
+    /// Runs `seed` once from this start, and removes what the trial left. A seed whose machine did not stop where it was told to has
+    /// one second go, as in a sweep, unless `pace` says that nothing more is to start.
+    pub(super) fn run(&mut self, seed: u64, pace: &mut Pace) -> Ran {
         let machine = self.machine;
         let ordinal = self.next;
         self.next += 1;
         let inputs = machine.inputs(seed);
-        let trial = match machine
-            .session
-            .restore_trial(&self.prepared, ordinal, inputs)
-        {
+        let session = &machine.session;
+        let first = session.restore_trial(&self.prepared, ordinal, inputs);
+        let from = SeedStart {
+            session,
+            prepared: &self.prepared,
+            inputs,
+            limit: None,
+        };
+        let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, || {
+            pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
+        });
+        let second_go = second_go.map(|second| second.said);
+        let trial = match trial {
             Ok(trial) => trial,
-            Err(e) => return Seen::NoAnswer(text_of(&e)),
+            Err(e) => {
+                let seen = Seen::NoAnswer(text_of(&e));
+                return Ran { seen, second_go };
+            }
         };
         let framed = machine.user.is_some();
         let project = machine.session.project.as_deref();
@@ -123,10 +144,11 @@ impl<'m> Start<'m> {
             match (&seen, &judged) {
                 (Seen::Ended(_), _) => held.judged(),
                 (Seen::NoAnswer(_), Ok(j)) if j.started => held.undecided(),
-                (Seen::NoAnswer(_), _) => held.failed(),
+                (Seen::NoAnswer(_), Ok(_)) => held.failed(),
+                (Seen::NoAnswer(_), Err(e)) => held.errored(e),
             }
         }
-        machine.session.clean_trial(&trial, false);
-        seen
+        session.clean_trial(&trial, false);
+        Ran { seen, second_go }
     }
 }
