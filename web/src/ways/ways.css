@@ -1,0 +1,9 @@
+/* The ways a run failed: one post for each. Colour tokens only. */
+.ways { list-style: none; margin: var(--space-4) 0; padding: 0; }
+.way { margin: 0 0 var(--space-5); padding: var(--space-1) 0 var(--space-1) var(--space-4); border-left: var(--post) solid var(--fail); }
+.way h3 { margin: 0; font-size: var(--text-l); overflow-wrap: anywhere; }
+.way p { margin: var(--space-1) 0; overflow-wrap: anywhere; }
+.way .button { margin: var(--space-1) 0; }
+.way li { overflow-wrap: anywhere; }
+.way summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.way summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

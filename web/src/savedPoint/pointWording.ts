@@ -11,7 +11,7 @@ export const POINT_GROUPED = 'This run has many seeds, so those with the same re
 export const POINT_FIRST_FAILURES = 'The first failures have lines of their own.';
 export const POINT_INFRA_NOTE = 'A seed with an infrastructure error may never have started.';
 export const POINT_EXCLUDED_NOTE = 'A seed with no failure seen is not counted in any property rate: no trial of this backend is.';
-export const POINT_WAITING = 'No results are stored yet. This backend stores them when the run ends.';
+export const POINT_WAITING = 'No results are stored yet.';
 export const POINT_NONE_STORED = 'This run holds no stored results, so there is nothing to draw. A run that was cancelled or ended in an error may have none.';
 export const POINT_SHOW = 'Show them';
 

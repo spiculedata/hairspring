@@ -46,7 +46,7 @@ describe('TrialTable', () => {
   it('shows a degraded pass as excluded and never as a pass', () => {
     const html = render([seedRow({ verdict: 'pass', class: 'excluded', degraded: true, rated: false })]);
     const body = html.slice(html.indexOf('<tbody'));
-    expect(textOf(body)).toContain('◌ excluded (degraded)');
+    expect(textOf(body)).toContain('◌ did not fail (degraded)');
     expect(textOf(body)).not.toMatch(/✓|\bpass\b/);
     expect(body).toContain('class-excluded');
   });

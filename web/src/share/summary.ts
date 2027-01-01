@@ -63,7 +63,7 @@ export function failureSummary({ record, link }: FailureSummaryInput): string {
     `Target: ${safe(record.target)}`,
     `Run: ${safe(record.run_id)}`,
     `Failure: ${safe(record.id)}`,
-    `Shortest failing steps: ${record.shrunk_len} (from ${record.original_len})`,
+    record.shrunk_len > 0 ? `Shortest failing steps: ${record.shrunk_len} (from ${record.original_len})` : undefined,
     `Bundle hash: ${safe(record.bundle_hash)}`,
     standing === undefined ? undefined : `Confirmation: ${standing}`,
     `Link: ${link}`,

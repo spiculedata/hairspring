@@ -68,8 +68,8 @@ describe('property statuses', () => {
 
 describe('replay results', () => {
   it('maps a failing replay to the failure tone and a clean one to a neutral tone, since one replay proves nothing', () => {
-    expect(replayEntry(true)).toEqual({ label: 'Failed again on replay', tone: 'bad' });
-    expect(replayEntry(false)).toEqual({ label: 'Did not fail on replay', tone: 'idle' });
+    expect(replayEntry('failedAgain')).toEqual({ label: 'Failed again on replay', tone: 'bad' });
+    expect(replayEntry('didNotFail')).toEqual({ label: 'Did not fail on replay', tone: 'idle' });
     expect(REPLAY_STATUSES.didNotFail.tone).not.toBe('good');
   });
 });

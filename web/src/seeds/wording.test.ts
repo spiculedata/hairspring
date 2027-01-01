@@ -27,14 +27,13 @@ describe('class labels and marks', () => {
 });
 
 describe('verdictCellText', () => {
-  it('shows a degraded pass as excluded and says why, never as a pass', () => {
+  it('shows a degraded pass as a trial that did not fail and says why it is not counted, never as a pass', () => {
     const text = verdictCellText(trialRow({ verdict: 'pass', class: 'excluded', degraded: true, rated: false, failing_count: 0 }));
-    expect(text).toContain('excluded');
-    expect(text).toContain('degraded');
+    expect(text).toBe('◌ did not fail (degraded)');
     expect(text).not.toMatch(/\bpass\b/i);
   });
 
-  it('says why an unreported or unrated pass was excluded', () => {
+  it('says why an unreported or unrated pass is in no rate', () => {
     expect(verdictCellText(trialRow({ verdict: 'pass', class: 'excluded', report_missing: true }))).toContain('no report');
     expect(verdictCellText(trialRow({ verdict: 'pass', class: 'excluded', rated: false }))).toContain('not rated');
   });
@@ -62,13 +61,13 @@ describe('keptText', () => {
 describe('strip text', () => {
   it('describes one trial and a group of trials with their counts, worst first', () => {
     expect(stripBinText(15, 16, countCodes('v'))).toBe('Trial 15: 1 failed');
-    expect(stripBinText(1200, 1300, countCodes('p'.repeat(98) + 'ee'))).toBe('Trials 1,200 to 1,299: 2 excluded, 98 held');
+    expect(stripBinText(1200, 1300, countCodes('p'.repeat(98) + 'ee'))).toBe('Trials 1,200 to 1,299: 2 did not fail (not counted in a rate), 98 held');
     expect(stripBinText(0, 4, countCodes('pvip'))).toBe('Trials 0 to 3: 1 failed, 1 inconclusive, 2 held');
   });
 
   it('summarises a whole run by class, naming only the classes that occur', () => {
     expect(stripSummary(countCodes('p'.repeat(90) + 'vvv' + 'i'.repeat(4) + 'e'.repeat(3)))).toBe(
-      '100 judged: 3 failed, 4 inconclusive, 3 excluded, 90 held',
+      '100 judged: 3 failed, 4 inconclusive, 3 did not fail (not counted in a rate), 90 held',
     );
     expect(stripSummary(countCodes(''))).toBe('0 judged');
   });

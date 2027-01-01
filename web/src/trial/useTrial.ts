@@ -1,6 +1,8 @@
+import { saveBlob } from '../saveBlob';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { usePolling, type Polled } from '../usePolling';
+import { CHIP_LABEL_NOT_DECLARED } from '../wording';
 import { trialApi } from './api';
 import type { TailState } from './OutputTail';
 import type { RunContext } from './TrialHeader';
@@ -8,7 +10,6 @@ import type { StreamName, TrialDetailResponse } from './types';
 
 /** A kept trial never changes, so it is loaded once; this interval only keeps a failed load from retrying at once. */
 const RETRY_MS = 30_000;
-const REVOKE_DELAY_MS = 10_000;
 
 export function useTrialDetail(runId: string, seq: number): Polled<TrialDetailResponse> {
   return usePolling(() => trialApi.detail(runId, seq), RETRY_MS, () => true);
@@ -26,7 +27,11 @@ export function useRunContext(runId: string): RunContext | undefined {
       .properties(runId, { limit: 1 }, ctl.signal)
       .then((page) => {
         if (!ctl.signal.aborted) {
-          setContext({ stoppedAtFirstFailure: page.header.stopped_at_first_failure, completionLabel: page.header.completion_label });
+          setContext({
+            stoppedAtFirstFailure: page.header.stopped_at_first_failure,
+            completionLabel: page.header.completion_label,
+            labelNotDeclared: page.claim?.chips.includes(CHIP_LABEL_NOT_DECLARED) === true,
+          });
         }
       })
       .catch(() => undefined);
@@ -81,11 +86,5 @@ export function useOutputTails(runId: string, seq: number, streams: readonly Str
 /** Saves a stream's whole kept tail as a text file. The file name is built from the run, sequence and stream only. */
 export async function downloadOutput(runId: string, seq: number, stream: StreamName, service = 0): Promise<void> {
   const text = await trialApi.output(runId, seq, stream, service);
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${runId}-${seq}-${service === 0 ? '' : `service${service}-`}${stream}.txt`;
-  a.click();
-  // Revoking at once can cancel the download in some browsers.
-  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+  saveBlob(new Blob([text], { type: 'text/plain' }), `${runId}-${seq}-${service === 0 ? '' : `service${service}-`}${stream}.txt`);
 }

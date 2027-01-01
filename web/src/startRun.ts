@@ -9,6 +9,13 @@ export const MAX_WALL_SECS = 600;
 
 export type RunMode = 'search' | 'sweep';
 
+/** `POST /api/runs` for one seed again, with the target's faults left out. */
+export interface StartWithoutFaults {
+  readonly target: string;
+  readonly seed: number;
+  readonly without_faults: true;
+}
+
 /** The body of `POST /api/runs`. `budget`, when sent, replaces the target's budget whole. */
 export interface StartRunBody {
   readonly target: string;

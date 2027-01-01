@@ -57,6 +57,13 @@ export function useHash(): string {
   return useLocationPart(() => window.location.hash);
 }
 
+/** The seeds page of a run with the form for a branch open on one of its trials. */
+export function branchFormPath(runId: string, seq: number): string | undefined {
+  return RUN_ID.test(runId) && Number.isSafeInteger(seq) && seq >= 0 ? `/runs/${runId}/seeds#from-trial-${seq}` : undefined;
+}
+
+export const trialFromHash = (hash: string): string | undefined => /^#from-trial-(\d{1,16})$/.exec(hash)?.[1];
+
 const MAX_SEED_DIGITS = 20;
 const MAX_SEQ_DIGITS = 19;
 const MAX_LINE_DIGITS = 9;
@@ -140,6 +147,19 @@ export function startPath(target?: string): string {
   return target === undefined || target === '' ? START_PATH : `${START_PATH}?${new URLSearchParams({ target }).toString()}`;
 }
 
+export const TARGETS_PATH = '/targets';
+
+/** A target's page. Its name can hold any character, so it is encoded. */
+export const targetPath = (name: string): string => `${TARGETS_PATH}/${encodeURIComponent(name)}`;
+
+function decoded(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
+  }
+}
+
 export type Route =
   | { name: 'overview' }
   | { name: 'runs' }
@@ -151,6 +171,7 @@ export type Route =
   | { name: 'failures' }
   | { name: 'failure'; id: string }
   | { name: 'targets' }
+  | { name: 'target'; target: string }
   | { name: 'workers' }
   | { name: 'glossary' }
   | { name: 'compare' }
@@ -173,6 +194,10 @@ export function matchRoute(path: string): Route {
   if (parts.length === 1 && parts[0] === 'failures') return { name: 'failures' };
   if (parts.length === 2 && parts[0] === 'failures') return { name: 'failure', id: parts[1] };
   if (parts.length === 1 && parts[0] === 'targets') return { name: 'targets' };
+  if (parts.length === 2 && parts[0] === 'targets') {
+    const target = decoded(parts[1]);
+    return target === undefined ? { name: 'notfound' } : { name: 'target', target };
+  }
   if (parts.length === 1 && parts[0] === 'workers') return { name: 'workers' };
   if (parts.length === 1 && parts[0] === 'glossary') return { name: 'glossary' };
   if (parts.length === 1 && parts[0] === 'compare') return { name: 'compare' };

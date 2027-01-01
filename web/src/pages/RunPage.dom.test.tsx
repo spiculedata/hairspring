@@ -70,6 +70,21 @@ describe('RunPage, compare', () => {
   });
 });
 
+describe('RunPage, a run without its faults', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
+  it('is named as such, and no other run is', async () => {
+    await mount('', { run: { ...run, config_json: '{"target":"shop","seed":7,"without_faults":true}' }, failures: [] });
+    expect(screen.getByText('Faults').closest('div')?.textContent).toBe('Faultsleft out: the same seed with nothing done to its services');
+    cleanup();
+    await mount('', { run: { ...run, config_json: '{"target":"shop","seed":7}' }, failures: [] });
+    expect(screen.queryByText('Faults')).toBeNull();
+  });
+});
+
 describe('RunPage tabs', () => {
   beforeEach(() => vi.useRealTimers());
   afterEach(() => {
@@ -164,10 +179,10 @@ describe('RunPage tabs', () => {
 
   it('says on the Seeds tab what the seeds start from, when the backend starts them from one saved state, and only there', async () => {
     const dhyve: RunDetail = { run: { ...run, backend: 'dhyve' }, failures: [] };
-    await mount('?tab=seeds', dhyve);
+    await mount('?tab=seeds', dhyve, undefined, 'ev');
     expect(await screen.findByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeTruthy();
     cleanup();
-    await mount('', dhyve);
+    await mount('', dhyve, undefined, 'ev');
     expect(screen.queryByRole('heading', { level: 2, name: 'Where the seeds start' })).toBeNull();
     cleanup();
     await mount('?tab=seeds');

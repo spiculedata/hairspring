@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { row } from '../explorer/fixtures';
 import { failingRow, seedRow } from '../seeds/fixtures';
+import { inputsDiffer } from './compareWording';
 import type { TrialRow } from '../trial/types';
 import type { Run } from '../types';
 import { budgetOf, countResults, exactSeed, inputsOf, pairProperties, pairSeeds, seedResult, type Side } from './compareModel';
@@ -137,7 +138,13 @@ describe('pairProperties', () => {
 describe('inputsOf', () => {
   it('names what is known to differ', () => {
     expect(inputsOf(run(), run({ backend: 'hermit' }))).toEqual({ kind: 'differ', what: ['backend'] });
+    expect(inputsOf(run(), run({ config_json: '{"seed":1,"without_faults":true}' }))).toEqual({ kind: 'differ', what: ['faults'] });
     expect(inputsOf(run(), run({ target: 'u', backend: 'hermit' }))).toEqual({ kind: 'differ', what: ['target', 'backend'] });
+  });
+
+  it('says so in one sentence', () => {
+    expect(inputsDiffer(['faults'])).toBe('The inputs differ: one of the runs left out the faults between its services.');
+    expect(inputsDiffer(['target', 'faults'])).toBe('The inputs differ: the two runs have a different target, and one of the runs left out the faults between its services.');
   });
 
   it('never says the inputs are equal: a matching target and backend leaves them unknown', () => {

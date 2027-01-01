@@ -1,5 +1,5 @@
 import { runOutcome } from '../runOutcome';
-import type { Tone } from '../statusMap';
+import type { ReplayAnswer, Tone } from '../statusMap';
 import { checkStatusEntry, findingEntry, propertyStatusEntry, replayEntry, workerStateEntry, workerTrustEntry } from '../statusMap';
 import type { RunCompletion } from '../types';
 
@@ -9,7 +9,7 @@ export type StatusBadgeProps =
   /** A property row's status, as the server sends it. */
   | { readonly kind: 'property'; readonly status: string }
   /** The result of replaying a bundle once. */
-  | { readonly kind: 'replay'; readonly failedAgain: boolean }
+  | { readonly kind: 'replay'; readonly answer: ReplayAnswer }
   /** Where a failure stands, as the server derives it from its stored checks. */
   | { readonly kind: 'finding'; readonly status: string }
   /** One stored check's result. */
@@ -17,7 +17,9 @@ export type StatusBadgeProps =
   /** What a worker is doing, as the server works it out. */
   | { readonly kind: 'workerState'; readonly state: string }
   /** Whether an administrator has marked a worker trusted. */
-  | { readonly kind: 'workerTrust'; readonly trusted: boolean };
+  | { readonly kind: 'workerTrust'; readonly trusted: boolean }
+  /** The label of an experiment, which is no result: a colour and a mark that no status has. */
+  | { readonly kind: 'experiment' };
 
 interface BadgeView {
   readonly label: string;
@@ -35,7 +37,7 @@ function viewOf(props: StatusBadgeProps): BadgeView {
     case 'property':
       return { ...propertyStatusEntry(props.status), title: `Server status: ${props.status}` };
     case 'replay':
-      return replayEntry(props.failedAgain);
+      return replayEntry(props.answer);
     case 'finding':
       return { ...findingEntry(props.status), title: `Server state: ${props.status}` };
     case 'check':
@@ -44,6 +46,8 @@ function viewOf(props: StatusBadgeProps): BadgeView {
       return { ...workerStateEntry(props.state), title: `Server state: ${props.state}` };
     case 'workerTrust':
       return workerTrustEntry(props.trusted);
+    case 'experiment':
+      return { label: 'Experiment', tone: 'experiment' };
   }
 }
 

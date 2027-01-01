@@ -218,6 +218,10 @@ export function excludedText(e: { degraded: number; perturbing: number; inconclu
 /** What one replay of a stored bundle says. It is one more run of the same steps, so it never says "confirmed". */
 export const REPLAY_FAILED_AGAIN = 'Failed again on replay';
 export const REPLAY_DID_NOT_FAIL = 'Did not fail on replay';
+export const REPLAY_FAILED_OTHERWISE = 'Failed in another way';
+export const REPLAY_NO_ANSWER = 'No answer';
+export const REPLAY_NO_ANSWER_CAVEAT = 'This replay says nothing about the failure: not that it is still there, and not that it is fixed.';
+export const REPLAY_OTHERWISE_CAVEAT = 'The steps failed again, but not as recorded. This is not the recorded failure, and it does not show that the recorded one is fixed.';
 
 export const REPLAY_CAVEAT =
   'A replay runs the stored steps once more on this server. It shows whether this bundle fails here, now. One replay is not a confirmation, and it does not show how often the failure occurs or that it is fixed.';
@@ -259,7 +263,17 @@ export const STOPPED_TRIAL_NOTE =
   'This run stopped at its first failure. One failing seed says that seed failed; it is not a rate and does not say how often this property fails.';
 export const NOT_REPLAYED_NOTE =
   'This page does not re-run anything. It shows what the worker recorded for this one seed. Replay on the failure page re-runs a stored bundle and reports only whether that bundle still fails.';
-export const NO_DETAIL_NOTE = 'No detail was kept for this trial, so only its row is shown. Detail is kept for failing, degraded, early and sampled trials.';
+
+/** What a trial page without a detail record cannot show, and why. */
+export function missingDetailText(t: { report_missing: boolean; kept: string; verdict: string }): string {
+  if (t.report_missing) return 'The program sent no property report in this trial, so there are no properties, threads or processes to show.';
+  const lead = 'The properties, threads and processes of this trial were not kept';
+  if (t.kept === 'dropped_cap') return `${lead}: the run had used up its space.`;
+  // Said of a failed trial, the rule would contradict the page: a backend with no property reports keeps none for it either.
+  if (t.verdict === 'violation') return 'There are no properties, threads or processes on record for this trial.';
+  return `${lead}. They are kept for failing, degraded, early and sampled trials.`;
+}
+export const LABEL_LEAD = 'No label was declared for this run.';
 export const DETAIL_TRUNCATED_NOTE = 'The property list was too large to keep and is left out; processes, threads and health are shown.';
 export const RAW_EVENTS_NOTE = 'Raw event lines are not stored. The counts and witnesses above are what the worker folded from them.';
 export const NO_SCHEDULE_NOTE = 'No scheduler summary was kept for this trial; the figures below come from its row.';
@@ -299,7 +313,7 @@ const CLASS_LABELS: Record<TrialClass, string> = {
   inconclusive: 'inconclusive',
   unusable: 'unusable',
   infra: 'infrastructure error',
-  excluded: 'excluded',
+  excluded: 'did not fail (not counted in a rate)',
 };
 
 /** A non-colour cue for each class, repeated beside its words. */
@@ -344,11 +358,11 @@ function excludedWhy(t: { degraded: boolean; report_missing: boolean }): string 
   return 'not rated';
 }
 
-/** The verdict cell: the class in words with its mark, why a pass was excluded, and whether the trial is perturbing. */
+/** The verdict cell: the class in words with its mark, why a pass is in no rate, and whether the trial is perturbing. */
 export function verdictCellText(t: TrialRow): string {
-  const why = t.class === 'excluded' ? ` (${excludedWhy(t)})` : '';
-  const perturbing = t.perturbing ? ' · perturbing' : '';
-  return `${classMark(t.class)} ${classLabel(t.class)}${why}${perturbing}`;
+  // The table has a narrow column: the reason stands where the strip has "not counted in a rate", and the tooltip says both.
+  const label = t.class === 'excluded' ? `did not fail (${excludedWhy(t)})` : classLabel(t.class);
+  return `${classMark(t.class)} ${label}${t.perturbing ? ' · perturbing' : ''}`;
 }
 
 /** What the engine called the trial, for a tooltip: an excluded trial was judged a pass and is not counted as one. */

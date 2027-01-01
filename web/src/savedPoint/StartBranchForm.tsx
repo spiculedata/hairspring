@@ -9,12 +9,14 @@ const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1
 interface Props {
   readonly start: (body: StartBranchBody) => Promise<unknown>;
   readonly access: Access;
+  /** The trial to start with, when the reader came from its page. */
+  readonly trial?: string;
 }
 
 /** Starts a branch. What it starts is shown in the list above it, so the page does not change. */
-export function StartBranchForm({ start, access }: Props) {
+export function StartBranchForm({ start, access, trial = '' }: Props) {
   const id = useId();
-  const [input, setInput] = useState(EMPTY);
+  const [input, setInput] = useState({ ...EMPTY, trial });
   const [errors, setErrors] = useState<BranchErrors>({});
   const [message, setMessage] = useState<string>();
   const [pending, setPending] = useState(false);

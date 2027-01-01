@@ -6,6 +6,7 @@ import { api, ApiError } from '../api';
 import { resetMeForTests } from '../meStore';
 import { seedsApi } from '../seeds/api';
 import { seedRow, stripPage } from '../seeds/fixtures';
+import { branchFormPath } from '../router';
 import type { Target } from '../types';
 import { branchesApi, type RunPoints } from './branches';
 import { branch, points } from './branchFixtures';
@@ -54,12 +55,12 @@ describe('RunPointsPanel', () => {
     answer(points([branch({ violations: 2 }), branch({ run_id: 'run_c', state: 'error', checked: false, trials: 0, error: 'the repeat was not the same run' })], { branch_count: 150 }));
     mount();
     const list = await screen.findByRole('list', { name: 'Branches from this run' });
-    const [first, second] = within(list).getAllByRole('listitem');
-    expect(first?.textContent).toContain('5,000 branches after the save, right after the output line half way');
-    expect(first?.textContent).toContain('Trial 7, seed 18446744073709551615');
-    expect(first?.textContent).toContain('10 seeds, 2 failed');
-    expect(within(first!).getByRole('link', { name: 'Open the run run_b' }).getAttribute('href')).toBe('/runs/run_b');
-    expect(second?.textContent).toContain('the repeat was not the same run');
+    expect(within(list).getByRole('heading', { level: 3, name: 'Trial 7, seed 18446744073709551615' })).toBeTruthy();
+    expect(list.textContent).toContain('Right after the line half way (5,000 processor branches after the save)');
+    expect(list.textContent).toContain('10 other seeds from here: 2 failed');
+    expect(within(list).getByRole('link', { name: 'Open the run run_b' }).getAttribute('href')).toBe('/runs/run_b');
+    expect(list.textContent).toContain('no result from this point');
+    expect(list.textContent).toContain('the repeat was not the same run');
     expect(screen.getByText('The newest 2 of 150 branches are listed.')).toBeTruthy();
     expect(screen.queryByText(/There are no other points in this run/)).toBeNull();
   });
@@ -69,7 +70,7 @@ describe('RunPointsPanel', () => {
     answer(points(many));
     mount();
     const list = await screen.findByRole('list', { name: 'Branches from this run' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    expect(list.querySelectorAll('.point-root')).toHaveLength(10);
     expect(within(list).getAllByRole('link', { name: /Open the run/ })).toHaveLength(80);
     expect(screen.getByText('15 older points')).toBeTruthy();
   });
@@ -108,17 +109,15 @@ describe('RunPointsPanel', () => {
     answer(points([branch({ state: 'error', checked: false, violations: null }), branch({ run_id: 'run_c', state: 'cancelled', checked: null, violations: null })]));
     mount();
     const list = await screen.findByRole('list', { name: 'Branches from this run' });
-    const [first, second] = within(list).getAllByRole('listitem');
-    expect(first?.textContent).toContain('no result from this point');
-    expect(second?.textContent).toContain('cancelled');
-    expect(list.querySelector('.branch-fail')).toBeNull();
+    expect([...list.querySelectorAll('.point-result')].map((r) => r.textContent)).toEqual([expect.stringMatching(/no result from this point/), 'cancelled']);
+    expect(list.querySelector('.point-code-v')).toBeNull();
   });
 
   it('starts a branch and lists it, without leaving the page', async () => {
     const asked = answer(points([]));
     const start = vi.spyOn(branchesApi, 'start').mockResolvedValue({ run: { id: 'run_b' } });
     mount();
-    fireEvent.click(await screen.findByText('Run other seeds from a moment of a trial'));
+    fireEvent.click(await screen.findByText('Run other seeds from another moment'));
     type(/Trial number/, '7');
     type('Text in the line', 'job done');
     asked.mockResolvedValue(points([branch({ state: 'queued', checked: null })]));
@@ -128,18 +127,27 @@ describe('RunPointsPanel', () => {
     expect(await screen.findByText('waiting for a worker')).toBeTruthy();
   });
 
+  it('opens the form for the trial the reader comes from', async () => {
+    window.history.replaceState({}, '', branchFormPath('run_1', 41));
+    answer(points([]));
+    mount();
+    expect((await screen.findByLabelText<HTMLInputElement>(/Trial number/)).value).toBe('41');
+    expect(screen.getByText('Run other seeds from another moment').closest('details')?.open).toBe(true);
+    window.history.replaceState({}, '', '/');
+  });
+
   it('puts the cursor in the first field that is wrong and shows what the server refused', async () => {
     answer(points([]));
     const start = vi.spyOn(branchesApi, 'start').mockRejectedValue(new ApiError(400, 'a branch can be at most 2 levels deep'));
     mount();
-    fireEvent.click(await screen.findByText('Run other seeds from a moment of a trial'));
+    fireEvent.click(await screen.findByText('Run other seeds from another moment'));
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start the branch' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Start the branch' }));
     expect(document.activeElement).toBe(screen.getByLabelText(/Trial number/));
     expect(start).not.toHaveBeenCalled();
     type(/Trial number/, '7');
-    fireEvent.click(screen.getByLabelText('At a count of branches'));
-    type('Branches after the save', '5000');
+    fireEvent.click(screen.getByLabelText('At a count of processor branches'));
+    type('Processor branches after the save', '5000');
     fireEvent.click(screen.getByRole('button', { name: 'Start the branch' }));
     expect((await screen.findByText(/at most 2 levels/)).getAttribute('role')).toBe('alert');
   });
@@ -148,7 +156,7 @@ describe('RunPointsPanel', () => {
     vi.mocked(api.me).mockResolvedValue({ role: 'read', open_mode: false, can: { read: true, run: false, admin: false }, roles: ['read', 'run', 'admin'] });
     answer(points([]));
     mount();
-    fireEvent.click(await screen.findByText('Run other seeds from a moment of a trial'));
+    fireEvent.click(await screen.findByText('Run other seeds from another moment'));
     expect(await screen.findByText(/Your role \(read\) cannot start runs/)).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start the branch' }).disabled).toBe(true);
   });
@@ -164,7 +172,7 @@ describe('RunPointsPanel', () => {
   it('has no accessibility problem that axe finds, with the form open', async () => {
     answer(points([branch({ violations: 1 })]));
     const { container } = mount();
-    fireEvent.click(await screen.findByText('Run other seeds from a moment of a trial'));
+    fireEvent.click(await screen.findByText('Run other seeds from another moment'));
     const { violations } = await axe.run(container, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
     expect(violations.map((v) => v.id)).toEqual([]);
   });

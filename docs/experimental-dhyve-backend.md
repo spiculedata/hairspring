@@ -744,7 +744,7 @@ any dhyve run waits in the queue of its results database (also one for another s
 local run, and a replay or a confirmation on the server, share the machine's lock with them. Whichever waits too long for the lock ends with an error; a sweep
 then ends early and says so. Use them when nothing else runs on the machine.
 
-**Not there:** an MCP tool, the web UI, and Docker Compose targets: running a command in a Compose project, or copying a file out of one, is not supported yet
+**Not there:** an MCP tool, and Docker Compose targets: running a command in a Compose project, or copying a file out of one, is not supported yet
 and is refused before anything starts.
 
 It needs a guest image made with this version's `guest/dhyve/build_image.sh --branch-points`, for the run the trial belongs to as well. An older one is

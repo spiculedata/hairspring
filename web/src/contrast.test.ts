@@ -30,7 +30,7 @@ const systemDark = { ...light, ...block(SYSTEM_DARK, DARK_MEDIA) };
 const chosenDark = { ...light, ...block(CHOSEN_DARK, CHOSEN_DARK) };
 const THEMES = { light, dark: systemDark, 'dark (chosen with the switch)': chosenDark } as const;
 
-const STATUS = ['fail', 'gap', 'pass', 'live', 'neutral', 'confirm'] as const;
+const STATUS = ['fail', 'gap', 'pass', 'live', 'neutral', 'confirm', 'experiment'] as const;
 const GROUNDS = ['--bg', '--surface', '--surface-2'] as const;
 
 function ratio(theme: Readonly<Record<string, string>>, fg: string, bg: string): number {

@@ -1,4 +1,4 @@
-import { ApiError, request } from '../api';
+import { request, unreadableAnswer } from '../api';
 import type { TrialRow } from '../trial/types';
 import type { PropertyDetail } from '../types';
 import { stripUrl, trialsUrl, type Page, type SeedFilters } from './filters';
@@ -48,25 +48,23 @@ function isPropertyDetail(v: unknown): v is PropertyDetail {
   return isObject(v) && isObject(v.property) && typeof v.property.idx === 'number' && isObject(v.property.guest) && typeof v.property.guest.id === 'string';
 }
 
-const BAD_SHAPE = (what: string): ApiError => new ApiError(502, `the server sent a ${what} response in an unexpected shape`);
-
 export const seedsApi = {
   strip: async (runId: string, page: Page, signal?: AbortSignal): Promise<StripPage> => {
     const body = await request<unknown>(stripUrl(runId, page), { signal });
-    if (!isStripPage(body)) throw BAD_SHAPE('strip');
+    if (!isStripPage(body)) throw unreadableAnswer('the judged trials');
     return body;
   },
 
   trials: async (runId: string, filters: SeedFilters, page: Page, signal?: AbortSignal): Promise<SeedTrialPage> => {
     const body = await request<unknown>(trialsUrl(runId, filters, page), { signal });
-    if (!isSeedTrialPage(body)) throw BAD_SHAPE('trials');
+    if (!isSeedTrialPage(body)) throw unreadableAnswer('the trials');
     return body;
   },
 
   /** One property alone, with no seed list, so naming a filter costs no scan. */
   property: async (runId: string, idx: number, signal?: AbortSignal): Promise<PropertyDetail> => {
     const body = await request<unknown>(`/api/runs/${encodeURIComponent(runId)}/properties/${idx}?seeds=none`, { signal });
-    if (!isPropertyDetail(body)) throw BAD_SHAPE('property');
+    if (!isPropertyDetail(body)) throw unreadableAnswer('the property');
     return body;
   },
 };

@@ -73,7 +73,7 @@ describe('runsPage', () => {
   it('refuses a body of the wrong shape as an error, not a crash', async () => {
     for (const body of [{ runs: 'x' }, { runs: [{ id: 3 }] }, { runs: [], next_cursor: 5 }, [], { failures: [] }]) {
       stub(body);
-      await expect(runsPage({})).rejects.toThrow(/unexpected shape/);
+      await expect(runsPage({})).rejects.toThrow(/cannot read the server's answer/);
     }
   });
 
@@ -106,7 +106,7 @@ describe('failuresPage', () => {
   it('refuses a body of the wrong shape as an error', async () => {
     for (const body of [{ failures: {} }, { failures: [{ id: 1 }] }, { failures: [], next_cursor: [] }, null]) {
       stub(body);
-      await expect(failuresPage({})).rejects.toThrow(/unexpected shape/);
+      await expect(failuresPage({})).rejects.toThrow(/cannot read the server's answer/);
     }
   });
 });

@@ -35,6 +35,9 @@ export function FailurePage({ id }: { id: string }) {
   const ranNothing = replay?.ran === false;
   const stepsToShow = ranNothing ? steps : (replay?.steps ?? steps);
 
+  // The dhyve backend stores a failing seed without steps.
+  const hasSteps = record.shrunk_len > 0 || stepsToShow.length > 0;
+
   const runReplay = async () => {
     try {
       setReplayError(undefined);
@@ -46,7 +49,7 @@ export function FailurePage({ id }: { id: string }) {
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: record.target, to: runPath(record.run_id) }, { label: 'Failure' }]} />
-      <h1>{record.target}: shortest failing steps</h1>
+      <h1>{record.target}: {hasSteps ? 'shortest failing steps' : 'a stored failure'}</h1>
       <p>{record.message}</p>
       <div className="actions">
         {refusals.replay === undefined && <button onClick={runReplay}>Replay</button>}
@@ -62,16 +65,8 @@ export function FailurePage({ id }: { id: string }) {
           Nothing was run: the bundle was recorded on another backend than this target's. This does not show the bug is fixed.
         </p>
       )}
-      {replay && !ranNothing && replay.other_failure !== undefined && (
-        <p role="status">
-          Failed on replay, but not as recorded: {replay.other_failure}. This is not the recorded failure, and it does not show the bug is fixed.
-        </p>
-      )}
-      {replay && !ranNothing && replay.other_failure === undefined && replay.inconclusive !== undefined && (
-        <p role="status">The replay shows nothing either way: {replay.inconclusive}</p>
-      )}
-      {replay && !ranNothing && replay.other_failure === undefined && replay.inconclusive === undefined && <ReplayVerdict failedAgain={replay.reproduced} />}
-      <FailureSteps steps={stepsToShow} />
+      {replay && !ranNothing && <ReplayVerdict replay={replay} />}
+      {hasSteps && <FailureSteps steps={stepsToShow} />}
       <FailureConfirmation failureId={id} refusal={refusals.confirm} wallSecs={refusals.confirmWallSecs} />
       <h2>Bundle</h2>
       <pre className="log log-wrap" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>

@@ -1,4 +1,4 @@
-import { ApiError, request } from '../api';
+import { ApiError, request, unreadableAnswer } from '../api';
 
 export interface RunHit {
   readonly id: string;
@@ -71,7 +71,7 @@ export function searchUrl(text: string): string {
 
 export async function searchRequest(text: string, signal: AbortSignal | undefined): Promise<SearchResults> {
   const body = await request<unknown>(searchUrl(text), { signal });
-  if (!isSearchResults(body)) throw new ApiError(502, 'the server sent a search answer in an unexpected shape');
+  if (!isSearchResults(body)) throw unreadableAnswer('the search');
   return body;
 }
 

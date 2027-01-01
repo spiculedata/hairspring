@@ -1,6 +1,6 @@
 import { isMe, type Me } from './me';
 import { parseSse, type SseEvent } from './sse';
-import type { StartRunBody } from './startRun';
+import type { StartRunBody, StartWithoutFaults } from './startRun';
 import type { ConfirmStatus, Coverage, FailureChecks, FailureDetail, FailureSummary, PropertyPage, PropertyQuery, ReplayResult, Run, RunDetail, Target, Worker, WorkersOverview } from './types';
 
 const TOKEN_KEY = 'hairspring.token';
@@ -15,6 +15,13 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/**
+ * An answer this page cannot read. A server that was updated while the page was open is the usual reason, so it says what to
+ * do; `what` is in the reader's words.
+ */
+export const unreadableAnswer = (what: string): ApiError =>
+  new ApiError(502, `this page cannot read the server's answer about ${what}. Reload the page: the server may have been updated since it was opened. If that does not help, tell whoever runs the server`);
 
 const MAX_RETRY_AFTER_MS = 300_000;
 
@@ -126,6 +133,13 @@ export async function requestText(path: string, init: RequestInit = {}): Promise
   return res.text();
 }
 
+/** The bytes of a file, with the same token and error handling as `request`. */
+export async function requestBlob(path: string): Promise<Blob> {
+  const res = await fetch(path, { headers: headers(false) });
+  if (!res.ok) throw await failure(res);
+  return res.blob();
+}
+
 /** The properties URL for a run: each filter is encoded, so a prefix cannot add or override a parameter. */
 export function propertiesUrl(runId: string, query: PropertyQuery): string {
   const params = new URLSearchParams();
@@ -155,12 +169,12 @@ export const api = {
   startConfirmation: (failureId: string) => request<{ accepted: boolean }>(failureConfirmUrl(failureId), { method: 'POST' }),
   properties: async (runId: string, query: PropertyQuery = {}, signal?: AbortSignal): Promise<PropertyPage> => {
     const body = await request<unknown>(propertiesUrl(runId, query), { signal });
-    if (!isPropertyPage(body)) throw new ApiError(502, 'the server sent a properties response in an unexpected shape');
+    if (!isPropertyPage(body)) throw unreadableAnswer('the properties');
     return body;
   },
   coverage: async (runId: string, signal?: AbortSignal): Promise<Coverage> => {
     const body = await request<unknown>(`/api/runs/${encodeURIComponent(runId)}/coverage`, { signal });
-    if (!isCoverage(body)) throw new ApiError(502, 'the server sent a coverage response in an unexpected shape');
+    if (!isCoverage(body)) throw unreadableAnswer('the coverage');
     return body;
   },
   me: async (): Promise<Me> => {
@@ -172,7 +186,7 @@ export const api = {
     } finally {
       clearTimeout(timer);
     }
-    if (!isMe(body)) throw new ApiError(502, 'the server sent a /api/me response in an unexpected shape');
+    if (!isMe(body)) throw unreadableAnswer('your access');
     return body;
   },
   /** `{ status, version }`, and `organisation` when the server has a name and this caller has a valid token. Read with `organisationName`. */
@@ -180,7 +194,7 @@ export const api = {
   targets: async () => (await request<{ targets: Target[] }>('/api/targets')).targets,
   runs: async (limit = 50) => (await request<{ runs: Run[] }>(`/api/runs?limit=${limit}`)).runs,
   run: (id: string) => request<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
-  startRun: (body: StartRunBody) => request<{ run: Run }>('/api/runs', { method: 'POST', body: JSON.stringify(body) }),
+  startRun: (body: StartRunBody | StartWithoutFaults) => request<{ run: Run }>('/api/runs', { method: 'POST', body: JSON.stringify(body) }),
   cancel: (id: string) => request<{ cancelled: boolean }>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }),
   failures: async (limit = 50) => (await request<{ failures: FailureSummary[] }>(`/api/failures?limit=${limit}`)).failures,
   failure: (id: string) => request<FailureDetail>(`/api/failures/${encodeURIComponent(id)}`),

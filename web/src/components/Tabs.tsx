@@ -37,14 +37,31 @@ export function targetIndex(key: string, index: number, count: number): number |
 export function Tabs({ label, idPrefix, tabs, selected, onSelect, children }: TabsProps) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const row = useRef<HTMLDivElement>(null);
-  // On a phone the row scrolls sideways, and an address can open a tab that is past its edge.
+  const order = tabs.map((t) => t.id).join();
+  /** Where the row was left when the chosen tab was last brought into view. */
+  const leftAt = useRef(0);
+  // On a phone the row scrolls sideways. An address can open a tab that is past its edge, or a late answer can move it there.
   useLayoutEffect(() => {
-    const tab = buttons.current.get(selected)?.getBoundingClientRect();
-    const box = row.current?.getBoundingClientRect();
-    if (tab === undefined || box === undefined || row.current === null) return;
-    if (tab.right > box.right) row.current.scrollLeft += tab.right - box.right;
-    else if (tab.left < box.left) row.current.scrollLeft -= box.left - tab.left;
-  }, [selected]);
+    const el = row.current;
+    if (el === null) return;
+    const showChosen = () => {
+      const tab = buttons.current.get(selected)?.getBoundingClientRect();
+      if (tab === undefined) return;
+      const box = el.getBoundingClientRect();
+      if (tab.right > box.right) el.scrollLeft += tab.right - box.right;
+      else if (tab.left < box.left) el.scrollLeft -= box.left - tab.left;
+      leftAt.current = el.scrollLeft;
+    };
+    showChosen();
+    if (typeof ResizeObserver === 'undefined') return;
+    // A font that arrives late makes the tabs wider. A row that the reader has scrolled stays where it is.
+    const sizes = new ResizeObserver(() => {
+      if (el.scrollLeft === leftAt.current) showChosen();
+    });
+    sizes.observe(el);
+    buttons.current.forEach((button) => sizes.observe(button));
+    return () => sizes.disconnect();
+  }, [selected, order]);
   const tabId = (id: string) => `${idPrefix}-tab-${id}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

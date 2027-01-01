@@ -28,6 +28,15 @@ describe('FailurePage bundle', () => {
     expect(bundle.textContent).toBe('the bundle text');
   });
 
+  it('speaks of no steps for a failure of one seed, which has none', async () => {
+    vi.spyOn(api, 'failure').mockResolvedValue({ ...failure, record: { ...failure.record, original_len: 0, shrunk_len: 0 } });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    render(<FailurePage id="f_abc" />);
+    await screen.findByLabelText('Bundle text');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('seats: a stored failure');
+    expect(screen.queryByRole('heading', { name: 'Steps' })).toBeNull();
+  });
+
   it('offers Copy bundle next to the other copy buttons', async () => {
     vi.spyOn(api, 'failure').mockResolvedValue(failure);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));

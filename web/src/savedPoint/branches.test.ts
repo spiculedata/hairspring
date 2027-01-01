@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildStartBranch, byPoint, isRunPoints, type BranchFormInput } from './branches';
+import { buildStartBranch, byPoint, byTrial, isRunPoints, type BranchFormInput } from './branches';
 import { branch, points } from './branchFixtures';
-import { branchResult, pointName, seedRange } from './branchWording';
+import { branchResult, placeOf, seedRange } from './branchWording';
 
 const input: BranchFormInput = { trial: '7', by: 'line', text: 'job done', occurrence: '2', count: '', seeds: '10' };
 
@@ -43,6 +43,13 @@ describe('byPoint', () => {
   });
 });
 
+describe('byTrial', () => {
+  it('puts the points of one trial together, the newest first', () => {
+    const points = byPoint([branch({ run_id: 'a', point: 'p', trial: 7 }), branch({ run_id: 'b', point: 'q', trial: 2 }), branch({ run_id: 'c', point: 'r', trial: 7 })]);
+    expect(byTrial(points).map((t) => t.points.map((p) => p.key))).toEqual([['p', 'r'], ['q']]);
+  });
+});
+
 describe('the words', () => {
   it('give the seeds of a branch exactly', () => {
     expect(seedRange(branch({ first_seed: '18446744073709551600', seeds: 10 }))).toBe('(seeds 18446744073709551600 to 18446744073709551609)');
@@ -50,15 +57,18 @@ describe('the words', () => {
   });
 
   it('say what came of a branch and never call it passed', () => {
-    expect(branchResult(branch())).toBe('10 seeds, no failure seen');
-    expect(branchResult(branch({ violations: 2 }))).toBe('10 seeds, 2 failed');
+    expect(branchResult(branch())).toBe('10 other seeds from here: no failure seen');
+    expect(branchResult(branch({ violations: 2 }))).toBe('10 other seeds from here: 2 failed');
     expect(branchResult(branch({ state: 'running', checked: null }))).toBe('running');
-    expect(branchResult(branch({ state: 'error', checked: false, trials: 0 }))).toBe('no result from this point');
+    expect(branchResult(branch({ state: 'error', checked: false, trials: 0, violations: null }))).toBe('Not repeated and checked: no result from this point');
+    expect(branchResult(branch({ state: 'cancelled', checked: null, trials: 3, violations: null }))).toBe('cancelled');
+    expect(branchResult(branch({ state: 'passed', checked: null, trials: 3, violations: null }))).toBe('Not repeated and checked: no result from this point');
   });
 
-  it('name a point by its count once that is known', () => {
+  it('give the exact place once it is known', () => {
     const at = { after_line: { text: 'x', occurrence: 3 } };
-    expect(pointName(at, null)).toBe('After an output line, match 3');
-    expect(pointName(at, 5000)).toBe('5,000 branches after the save');
+    expect(placeOf(at, null)).toBe('match 3');
+    expect(placeOf({ after_line: { text: 'x', occurrence: 1 } }, null)).toBeUndefined();
+    expect(placeOf(at, 5000)).toBe('5,000 processor branches after the save');
   });
 });

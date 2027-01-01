@@ -113,7 +113,8 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 Open a failure from Failures, from a run's Failures tab, or from the search box. The failure page shows the shortest
 failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
-recorded with it, or **Show every state**. **Replay** runs the stored steps once more on the server and says whether this bundle
+recorded with it, or **Show every state**. The `dhyve` backend
+stores a failing seed without steps, so its page is headed "a stored failure" and lists none. **Replay** runs the stored steps once more on the server and says whether this bundle
 fails again. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
@@ -261,7 +262,8 @@ keyboard, with a link to the glossary entry. The definitions are shortened from 
 
 A run page shows the run's title and state, its facts, its trace, what to do next (with Cancel while it is running) and the
 "what this run shows" panel at the top, and below them five tabs: **Properties** (the property table and the coverage chart),
-**Seeds and trials** (the seed explorer, and what the seeds start from), **Output** (a [search of what the trials wrote](#searching-a-runs-output)),
+**Seeds and trials** (the seed explorer, and what the seeds start from),
+**Output** (a [search of what the trials wrote](#searching-a-runs-output)),
 **Failures** (this run's failure records, with the count on the tab) and **Activity** (the run's events as they
 arrive). The chosen tab is kept in the address as `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
 is the plain address `/runs/<run id>`, which also opens on it. A failed run of which no trial reported a property opens on **Failures** instead, which
@@ -278,13 +280,8 @@ result in words, by a mark and by colour. Each seed links to its trial. A run of
 each result, with the number of seeds, and its first 12 failures keep lines of their own, named by trial number where
 the page has not read the seed. "No failure seen" is not a pass: these trials are in no rate. A seed with an
 infrastructure error may never have started. The results are stored as the trials are judged, so a run still going, and one
-that was cancelled or ended in an error, shows those it had judged by then. Every seed of a run starts from the run's one saved
-point. The section is shown only when the server says that the backend starts its seeds this way (`shared_start` in
-[api.md](api.md#get-apitargets)).
-
-For a target with `branch_points = true` the section goes on with **Points inside a trial**: the branches that were started from the run's trials,
-each with its moment, its trial and its result, and a form to start one, which needs the `run` role. The page of a branch says which run and trial it comes from, and says that its seeds
-start from the chosen moment only when the worker repeated that trial and checked it.
+that was cancelled or ended in an error, shows those it had judged by then. There is one saved point in a run; points inside its trials are described [below](#ways-of-failing-points-faults-and-services). The section is shown only
+when the server says that the backend starts its seeds this way (`shared_start` in [api.md](api.md#get-apitargets)).
 
 Two facts are shown only for a backend that reports them. **Now** is what the run last said it was doing, from its start until a trial
 is counted, so that a long set-up is not silent; it goes away when a trial is counted or the run ends. **Input id** is a short name for the input the run
@@ -296,6 +293,50 @@ page's event stream (`/api/runs/{id}/events`) stays open for as long as the page
 lines that arrive while another tab is showing are there when Activity is opened. It does not pause while the browser
 tab is hidden. When the server ends the stream while the run is still going (it does after ten minutes) the page opens it again
 after the last event it read, less often while nothing new comes, and stops when an event says that the run is over.
+
+## Ways of failing, points, faults and services
+
+Experimental, not covered by the support matrix, no results published. Each part is shown only when the server says that the target or its backend can do it,
+or when the run holds the data; otherwise it is not there.
+
+**Ways of failing** is at the top of a failed run's **Failures** tab. Trials that failed in the same way are listed once: what failed, how many trials, their
+seeds, a link to the first one, the lines that no passing trial printed (with a link to the place in the output) and the command that runs the first seed again. A group is not
+proof of one bug, and the page says so. When no output of a passing trial was kept, no line can be called new, and the page says that once. Trials with no clear result
+are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
+
+**A replay without an answer.** A replay can end with **No answer**: it ran and shows nothing about the failure, for the reason that is given. It can
+also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
+
+**Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
+output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. A branch
+whose trial was not repeated and checked has no result from its point: the page says so and gives no count of failures. A run that is itself a branch says where it starts, and
+says that its seeds start there only once that check is stored.
+
+**What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
+slowed or lost packets, or whose clock was wrong, and in the shaded time no fault begins. A fault of the whole machine, such as a wrong clock, has a line of its own. The sentence above the drawing says how many of the planned faults were
+carried out, and whether one was still going on at the last event. **Planned faults** under it lists what the seed planned: when, for how long, how strong, and what became of it. A planned fault that no event tells of
+is taken to have come after the end of the trial; when events were lost, or none were kept, the page says that it is not known. The last table has every event in order. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
+**Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed.
+That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
+
+**Experiments**, on a trial's page, runs one command, or reads one file, in a copy of the trial's machine at a moment you choose. It is there only for a caller
+with the `admin` role, and only when the server says that it has experiments switched on; they are off by default. Where they are off, an admin sees those made with the trial before, to read only, and what switches them on; when there are none, there is no section. The stored trial and its verdict do not change. An experiment
+is a record of its own: who asked, when, for what and how it ended. It is not a run, a trial or a failure, and is in no count and no rate, so it has a colour and a label of its own
+and an exit code is told without a judgement.
+
+- Give the program and its arguments, one on each line; no shell reads them. The command runs as root in the copy. Do not type a password: what you type is stored as it is, every admin can read it, and it stays when the run is removed.
+- The trial is run again up to the moment and checked first, so it takes about as long as three trials, and first the set-up of the machine, often some minutes, when the server
+  keeps no save. It cannot be cancelled. When the answer to the start is lost, the page says that it is not known whether it was started, and asks for the list again. One runs at a time, and none while the server's own machine has
+  a run of this backend to do. Another is refused, not queued.
+- What a command prints and what a file holds are never stored. The server keeps the last few for some minutes, and every admin can read them; after that the page says that only the record is left.
+- A file can be saved. The page does not open it.
+- When a trial cannot be used, the page gives the server's reason.
+
+This part has been tried with test data only, not with a real machine.
+
+**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a Compose project it
+also lists the services that one stored trial of the newest run names: the faults each had, and the exit code of one that ended by itself. When not all events were kept it says that
+the end is not known. How the test itself ended is on the trial's page.
 
 ## Searching a run's output
 
@@ -343,7 +384,7 @@ so it can be bookmarked or shared. The page needs the `read` role and starts not
   records of each run, and its stored trials counted as failed, did not fail or no clear result. A trial that was
   inconclusive, cut short, unusable or hit by an infrastructure error has no clear result, and neither has a pass that
   lost events or sent no report. A simulation trial that did not fail counts as one that did not fail, although the seed
-  explorer lists it as excluded (it is in no rate). Warnings the run finished with are listed under the table.
+  explorer adds that it is not counted in a rate. Warnings the run finished with are listed under the table.
 - **Seeds**: every seed either run has a stored trial for, with both results (each a link to its trial) and how they
   compare. The **Show** list narrows the table and has the count of each group; it opens on the seeds that differ when
   there are any.

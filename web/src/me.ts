@@ -6,10 +6,20 @@ export interface Me {
   /** The server has no API tokens and accepts only same-origin local requests; every caller is then an admin. */
   readonly open_mode: boolean;
   /** `confirm` is absent from a server that predates confirming from the browser; that is the same as false. */
-  readonly can: { readonly read: boolean; readonly run: boolean; readonly admin: boolean; readonly confirm?: boolean };
+  readonly can: { readonly read: boolean; readonly run: boolean; readonly admin: boolean; readonly confirm?: boolean; readonly exec?: boolean };
   readonly roles: readonly string[];
   /** What one confirmation costs, present only when `can.confirm` is true. */
   readonly confirm?: ConfirmLimits;
+  /** The limits of an experiment, present only when `can.exec` is true: the server's switch is on and the caller is an admin. */
+  readonly exec?: ExecLimits;
+}
+
+/** The server's limits on a command run, or a file read, in a copy of a trial's machine. */
+export interface ExecLimits {
+  readonly max_time_ms: number;
+  readonly max_output_kib: number;
+  readonly max_file_bytes: number;
+  readonly answer_kept_secs: number;
 }
 
 /** The server's bounds on a confirmation it runs: its whole wall-clock budget, and how many may run at once. */
@@ -49,6 +59,19 @@ export function confirmAccess(state: MeState): ConfirmLimits | undefined {
   if (state.status !== 'ready' || state.me.can.confirm !== true) return undefined;
   return isConfirmLimits(state.me.confirm) ? state.me.confirm : undefined;
 }
+
+function isExecLimits(v: unknown): v is ExecLimits {
+  return isObject(v) && [v.max_time_ms, v.max_output_kib, v.max_file_bytes, v.answer_kept_secs].every(isCount);
+}
+
+/** The limits of an experiment, when the server says that this caller may start one; otherwise `undefined`, and nothing is shown. */
+export function execAccess(state: MeState): ExecLimits | undefined {
+  if (state.status !== 'ready' || state.me.can.exec !== true) return undefined;
+  return isExecLimits(state.me.exec) ? state.me.exec : undefined;
+}
+
+/** An admin of a server that starts no experiment. The records of those made before can still be read. */
+export const experimentsAreOff = (state: MeState): boolean => state.status === 'ready' && state.me.can.admin && state.me.can.exec !== true;
 
 /** Whether an action is offered, and the one line that says why not. */
 export interface Access {

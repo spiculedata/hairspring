@@ -3,6 +3,10 @@ import { Crumbs } from '../components/Crumbs';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
+import { EarlierExperiments, useEarlierExperiments } from '../experiments/EarlierExperiments';
+import { ExperimentsPanel } from '../experiments/ExperimentsPanel';
+import { execAccess } from '../me';
+import { useMe } from '../meStore';
 import { useReportMissing } from '../PageStatus';
 import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
@@ -30,6 +34,8 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   useEffect(() => setService(outputLineFromSearch(search)?.service ?? 0), [search]);
   const part = detail.data === undefined ? undefined : outputPart(detail.data, service);
   const tails = useOutputTails(runId, seq, part?.output_streams ?? [], service);
+  const execLimits = execAccess(useMe());
+  const earlier = useEarlierExperiments(runId, seq);
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
 
@@ -51,11 +57,12 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         line={line}
         service={service}
         onService={setService}
+        experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
         actions={
           <>
             <Trace runId={runId} model={strip} here={seq} />
             <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
-            <TrialActions runId={runId} trial={detail.data.trial} context={context} />
+            <TrialActions runId={runId} trial={detail.data.trial} context={context} target={target} hadFaults={(detail.data.guest.faults?.planned.length ?? 0) > 0} />
           </>
         }
       />

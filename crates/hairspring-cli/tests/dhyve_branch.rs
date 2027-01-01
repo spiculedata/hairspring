@@ -134,6 +134,86 @@ fn a_seed_that_fails_from_the_point_gives_the_exit_code_of_a_violation() {
 }
 
 #[test]
+fn a_finding_of_a_run_with_branch_points_is_checked_again_and_one_of_a_branch_is_refused() {
+    let rig = rig("branch-replay", true);
+    let modes = "user timeline\ntimeline exit_odd\n";
+    std::fs::write(rig.root.join("fake/modes"), modes).unwrap();
+    let again = || {
+        let _ = std::fs::remove_file(rig.root.join("fake/bhyve.count"));
+    };
+    let run = |args: &[&str]| {
+        let o = rig.command(args).output().unwrap();
+        (o.status.code(), text(&o))
+    };
+    let (code, said) = run(&["test", "t", "--sweep", "--seeds", "101..103"]);
+    assert_eq!(code, Some(1), "{said}");
+    let bundles = || -> Vec<String> {
+        let dir = std::fs::read_dir(rig.root.join(".hairspring/bundles")).unwrap();
+        let mut all: Vec<_> = dir
+            .flatten()
+            .map(|e| e.path().display().to_string())
+            .collect();
+        all.sort();
+        all
+    };
+    let own = bundles();
+    assert_eq!(own.len(), 1, "{own:?}");
+    again();
+    let (code, said) = run(&["replay", &own[0]]);
+    assert_eq!(code, Some(1), "{said}");
+    let (_, listed) = run(&["results"]);
+    let id = listed
+        .split_whitespace()
+        .find(|w| w.starts_with("run_"))
+        .unwrap();
+    again();
+    let (code, said) = run(&["confirm", id, "--strict-verify"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("finding: verified"), "{said}");
+
+    again();
+    let asked = ["--at", "5000", "--seeds", "2", "--first-seed", "500"];
+    let (code, said) = branch(&rig, id, &asked);
+    assert_eq!(code, Some(1), "{said}");
+    let of_branch = bundles().into_iter().find(|b| !own.contains(b)).unwrap();
+    for how in ["replay", "confirm"] {
+        let (code, said) = run(&[how, &of_branch]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(
+            said.contains("ran from a chosen moment of an earlier trial")
+                && said.contains("nothing was run"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_branch_runs_its_seeds_one_at_a_time_where_several_at_once_are_asked_for() {
+    let rig = rig("branch-three", true);
+    for (name, value) in [
+        ("hw.pagesize", "4096"),
+        ("vm.stats.vm.v_free_count", "16777216"),
+        ("vm.stats.vm.v_inactive_count", "0"),
+    ] {
+        std::fs::write(rig.root.join(format!("fake/sysctl-{name}")), value).unwrap();
+    }
+    let run = parent(&rig);
+    let o = rig
+        .command(&[
+            "branch", &run, "--trial", "1", "--at", "5000", "--seeds", "4",
+        ])
+        .env("HAIRSPRING_DHYVE_SEEDS_AT_ONCE", "3")
+        .output()
+        .unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("the seeds of a branch run one at a time"),
+        "{said}"
+    );
+}
+
+#[test]
 fn what_cannot_be_branched_is_refused_with_the_reason() {
     let off = rig("branch-off", false);
     let run = parent(&off);

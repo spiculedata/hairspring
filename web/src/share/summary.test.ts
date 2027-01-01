@@ -71,6 +71,11 @@ describe('trialSummary', () => {
 });
 
 describe('failureSummary', () => {
+  it('leaves the steps out for a failure that has none', () => {
+    const s = failureSummary({ record: { ...failure(), original_len: 0, shrunk_len: 0 }, link: 'https://hairspring.example/failures/f_abc' });
+    expect(s).not.toContain('steps');
+  });
+
   it('gives the target, run, failure, step counts, bundle hash and the link', () => {
     const s = failureSummary({ record: failure(), link: 'https://hairspring.example/failures/f_abc' });
     expect(s).toContain('Target: seats');

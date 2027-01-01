@@ -18,7 +18,9 @@ import { SeedExplorer } from '../seeds/SeedExplorer';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
-import { noFailuresText } from '../wording';
+import { WaysOfFailing } from '../ways/WaysOfFailing';
+import { STORED_FAILURES } from '../ways/waysWording';
+import { noFailuresText, plural } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
 import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
 import { useRunActivity } from './useRunActivity';
@@ -116,13 +118,20 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
         )}
         {tab === 'failures' && (
           <>
-            <h2>Failures</h2>
+            {failures.length === 0 && <h2>Failures</h2>}
             {failures.length === 0 && <p className="muted">{noFailuresText({ live, headline: properties.page?.headline })}</p>}
             <FirstFailingSeed runId={run.id} seed={firstFailingSeed} />
-            <ul>
+            {(failures.length > 0 || run.state === 'failed') && (
+              <ErrorBoundary label="Ways of failing">
+                <WaysOfFailing runId={run.id} live={live} />
+              </ErrorBoundary>
+            )}
+            {failures.length > 0 && <h2>{STORED_FAILURES}</h2>}
+            <ul className="stored-failures">
               {failures.map((f) => (
                 <li key={f.id}>
-                  <Link to={`/failures/${f.id}`}>{f.message}</Link> <span className="muted">({f.shrunk_len} steps)</span>
+                  <Link to={`/failures/${f.id}`}>{f.message}</Link>
+                  {f.shrunk_len > 0 && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
                 </li>
               ))}
             </ul>

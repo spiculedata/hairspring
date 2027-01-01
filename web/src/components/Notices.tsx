@@ -16,7 +16,7 @@ export function Loading({ what, title }: { what: string; title?: string }) {
 }
 
 /** What a page shows when the thing it is about is not there: what is missing, why that may be, and where to go next. */
-export function NotFound({ what }: { what: 'run' | 'trial' | 'failure' | 'page' }) {
+export function NotFound({ what }: { what: 'run' | 'trial' | 'failure' | 'target' | 'page' }) {
   return (
     <>
       <h1>{`No such ${what}`}</h1>
@@ -24,7 +24,7 @@ export function NotFound({ what }: { what: 'run' | 'trial' | 'failure' | 'page' 
         {what === 'page' ? (
           <>There is no page at this address. Check the address, or go to <Link to="/runs">Runs</Link>.</>
         ) : (
-          <>{`This ${what} does not exist here. It may have been removed.`} Go back to <Link to="/runs">Runs</Link>.</>
+          <>{`This ${what} does not exist here. It may have been removed.`} Go back to {what === 'target' ? <Link to="/targets">Targets</Link> : <Link to="/runs">Runs</Link>}.</>
         )}
       </p>
     </>

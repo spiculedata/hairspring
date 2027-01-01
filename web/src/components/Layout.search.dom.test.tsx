@@ -94,6 +94,15 @@ describe('the focus of a keyboard reader inside the open menu', () => {
     expect(document.activeElement).toBe(menu);
   });
 
+  it('closes, and goes to the page, when the link is to the page that is open', async () => {
+    const { menu } = await opened();
+    const here = screen.getByRole('link', { name: 'Overview' });
+    here.focus();
+    fireEvent.click(here);
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
   it('goes to the new page when a link of the menu is followed', async () => {
     const { rerender } = await opened();
     rerender(<Layout path="/targets"><p>targets</p></Layout>);

@@ -33,7 +33,12 @@ export const notFinished = (sides: readonly SideName[]): string =>
 
 // ---- Inputs ----
 export const INPUTS_TITLE = 'Were the inputs the same?';
-export const inputsDiffer = (what: readonly string[]): string => `The inputs differ: the two runs have a different ${what.join(' and a different ')}.`;
+export function inputsDiffer(what: readonly string[]): string {
+  const named = what.filter((k) => k !== 'faults');
+  const different = named.length === 0 ? [] : [`the two runs have a different ${named.join(' and a different ')}`];
+  const faults = what.includes('faults') ? ['one of the runs left out the faults between its services'] : [];
+  return `The inputs differ: ${[...different, ...faults].join(', and ')}.`;
+}
 export const INPUTS_UNKNOWN =
   'It is not known whether these runs had the same inputs. The target name and the backend match, but the server does not say whether the program, its settings and the machine were the same.';
 export const CANNOT_TELL_MEANING =

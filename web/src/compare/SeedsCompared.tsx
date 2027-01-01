@@ -16,8 +16,8 @@ const TEXT_CHARS = 80;
 const DIGITS = /^\d{1,20}$/;
 
 type Shown = Match | 'all';
-const MARKS = { failed: classMark('violation'), did_not_fail: classMark('pass'), no_result: classMark('inconclusive') } as const;
-const CLASSES = { failed: 'class-violation', did_not_fail: 'class-pass', no_result: 'class-inconclusive' } as const;
+const MARKS = { failed: classMark('violation'), did_not_fail: classMark('pass'), not_counted: classMark('excluded'), no_result: classMark('inconclusive') } as const;
+const CLASSES = { failed: 'class-violation', did_not_fail: 'class-pass', not_counted: 'class-excluded', no_result: 'class-inconclusive' } as const;
 
 /** What the trial said about its failure: the properties it failed, or its own text when it names none. */
 function Detail({ trial }: { trial: TrialRow }) {
@@ -40,10 +40,11 @@ function Detail({ trial }: { trial: TrialRow }) {
 function ResultCell({ runId, trial }: { runId: string; trial: TrialRow | undefined }) {
   if (trial === undefined) return <td className="muted">{w.NO_ROW}</td>;
   const result = seedResult(trial);
+  const look = result === 'did_not_fail' && trial.class === 'excluded' ? 'not_counted' : result;
   const to = trialPath(runId, trial.seq);
   return (
     <td>
-      <span aria-hidden="true" className={CLASSES[result]}>{`${MARKS[result]} `}</span>
+      <span aria-hidden="true" className={CLASSES[look]}>{`${MARKS[look]} `}</span>
       {to === undefined ? w.resultLabel[result] : <Link to={to}>{w.resultLabel[result]}</Link>}
       <Detail trial={trial} />
     </td>

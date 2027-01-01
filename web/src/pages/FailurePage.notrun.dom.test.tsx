@@ -42,7 +42,9 @@ describe('FailurePage replay that ran nothing', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
     render(<FailurePage id="f_abc" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
-    expect(await screen.findByText(/shows nothing either way: the seed gave no answer/)).toBeTruthy();
+    expect(await screen.findByText('No answer')).toBeTruthy();
+    expect(document.body.textContent).toContain('the seed gave no answer');
+    expect(document.body.textContent).toContain('says nothing about the failure');
     expect(screen.queryByText(/Did not fail on replay/)).toBeNull();
   });
 
@@ -53,10 +55,11 @@ describe('FailurePage replay that ran nothing', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
     render(<FailurePage id="f_abc" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
-    const line = await screen.findByText(/Failed on replay, but not as recorded: the seed failed in another way/);
-    expect(line.textContent).toContain('does not show the bug is fixed');
+    expect(await screen.findByText('Failed in another way')).toBeTruthy();
+    expect(document.body.textContent).toContain(how);
+    expect(document.body.textContent).toContain('does not show that the recorded one is fixed');
     expect(screen.queryByText(/Did not fail on replay/)).toBeNull();
-    expect(screen.queryByText(/shows nothing either way/)).toBeNull();
+    expect(screen.queryByText('No answer')).toBeNull();
   });
 
   it('still shows the replayed steps when the replay ran', async () => {

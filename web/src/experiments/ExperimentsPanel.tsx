@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import { ErrorLine } from '../components/ErrorLine';
+import { GuestText } from '../components/GuestText';
+import type { ExecLimits } from '../me';
+import { branchesApi } from '../savedPoint/branches';
+import { usePolling } from '../usePolling';
+import { ExperimentForm } from './ExperimentForm';
+import { ExperimentItem } from './ExperimentItem';
+import './experiments.css';
+import { experimentsApi, MAX_LISTED, type StartExperiment } from './experimentsApi';
+import * as w from './experimentWording';
+
+const LONG_MS = 3_600_000;
+
+interface Props {
+  readonly runId: string;
+  readonly trial: number;
+  /** What the server allows. Without it there is no panel: see `execAccess`. */
+  readonly limits: ExecLimits;
+}
+
+/** Experiments with one trial: the form that starts one, and the records of those made. For an admin of a server that has them switched on. */
+export function ExperimentsPanel({ runId, trial, limits }: Props) {
+  const points = usePolling(() => branchesApi.points(runId), LONG_MS, () => true);
+  const list = usePolling(() => experimentsApi.list(runId), LONG_MS, () => true);
+  const [started, setStarted] = useState<string>();
+  const here = list.data?.experiments.filter((e) => e.trial === trial) ?? [];
+  const unreadable = list.data?.unreadable ?? 0;
+  const start = async (body: StartExperiment) => {
+    try {
+      setStarted((await experimentsApi.start(runId, body)).id);
+    } finally {
+      // After a failure too: the answer can be lost when the server has started it.
+      list.reload();
+    }
+  };
+  // When the question about the trial cannot be answered the form is offered, and the server decides.
+  const isAsked = points.data !== undefined || points.error !== undefined;
+  return (
+    <section aria-labelledby="experiments-title" className="experiments">
+      <h2 id="experiments-title" tabIndex={-1}>{w.TITLE}</h2>
+      <p>{w.LEAD}</p>
+      <p className="muted">{w.RECORD_NOTE}</p>
+      {points.error !== undefined && points.data === undefined && <ErrorLine message={points.error} />}
+      {list.data?.enabled === false ? (
+        <p className="note">{w.NOT_ENABLED}</p>
+      ) : points.data?.available === false ? (
+        <p className="note">
+          {w.CANNOT_USE} <GuestText text={points.data.why_not ?? ''} />
+        </p>
+      ) : isAsked ? (
+        <details className="experiment-new">
+          <summary>{w.FORM_SUMMARY}</summary>
+          <ExperimentForm trial={trial} limits={limits} start={start} />
+        </details>
+      ) : (
+        <p className="muted">{w.CHECKING}</p>
+      )}
+      {list.error !== undefined && <ErrorLine message={list.error} />}
+      {unreadable > 0 && <p className="note">{w.notRead(unreadable)}</p>}
+      {list.data !== undefined && list.error === undefined && unreadable === 0 && here.length === 0 && <p className="muted">{w.NONE}</p>}
+      {here.length > 0 && (
+        <ul className="experiment-list" aria-label={w.LIST_LABEL}>
+          {here.map((e) => (
+            <ExperimentItem key={e.id} listed={e} isNew={e.id === started} onEnded={list.reload} />
+          ))}
+        </ul>
+      )}
+      {(list.data?.experiments.length ?? 0) + unreadable >= MAX_LISTED && <p className="muted">{w.LIST_CUT}</p>}
+      <p className="muted">{w.keptFor(limits.answer_kept_secs)}</p>
+    </section>
+  );
+}

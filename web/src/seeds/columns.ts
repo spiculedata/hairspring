@@ -17,7 +17,7 @@ export const FLEXIBLE_MIN_PX = 200;
 export const COLUMN_WIDTHS_PX: Readonly<Partial<Record<ColumnKey, number>>> = {
   seq: 72,
   seed: 168,
-  verdict: 176,
+  verdict: 192,
   fp: 112,
   ops: 64,
   ms: 64,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Mark } from '../brand/Mark';
 import { START_PATH, navigate } from '../router';
 import { SearchBox } from '../search/SearchBox';
@@ -80,6 +80,13 @@ export function Layout({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
+  // A link to the page that is open changes no path, so the effect above does not see it.
+  const closeHere = (e: MouseEvent) => {
+    const link = e.target instanceof Element ? e.target.closest('a') : null;
+    if (!menuOpen || link?.getAttribute('href') !== path) return;
+    setMenuOpen(false);
+    main.current?.focus({ preventScroll: true });
+  };
   return (
     <>
       <a className="skip-link" href="#main">
@@ -117,7 +124,7 @@ export function Layout({
         {announcement}
       </div>
       <div className="frame">
-        <div className={menuOpen ? 'rail rail-open' : 'rail'} id="main-nav" ref={rail}>
+        <div className={menuOpen ? 'rail rail-open' : 'rail'} id="main-nav" ref={rail} onClick={closeHere}>
           <nav className="sidenav" aria-label="Main">
             <Link to={START_PATH} className="button nav-start" current={path === START_PATH}>
               Start a run
