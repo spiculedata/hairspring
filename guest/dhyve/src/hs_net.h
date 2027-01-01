@@ -8,13 +8,24 @@
 #ifndef HS_NET_H
 #define HS_NET_H
 
+#include <stdint.h>
 #include <sys/types.h>
 
 int hs_net_bridge(int network);
 /* Makes the cable of service m on network n and puts its far end, named eth<index>, in the network namespace of pid. */
 int hs_net_cable(int network, int service, int index, pid_t pid);
-/* Takes the bridge's end of a cable up or down. Down is a cut link: both ends lose their carrier. */
+/* Cuts a cable or heals it: its end is taken out of the bridge, so that nothing passes either way, or put back. A new cable
+ * must be healed once, when the service's end is up: the kernel may take a second to use it otherwise. Both act at once, and
+ * the service still sees its cable, as with a switch that fails far away. Other ways were tried in QEMU and do not hold: with the interface
+ * down, the bridge hears late that it is back (cuts of 5 ms to 1 s ran together into one of 2.8 s); a port that is set to
+ * `blocking` is opened again by the bridge at once, and one set to `disabled` when the news of a new cable reaches it. Fails with ENODEV when
+ * there is no such cable. */
 int hs_net_cable_set(int network, int service, int up);
+/* What happens to packets on their way to the service (not to those that it sends): each comes delay_us later, and of a thousand about
+ * `permille` are dropped, chosen by `seed` alone. Both 0 is a cable as it was. Packets that are under way when this changes still arrive, so those
+ * sent after the end of a delay can overtake them. ENODEV as above. Needs sch_netem of a kernel of 6.7 or later: an older one would
+ * drop packets by its own random numbers. */
+int hs_net_cable_shape(int network, int service, uint32_t delay_us, uint32_t permille, uint64_t seed);
 /* Removes a cable, both ends, at once (without waiting for the service's namespace to go). */
 int hs_net_cable_remove(int network, int service);
 /* In the service: gives eth<index> its address and takes it up. */

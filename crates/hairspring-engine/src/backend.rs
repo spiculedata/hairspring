@@ -66,6 +66,9 @@ pub struct RunRequest {
     pub finding_sink: Option<FindingSink>,
     /// Told of every trial and finding as it is judged, by every backend that stores trial rows (see [`crate::judged`]).
     pub judged_sink: Option<JudgedSink>,
+    /// The target's faults are left out of this run, and all else stays as it is: to see whether a finding needs them. Such a
+    /// run counts in no rate.
+    pub without_faults: bool,
     /// Set for a run that starts its seeds at a chosen moment of an earlier trial (see [`crate::branch`]).
     pub branch: Option<BranchRequest>,
 }
@@ -79,6 +82,7 @@ impl RunRequest {
             mode: RunMode::Search,
             finding_sink: None,
             judged_sink: None,
+            without_faults: false,
             branch: None,
         }
     }
@@ -96,6 +100,12 @@ impl RunRequest {
     }
     pub fn with_mode(self, mode: RunMode) -> Self {
         RunRequest { mode, ..self }
+    }
+    pub fn leaving_out_faults(self, without_faults: bool) -> Self {
+        RunRequest {
+            without_faults,
+            ..self
+        }
     }
     pub fn with_finding_sink(self, sink: FindingSink) -> Self {
         RunRequest {

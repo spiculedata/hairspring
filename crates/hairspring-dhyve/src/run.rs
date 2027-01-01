@@ -5,10 +5,11 @@
 //! A target with a `rootfs` runs a user's program: the image built from its tree replaces the guest image, and each trial
 //! is judged from the program's framed output. A target with none runs the program built into the guest image.
 use crate::branch::{took_seed, NoPoint, Walk, Way};
+use crate::compose_faults::AskTally;
 use crate::compose_judge::Project;
 use crate::ending::Ending;
 use crate::error::InfraError;
-use crate::fwcfg::{Inputs, GUEST_JOB};
+use crate::fwcfg::Inputs;
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::ready_seed::SeedTally;
@@ -312,10 +313,19 @@ fn build_image(
     session: &Session,
     kind: &TargetKind,
     ready: bool,
+    without_faults: bool,
 ) -> Result<Option<UserRun>, InfraError> {
     match kind {
-        TargetKind::Compose { pack, .. } => {
-            set_up_compose(session, pack, kind.branch_points()).map(Some)
+        TargetKind::Compose { pack, faults, .. } => {
+            let branch_points = kind.branch_points();
+            set_up_compose(
+                session,
+                pack,
+                branch_points,
+                faults.as_ref(),
+                without_faults,
+            )
+            .map(Some)
         }
         TargetKind::Process {
             command,
@@ -364,24 +374,7 @@ pub(crate) struct Machine {
     pub user: Option<UserRun>,
     /// The program is saved once it says `ready`.
     pub ready: bool,
-    /// The launcher looks at its seed again while the program runs.
-    pub branch_points: bool,
     pub timeout_secs: u64,
-}
-
-impl Machine {
-    /// What a VM of this target is given for `seed`, when it starts where every seed starts.
-    pub(crate) fn inputs(&self, seed: u64) -> Inputs {
-        first_inputs(self.branch_points, seed)
-    }
-}
-
-fn first_inputs(branch_points: bool, seed: u64) -> Inputs {
-    let inputs = Inputs::new(seed, GUEST_JOB);
-    match branch_points {
-        true => inputs.with_look(0),
-        false => inputs,
-    }
 }
 
 /// Why a target could not be made ready. No VM was started.
@@ -393,10 +386,12 @@ pub(crate) enum NotSetUp {
     Failed(String),
 }
 
-/// Makes `spec` ready. `building` is called before the image is built, which can take a minute; `false` stops.
+/// Makes `spec` ready. `without_faults` leaves the target's faults out, and everything else as it is with them. `building` is called
+/// before the image is built, which can take a minute; `false` stops.
 pub(crate) fn set_up_target(
     session: &Session,
     spec: &TargetSpec,
+    without_faults: bool,
     building: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Machine, NotSetUp> {
     // The target's `hang_is_violation` is not passed on: a trial with no exit report before its cap is inconclusive here,
@@ -451,14 +446,16 @@ pub(crate) fn set_up_target(
             return Err(NotSetUp::Stopped);
         }
     }
-    let user =
-        build_image(session, &spec.kind, ready).map_err(|e| NotSetUp::Failed(e.to_string()))?;
+    let user = build_image(session, &spec.kind, ready, without_faults)
+        .map_err(|e| NotSetUp::Failed(e.to_string()))?;
     let base = user.as_ref().map_or(session, |u| &u.session);
     Ok(Machine {
-        session: base.with_trial_cap(Duration::from_secs(timeout_secs)),
+        session: Session {
+            branch_points: spec.kind.branch_points(),
+            ..base.with_trial_cap(Duration::from_secs(timeout_secs))
+        },
         user,
         ready,
-        branch_points: spec.kind.branch_points(),
         timeout_secs,
     })
 }
@@ -489,7 +486,7 @@ pub(crate) fn run_trials(
         }
     }
     let mut stopped = None;
-    let machine = set_up_target(session, spec, &mut |text| {
+    let machine = set_up_target(session, spec, req.without_faults, &mut |text| {
         stopped = report_set_up(req, started, progress, text, None);
         stopped.is_none()
     });
@@ -525,6 +522,7 @@ fn run_prepared(
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> RunOutcome {
     let mut seeds = SeedTally::default();
+    let mut asks = AskTally::default();
     let mut saved_point = None;
     let outcome = run_loop(
         session,
@@ -536,6 +534,7 @@ fn run_prepared(
         started,
         progress,
         &mut seeds,
+        &mut asks,
         &mut saved_point,
     );
     let outcome = RunOutcome {
@@ -552,6 +551,7 @@ fn run_prepared(
         None if outcome.failure.is_some() && !notices.is_empty() => notices_beside(notices),
         None => Vec::new(),
     };
+    new.extend(asks.warning());
     new.extend(devices.map(String::from));
     let mut warnings = outcome.warnings.clone();
     for text in new {
@@ -659,10 +659,15 @@ fn input_with(
         ..crate::input_id::gather_context(session)
     };
     let more = session.project.as_ref().map_or_else(Vec::new, |project| {
-        vec![
+        let faults = project.faults.as_ref();
+        [
             ("pack_sha256", project.pack_sha256.clone()),
             ("compose_image_sha256", project.base_sha256.clone()),
         ]
+        .into_iter()
+        // Only with faults, so that they change no other id.
+        .chain(faults.map(|f| ("faults", f.settings_text())))
+        .collect()
     });
     crate::input_id::compute_all(&session.host, &context, ready, more)
 }
@@ -699,12 +704,19 @@ fn run_loop(
     started: Instant,
     progress: &mut dyn FnMut(Progress) -> bool,
     seeds: &mut SeedTally,
+    asks: &mut AskTally,
     saved_point: &mut Option<SavedPoint>,
 ) -> RunOutcome {
-    let tally = Tally::default();
+    let mut tally = Tally::default();
+    if req.without_faults {
+        tally.records = Records::in_no_rate();
+    }
     // A branch starts from the machine its first run made ready, so it is made ready under that run's seed.
     let first_seed = req.branch.as_ref().map_or(req.seed, |b| b.run_seed);
-    let inputs = first_inputs(spec.kind.branch_points(), first_seed);
+    let inputs = match session.inputs_before_the_save(first_seed) {
+        Ok(inputs) => inputs,
+        Err(e) => return tally.errored(e.to_string(), started),
+    };
     let ready = session.ready_timeout_secs().is_some();
     // Before any VM starts: what the run executes is named once, so that two runs of a seed can be told apart.
     let input = input_with(session, ready, user.and_then(UserRun::image_sha256));
@@ -731,6 +743,9 @@ fn run_loop(
             None => READY_ONCE_NOTE,
         };
         session.say(note.to_string());
+    }
+    if let Some(faults) = session.project.as_ref().and_then(|p| p.faults.as_ref()) {
+        session.say(faults.note());
     }
     let store = crate::kept::Store::for_run(session, &input);
     let found = match store.as_ref().map(|s| s.find(session, inputs)).transpose() {
@@ -864,7 +879,6 @@ fn run_loop(
             session,
             prepared: &prepared,
             request,
-            inputs,
             judge: &judge,
             say: &mut say,
         };
@@ -876,7 +890,7 @@ fn run_loop(
                 if let Some(ask) = &request.ask {
                     let going_on = say("running the command from the point");
                     let answer = match going_on {
-                        true => crate::ask::answer(&reached, inputs, ask),
+                        true => crate::ask::answer(&reached, ask),
                         false => Err(NoPoint::Cancelled),
                     };
                     drop(saves);
@@ -939,6 +953,7 @@ fn run_loop(
         failures: Vec::new(),
         streak: InfraStreak::default(),
         seeds,
+        asks,
         held,
         trials_started: Instant::now(),
         wall: Duration::from_secs(budget.wall_secs),
@@ -952,13 +967,13 @@ fn run_loop(
         Some((p, _)) => SeedStart {
             session: &p.session,
             prepared: &p.base,
-            inputs: inputs.with_look(p.next_look()),
+            look: Some(p.next_look()),
             limit: Some(p.limit),
         },
         None => SeedStart {
             session,
             prepared: &prepared,
-            inputs,
+            look: None,
             limit: None,
         },
     };
@@ -979,7 +994,10 @@ fn run_loop(
         ordinal += seeds.len() as u64;
         if let [seed] = seeds[..] {
             let mut began = Instant::now();
-            let inputs = start.inputs.with_seed(seed);
+            let inputs = match start.inputs(seed) {
+                Ok(inputs) => inputs,
+                Err(e) => return count.tally.errored(e.to_string(), started),
+            };
             let first = match &from_point {
                 Some((p, _)) => {
                     p.session
@@ -1049,7 +1067,11 @@ fn count_group(
 ) -> Option<Stop> {
     let session = count.session;
     let group_began = Instant::now();
-    let all: Vec<Inputs> = seeds.iter().map(|s| start.inputs.with_seed(*s)).collect();
+    let all: Result<Vec<Inputs>, InfraError> = seeds.iter().map(|s| start.inputs(*s)).collect();
+    let all = match all {
+        Ok(all) => all,
+        Err(e) => return count.errored(e.to_string()),
+    };
     let mut left = Uncounted {
         session,
         runs: session.restore_group(start.prepared, first, &all).into(),
@@ -1153,6 +1175,7 @@ struct Count<'a> {
     failures: Vec<FailureReport>,
     streak: InfraStreak,
     seeds: &'a mut SeedTally,
+    asks: &'a mut AskTally,
     held: Option<crate::kept::InUse<'a>>,
     trials_started: Instant,
     wall: Duration,
@@ -1290,6 +1313,11 @@ impl Count<'_> {
         if self.ready && self.session.project.is_none() {
             self.seeds.add(&judged, trial.serial.as_ref());
         }
+        let project = self.session.project.as_ref();
+        let faults = project.and_then(|p| p.faults.as_ref());
+        if let (Some(faults), Some(serial)) = (faults, trial.serial.as_ref()) {
+            self.asks.add(&judged, faults, serial);
+        }
         let (kind, reason) = reported(&judged.verdict);
         let evidence = Evidence {
             judged: &judged,
@@ -1330,7 +1358,7 @@ impl Count<'_> {
                     params.extend(end.params());
                 }
                 let of_seed = project.map_or_else(Vec::new, |p| {
-                    p.bundle_params(trial.serial.as_ref(), &judged)
+                    p.bundle_params(trial.serial.as_ref(), seed, &judged)
                 });
                 let failed = failure(self.spec, seed, message, self.checkpoint, &params, of_seed);
                 // The finding goes to the caller now, before another VM starts: an interrupt or a crash later cannot lose it.

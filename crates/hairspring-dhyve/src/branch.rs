@@ -12,7 +12,6 @@ use crate::ckptmeta::has_register_area;
 use crate::compose_log::frame_of;
 use crate::error::{InfraError, InfraKind};
 use crate::frames;
-use crate::fwcfg::Inputs;
 use crate::host::Timings;
 use crate::judge::Judged;
 use crate::layout::RunPaths;
@@ -159,7 +158,6 @@ pub(crate) struct Walk<'a> {
     pub session: &'a Session,
     pub prepared: &'a Prepared,
     pub request: &'a BranchRequest,
-    pub inputs: Inputs,
     pub judge: Judge<'a>,
     /// Says what is being done; false ends the run.
     pub say: &'a mut dyn FnMut(&str) -> bool,
@@ -196,7 +194,7 @@ impl Walk<'_> {
                 ..stops.clone()
             };
             // The repeat, the stop and the run on from it all have the number the trial itself had, so that they equal it.
-            let inputs = self.inputs.with_seed(step.seed).with_look(i as u64);
+            let inputs = self.session.inputs_of(step.seed)?.with_look(i as u64);
             self.go("repeating the trial")?;
             let files = RunFiles::before(&level, &base, run)?;
             let trial = level.restore_stop_trial(&base, run, inputs, limit)?;

@@ -6,7 +6,7 @@
 //! answers the request is stored as an error ([`gate`]), so a worker that does not know branches cannot pass plain seeds
 //! off as a branch.
 use crate::types::{JobPayload, StartRun};
-use crate::{sanitize, Result, Service, ServiceError, MAX_EVENTS};
+use crate::{sanitize, Apart, Result, Service, ServiceError, MAX_EVENTS};
 use hairspring_core::point::{saved_point_hash, saved_run_identity, SavedStep, SAVED_RUN_SCHEME};
 use hairspring_engine::ask::Ask;
 use hairspring_engine::branch::{
@@ -327,7 +327,7 @@ impl Service {
             &start,
             RunMode::Sweep,
             true,
-            Some(request.clone()),
+            Apart::FromAPoint(request.clone()),
             link,
         )
     }
@@ -850,7 +850,7 @@ mod tests {
             budget: None,
         };
         let refuse = |_: &RunRecord| Err(rejected(&TreeRejection::BranchCap));
-        let made = svc.queue_run(&engine, &start, RunMode::Sweep, true, None, refuse);
+        let made = svc.queue_run(&engine, &start, RunMode::Sweep, true, Apart::No, refuse);
         assert!(made.unwrap_err().to_string().contains("branch runs"));
         assert_eq!(store.queued_job_count().unwrap(), 0);
         assert_eq!(store.list_runs(9).unwrap()[0].state, RunState::Error);

@@ -3,6 +3,7 @@
 mod common;
 use common::{quick, tiny_bounds, Rig};
 use hairspring_core::bundle::Bundle;
+use hairspring_core::faults::FaultKind;
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
@@ -12,6 +13,7 @@ use hairspring_engine::confirm::{CheckKind, CheckStatus, ConfirmRequest};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
+use hairspring_props::TrialDigest;
 
 /// What the guest image for Compose projects holds: `init`'s own text and the supervisor's.
 const BASE: &[u8] = b"busybox init HS_READY_FILE supervisor HS_SVC_FAIL end";
@@ -39,6 +41,7 @@ fn shop_with(name: &str, pack: &TestPack) -> Shop {
             trial_timeout_secs: Some(2),
             ready_timeout_secs: None,
             branch_points: false,
+            faults: None,
         },
         budget: Budget::default(),
     };
@@ -314,6 +317,118 @@ fn the_input_id_changes_with_the_pack_and_with_the_guest_image() {
     assert_ne!(input_id(&shop), second);
 }
 
+fn faults_of(table: &str) -> hairspring_engine::fault_config::Faults {
+    let text = format!(
+        "[target.shop]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"x\"\n[target.shop.faults]\n{table}\n"
+    );
+    let config = hairspring_engine::config::Config::parse(&text).unwrap();
+    config.targets["shop"].kind.faults().unwrap().clone()
+}
+
+fn with_faults(mut shop: Shop, table: &str) -> Shop {
+    if let TargetKind::Compose { faults, .. } = &mut shop.spec.kind {
+        *faults = Some(faults_of(table));
+    }
+    let base = [BASE, b" faults-ask"].concat();
+    std::fs::write(shop.rig.root.join("img/compose"), base).unwrap();
+    // A guest that does not say that it started the test shows no pass, whatever it says of its faults.
+    shop.rig.events(&["HS_SVC 2 check"]);
+    shop
+}
+
+fn faults_given(shop: &Shop) -> Vec<String> {
+    let text = std::fs::read_to_string(shop.rig.fake.join("faults.log")).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+#[test]
+fn each_seed_gets_its_own_faults_and_the_same_ones_every_time() {
+    let shop = with_faults(shop("cb-faults"), "level = \"high\"");
+    let backend = shop.backend();
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 3);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    let first = faults_given(&shop);
+    assert_eq!(first.len(), 3, "one for each trial: {first:?}");
+    assert!(first[0].starts_with("seed=100 hs-faults 1|run 5000000000 test|fault 1 "));
+    assert_ne!(first[0][8..], first[1][8..]);
+    let image = shop.rig.user_image();
+    assert!(
+        image.iter().any(|l| l == "hs/faults: schedule\\x0a"),
+        "{image:?}"
+    );
+    let said = backend.notices().join("\n");
+    assert!(
+        said.contains("faults are on (experimental): level=high kinds=restart,pause,cut"),
+        "{said}"
+    );
+    // The plan and what became of it are in the trial's kept output.
+    let output = out.trial_log[0].output.as_deref().unwrap();
+    let output: serde_json::Value = serde_json::from_str(output).unwrap();
+    let planned = output["faults"]["planned"].as_array().unwrap().len();
+    assert!(planned >= 1);
+    let events = output["events"]["list"].as_array().unwrap();
+    assert_eq!(events.len(), 2 * planned + 2);
+    assert_eq!(events[0]["kind"], "go");
+    let services = ["db", "web"];
+    assert!(services.contains(&events[1]["service"].as_str().unwrap()));
+    shop.rig.reset();
+    shop.run(3);
+    assert_eq!(faults_given(&shop), first);
+}
+
+#[test]
+fn a_finding_names_its_faults_and_a_guest_that_ignores_them_is_an_error() {
+    let shop = with_faults(shop("cb-faults-found"), "level = \"low\"");
+    shop.rig.modes(&["user", "user exit=1"]);
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    let params = params(&out);
+    assert!(
+        params["faults"].starts_with("level=low kinds="),
+        "{params:?}"
+    );
+    assert!(params["fault.1"].contains("; over at "), "{params:?}");
+    shop.rig.reset();
+    shop.rig.modes(&["user no_faults", "user no_faults"]);
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Error);
+    assert!(out.failure.is_none());
+    assert!(out
+        .error
+        .unwrap()
+        .contains("carried out its faults: it never began"));
+}
+
+/// The kinds of the events that the first trial of `out` kept.
+fn kinds_kept(out: &RunOutcome) -> Vec<String> {
+    let output = out.trial_log[0].output.as_deref().unwrap();
+    let output: serde_json::Value = serde_json::from_str(output).unwrap();
+    let events = output["events"]["list"].as_array().unwrap();
+    let kind = |e: &serde_json::Value| e["kind"].as_str().unwrap().to_string();
+    events.iter().map(kind).collect()
+}
+
+#[test]
+fn a_run_with_any_kind_of_fault_can_pass_and_can_find_something() {
+    for kind in FaultKind::ALL {
+        let word = kind.as_str();
+        let table = format!("level = \"high\"\nkinds = [\"{word}\"]");
+        let shop = with_faults(shop(&format!("cb-kind-{word}")), &table);
+        let begins = match kind {
+            FaultKind::Kill | FaultKind::Restart => "stop",
+            _ => word,
+        };
+        let out = shop.run(1);
+        assert_eq!(out.status, RunStatus::Passed, "{word}: {:?}", out.error);
+        assert!(kinds_kept(&out).iter().any(|k| k == begins), "{word}");
+        shop.rig.reset();
+        shop.rig.modes(&["user", "user exit=1"]);
+        let out = shop.run(1);
+        assert_eq!(out.status, RunStatus::Failed, "{word}: {:?}", out.error);
+        assert!(params(&out)["fault.1"].contains(word), "{word}");
+    }
+}
+
 /// Free memory for several guests, and what a machine that is set up says of itself.
 fn known_host(rig: &Rig) {
     let module = rig.root.join("vmm.ko");
@@ -523,6 +638,128 @@ fn a_seed_without_an_end_that_can_be_believed_is_an_error_whatever_its_services_
 }
 
 #[test]
+fn a_run_whose_test_never_asks_for_its_faults_says_so_beside_the_result() {
+    let table = "level = \"high\"\nstart = \"asked\"";
+    let shop = with_faults(shop("cb-faults-asked"), table);
+    shop.rig.modes(&["user", "user", "user no_faults"]);
+    let out = shop.run(2);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(faults_given(&shop)[0].contains("run 5000000000 asked|fault 1 "));
+    let output: serde_json::Value =
+        serde_json::from_str(out.trial_log[0].output.as_deref().unwrap()).unwrap();
+    assert_eq!(output["faults"]["start"], "asked");
+    let [warning] = &out.warnings[..] else {
+        panic!("{:?}", out.warnings);
+    };
+    assert!(
+        warning.starts_with("In 1 of 2 trials there were NO faults"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_run_whose_test_asks_for_quiet_can_pass_and_can_find_something() {
+    let shop = with_faults(
+        shop("cb-faults-quiet"),
+        "level = \"high\"\nstart = \"asked\"",
+    );
+    // The stand-in says nothing of the faults here: the test has its quiet time before the first of them.
+    shop.rig.events(&[
+        "HS_SVC 2 check",
+        "HS_EVENT 1 1000000000 go - -",
+        "HS_EVENT 2 1000000100 quiet - -",
+    ]);
+    shop.rig.modes(&["user", "user no_faults"]);
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert_eq!(kinds_kept(&out), ["go", "quiet"]);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    shop.rig.reset();
+    shop.rig.modes(&["user", "user no_faults exit=1"]);
+    let out = shop.run(1);
+    assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
+    assert_eq!(params(&out)["faults_quiet"], "0.000 s to the end");
+}
+
+#[test]
+fn faults_change_the_input_id_and_a_target_without_them_has_nothing_of_them() {
+    let mut shop = with_faults(shop("cb-faults-id"), "level = \"low\"");
+    let mut id_with = |table: Option<&str>| {
+        shop.rig.reset();
+        if let TargetKind::Compose { faults, .. } = &mut shop.spec.kind {
+            *faults = table.map(faults_of);
+        }
+        let id = input_id(&shop);
+        (id, faults_given(&shop).len(), shop.rig.user_image())
+    };
+    let (none, given, image) = id_with(None);
+    assert_eq!(given, 0);
+    assert!(!image.iter().any(|l| l.contains("hs/faults")), "{image:?}");
+    let (low, given, _) = id_with(Some("level = \"low\""));
+    assert_eq!(given, 1);
+    let (high, ..) = id_with(Some("level = \"high\""));
+    assert!(none != low && low != high && none != high);
+    assert_eq!(id_with(Some("level = \"low\"")).0, low);
+}
+
+#[test]
+fn faults_are_refused_with_a_guest_image_that_cannot_carry_them_out() {
+    let shop = with_faults(shop("cb-faults-image"), "level = \"low\"");
+    std::fs::write(shop.rig.root.join("img/compose"), BASE).unwrap();
+    assert!(shop.error().contains("cannot carry out faults"));
+    let unknown = "level = \"low\"\n[target.shop.faults.services]\nnobody = \"low\"";
+    let shop = with_faults(shop, unknown);
+    assert!(shop.error().contains("a service there isn't"));
+    assert!(shop.rig.starts().is_empty(), "no VM was started");
+}
+
+#[test]
+fn a_run_without_its_faults_changes_nothing_but_the_schedule() {
+    let shop = with_faults(shop("cb-faults-out"), "level = \"high\"");
+    let run = |without: bool| {
+        shop.rig.reset();
+        let backend = shop.backend();
+        let request = RunRequest::new("shop", 100).leaving_out_faults(without);
+        let out = shop.run_as(&backend, request, 1);
+        let said = backend.notices().join("\n");
+        let id = said
+            .lines()
+            .find(|l| l.contains("input"))
+            .unwrap_or_default();
+        (
+            out,
+            id.to_string(),
+            said.clone(),
+            faults_given(&shop),
+            shop.rig.user_image(),
+        )
+    };
+    let (with, id, _, given, image) = run(false);
+    let (without, id_without, said, given_without, image_without) = run(true);
+    assert_eq!(
+        (with.status, without.status),
+        (RunStatus::Passed, RunStatus::Passed)
+    );
+    assert!(
+        !id.is_empty() && id == id_without,
+        "the same input, so the same save"
+    );
+    assert_eq!(image, image_without);
+    assert!(given[0].contains("|fault 1 "));
+    assert_eq!(
+        given_without,
+        ["seed=100 hs-faults 1|run 5000000000 test|end 0"]
+    );
+    assert!(said.contains("leaves the target's faults out"), "{said}");
+    let row = &without.trial_log[0];
+    let digest = TrialDigest::decode(&row.digest).unwrap();
+    assert!(digest.flags.excluded, "it counts in no rate");
+    assert!(digest.entries.is_empty() && row.catalog.is_empty());
+    let output: serde_json::Value = serde_json::from_str(row.output.as_deref().unwrap()).unwrap();
+    assert_eq!(output["faults"]["planned"], serde_json::json!([]));
+}
+
+#[test]
 fn services_that_began_before_their_machine_was_set_up_are_started_again() {
     let shop = shop("cb-early");
     shop.rig.modes(&["user began_early", "user", "user"]);
@@ -706,4 +943,239 @@ fn a_projects_seed_from_the_point_is_run_once_more_after_a_wrong_stop() {
         let start = format!("seed={seed} from=400000 look=1 ");
         assert!(line.starts_with(&start), "{line}");
     }
+}
+
+#[test]
+fn a_projects_seed_from_the_point_has_no_third_go() {
+    let (shop, request) = branching("cb-branch-twice", PointAt::Branches(5000));
+    let (good, bad) = ("timeline exit_odd", "timeline exit_odd wrong_stop");
+    from_now(&shop, &["user timeline", good, good, good, bad, bad, good]);
+    let before = shop.rig.trials().len();
+    let out = branch(&shop, &request, 2);
+    let verdicts: Vec<_> = out.trial_log.iter().map(|t| (t.seed, t.verdict)).collect();
+    use ReportedVerdict::{Infra, Violation};
+    assert_eq!(verdicts, [(200, Infra), (201, Violation)], "{out:?}");
+    let why = &out.trial_log[0].reason;
+    assert!(why.contains("did not stop at the count"), "{why}");
+    let seeds = &shop.rig.trials()[before + 3..];
+    assert_eq!(seeds.len(), 3, "two goes of 200 and one of 201: {seeds:?}");
+}
+
+#[test]
+fn a_replay_and_a_rerun_of_a_projects_finding_have_one_second_go_after_a_wrong_stop() {
+    let shop = shop("cb-replay-again");
+    known_host(&shop.rig);
+    let (starts, fails, wrong) = ("user", "user exit=1", "user exit=1 wrong_stop");
+    shop.rig.modes(&[starts, fails]);
+    shop.rig
+        .events(&["HS_SVC 2 check", "O2 order 17 was paid twice"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+
+    for (goes, reproduced) in [([wrong, fails], true), ([wrong, wrong], false)] {
+        shop.rig.forget_calls();
+        shop.rig.modes(&[starts, goes[0], goes[1], fails]);
+        let replay = backend.replay(&shop.spec, &bundle).unwrap();
+        assert_eq!(replay.reproduced, reproduced, "{replay:?}");
+        assert_eq!(replay.inconclusive.is_none(), reproduced, "{replay:?}");
+        let said = replay.warnings.join("\n");
+        assert!(said.contains("It is run once more"), "{said}");
+        assert_eq!(shop.rig.start_words().len(), 3, "the prepare and two goes");
+    }
+
+    // In a confirmation the second of three reruns has one, and the record of that check alone says so.
+    shop.rig.forget_calls();
+    shop.rig.modes(&[starts, fails, wrong, fails, fails, fails]);
+    let checks = backend
+        .confirm(
+            &shop.spec,
+            None,
+            &bundle,
+            &ConfirmRequest::default(),
+            &mut |_| true,
+        )
+        .unwrap();
+    for check in &checks {
+        assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+        let goes = check.detail.get("second_goes").map(String::as_str);
+        let rerun = check.kind == CheckKind::SameSeedRerun;
+        assert_eq!(goes, rerun.then_some("1"), "{check:?}");
+    }
+    assert!(checks.iter().any(|c| c.kind == CheckKind::SameSeedRerun));
+    let started = shop.rig.start_words().len();
+    assert_eq!(
+        started, 6,
+        "the prepare, three reruns, the replay and one more"
+    );
+}
+
+/// A project with faults on a host that is known, whose first run has found something: its bundle, and the faults that the seed had.
+fn found_with_faults(name: &str, without: bool) -> (Shop, DhyveBackend, Bundle, String) {
+    let shop = with_faults(shop(name), "level = \"high\"");
+    known_host(&shop.rig);
+    shop.rig.modes(&["user", "user exit=1"]);
+    let backend = shop.backend().with_build("build one");
+    let request = RunRequest::new("shop", 100).leaving_out_faults(without);
+    let out = shop.run_as(&backend, request, 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    let mut given = faults_given(&shop);
+    assert_eq!(given.len(), 1);
+    (shop, backend, bundle, given.remove(0))
+}
+
+#[test]
+fn a_finding_with_faults_is_run_again_with_the_faults_of_its_seed() {
+    let (mut shop, backend, bundle, given) = found_with_faults("cb-faults-again", false);
+    assert!(given.starts_with("seed=100 ") && given.contains("|fault 1 "));
+    shop.rig.forget_calls();
+    let replay = backend.replay(&shop.spec, &bundle).unwrap();
+    assert!(replay.reproduced, "{replay:?}");
+    assert_eq!(faults_given(&shop), vec![given.clone(); 2]);
+
+    let fixed_file = shop.rig.root.join("fixed.hspack");
+    let fixed_pack = TestPack::shop().change_service(1, |web| web.env.push("FIXED=1".into()));
+    let mut fixed = control_with(&shop, &fixed_pack);
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        ..ConfirmRequest::default()
+    };
+    let checks_with = |control: &TargetSpec| {
+        shop.rig.forget_calls();
+        let (starts, fails) = ("user", "user exit=1");
+        shop.rig
+            .modes(&[starts, fails, fails, fails, fails, starts]);
+        backend
+            .confirm(&shop.spec, Some(control), &bundle, &req, &mut |_| true)
+            .unwrap()
+    };
+    let checks = checks_with(&fixed);
+    let states: Vec<_> = checks.iter().map(|c| c.status).collect();
+    assert_eq!(states, [CheckStatus::Pass; 3], "{checks:?}");
+    let all = faults_given(&shop);
+    assert_eq!(
+        all.len(),
+        2 + 4 + 3,
+        "the reruns, the replay and the control"
+    );
+    assert!(all.iter().all(|g| *g == given), "{all:?}");
+
+    // A control without the faults, or with others, would show nothing.
+    if let TargetKind::Compose { faults, .. } = &mut fixed.kind {
+        *faults = None;
+    }
+    let control = checks_with(&fixed).pop().unwrap();
+    assert_eq!(control.status, CheckStatus::Inconclusive);
+    assert!(
+        format!("{control:?}").contains("set of faults differs"),
+        "{control:?}"
+    );
+    let cut_off = TestPack::shop().change_service(1, |web| web.nets.clear());
+    std::fs::write(&fixed_file, cut_off.bytes()).unwrap();
+    if let (TargetKind::Compose { faults, .. }, TargetKind::Compose { faults: own, .. }) =
+        (&mut fixed.kind, &shop.spec.kind)
+    {
+        faults.clone_from(own);
+    }
+    let control = checks_with(&fixed).pop().unwrap();
+    assert_eq!(control.status, CheckStatus::Inconclusive);
+    assert!(
+        format!("{control:?}").contains("this seed has other faults in the control"),
+        "{control:?}"
+    );
+
+    // Other settings are another program.
+    for table in [None, Some("level = \"low\"")] {
+        if let TargetKind::Compose { faults, .. } = &mut shop.spec.kind {
+            *faults = table.map(faults_of);
+        }
+        let refused = backend.replay(&shop.spec, &bundle).unwrap_err().to_string();
+        assert!(
+            refused.contains("the faults that the target asks for"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_finding_without_its_faults_is_run_again_without_them() {
+    let (shop, backend, bundle, given) = found_with_faults("cb-faults-out-again", true);
+    assert!(given.ends_with("|end 0"), "{given}");
+    shop.rig.forget_calls();
+    assert!(backend.replay(&shop.spec, &bundle).unwrap().reproduced);
+    assert_eq!(faults_given(&shop), vec![given; 2]);
+}
+
+#[test]
+fn seeds_that_run_at_once_or_a_second_time_have_their_own_faults() {
+    let sweep = |name: &str, at_once: u32, modes: &[&str]| {
+        let mut shop = with_faults(shop(name), "level = \"high\"");
+        known_host(&shop.rig);
+        shop.rig.host.seeds_at_once = at_once;
+        shop.rig.modes(modes);
+        let request = RunRequest::new("shop", 1).with_mode(RunMode::Sweep);
+        let out = shop.run_as(&shop.backend(), request, 4);
+        let verdicts: Vec<_> = out.trial_log.iter().map(|t| t.verdict).collect();
+        assert_eq!(verdicts, [ReportedVerdict::Pass; 4], "{:?}", out.error);
+        let mut given = faults_given(&shop);
+        given.sort();
+        given
+    };
+    let one = sweep("cb-faults-one", 1, &["user"]);
+    assert_eq!(one.len(), 4);
+    assert_eq!(sweep("cb-faults-three", 3, &["user"]), one);
+    let twice = ["user", "user", "user wrong_stop", "user"];
+    let mut again = sweep("cb-faults-twice", 1, &twice);
+    assert_eq!(again.len(), 5);
+    again.dedup();
+    assert_eq!(again, one);
+}
+
+#[test]
+fn a_test_that_never_asks_is_counted_when_seeds_run_at_once_too() {
+    let mut shop = with_faults(
+        shop("cb-faults-asked-3"),
+        "level = \"high\"\nstart = \"asked\"",
+    );
+    known_host(&shop.rig);
+    shop.rig.host.seeds_at_once = 3;
+    shop.rig.modes(&["user", "user no_faults"]);
+    let request = RunRequest::new("shop", 1).with_mode(RunMode::Sweep);
+    let out = shop.run_as(&shop.backend(), request, 4);
+    assert_eq!(out.trial_log.len(), 4);
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+    assert!(
+        out.warnings[0].starts_with("In 4 of 4 trials there were NO faults"),
+        "{:?}",
+        out.warnings
+    );
+}
+
+#[test]
+fn a_finding_with_a_quiet_time_is_found_again_and_another_start_is_refused() {
+    let mut shop = with_faults(
+        shop("cb-quiet-again"),
+        "level = \"high\"\nstart = \"asked\"",
+    );
+    known_host(&shop.rig);
+    shop.rig.events(&[
+        "HS_SVC 2 check",
+        "HS_EVENT 1 1000000000 go - -",
+        "HS_EVENT 2 1000000100 quiet - -",
+    ]);
+    shop.rig.modes(&["user", "user no_faults exit=1"]);
+    let backend = shop.backend().with_build("build one");
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
+    shop.rig.forget_calls();
+    let again = backend.replay(&shop.spec, &bundle).unwrap();
+    assert!(again.reproduced, "{again:?}");
+    if let TargetKind::Compose { faults, .. } = &mut shop.spec.kind {
+        *faults = Some(faults_of("level = \"high\""));
+    }
+    let refused = backend.replay(&shop.spec, &bundle).unwrap_err().to_string();
+    assert!(
+        refused.contains("the faults that the target asks for"),
+        "{refused}"
+    );
 }

@@ -7,6 +7,7 @@ use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::FindingSink;
 use hairspring_engine::config::{Budget, TargetKind, LOCAL_WALL_SECS_CAP, MAX_WALL_SECS_CAP};
 use hairspring_engine::confirm::ConfirmRequest;
+use hairspring_engine::fault_config::FaultChoice;
 use hairspring_engine::format::{to_junit, to_sarif, to_text};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
@@ -86,6 +87,7 @@ pub(super) fn note_kept_bundles(
     replayable: bool,
     kept: &Kept,
     named: &[PathBuf],
+    faults: &str,
     out: &mut dyn Write,
 ) -> CmdResult<()> {
     let kept = kept
@@ -99,7 +101,11 @@ pub(super) fn note_kept_bundles(
         }
         said.push(path);
         let target = Bundle::decode(bundle).map(|b| b.target).unwrap_or_default();
-        writeln!(out, "  {}", follow_up(replayable, &target, path, bundle))?;
+        writeln!(
+            out,
+            "  {}",
+            follow_up(replayable, &target, path, bundle, faults)
+        )?;
     }
     Ok(())
 }
@@ -107,7 +113,7 @@ pub(super) fn note_kept_bundles(
 /// What follows "bundle written": how to see the failure again. A backend that cannot replay a bundle says how to run the
 /// failing seed again instead of naming a command that would refuse.
 /// A finding of a branch gets neither: its seed means something only from the point.
-fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str) -> String {
+fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str, faults: &str) -> String {
     let decoded = hairspring_core::bundle::Bundle::decode(bundle);
     if matches!(&decoded, Ok(b) if b.params.contains_key("branch_of")) {
         return format!("bundle written: {}", path.display());
@@ -120,9 +126,14 @@ fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str) -> Strin
         );
     }
     match decoded {
+        Ok(b) if faults.ends_with(WITHOUT_FAULTS) => format!(
+            "bundle written: {}  (run again with: hairspring test {target} --seed {}{faults})",
+            path.display(),
+            b.seed
+        ),
         Ok(b) => match b.seed.checked_add(1) {
             Some(end) => format!(
-                "bundle written: {}  (run again with: hairspring test {target} --sweep --seeds {}..{end})",
+                "bundle written: {}  (run again with: hairspring test {target} --sweep --seeds {}..{end}{faults})",
                 path.display(),
                 b.seed
             ),
@@ -229,6 +240,33 @@ pub(super) fn check_bundle_dir(dir: &Path) -> CmdResult<()> {
     Ok(())
 }
 
+const WITHOUT_FAULTS: &str = " --without-faults";
+
+/// What a run without the target's faults says about the seed, beside its result.
+fn without_faults_line(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Failed => "without the target's faults this seed fails too. If the failure is the same one, it needs no fault",
+        RunStatus::Passed => "without the target's faults this seed passed. That holds for this seed only",
+        _ => "this run left the target's faults out, and it has no answer",
+    }
+}
+
+/// What the options about faults ask for, and the options as they have to be written to get the same faults again.
+pub(super) fn faults_asked(args: &TestArgs) -> (FaultChoice, String) {
+    let kinds: Vec<&str> = args.fault_kinds.iter().map(|k| k.as_str()).collect();
+    let level = args.faults.map(|l| format!(" --faults {}", l.as_str()));
+    let kinds = (!kinds.is_empty()).then(|| format!(" --fault-kinds {}", kinds.join(",")));
+    let choice = FaultChoice {
+        level: args.faults,
+        kinds: kinds
+            .is_some()
+            .then(|| args.fault_kinds.iter().copied().collect()),
+    };
+    let without = args.without_faults.then(|| WITHOUT_FAULTS.to_string());
+    let options = [level, kinds, without].into_iter().flatten().collect();
+    (choice, options)
+}
+
 pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write) -> CmdResult<i32> {
     let names: Vec<String> = if args.targets.is_empty() {
         ctx.engine.target_names()
@@ -246,10 +284,17 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     refuse_confirm_without_backend_support(ctx, args, &names)?;
     refuse_unwritable_bundle_dir(ctx, args, &names)?;
+    let (choice, fault_options) = faults_asked(args);
+    let mut chosen = ctx.engine.clone();
+    if !choice.is_empty() {
+        for name in &names {
+            chosen = chosen.with_faults(name, &choice)?;
+        }
+    }
     if let Some(time) = args.run_for {
         // As below: a run can last as long as the search, so a finding's bundle is written when it is judged.
         let sink = bundle_sink(&args.bundle_dir, &Kept::default());
-        let engine = ctx.engine.clone().with_finding_sink(sink);
+        let engine = chosen.clone().with_finding_sink(sink);
         return super::run_on::run(ctx, &engine, args, &names, time, out, err);
     }
     let svc = ctx.service()?;
@@ -271,10 +316,7 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
     let text_mode = args.format == Format::Text;
     // Each finding's bundle is written as it is judged, so a Ctrl-C or a crash later in a sweep keeps it.
     let kept: Kept = Kept::default();
-    let engine = ctx
-        .engine
-        .clone()
-        .with_finding_sink(bundle_sink(&args.bundle_dir, &kept));
+    let engine = chosen.with_finding_sink(bundle_sink(&args.bundle_dir, &kept));
     let mut results: Vec<(String, RunOutcome)> = Vec::new();
     let mut code = crate::EXIT_OK;
 
@@ -331,23 +373,27 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .clamp(MAX_WALL_SECS_CAP, LOCAL_WALL_SECS_CAP),
         );
         let named = args.seeds.is_some() || args.trials.is_some();
-        let detail = svc.run_sync_range_until(
-            &engine,
-            &StartRun {
-                target: name.clone(),
-                seed: Some(seed),
-                budget: Some(budget),
-            },
-            mode,
-            named,
-            interrupt::flag(),
-        )?;
+        let detail = if args.without_faults {
+            svc.run_sync_without_faults(&engine, name, seed, Some(budget), interrupt::flag())
+        } else {
+            svc.run_sync_range_until(
+                &engine,
+                &StartRun {
+                    target: name.clone(),
+                    seed: Some(seed),
+                    budget: Some(budget),
+                },
+                mode,
+                named,
+                interrupt::flag(),
+            )
+        }?;
         let replayable = ctx
             .engine
             .backend_info(spec)
             .is_none_or(|info| info.capabilities.replay);
         if interrupt::requested() && detail.run.state == RunState::Cancelled {
-            note_kept_bundles(replayable, &kept, &[], err)?;
+            note_kept_bundles(replayable, &kept, &[], &fault_options, err)?;
             writeln!(
                 err,
                 "hairspring: interrupted; run {} is cancelled, the trials already judged are kept and its Hermit processes were stopped",
@@ -368,6 +414,9 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         if text_mode {
             write!(out, "{}", to_text(name, &outcome))?;
+            if args.without_faults {
+                writeln!(out, "  {}", without_faults_line(outcome.status))?;
+            }
         }
         if let Some(e) = &bundle_error {
             writeln!(
@@ -379,7 +428,7 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         let failures = outcome.failure.iter().chain(&outcome.more_failures);
         for (path, failure) in bundles.iter().zip(failures) {
-            let note = follow_up(replayable, name, path, &failure.bundle);
+            let note = follow_up(replayable, name, path, &failure.bundle, &fault_options);
             if text_mode {
                 writeln!(out, "  {note}")?;
             } else {
@@ -388,9 +437,9 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         // Bundles written as findings were judged that the outcome does not hold (the run ended in a crash, say).
         if text_mode {
-            note_kept_bundles(replayable, &kept, &bundles, out)?;
+            note_kept_bundles(replayable, &kept, &bundles, &fault_options, out)?;
         } else {
-            note_kept_bundles(replayable, &kept, &bundles, err)?;
+            note_kept_bundles(replayable, &kept, &bundles, &fault_options, err)?;
         }
         // Said whatever the format: a sweep that did not run every seed it was asked for is not a result for them all.
         if let Some(line) = outcome.coverage.and_then(|c| c.line()) {
@@ -493,7 +542,7 @@ mod tests {
     #[test]
     fn a_backend_that_can_replay_gets_the_replay_command() {
         let bundle = Bundle::new(5, "t", vec![]).encode();
-        let note = follow_up(true, "svc", Path::new("b.hairspring"), &bundle);
+        let note = follow_up(true, "svc", Path::new("b.hairspring"), &bundle, "");
         assert_eq!(
             note,
             "bundle written: b.hairspring  (replay with `hairspring replay b.hairspring`)"
@@ -506,7 +555,7 @@ mod tests {
             .with_param("branch_of", "run_a/1")
             .encode();
         for replayable in [true, false] {
-            let note = follow_up(replayable, "svc", Path::new("b.hairspring"), &bundle);
+            let note = follow_up(replayable, "svc", Path::new("b.hairspring"), &bundle, "");
             assert_eq!(note, "bundle written: b.hairspring");
         }
     }
@@ -514,7 +563,7 @@ mod tests {
     #[test]
     fn a_backend_that_cannot_replay_is_told_to_run_the_seed_again_instead() {
         let bundle = Bundle::new(5, "t", vec![]).encode();
-        let note = follow_up(false, "svc", Path::new("b.hairspring"), &bundle);
+        let note = follow_up(false, "svc", Path::new("b.hairspring"), &bundle, "");
         assert_eq!(
             note,
             "bundle written: b.hairspring  (run again with: hairspring test svc --sweep --seeds 5..6)"
@@ -530,8 +579,51 @@ mod tests {
         };
         assert!(args.sweep);
         assert_eq!(args.seeds.map(|r| (r.start, r.trials())), Some((5, 1)));
-        let plain = follow_up(false, "svc", Path::new("b.hairspring"), "not a bundle");
+        let plain = follow_up(false, "svc", Path::new("b.hairspring"), "not a bundle", "");
         assert_eq!(plain, "bundle written: b.hairspring");
+    }
+
+    #[test]
+    fn the_command_to_run_a_seed_again_asks_for_the_same_faults() {
+        let words = "hairspring test shop --faults high --fault-kinds cut,restart";
+        let parse = |words: &str| {
+            let words = words.split_whitespace();
+            let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from(words);
+            match parsed.expect("it parses").command {
+                crate::cli::Command::Test(args) => args,
+                _ => panic!("not a test command"),
+            }
+        };
+        let (choice, options) = faults_asked(&parse(words));
+        assert_eq!(options, " --faults high --fault-kinds cut,restart");
+        assert!(!choice.is_empty());
+        let bundle = Bundle::new(5, "t", vec![]).encode();
+        let note = follow_up(false, "shop", Path::new("b"), &bundle, &options);
+        let command = note.split("with: ").nth(1).unwrap().trim_end_matches(')');
+        assert_eq!(faults_asked(&parse(command)), (choice, options));
+        let (_, options) = faults_asked(&parse(
+            "hairspring test shop --seed 5 --faults high --without-faults",
+        ));
+        let note = follow_up(false, "shop", Path::new("b"), &bundle, &options);
+        assert!(
+            note.ends_with("test shop --seed 5 --faults high --without-faults)"),
+            "{note}"
+        );
+        assert!(faults_asked(&parse("hairspring test shop")).0.is_empty());
+        for wrong in [
+            "--without-faults",
+            "--seed 1 --sweep --without-faults",
+            "--seed 1 --sweep --for 1m --without-faults",
+        ] {
+            let words = format!("hairspring test shop {wrong}");
+            let e = <crate::cli::Cli as clap::Parser>::try_parse_from(words.split_whitespace());
+            assert!(e.is_err(), "{wrong}");
+        }
+        for wrong in ["--faults extreme", "--fault-kinds cut,extreme"] {
+            let words = format!("hairspring test shop {wrong}");
+            let e = <crate::cli::Cli as clap::Parser>::try_parse_from(words.split_whitespace());
+            assert!(e.err().unwrap().to_string().contains("is one of"));
+        }
     }
 
     #[test]

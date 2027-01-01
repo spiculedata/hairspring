@@ -156,8 +156,34 @@ static void memory(void)
 		CHECK(!hs_kmsg_guest_kill("6,812,9000,-;Out of memory[71]: segfault at 0 ip 0 sp 0 error 6\n")); /* a process of that name */
 		CHECK(!hs_kmsg_guest_kill("6,812,9000,-;Out of memory: [71]: segfault at 0 ip 0 sp 0 error 6\n"));
 		CHECK(!hs_kmsg_guest_kill("12,812,9000,-;Out of memory: Killed process 71\n")); /* a program wrote it */
+		CHECK(hs_kmsg_killed("3,812,9000,-;Out of memory: Killed process 71 (eat) total-vm:1kB\n") == 71);
+		CHECK(hs_kmsg_killed("3,1,2,-;Memory cgroup out of memory: Killed process 72 (x: Killed process 9 ) total-vm:1kB\n") == 72);
+		CHECK(hs_kmsg_killed("12,1,2,-;Memory cgroup out of memory: Killed process 72 (x)\n") == 0); /* a program wrote it */
+		CHECK(hs_kmsg_killed("6,1,2,-;x: Killed process 72 (x)\n") == 0 && hs_kmsg_killed("6,1,2,-;Out of memory\n") == 0 && hs_kmsg_killed("") == 0);
+		CHECK(hs_second_pid("Name:\tx\nPid:\t71\nNSpid:\t71\t2\nNSpgid:\t71\t2\n") == 2);
+		CHECK(hs_second_pid("Name:\tx NSpid:\t9\t9\nNSpid:\t71\nNSpgid:\t71\t2\n") != 9 && hs_second_pid("") == 0);
+		CHECK(hs_second_pid("Pid:\t71\nNSpid:\t71\nNSpgid:\t2\n") == 0);
+		{
+#define STAT(name, flags) "71 (" name ") S 1 71 71 0 -1 " flags " 100 0 0 0"
+			const char *quiet = "Name:\tx\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000100\n";
+
+			CHECK(!hs_thread_is_leaving(STAT("eat", "4194560"), quiet));
+			CHECK(hs_thread_is_leaving(STAT("eat", "4194564"), quiet));
+			CHECK(!hs_thread_is_leaving(STAT("a) S 1 1 1 0 -1 4 (b", "4194560"), quiet)); /* a name chosen to look like it */
+			CHECK(hs_thread_is_leaving(STAT("eat", "4194560"), "Name:\tx\nSigPnd:\t0000000000000100\n"));
+			CHECK(!hs_thread_is_leaving(STAT("eat", "4194560"), "Name:\tx\nSigPnd:\t0000000000004000\n")); /* SIGTERM */
+			CHECK(!hs_thread_is_leaving("", "") && !hs_thread_is_leaving("71 (x", "x"));
+#undef STAT
+		}
 		CHECK(!hs_kmsg_guest_kill("Out of memory") && !hs_kmsg_guest_kill("") && !hs_kmsg_guest_kill("3,1"));
 	}
+}
+
+static void kernel(void)
+{
+	CHECK(hs_kernel_number("6.17.0-42-generic") == 6017 && hs_kernel_number("6.7.0") == 6007 && hs_kernel_number("7.0") == 7000);
+	CHECK(hs_kernel_number("6.6.99") < 6007 && hs_kernel_number("5.15.0") < 6007 && hs_kernel_number("10.1") > 6007);
+	CHECK(hs_kernel_number("") == 0 && hs_kernel_number("six") == 0 && hs_kernel_number("6") == 0 && hs_kernel_number("6.-1") == 0);
 }
 
 static void agenda(void)
@@ -189,6 +215,7 @@ int main(void)
 	health();
 	shares();
 	memory();
+	kernel();
 	agenda();
 	TEST_DONE("compose");
 }

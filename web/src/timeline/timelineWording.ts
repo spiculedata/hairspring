@@ -1,6 +1,6 @@
 /** Every phrase the time line writes itself. Text of the program is never in here. */
 import { formatCount, plural } from '../wording';
-import { atTheEnd, seconds, stepOf, type Became, type Timeline } from './model';
+import { atTheEnd, seconds, stepOf, type Away, type Became, type Timeline } from './model';
 import type { FaultPlan, PlannedFault, TrialEvent } from './types';
 
 export const TITLE = 'What happened, in guest time';
@@ -83,17 +83,38 @@ export function endText(t: Timeline, lost: number): string | undefined {
   return since === undefined ? undefined : `No fault was going on at the last event; the last one had ended ${seconds(since)} before.`;
 }
 
-export const windowText = (plan: FaultPlan): string => `Faults can happen in the first ${seconds(plan.window_ns)} of the test. The same seed always plans the same faults.`;
+export function windowText(plan: FaultPlan): string {
+  const when =
+    plan.start === 'asked'
+      ? `Faults can happen for ${seconds(plan.window_ns)} from the moment the test asks for them, and planned times count from then.`
+      : `Faults can happen in the first ${seconds(plan.window_ns)} of the test.`;
+  return `${when} The same seed always plans the same faults.`;
+}
 
-const BECAME: Readonly<Record<Exclude<Became['kind'], 'over'>, string>> = {
+export const NEVER_ASKED = 'This trial had no faults. They wait until the test asks for them, and it never did.';
+
+const MOST_QUIET = 10;
+/** The times in which the test wanted no faults, and what they do to the plan. `lost` is how many events were not kept. */
+export function quietText(times: readonly Away[], lost: number): string {
+  const last = lost > 0 ? 'a time that was not kept' : 'the end of the trial';
+  const shown = times.slice(0, MOST_QUIET).map((t) => `${seconds(t.from)} to ${t.to === undefined ? last : seconds(t.to)}`);
+  const more = times.length > MOST_QUIET ? `, and ${formatCount(times.length - MOST_QUIET)} more` : '';
+  return `The test asked for a time without faults: ${shown.join(', ')}${more}. Planned times do not count that time, so later faults came that much later.`;
+}
+
+const BECAME: Readonly<Record<Exclude<Became['kind'], 'over' | 'early'>, string>> = {
   unkept: 'Not known: no events were kept',
   lost: 'Not known: later events were not kept',
   skipped: 'Left out: the service had already ended',
   unmet: 'No event of it: the trial is taken to have ended by then',
+  unasked: 'Never came: the test did not ask for faults',
   killed: 'Not started again',
   on: 'Still on when the trial ended',
 };
-export const becameText = (b: Became): string => (b.kind === 'over' ? `Over at ${seconds(b.at)}` : BECAME[b.kind]);
+export function becameText(b: Became): string {
+  if (b.kind === 'over') return `Over at ${seconds(b.at)}`;
+  return b.kind === 'early' ? `Ended early at ${seconds(b.at)}: the test asked for quiet` : BECAME[b.kind];
+}
 
 export const lostText = (lost: number): string => `${plural(lost, 'later event was', 'later events were')} not kept, so the end of the trial is not shown.`;
 export const tableSummary = (n: number): string => (n === 1 ? 'The one event' : `All ${formatCount(n)} events in order`);

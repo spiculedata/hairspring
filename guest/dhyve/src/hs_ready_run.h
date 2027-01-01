@@ -39,6 +39,12 @@ int wait_ready(ready_state *rs, pipes *pp, sink *out, pid_t pid, const sigset_t 
  * seedtxt gets the seed as decimal text. 0, or a failure status with the failure line printed. */
 int after_restore(unsigned off, hs_rng *rng, char *seedtxt);
 
+#ifdef HS_FW_WIDE
+/* One fw_cfg field of exactly width bytes (at most HS_FW_WIDE) into out (width + 1 bytes). 0, or hsctl3's status. Only in the
+ * supervisor's build: the ordinary launcher's bytes stay as they are. */
+int hs_fw_wide(const char *name, unsigned width, char *out);
+#endif
+
 /* After the restore, each time round: a second `ready` or nonsense on the pipe is an error, and the seed goes to a reader that
  * is waiting for it (once; a program that wants it in several places keeps it). */
 int ready_service(ready_state *rs, const char *seedtxt);

@@ -11,7 +11,7 @@ use hairspring_service::Service;
 use hairspring_store::{SqliteStore, Store};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const RUN: &str = "run-token-0123456789abcdef";
@@ -27,6 +27,15 @@ fn get_json(agent: &ureq::Agent, url: &str) -> Value {
 
 /// Runs `target` on a real remote worker and returns the store, the run's id and the text of its event stream.
 fn run_remotely(engine: Engine, target: &str) -> (Arc<dyn Store>, String, String) {
+    let budget = json!({"max_steps": 1000, "max_trials": 3, "wall_secs": 30});
+    ask_remotely(
+        engine,
+        &json!({"target": target, "seed": 1, "budget": budget}),
+    )
+}
+
+/// As [`run_remotely`], for the run that `body` asks for.
+fn ask_remotely(engine: Engine, body: &Value) -> (Arc<dyn Store>, String, String) {
     let engine = Arc::new(engine);
     let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let auth = Auth::from_spec(&format!("{RUN}:run")).unwrap();
@@ -44,11 +53,7 @@ fn run_remotely(engine: Engine, target: &str) -> (Arc<dyn Store>, String, String
         .post(format!("http://{addr}/api/runs"))
         .header("Authorization", format!("Bearer {RUN}"))
         .header("Content-Type", "application/json")
-        .send(
-            json!({"target": target, "seed": 1,
-                     "budget": {"max_steps": 1000, "max_trials": 3, "wall_secs": 30}})
-            .to_string(),
-        )
+        .send(body.to_string())
         .expect("transport ok");
     let body: Value = serde_json::from_str(&created.body_mut().read_to_string().unwrap()).unwrap();
     let run_id = body["run"]["id"].as_str().unwrap().to_string();
@@ -151,4 +156,46 @@ fn a_remote_worker_passes_on_the_input_id_its_backend_gives() {
     let (_, _, events) = run_remotely(engine, "t");
     assert!(events.contains("getting ready"), "{events}");
     assert!(events.contains(r#""input_id":"ab8ad84e25a2""#), "{events}");
+}
+
+/// Keeps what each run was asked about its faults.
+#[derive(Default)]
+struct Asked(Mutex<Vec<bool>>);
+
+impl Backend for Asked {
+    fn id(&self) -> &'static str {
+        "dhyve"
+    }
+    fn supports(&self, kind: &TargetKind) -> bool {
+        matches!(kind, TargetKind::Compose { .. })
+    }
+    fn run(
+        &self,
+        _: &TargetSpec,
+        req: &RunRequest,
+        _: Budget,
+        _: &mut dyn FnMut(Progress) -> bool,
+    ) -> Result<RunOutcome, EngineError> {
+        self.0.lock().unwrap().push(req.without_faults);
+        Ok(RunOutcome::passed(1, 1, 1))
+    }
+    fn replay(&self, _: &TargetSpec, _: &Bundle) -> Result<ReplayOutcome, EngineError> {
+        Err(EngineError::Replay("unsupported".into()))
+    }
+}
+
+/// If this got lost on the way the run would have its faults, and its result would be said to be one without.
+#[test]
+fn a_remote_worker_leaves_the_faults_out_when_the_run_does() {
+    let target = "[target.shop]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p\"\n[target.shop.faults]\nlevel = \"low\"\n";
+    let asked = Arc::new(Asked::default());
+    for body in [
+        json!({"target": "shop", "seed": 41, "without_faults": true}),
+        json!({"target": "shop", "seed": 41}),
+    ] {
+        let registry = Arc::new(hairspring_engine::demos::default_registry());
+        let engine = Engine::new(registry, Config::parse(target).unwrap());
+        ask_remotely(engine.with_backend(asked.clone()), &body);
+    }
+    assert_eq!(*asked.0.lock().unwrap(), [true, false]);
 }

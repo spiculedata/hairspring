@@ -5,8 +5,7 @@ mod common;
 use common::*;
 use hairspring_engine::config::MAX_TRIALS_CAP;
 use hairspring_engine::kept_output::{
-    output_json, output_json_with_ends, End, Printed, MAX_ENDS, MAX_SERVICES,
-    MAX_SERVICE_NAME_BYTES,
+    output_json, output_json_with, End, Printed, MAX_ENDS, MAX_SERVICES, MAX_SERVICE_NAME_BYTES,
 };
 use hairspring_engine::trial_log::{counter, one_line, ReportedVerdict, TrialReport};
 use hairspring_props::{AssertKind, DigestEntry, TrialDigest, Witness};
@@ -290,7 +289,12 @@ fn a_kept_output_may_say_how_services_ended() {
         .zip(1..)
         .map(|(ends, seq)| {
             let mut report = rec.pass(seq, &props("a.id", AssertKind::Always, 3, 0));
-            report.output = Some(output_json_with_ends(Printed::default(), &[], Some(ends)));
+            report.output = Some(output_json_with(
+                Printed::default(),
+                &[],
+                Some(ends),
+                &Default::default(),
+            ));
             report
         })
         .collect();
@@ -345,9 +349,27 @@ fn omitted_byte_counts_must_be_non_negative_integers_and_nothing_else_is_allowed
         "\"services\":[{\"name\":\"a\",\"services\":[]}]",
         "\"services\":[{\"name\":\"a\",\"stdout\":1}]",
         "\"incomplete\":\"yes\"",
+        "\"faults\":[]",
+        "\"faults\":{\"window_ns\":1}",
+        "\"faults\":{\"window_ns\":1,\"planned\":[],\"more\":1}",
+        "\"faults\":{\"window_ns\":1,\"start\":\"<b>\",\"planned\":[]}",
+        "\"faults\":{\"window_ns\":1,\"planned\":[{\"number\":1,\"kind\":\"?\",\"service\":\"a\",\"start_ns\":1,\"length_ns\":1}]}",
+        "\"faults\":{\"window_ns\":1,\"planned\":[{\"number\":1,\"kind\":\"delay\",\"service\":\"a\",\"start_ns\":1,\"length_ns\":1,\"amount\":4294967296}]}",
+        "\"faults\":{\"window_ns\":1,\"planned\":[{\"number\":1,\"kind\":\"loss\",\"service\":\"a\",\"start_ns\":1,\"length_ns\":1,\"amount\":501}]}",
+        "\"events\":[]",
+        "\"events\":{\"list\":[]}",
+        "\"events\":{\"list\":[],\"lost\":-1}",
+        "\"events\":{\"list\":[{\"seq\":1,\"at_ns\":1,\"kind\":\"stop\",\"service\":\"a\\nb\"}],\"lost\":0}",
+        "\"events\":{\"list\":[{\"seq\":1,\"at_ns\":1,\"kind\":\"<b>\"}],\"lost\":0}",
     ] {
         refused(output(extra));
     }
+    // Each of them is sound, and there are not too many: only their bytes are.
+    let event =
+        serde_json::json!({"seq": 1, "at_ns": 1, "kind": "stop", "detail": "x".repeat(200)});
+    let events = serde_json::json!({"list": vec![event; 300], "lost": 0}).to_string();
+    assert!(events.len() > 64 * 1024 + 64);
+    refused(output(&format!("\"events\":{events}")));
 }
 
 #[test]

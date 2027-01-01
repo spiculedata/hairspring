@@ -114,7 +114,8 @@ if [ -n "$MODULES" ]; then
 	install -m 0755 "$OUT/bin/hs-supervise" "$OUT/root-compose/hs-supervise"
 	if [ "$TESTPROGS" = 1 ]; then
 		"$CC" "${CFLAGS[@]}" -o "$OUT/bin/test/hs-compose-case" "$HERE/programs/hs_compose_case.c" "${LDFLAGS[@]}"
-		COMPOSE_OUT+=(bin/test/hs-compose-case)
+		"$CC" "${CFLAGS[@]}" -o "$OUT/bin/test/hs-leader" "$HERE/programs/hs_leader.c" "${LDFLAGS[@]}"
+		COMPOSE_OUT+=(bin/test/hs-compose-case bin/test/hs-leader)
 	fi
 	ln -s hs-supervise "$OUT/root-compose/hs-launch"
 	while read -r m _; do install -m 0644 "$MODULES/$m.ko.zst" "$OUT/root-compose/hs-modules/$m.ko.zst"; done <<< "$MODULE_PINS"

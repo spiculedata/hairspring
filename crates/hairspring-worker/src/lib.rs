@@ -283,6 +283,7 @@ fn execute(
         mode: job.mode,
         finding_sink: None,
         judged_sink: Some(JudgedSink::new(&judged)),
+        without_faults: job.without_faults,
         branch: job.branch.clone(),
     };
     inputs::report(api, engine, worker_id, secret, job);

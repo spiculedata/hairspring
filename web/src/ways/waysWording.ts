@@ -52,10 +52,3 @@ export function leftOut(w: RunWays): string[] {
 export const moreInCommon = (n: number): string => `${formatCount(n)} more failed in the same trials.`;
 
 export const inTrials = (n: number, of: number): string => `in ${formatCount(n)} of ${formatCount(of)}`;
-
-/** The command for one seed. `--seeds` takes a range whose end is left out; a seed can be larger than a number holds. */
-export function againCommand(target: string, seed: string | undefined): string | undefined {
-  if (seed === undefined || !/^\d{1,20}$/.test(seed)) return undefined;
-  const end = BigInt(seed) + 1n;
-  return end > 0xffff_ffff_ffff_ffffn ? undefined : `hairspring test ${target} --sweep --seeds ${seed}..${end}`;
-}

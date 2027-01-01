@@ -1,6 +1,8 @@
-//! The six small files a VM reads after its stop: seed, job, plan, override, trigger and runner. Each file holds exactly
+//! The six small files a VM reads after its stop: seed, job, plan, override, trigger and runner. A target with faults has
+//! `faults` after them, and a target with branch points has `look` at the end; no other target has these. Each file holds exactly
 //! its field's width in ASCII, with no newline and no NUL. They are written before a VM starts and read back and hashed
 //! (the gate) so a VM never starts on a file that is not what was meant.
+use hairspring_core::faults::{Schedule, FIELD_BYTES};
 use hairspring_core::point::encoding::sha256_hex;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,8 @@ pub const FIELDS: [(&str, usize); 6] = [
     ("trigger", 20),
     ("runner", 20),
 ];
+/// The field of a target with faults, always [`FIELD_BYTES`] long.
+pub const FAULTS_FIELD: &str = "faults";
 /// A seventh field, which only a target with branch points is given (experimental). See [`Inputs::look`].
 pub const LOOK: (&str, usize) = ("look", 20);
 /// The request of a command (experimental), which only the one machine that runs it is given. It comes last, so that the others keep
@@ -46,6 +50,35 @@ impl std::fmt::Display for FwcfgError {
 
 impl std::error::Error for FwcfgError {}
 
+/// The text of a schedule of faults, filled up to its width.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FaultField([u8; FIELD_BYTES]);
+
+impl FaultField {
+    pub fn of(schedule: &Schedule) -> FaultField {
+        let mut bytes = [b' '; FIELD_BYTES];
+        // A field is never longer: `to_field` gives exactly its width.
+        for (to, from) in bytes.iter_mut().zip(schedule.to_field()) {
+            *to = from;
+        }
+        FaultField(bytes)
+    }
+
+    pub const fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for FaultField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "FaultField({:?})",
+            String::from_utf8_lossy(&self.0).trim_end()
+        )
+    }
+}
+
 /// The values one VM run is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inputs {
@@ -53,6 +86,8 @@ pub struct Inputs {
     pub job: u64,
     /// The crash point a run of a crash-point session is given (0 for the prepare and for every other kind of session).
     pub trigger: u64,
+    /// Only for a target with faults.
+    pub faults: Option<FaultField>,
     /// For a target with branch points: 0 for a machine that goes on as it was saved, and another number than the save's own for
     /// one that is to go another way from there. The guest compares this and not the seed. `None`: there is no such file.
     pub look: Option<u64>,
@@ -83,6 +118,7 @@ impl Inputs {
             seed,
             job,
             trigger: 0,
+            faults: None,
             look: None,
         }
     }
@@ -105,17 +141,31 @@ impl Inputs {
         }
     }
 
+    /// The same inputs with another schedule of faults, or with none for a target that has none.
+    pub fn with_faults(self, faults: Option<FaultField>) -> Inputs {
+        Inputs { faults, ..self }
+    }
+
+    fn bytes(&self, field: &str) -> Vec<u8> {
+        match (field, &self.faults) {
+            (FAULTS_FIELD, Some(faults)) => faults.bytes().to_vec(),
+            _ => self.value(field).into_bytes(),
+        }
+    }
+
     /// Writes the files under `dir` and reads them back.
     pub fn write(&self, dir: &Path) -> Result<Files, FwcfgError> {
         let io = |e: std::io::Error| FwcfgError::Io(e.kind().to_string());
         std::fs::create_dir_all(dir).map_err(io)?;
         let mut entries = Vec::new();
-        for (field, width) in FIELDS.into_iter().chain(self.look.map(|_| LOOK)) {
-            let value = self.value(field);
+        let faults = self.faults.map(|_| (FAULTS_FIELD, FIELD_BYTES));
+        let more = faults.into_iter().chain(self.look.map(|_| LOOK));
+        for (field, width) in FIELDS.into_iter().chain(more) {
+            let value = self.bytes(field);
             debug_assert_eq!(value.len(), width);
             let path = dir.join(field);
-            std::fs::write(&path, value.as_bytes()).map_err(io)?;
-            entries.push((field, path, sha256_hex(value.as_bytes())));
+            std::fs::write(&path, &value).map_err(io)?;
+            entries.push((field, path, sha256_hex(&value)));
         }
         let files = Files { entries };
         self.gate(&files)?;
@@ -125,9 +175,9 @@ impl Inputs {
     /// Reads every file back and compares it with what these inputs say it must hold.
     pub fn gate(&self, files: &Files) -> Result<(), FwcfgError> {
         for (field, path, sha) in &files.entries {
-            let expected = self.value(field);
+            let expected = self.bytes(field);
             let read = std::fs::read(path).map_err(|e| FwcfgError::Io(e.kind().to_string()))?;
-            if read != expected.as_bytes() || sha256_hex(&read) != *sha {
+            if read != expected || sha256_hex(&read) != *sha {
                 return Err(FwcfgError::Mismatch(field));
             }
         }
@@ -208,6 +258,26 @@ mod tests {
             std::fs::read_to_string(dir.join("runner")).unwrap(),
             "00000000000000000002"
         );
+    }
+
+    #[test]
+    fn faults_are_a_seventh_file_after_the_others_and_only_when_there_are_some() {
+        let text =
+            b"hs-faults 1\nrun 5000000000 test\nfault 1 pause 0 - 5000000 6000000 0 0\nend 1\n";
+        let field = FaultField::of(&Schedule::parse(text).unwrap());
+        let plain = Inputs::new(7, 1);
+        let with = plain.with_faults(Some(field)).with_seed(7);
+        let files = with.write(&scratch("faults")).unwrap();
+        let before = plain.write(&scratch("no-faults")).unwrap();
+        assert_eq!(before.entries.len(), 6);
+        assert_eq!(files.hashes()[..6], before.hashes()[..]);
+        let (name, path, _) = &files.entries[6];
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!((*name, bytes.len()), ("faults", 4096));
+        assert!(bytes.starts_with(text) && bytes[text.len()..].iter().all(|b| *b == b' '));
+        let none = Schedule::parse(text).unwrap().without_faults();
+        let other = with.with_faults(Some(FaultField::of(&none)));
+        assert_eq!(other.gate(&files), Err(FwcfgError::Mismatch("faults")));
     }
 
     #[test]

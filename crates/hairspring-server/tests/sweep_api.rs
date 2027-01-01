@@ -188,3 +188,34 @@ fn a_run_asked_for_more_than_600_seconds_over_http_is_held_to_600() {
     let config = run["run"]["config_json"].as_str().unwrap();
     assert!(config.contains(r#""wall_secs":600"#), "{config}");
 }
+
+#[test]
+fn a_seed_is_run_again_without_its_faults_only_when_the_request_is_for_one_seed_of_a_target_with_faults(
+) {
+    let text = "[target.shop]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p\"\n[target.shop.faults]\nlevel = \"low\"\n";
+    let engine = Engine::new(Arc::new(default_registry()), Config::parse(text).unwrap());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let auth = Auth::from_spec(&format!("{ADMIN}:admin")).unwrap();
+    let mut cfg = ServerConfig::new("127.0.0.1:0".parse().unwrap(), auth);
+    cfg.embedded_workers = 0;
+    let srv = start(cfg, Service::new(store), engine).expect("server starts");
+    let c = Client::new(&srv);
+    let ask = |body: Value| c.post("/api/runs", &body);
+    let (status, made) = ask(json!({"target": "shop", "seed": 41, "without_faults": true}));
+    assert_eq!(status, 201, "{made}");
+    let stored: Value = serde_json::from_str(made["run"]["config_json"].as_str().unwrap()).unwrap();
+    assert_eq!(stored["without_faults"], true);
+    for body in [
+        json!({"target": "shop", "without_faults": true}),
+        json!({"target": "shop", "seed": 41, "mode": "sweep", "without_faults": true}),
+    ] {
+        assert_eq!(ask(body.clone()).0, 400, "{body}");
+    }
+    let (_, plain) = ask(json!({"target": "shop", "seed": 41}));
+    assert!(!plain["run"]["config_json"]
+        .as_str()
+        .unwrap()
+        .contains("without_faults"));
+    let (_, targets) = c.get("/api/targets");
+    assert_eq!(targets["targets"][0]["faults"][0], "restart");
+}

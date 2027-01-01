@@ -5,14 +5,19 @@
 //!
 //! What it can tell depends on what was kept. Most passing trials keep no output, and some backends keep none at all, so the
 //! answer always says how many outputs were read. A line called new is one that no passing trial **that was read** printed.
+mod again;
 mod output;
 mod view;
 mod watch;
 
 use crate::view::GUEST_NOTE;
 use crate::{Result, Service};
+use hairspring_engine::engine::Engine;
 use hairspring_store::RunState;
 use std::time::Duration;
+
+pub use again::Again;
+use again::RunAsked;
 pub use view::{
     BugGroup, BugLine, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS,
 };
@@ -39,8 +44,14 @@ impl Default for BugLimits {
 }
 
 impl Service {
-    /// The failures a run has stored so far, by what failed. `None` for an unknown run.
-    pub fn run_bugs(&self, run_id: &str, limits: BugLimits) -> Result<Option<RunBugs>> {
+    /// The failures a run has stored so far, by what failed. `None` for an unknown run. `engine` knows the run's target as it is
+    /// now, which decides the command that runs a seed again.
+    pub fn run_bugs(
+        &self,
+        engine: &Engine,
+        run_id: &str,
+        limits: BugLimits,
+    ) -> Result<Option<RunBugs>> {
         let Some(run) = self.store.get_run(run_id)? else {
             return Ok(None);
         };
@@ -56,7 +67,9 @@ impl Service {
         if finished && run.ingest_incomplete {
             limits.push("trials_not_sent");
         }
-        let (ways, groups) = watch.groups();
+        let now = engine.config().targets.get(&run.target);
+        let again = Again::of(now, &RunAsked::read(&run.config_json));
+        let (ways, groups) = watch.groups(&run.target, &again);
         let nothing_to_show = run.state == RunState::Failed && watch.failing().trials == 0;
         Ok(Some(RunBugs {
             run_id: run.id,
@@ -73,6 +86,7 @@ impl Service {
             can_compare: watch.can_compare(),
             ways,
             groups,
+            no_command: again.no_command(),
             guest_note: GUEST_NOTE,
         }))
     }

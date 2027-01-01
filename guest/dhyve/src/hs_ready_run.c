@@ -153,6 +153,13 @@ static int fw_get(const char *name, unsigned width, char *out)
 	return rc;
 }
 
+#ifdef HS_FW_WIDE
+int hs_fw_wide(const char *name, unsigned width, char *out)
+{
+	return fw_get(name, width, out);
+}
+#endif
+
 /* What init.sh does after HS_READY, for ready mode: the five reads in order and the HS_JOB line. seedtxt gets the seed as
  * decimal text. 0, or RC_FWCFG with the failure line printed. */
 static int fw_field(void *ctx, const char *name, unsigned width, char *out)

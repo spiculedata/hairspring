@@ -12,7 +12,7 @@ use crate::user_judge::{has_stray_line, marks_of};
 use crate::BACKEND_ID;
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_engine::claim_standing::trials_count_in_rates;
-use hairspring_engine::kept_output::{keeps_detail, output_json_with_ends, End, Printed};
+use hairspring_engine::kept_output::{keeps_detail, output_json_with, End, Printed};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::sweep::{MAX_DIGEST_BYTES_IN_MEMORY, MAX_KEPT_BYTES_IN_MEMORY};
 use hairspring_engine::trial_log::{counter, ReportedVerdict, TrialReport};
@@ -206,6 +206,11 @@ impl Default for Records {
 }
 
 impl Records {
+    /// For a run that counts in no rate, whatever the backend's trials do.
+    pub(crate) fn in_no_rate() -> Records {
+        Records::new(false)
+    }
+
     fn new(in_rates: bool) -> Records {
         Records {
             in_rates,
@@ -244,6 +249,7 @@ impl Records {
         if !keeps_detail(seq, seed, verdict, read.props.is_degraded()) {
             return counted;
         }
+        let happenings = evidence.project.map(|p| p.happenings(seed, serial));
         let others = read.services.iter();
         let others: Vec<(&str, Printed)> = others.map(|(n, s)| (*n, s.printed())).collect();
         self.bounded(TrialReport {
@@ -251,10 +257,11 @@ impl Records {
                 .filter(|p| has_events(p))
                 .and_then(TrialRecord::encode)
                 .and_then(|b| String::from_utf8(b).ok()),
-            output: Some(output_json_with_ends(
+            output: Some(output_json_with(
                 read.main.printed(),
                 &others,
                 read.ends.as_deref(),
+                &happenings.unwrap_or_default(),
             )),
             ..counted
         })

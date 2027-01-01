@@ -6,8 +6,9 @@ use super::{
 };
 use crate::ending::{EndState, Ending, Miss};
 use crate::input_id::{InputId, UNKNOWN};
-use crate::run::input_now;
+use crate::run::{input_now, Machine};
 use crate::session::Session;
+use hairspring_core::faults::Schedule;
 use hairspring_engine::config::{TargetKind, TargetSpec};
 use hairspring_engine::confirm::{
     CheckKind, CheckResult, CheckStatus, ENVIRONMENT_CHANGED_KEY, OTHER_FAILURE_KEY,
@@ -21,6 +22,7 @@ const NOTHING_TO_COMPARE: &str =
 const DID_NOT_FAIL: &str = "the seed did not fail";
 const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
 const SAME_BUT_CWD: &str = "the control is the same program as the target with another `cwd`, so it is not a control; nothing was run for it. If `cwd` decides which build runs, name that build by its full path in `command`";
+const OTHER_FAULTS: &str = "this seed has other faults in the control than in the target, because its services or networks are not the same ones, so it is not a control; nothing was run for it";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 /// Why a seed of the check had a second go (the first time), and how many had one.
 const SECOND_GO: &str = "second_go";
@@ -363,7 +365,7 @@ impl<'c> Checks<'c> {
                 format!("the control's {what} differs from the target's, so it is not a control");
             return Ok(named(self.inconclusive(kind, started, why)));
         }
-        let machine = match machine_for(self.base, spec, pace) {
+        let machine = match machine_for(self.base, spec, self.case.bundle, pace) {
             Ok(machine) => machine,
             Err(NotOpened::Stopped(stop)) => return Err(stop),
             Err(NotOpened::Refused(e)) => {
@@ -376,7 +378,7 @@ impl<'c> Checks<'c> {
         }
         // The image holds `cwd`, so the control's is built once more with the target's to see whether that is all that differs.
         if let Some(moved) = with_cwd_of(self.case.spec, spec) {
-            match machine_for(self.base, &moved, pace) {
+            match machine_for(self.base, &moved, self.case.bundle, pace) {
                 Ok(moved) => {
                     let moved = input_now(&moved.session, moved.ready);
                     if same_program(&moved, &self.case.input) {
@@ -388,6 +390,9 @@ impl<'c> Checks<'c> {
                     return Ok(named(self.inconclusive(kind, started, e.to_string())))
                 }
             }
+        }
+        if faults_of(&machine, seed) != faults_of(&self.case.machine, seed) {
+            return Ok(named(self.inconclusive(kind, started, OTHER_FAULTS)));
         }
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
             Ok(start) => start,
@@ -553,6 +558,12 @@ impl<'c> Checks<'c> {
     }
 }
 
+/// The faults that `seed` has on `machine`.
+fn faults_of(machine: &Machine, seed: u64) -> Option<Schedule> {
+    let faults = machine.session.project.as_ref()?.faults.as_ref()?;
+    faults.schedule(seed).ok()
+}
+
 /// Whether two inputs run the same program. The guest image decides it: the packs of two Compose projects can differ in what is only for
 /// the reader, such as their notices, and then the ids differ and the images do not.
 fn same_program(a: &InputId, b: &InputId) -> bool {
@@ -640,10 +651,12 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
             // A time that is used up is no answer, never a pass.
             trial_timeout_secs: _,
             ready_timeout_secs: _,
+            faults,
         } => Some(vec![
             ("memory", format!("{memory_mib:?}")),
             ("branch limit", format!("{branch_limit:?}")),
             ("`branch_points` setting", branch_points.to_string()),
+            ("set of faults", format!("{faults:?}")),
         ]),
         TargetKind::Sim { .. } | TargetKind::Wasm { .. } => None,
     }

@@ -60,6 +60,7 @@ fn recorded_parts(bundle: &Bundle, now: &InputId) -> Vec<(String, String)> {
         "checkpoint_at",
         "pack_sha256",
         "compose_image_sha256",
+        "faults",
     ];
     now.parts
         .iter()

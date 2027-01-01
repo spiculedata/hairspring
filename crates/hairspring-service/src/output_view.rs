@@ -4,6 +4,7 @@
 //! the expected shape or size is left out rather than cut or guessed at.
 use crate::ingest::are_ends;
 use crate::view::{GuestService, OmittedBytes, ScheduleView, ServiceOutput};
+use hairspring_engine::kept_faults::{KeptEvents, KeptPlan, EVENTS_KEY, FAULTS_KEY};
 use hairspring_engine::kept_output::ENDS_KEY;
 use hairspring_engine::output_record::{parts, Part, STREAMS};
 use serde_json::Value;
@@ -20,6 +21,8 @@ pub(crate) struct OutputMeta {
     pub services: Vec<ServiceOutput>,
     pub schedule: Option<ScheduleView>,
     pub ends: Option<Value>,
+    pub events: Option<KeptEvents>,
+    pub faults: Option<KeptPlan>,
 }
 
 fn text_field(v: &Value, key: &str) -> Option<String> {
@@ -37,6 +40,16 @@ fn schedule(v: &Value) -> Option<ScheduleView> {
         timeslice_stats: text_field(v, "timeslice_stats"),
         per_thread_timeslice: text_field(v, "per_thread_timeslice"),
     })
+}
+
+fn events(v: &Value) -> Option<KeptEvents> {
+    let events: KeptEvents = serde_json::from_value(v.clone()).ok()?;
+    events.is_sound().then_some(events)
+}
+
+fn faults(v: &Value) -> Option<KeptPlan> {
+    let faults: KeptPlan = serde_json::from_value(v.clone()).ok()?;
+    faults.is_sound().then_some(faults)
 }
 
 fn streams(part: &Part) -> Vec<&'static str> {
@@ -80,6 +93,8 @@ impl OutputMeta {
             services: parts.iter().filter_map(service).collect(),
             schedule: v.get("schedule").and_then(schedule),
             ends: v.get(ENDS_KEY).filter(|e| are_ends(e)).cloned(),
+            events: v.get(EVENTS_KEY).and_then(events),
+            faults: v.get(FAULTS_KEY).and_then(faults),
         }
     }
 }

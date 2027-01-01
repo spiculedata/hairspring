@@ -9,13 +9,18 @@
  *                     prints `<what> <errno>` for the first step that is refused, or `wrote`
  *   refused           tries calls that reach out of a box and prints the errno of each
  *   ports             reads an I/O port: 0 when that is refused, 9 when it is not
+ *   heavy, brood      end slowly, see there
  *   fill              starts processes until there is no room for another, prints `full` and takes every place that becomes free
  *   crash             touches address 0: killed by signal 11, first process or not
+ *   nap <rel|until> <ms>    sleeps for that long, or until the wall clock says that much later; prints `nap <how> <ms> <from> <to>` in
+ *                     milliseconds of the monotonic clock
+ *   walls <ms>        looks at both clocks for that long and prints `wall <when> <step>` in ms for each jump of the wall clock
  *   eat <MiB>         takes and touches that much memory, then sleeps for ever */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
@@ -334,6 +339,142 @@ static int eat(size_t mib)
 		(void)pause();
 }
 
+/* Ends slowly: a first process is gone only when all of its `n` children are. `ms` after /v/go it says `leaving <time>` and then
+ *   exit   leaves with status 3
+ *   kill   takes memory until it is killed for the service's own limit
+ *   child  stays, and a child of it takes memory until it is killed; `child gone <time>`
+ * It does so once: when it is started again it only stays. */
+static void __attribute__((noreturn)) brood(int n, int ms, const char *how)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (fork() == 0)
+			for (;;)
+				(void)pause();
+	put("/v/ready");
+	if (access("/v/once", F_OK) == 0)
+		for (;;)
+			(void)pause();
+	put("/v/once");
+	while (access("/v/go", F_OK) != 0)
+		(void)usleep(1000);
+	(void)usleep((useconds_t)ms * 1000u);
+	printf("leaving %lld\n", now_ms());
+	(void)fflush(stdout);
+	if (strcmp(how, "exit") == 0)
+		_exit(3);
+	if (strcmp(how, "kill") == 0)
+		for (;;)
+			take_one_mib();
+	{
+		pid_t takes = fork();
+
+		if (takes == 0)
+			for (;;)
+				take_one_mib();
+		(void)waitpid(takes, NULL, 0);
+	}
+	printf("child gone %lld\n", now_ms());
+	(void)fflush(stdout);
+	for (;;)
+		(void)pause();
+}
+
+/* Ends slowly without children: its `mib` have to be given back first. Like brood, with /v/go, `ms` and `exit` or `kill`, or with
+ *   inside  has a child of it send it SIGKILL; `still here` when that did nothing, as for the first process of a process namespace */
+static void __attribute__((noreturn)) heavy(int mib, int ms, const char *how)
+{
+	int i;
+
+	for (i = 0; i < mib; i++)
+		take_one_mib();
+	put("/v/ready");
+	if (access("/v/once", F_OK) == 0)
+		for (;;)
+			(void)pause();
+	put("/v/once");
+	while (access("/v/go", F_OK) != 0)
+		(void)usleep(1000);
+	(void)usleep((useconds_t)ms * 1000u);
+	if (strcmp(how, "inside") == 0) {
+		pid_t child = fork();
+
+		if (child == 0) {
+			printf("leaving %lld\n", now_ms());
+			(void)fflush(stdout);
+			_exit(kill(getppid(), SIGKILL) != 0);
+		}
+		(void)waitpid(child, NULL, 0);
+		printf("still here\n");
+		(void)fflush(stdout);
+		for (;;)
+			(void)pause();
+	}
+	printf("leaving %lld\n", now_ms());
+	(void)fflush(stdout);
+	if (strcmp(how, "kill") == 0)
+		for (;;)
+			take_one_mib();
+	_exit(3);
+}
+
+static long long wall_ns(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_REALTIME, &ts);
+	return (long long)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+
+static int nap(const char *how, int ms)
+{
+	long long from = now_ms();
+	long long wake = wall_ns() + ms * 1000000ll;
+	struct timespec until = {wake / 1000000000ll, wake % 1000000000ll};
+	struct timespec rel = {ms / 1000, ms % 1000 * 1000000l};
+	int rc = strcmp(how, "until") == 0 ? clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &until, NULL) : nanosleep(&rel, NULL);
+
+	printf("nap %s %d %lld %lld\n", how, ms, from, now_ms());
+	return rc != 0;
+}
+
+static int walls(int ms)
+{
+	long long stop = now_ms() + ms;
+	long long was = wall_ns() / 1000000 - now_ms();
+
+	while (now_ms() < stop) {
+		long long now = wall_ns() / 1000000 - now_ms();
+
+		if (now - was > 50 || was - now > 50) {
+			printf("wall %lld %lld\n", now_ms(), now - was);
+			(void)fflush(stdout);
+			was = now;
+		}
+		(void)usleep(2000);
+	}
+	return 0;
+}
+
+static void *goes_on(void *unused)
+{
+	put("/v/ready");
+	while (pause() != 0)
+		;
+	return unused;
+}
+
+/* Its first thread leaves and the other one goes on: the program lives. */
+static int first_gone(void)
+{
+	pthread_t t;
+
+	if (pthread_create(&t, NULL, goes_on, NULL) != 0)
+		return 1;
+	pthread_exit(NULL);
+}
+
 int main(int argc, char **argv)
 {
 	int v = argc > 2 ? atoi(argv[2]) : 0;
@@ -346,6 +487,12 @@ int main(int argc, char **argv)
 		return pace(argv[2]);
 	if ((argc == 4 || argc == 6) && strcmp(argv[1], "line") == 0)
 		return line(argc, argv);
+	if (argc == 4 && strcmp(argv[1], "nap") == 0)
+		return nap(argv[2], atoi(argv[3]));
+	if (argc == 3 && strcmp(argv[1], "walls") == 0)
+		return walls(v);
+	if (argc == 2 && strcmp(argv[1], "first-gone") == 0)
+		return first_gone();
 	if (argc == 2 && strcmp(argv[1], "refused") == 0)
 		return refused();
 	if (argc == 2 && strcmp(argv[1], "ports") == 0)
@@ -362,5 +509,9 @@ int main(int argc, char **argv)
 		press();
 	if (argc == 3 && strcmp(argv[1], "eat") == 0)
 		return eat((size_t)v);
+	if (argc == 5 && strcmp(argv[1], "heavy") == 0)
+		heavy(v, atoi(argv[3]), argv[4]);
+	if (argc == 5 && strcmp(argv[1], "brood") == 0)
+		brood(v, atoi(argv[3]), argv[4]);
 	return 2;
 }

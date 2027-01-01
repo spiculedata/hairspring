@@ -4,6 +4,7 @@ use crate::bounded::reap_within;
 use crate::commands::SaveBudget;
 use crate::director::{Director, Progress, Report};
 use crate::error::{InfraError, InfraKind};
+use crate::fwcfg::{FaultField, Inputs, GUEST_JOB};
 use crate::host::{HostConfig, Timings};
 use crate::hostlock::{HostLock, LockError};
 use crate::layout::{RunPaths, StateLayout};
@@ -122,6 +123,8 @@ pub struct Session {
     pub(crate) ready_timeout_secs: Option<u64>,
     /// Set for a Compose project: what its console lines are judged and explained by.
     pub(crate) project: Option<Arc<crate::compose_judge::Project>>,
+    /// The launcher looks at its seed again while the program runs (experimental).
+    pub(crate) branch_points: bool,
     /// The deadlines of a chained slice.
     pub(crate) chain: crate::chain::ChainTimings,
     /// What was said to the user about a VM that may be left, so a test can read it. It is also written to standard error.
@@ -135,6 +138,29 @@ pub struct Session {
 }
 
 impl Session {
+    /// What the trial of `seed` is given when it starts where every seed starts: the seed, and for a target with faults the faults of that
+    /// seed. Every trial takes its inputs from here, because those of another seed would hold that seed's faults.
+    pub(crate) fn inputs_of(&self, seed: u64) -> Result<Inputs, InfraError> {
+        let faults = self.project.as_ref().and_then(|p| p.faults.as_ref());
+        let faults = faults.map(|f| f.field(seed)).transpose()?;
+        Ok(self.inputs_with(seed, faults))
+    }
+
+    /// What the prepare is given. Its schedule has no faults, and is the same for every seed.
+    pub(crate) fn inputs_before_the_save(&self, seed: u64) -> Result<Inputs, InfraError> {
+        let faults = self.project.as_ref().and_then(|p| p.faults.as_ref());
+        let faults = faults.map(|f| f.field_before_the_save()).transpose()?;
+        Ok(self.inputs_with(seed, faults))
+    }
+
+    fn inputs_with(&self, seed: u64, faults: Option<FaultField>) -> Inputs {
+        let inputs = Inputs::new(seed, GUEST_JOB).with_faults(faults);
+        match self.branch_points {
+            true => inputs.with_look(0),
+            false => inputs,
+        }
+    }
+
     pub fn new(host: HostConfig, timings: Timings, bounds: Bounds) -> Session {
         Session {
             layout: StateLayout::new(&host.state_dir, host.session_stamp.is_some()),
@@ -155,6 +181,7 @@ impl Session {
             user_guest: false,
             ready_timeout_secs: None,
             project: None,
+            branch_points: false,
             chain: crate::chain::ChainTimings::default(),
             warnings: Arc::new(Mutex::new(Vec::new())),
             notices: Arc::new(Mutex::new(Vec::new())),

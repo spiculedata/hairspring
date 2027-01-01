@@ -1,6 +1,6 @@
 import { GuestText } from '../components/GuestText';
 import { ScrollRegion } from '../components/ScrollRegion';
-import { becameOf, seconds, timelineOf } from './model';
+import { becameOf, neverAsked, quietTimes, seconds, timelineOf } from './model';
 import './timeline.css';
 import { TimelineChart } from './TimelineChart';
 import * as w from './timelineWording';
@@ -38,9 +38,11 @@ function Row({ event: e }: { event: TrialEvent }) {
 }
 
 function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | undefined }) {
+  const quiet = quietTimes(events);
   return (
     <>
       <p>{w.windowText(plan)}</p>
+      {quiet.length > 0 && <p>{w.quietText(quiet, events?.lost ?? 0)}</p>}
       <ScrollRegion label={`${w.PLAN_LABEL}, scrollable`} hint={w.TABLE_HINT} maxHeight={TABLE_MAX_HEIGHT}>
         <table aria-label={w.PLAN_LABEL}>
           <thead>
@@ -71,7 +73,7 @@ function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | un
                 <td className="num">{seconds(f.start_ns)}</td>
                 <td className="num">{f.kind === 'kill' ? w.NONE : seconds(f.length_ns)}</td>
                 <td>{w.strengthText(f) ?? w.NONE}</td>
-                <td>{w.becameText(becameOf(f, events))}</td>
+                <td>{w.becameText(becameOf(f, events, plan))}</td>
               </tr>
             ))}
           </tbody>
@@ -131,7 +133,7 @@ export function TimelineSection({ events, faults, services }: Happenings & { ser
       {drawn ? (
         <>
           <p>
-            {w.carriedOutText(t)}
+            {neverAsked(faults, events) ? w.NEVER_ASKED : w.carriedOutText(t)}
             {end !== undefined && ` ${end}`}
           </p>
           {t.lanes.length + t.machine.length > 0 && (

@@ -4,6 +4,7 @@ use hairspring_engine::config::{
     Budget, CheckpointAt, TargetKind, DHYVE_BACKEND_ID, DHYVE_DEFAULT_BRANCH_LIMIT,
     DHYVE_DEFAULT_MEMORY_MIB,
 };
+use hairspring_engine::fault_config::Faults;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::Step;
 use hairspring_engine::sweep::SweepSummary;
@@ -31,6 +32,12 @@ pub(crate) struct JobPayload {
     /// then not named. It stays on the server: a remote worker is not told and need not know.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub range_named: bool,
+    /// The faults the run was started with, which a command line can choose; for the record, as is the budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faults: Option<Faults>,
+    /// The run leaves the target's faults out, and all else stays as it is. It counts in no rate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_faults: bool,
     /// Set for a run that starts from a point of an earlier run's trial (experimental).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchRequest>,
@@ -46,6 +53,9 @@ impl JobPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TargetInfo {
+    /// The kinds of fault that its runs put between its services (experimental); absent when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<String>,
     pub name: String,
     pub kind: String,
     pub description: String,
@@ -77,6 +87,9 @@ pub struct DhyveSettings {
     /// Only with `checkpoint_at` = `ready`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_timeout_secs: Option<u64>,
+    /// The faults between the services of a compose target (experimental), when it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faults: Option<Faults>,
     /// Whether other seeds can be run from a point of a finished trial (experimental); absent when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub branch_points: bool,
@@ -104,6 +117,7 @@ impl DhyveSettings {
             checkpoint_at,
             ready_timeout_secs: (checkpoint_at == CheckpointAt::Ready)
                 .then(|| kind.ready_timeout_secs()),
+            faults: kind.faults().cloned(),
             branch_points: kind.branch_points(),
         })
     }
@@ -214,6 +228,9 @@ pub struct LeasedJob {
     /// does not read it and runs a search; the server notices that from the trial rows it receives.
     #[serde(default)]
     pub mode: RunMode,
+    /// The run leaves the target's faults out. A worker too old to know it can't run a target with faults either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_faults: bool,
     /// The point the run starts from, when it is a branch (experimental). A worker that does not know it runs plain seeds;
     /// the server sees that its result has no receipt and does not use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

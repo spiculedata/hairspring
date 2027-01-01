@@ -5,6 +5,7 @@
 //! hs/plan.txt                 the plan, as it is in the pack
 //! hs/ready                    the word `compose`
 //! hs/branch                   only with `branch_points`: the supervisor takes a new seed when it finds one
+//! hs/faults                   the word `schedule`, only for a target with faults
 //! hs/tree                     the totals the guest counts again
 //! hs/root/images/<k>/...      the files of image k
 //! hs/root/binds/<k>[/...]     a mounted file or folder
@@ -39,6 +40,8 @@ const PAGE: u64 = 4096;
 const MIB: u64 = 1024 * 1024;
 /// What `hs/ready` holds: the guest starts the supervisor of services, and not one program.
 const READY_TEXT: &[u8] = b"compose\n";
+/// What `hs/faults` holds: a schedule comes with every seed, and a guest that does not find it stops.
+const FAULTS_TEXT: &[u8] = b"schedule\n";
 const ROOT: &str = "hs/root";
 const DIR_META: Meta = Meta {
     mode: S_IFDIR | 0o755,
@@ -86,6 +89,8 @@ pub(crate) struct Pack {
     pub(crate) sha256: String,
     pub(crate) plan: Plan,
     pub(crate) notices: Vec<String>,
+    /// Set for a target with faults.
+    pub(crate) has_faults: bool,
     tree: Totals,
     /// What the volumes start with: a copy of what the image has at that place. The guest makes it before the save.
     volumes: Totals,
@@ -191,6 +196,7 @@ pub(crate) fn check(path: &Path) -> Result<Pack, InfraError> {
         sha256,
         plan,
         notices: count.notices,
+        has_faults: false,
         tree: count.tree,
         volumes: count.volumes,
         content: count.content,
@@ -231,6 +237,7 @@ pub(crate) fn services(path: &Path) -> Option<Vec<TargetService>> {
 struct Build<'a, W: Write> {
     out: &'a mut Writer<W>,
     branch_points: bool,
+    has_faults: bool,
     tree: Totals,
     /// The folders below `hs/root` that were written.
     folders: BTreeSet<String>,
@@ -279,6 +286,9 @@ impl<W: Write> Visit for Build<'_, W> {
         let branch = self
             .branch_points
             .then_some(("hs/branch", &DATA_META, BRANCH_FILE_TEXT));
+        let faults = self
+            .has_faults
+            .then_some(("hs/faults", &DATA_META, FAULTS_TEXT));
         let first = [
             ("hs", &DIR_META, &b""[..]),
             ("hs/plan.txt", &DATA_META, text.as_bytes()),
@@ -287,9 +297,10 @@ impl<W: Write> Visit for Build<'_, W> {
         let last = [
             // Before the trees, so an archive the kernel stops unpacking part way has no totals to match.
             ("hs/tree", &DATA_META, totals.as_bytes()),
-            (ROOT, &DIR_META, b""),
+            (ROOT, &DIR_META, &b""[..]),
         ];
-        for (name, meta, data) in first.into_iter().chain(branch).chain(last) {
+        let entries = first.into_iter().chain(branch).chain(faults).chain(last);
+        for (name, meta, data) in entries {
             let written = self.out.entry_as(name.as_bytes(), meta, data);
             written.map_err(unwritten)?;
         }
@@ -392,6 +403,7 @@ impl Pack {
                 let mut build = Build {
                     out,
                     branch_points: pack.branch_points,
+                    has_faults: pack.has_faults,
                     tree: pack.tree,
                     folders: BTreeSet::new(),
                     shared: BTreeMap::new(),

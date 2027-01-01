@@ -4,7 +4,6 @@
 use crate::branch::{NoPoint, Reached, RunFiles};
 use crate::error::{InfraError, InfraKind};
 use crate::frames::{self, frame_of};
-use crate::fwcfg::Inputs;
 use crate::ready_errors::image_has;
 use crate::session::{Ended, Session};
 use crate::user_judge::safe_chars;
@@ -29,14 +28,14 @@ pub(crate) fn check_image(base: &Path) -> Result<(), InfraError> {
 }
 
 /// Starts one machine from the point, with the seed of the trial, and reads its answer.
-pub(crate) fn answer(reached: &Reached, inputs: Inputs, ask: &Ask) -> Result<Answer, NoPoint> {
+pub(crate) fn answer(reached: &Reached, ask: &Ask) -> Result<Answer, NoPoint> {
     let field = ask.field().map_err(NoPoint::Because)?;
     let session = Session {
         ask: Some(Arc::from(field)),
         ..reached.session.with_keep_all()
     };
     let seed = reached.receipt.steps.last().map_or(0, |s| s.seed);
-    let inputs = inputs.with_seed(seed).with_look(reached.next_look());
+    let inputs = session.inputs_of(seed)?.with_look(reached.next_look());
     let _files = RunFiles::before(&session, &reached.base, reached.first_run)?;
     let trial = session.restore_at(&reached.base, reached.first_run, 0, inputs, reached.limit)?;
     // It ends by itself and with a status too, so this is said first.

@@ -353,6 +353,25 @@ fn a_kept_trial_says_when_output_was_lost_before_it_was_recorded() {
 }
 
 #[test]
+fn a_kept_trial_reports_its_events_and_planned_faults_only_when_it_has_some() {
+    let faults = serde_json::json!({"window_ns": 5, "planned": [
+        {"number": 1, "kind": "pause", "service": "db", "start_ns": 1, "length_ns": 2}]});
+    let events = serde_json::json!({"lost": 0, "list": [
+        {"seq": 1, "at_ns": 1, "kind": "pause", "service": "db", "fault": 1, "detail": "on:1"}]});
+    let served = |kept: serde_json::Value| {
+        let (svc, run) = kept_run_json(kept);
+        let detail = svc.trial_detail(&run, 0).unwrap().unwrap();
+        serde_json::to_value(detail).unwrap()["guest"].clone()
+    };
+    let guest = served(serde_json::json!({
+        "stdout": "out", "stderr": "", "faults": faults, "events": events,
+    }));
+    assert_eq!((&guest["faults"], &guest["events"]), (&faults, &events));
+    let guest = served(serde_json::json!({"stdout": "out", "stderr": ""}));
+    assert!(guest.get("faults").is_none() && guest.get("events").is_none());
+}
+
+#[test]
 fn schedule_fields_from_a_worker_are_checked_before_they_are_served() {
     let big = "x".repeat(70_000);
     let cases = [

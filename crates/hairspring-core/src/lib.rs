@@ -6,6 +6,7 @@ pub mod demo;
 pub mod doctor;
 pub mod environment;
 pub mod explore;
+pub mod faults;
 pub mod point;
 pub mod replay;
 pub mod rng;

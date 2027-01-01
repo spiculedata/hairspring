@@ -300,7 +300,7 @@ Experimental, not covered by the support matrix, no results published. Each part
 or when the run holds the data; otherwise it is not there.
 
 **Ways of failing** is at the top of a failed run's **Failures** tab. Trials that failed in the same way are listed once: what failed, how many trials, their
-seeds, a link to the first one, the lines that no passing trial printed (with a link to the place in the output) and the command that runs the first seed again. A group is not
+seeds, a link to the first one, the lines that no passing trial printed (with a link to the place in the output) and the command that runs the first seed again as it ran, with the run's own options about faults. When no command does that, the page says why. A group is not
 proof of one bug, and the page says so. When no output of a passing trial was kept, no line can be called new, and the page says that once. Trials with no clear result
 are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
 

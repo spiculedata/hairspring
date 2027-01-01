@@ -74,7 +74,7 @@ pub fn run(
     )?;
     let detail = svc.finish_run_until(&engine, &run.id, interrupt::flag())?;
     if interrupt::requested() && detail.run.state == RunState::Cancelled {
-        note_kept_bundles(false, &kept, &[], err)?;
+        note_kept_bundles(false, &kept, &[], "", err)?;
         writeln!(
             err,
             "hairspring: interrupted; run {} is cancelled, the trials already judged are kept",

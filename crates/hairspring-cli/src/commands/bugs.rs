@@ -6,7 +6,7 @@ use std::io::Write;
 pub fn run(ctx: &Ctx, args: &BugsArgs, out: &mut dyn Write) -> CmdResult<i32> {
     let bugs = ctx
         .service()?
-        .run_bugs(&args.id, BugLimits::default())?
+        .run_bugs(&ctx.engine, &args.id, BugLimits::default())?
         .ok_or_else(|| format!("no stored run `{}`", args.id))?;
     match args.json {
         true => writeln!(out, "{}", serde_json::to_string_pretty(&bugs)?)?,
@@ -39,7 +39,11 @@ fn write_text(b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
     for text in b.limits.iter().map(|l| limit_text(l)) {
         writeln!(out, "  a limit was reached: {text}")?;
     }
-    write_groups(b.ways, &b.groups, &b.target, out)
+    write_groups(b.ways, &b.groups, out)?;
+    if let Some(why) = b.no_command.filter(|_| !b.groups.is_empty()) {
+        writeln!(out, "{why}")?;
+    }
+    Ok(())
 }
 
 fn write_counts(b: &RunBugs, out: &mut dyn Write) -> CmdResult<()> {
@@ -158,18 +162,13 @@ fn read_text(kind: &str, o: &OutputsRead) -> String {
 }
 
 /// The ways of failing, the largest if there are many, and what they are no proof of.
-pub(super) fn write_groups(
-    ways: u64,
-    groups: &[BugGroup],
-    target: &str,
-    out: &mut dyn Write,
-) -> CmdResult<()> {
+pub(super) fn write_groups(ways: u64, groups: &[BugGroup], out: &mut dyn Write) -> CmdResult<()> {
     if groups.is_empty() {
         return Ok(());
     }
     for (i, g) in groups.iter().enumerate() {
         writeln!(out)?;
-        write_group(i + 1, g, target, out)?;
+        write_group(i + 1, g, out)?;
     }
     writeln!(out)?;
     if ways > groups.len() as u64 {
@@ -186,7 +185,7 @@ pub(super) fn write_groups(
     Ok(())
 }
 
-fn write_group(number: usize, g: &BugGroup, target: &str, out: &mut dyn Write) -> CmdResult<()> {
+fn write_group(number: usize, g: &BugGroup, out: &mut dyn Write) -> CmdResult<()> {
     let more = match g.trials.saturating_sub(g.seeds.len() as u64) {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -207,12 +206,8 @@ fn write_group(number: usize, g: &BugGroup, target: &str, out: &mut dyn Write) -
     }
     writeln!(out, "   for example: {}", g.guest.example)?;
     write_new_lines(g, out)?;
-    let first = g.seeds.first().and_then(|s| s.parse::<u64>().ok());
-    if let Some((first, end)) = first.and_then(|f| Some((f, f.checked_add(1)?))) {
-        writeln!(
-            out,
-            "   run the first again: hairspring test {target} --sweep --seeds {first}..{end}"
-        )?;
+    if let Some(command) = &g.run_again {
+        writeln!(out, "   run the first again: {command}")?;
     }
     Ok(())
 }

@@ -183,6 +183,106 @@ Tested by `tests/test_ready.c`, `tests/test_fields.c`, `tests/test_autogroup.c` 
 
 That is one machine, one run and small programs. It says nothing about a large server.
 
+## Fault schedules (experimental)
+
+Experimental, not covered by the support matrix, no results published. Off unless a target of `kind = "compose"` has a `faults` table or
+`hairspring test` gets `--faults`; how to use it is in [experimental-compose.md](experimental-compose.md#faults-between-the-services). A schedule is drawn
+from the seed (`crates/hairspring-core/src/faults`), and the supervisor in the guest image for several services carries them out
+(`guest/dhyve/src/hs_fault_do.c`, with the reader `hs_faults.c` and the clock `hs_fault_run.c`). The guest's part has run in QEMU only, and
+the host's part against a stand-in for the VM.
+
+```text
+[target.shop.faults]
+level = "medium"        # off (the default), low, medium or high
+kinds = ["restart", "pause", "cut"]   # the default on dhyve; "kill", "delay", "loss" and "clock" only when asked for
+window_ms = 5000        # time in which faults may be active, 100 to 600000; a backend may allow less
+quiet_ms = 2000         # time that must be left after it
+start = "test"          # as the test starts; "asked": when the test asks for faults
+
+[target.shop.faults.services]
+db = "off"              # a level for one service; the test service is left alone unless it is named here
+```
+
+- **The draw.** The same seed, settings, services and links give the same schedule for ever. Services and networks count by their number and order in
+  the pack, not by name: adding one, or moving one, changes what every seed draws. Its random numbers are a stream of their own, so
+  drawing faults never moves the numbers that pick threads. A level sets how many faults are drawn (1 to 2, 2 to 5, 5 to 12) and how
+  often a service is picked. Two faults are never on one target at once, and there is at most one kill.
+- **Limits.** A fault lasts 1 ms to 1.024 s and ends inside the window; a kill does not end. A delay is 1 to 256 ms, a loss 1% to 50% of
+  the packets, a jump of the clock 100 ms to an hour. At most 32 faults, 32 services and 16 networks.
+- **The text.** One line for each fault: number, kind, service, network (or `-`), start and length in nanoseconds, amount, and the
+  seed of a packet loss. A jump of the clock has `-` for its service too, and its amount, in milliseconds, is below 0 for backwards. It is filled up with spaces to 4,096 bytes, so its length does not depend on the schedule. There is one way to
+  write a schedule; both readers refuse anything else.
+- **Backends.** The module belongs to none of them. A backend states which kinds it can carry out and how long a trial has room for (`Carries`);
+  settings that ask for more are refused as a whole, with what it can't do and what it can.
+- **The clock.** A fault's start is counted from the start of the window. The window's clock stands still while the test wants no
+  faults, and every active fault but a kill ends at that moment.
+- **A new seed from a later moment.** `Schedule::branched` and `hs_faults_branch` keep the faults that have begun and take the rest from the new seed's
+  schedule, numbered on from the highest that stays.
+- **Fewer faults.** `reduce` takes faults out for as long as a yes-or-no function says the rest still fails. It first tries none at all, to
+  tell a finding that needs a fault from one that does not. A fault keeps its number and its moment.
+- **In the guest.** A target with faults has the word `schedule` in its archive's `hs/faults`. The supervisor then reads the schedule from the
+  fw_cfg file `opt/hs/faults` after the restore; if it is not there, the run stops, and is never taken for a run without faults. A restart kills
+  every process of the service (at once; with `init: true` the program first, see below) and starts it later with the files it had changed. A pause freezes them. A cut drops
+  every packet between the service and one network, for just as long as it lasts, even if the service is started again meanwhile; its other networks go on. A kill is a restart without the start.
+  A delay or a loss is done by the kernel (`sch_netem`) at the bridge's end of the cable, so to packets on their way to the service and not to those it sends. It holds for
+  the new cable when the service is started again. The kernel picks the packets to drop from the seed in the schedule (Linux 6.7 or later; with an older one, or one whose version can't be read, the start of a target with faults stops: `faults-kernel`). When a delay ends, what is
+  under way still comes, and what is sent then can overtake it. At most 10,000 packets can be under way on one link, and the kernel drops what comes on top: a very fast
+  stream can lose packets during a long delay. When a service is started again during a loss, its new link draws from the same seed from the beginning, so the pattern of lost
+  packets starts again. It is the same every time.
+- **A jump of the clock** (`clock`) sets the wall clock of the whole guest (`clock_settime`) as far from the right time as the plan says, and sets it right
+  again at its end, by the distance to the monotonic clock that it had before. After each the supervisor reads both clocks, and stops the run when they are
+  not within 10 ms of that (`clock`). The kernel takes no time before the guest's start, so a guest without a date cannot go back: that is looked at when the
+  schedule is read (`faults-clock <fault>`). The monotonic clock is not touched, and the supervisor uses no other, so the moments of faults, the
+  thread switches and the times of events stay where they are. The step comes from the seed and the moment from the guest's clock, so nothing of the
+  host takes part. The kernel may mix a new wall-clock time into its random numbers; that should be the same after each restore of one save. **That a seed
+  with this fault repeats has not been shown on dhyve yet.**
+- **A cut of a stopped service** takes effect when it is started again: its new link is cut before its program runs.
+- **During a pause** the service's health checks wait, since they could only fail: one that is running is thrown away, there is one at once after
+  the pause, and the paused time does not count as time since the start. So `unhealthy` never comes from a pause of the service itself. It
+  can still come from another service's fault, or from a cut, when the check needs the network.
+- **After a cut.** A service that was started during a cut may need up to a second more before it is reached, because its kernel asks for its
+  neighbours' addresses once a second.
+- **When the test asks** (`hs_fault_do.c`). The first process of the test service's box makes `/dev/hs/faults` and `/dev/hs/faults-done`, both FIFOs, and the supervisor
+  opens them before the save. Its one loop wakes when a line is written. It first does what is due, then prints `HS_EVENT .. quiet - -` or `go - -` if that changes
+  something, ends the active faults (`off:<n>`), and answers `quiet` once no service that was started again is still being checked. An answer that nobody has read is thrown away at the next
+  request. The moment of a request is the test's own, on the guest's clock, so nothing of the host takes part. The host follows the clock of the window through these
+  events: a fault that begins while it stands still, or that is still on two seconds later, makes the trial an error.
+- **What stops the run**, as an error of the tooling and never as a finding: a schedule that cannot be read (`HS_LAUNCH_FAIL faults-text <line>`), a service or link that does not exist or belongs to the test service itself (`faults-target`), pipes
+  that are not there (`faults-pipe`), and a line of the test that is neither `quiet` nor `go` (`faults-ask`).
+- **On the host** (`crates/hairspring-dhyve/src/compose_faults.rs`). The save is made with a schedule without faults, the same for every seed; each restore
+  gets the schedule of its seed. The settings are part of the input id, of a target with faults only. After a trial the host draws the schedule again and
+  compares: each fault has to be reported in the order of the plan, with its own target, and none may be missing or still on when the window is over.
+  Before that, none may be missing or still on whose moment was more than two seconds before the guest's last event. A guest whose last event
+  comes earlier can't be asked: `HS_EXIT` has no time, so such a fault counts as not reached. A last line without its end is left out. If the guest's words
+  don't fit, the trial is an error, whatever else it showed. The trial's kept output has two keys for it (`kept_faults.rs`): `faults`, the plan from the host's own schedule, and
+  `events`, up to 512 of the guest's `HS_EVENT` lines and how many more there were. Their times count from the start of the test. Events are kept for every
+  Compose target.
+- **A run without the faults.** `--without-faults` keeps the image, the save and the input id of the target and gives the guest a schedule without faults. Its trial
+  counts in no rate, and the server refuses figures for one.
+- **Events.** `EventLog` reads the guest's `HS_EVENT <seq> <vtime_ns> <kind> <service or link> <detail>` lines. The time is the monotonic clock that programs in the guest
+  read. A restart is `stop` and `start`, a kill only `stop`, a pause `pause` and `resume`, a cut `cut` and `heal`, a delay or a loss `delay` or `loss` twice, a jump of the clock `clock` twice, with `-` for its service; the detail is `on:` or `off:` and the fault's number. A
+  fault of a service that has ended by itself is left out and says `skip:`. After a restart the service's health checks begin again and end with `healthy` or `unhealthy`. `go` is the start of the window
+  and `over` its end.
+- **An end by itself is never hidden.** Before each fault the supervisor collects what has ended. A service that is still ending when its
+  restart or kill comes (its children have to go first, or its memory has to be given back) is told from one that the fault stopped by the status it
+  leaves with: any other than a kill is its own. A kill is its own when the kernel's log says that the service's program was killed for memory. Both
+  are reported with `HS_SVC_END`, and the fault says `skip:`. When another of its processes was killed for memory, the restart goes on and the
+  `HS_SVC_OOM` line is there. With `init: true` a restart or kill kills the program alone; the init collects it, says how it ended and leaves, and the
+  other processes go with it, so they can live a moment longer than the program. Another process of the service can kill that program with SIGKILL, so its status
+  alone does not tell whose kill it was: just before its own kill the supervisor looks whether all threads of the program are ending already
+  (`PF_EXITING`, or a SIGKILL that waits for them), and then it is the program's own end.
+- **When the test ends**, a service that is still ending at that moment is not reported: only what had ended by then is.
+- **`start`** is said once the program runs. If it cannot be started again, the run stops with an error.
+
+Tested by `crates/hairspring-core/tests/faults.rs` (known answers made by a separate transcription of the plan), `faults_guest.rs` (the host's reader against the
+guest's compiled C code, on some 30,000 texts, most of them a little wrong) and `guest/dhyve/tests/test_faults.c`. `tests/fault_fixtures.txt` is read by both sides.
+
+`guest/dhyve/tests/qemu_faults.py` boots the supervisor in QEMU with schedules of its own and with those the host draws for some seeds
+(`tests/fault_schedules.txt`, which a host test keeps in step). `tests/fault_consoles.txt` is what the real guest wrote for a schedule with every kind of fault: a host test judges it, and a case of `qemu_faults.py` fails when the guest writes something else. Three cases have a pair of nodes with a planted bug (`programs/hs_leader.c`): a leader that is cut off goes on leading.
+They run each seed with all its faults, with the cuts alone, without the cuts, without faults and with the bug mended, and check by the nodes' own words that
+two of them led at once only while a long enough cut was active.
+QEMU shows that the parts work. It says nothing about dhyve or about whether a run repeats there.
+
 ## The FreeBSD binary
 
 The release workflow's `freebsd-x86_64` job cross-builds `hairspring` (with `--features dhyve` and the web interface compiled in) for FreeBSD 15 on x86-64 from the released commit, against a sysroot unpacked from FreeBSD 15.2's `base.txz` after its size and SHA-256 are checked, and attaches `hairspring-freebsd-x86_64` with its `.sha256` to the release; no release is drafted unless this job and the guest-kit job both succeed. Releases from v0.1-RC3 on have both files. The job cannot run the binary; it checks the ELF header and that the web assets are inside. Both jobs can be tried without making a release by running the Release workflow by hand. The Linux and macOS release binaries are built without the `dhyve` feature.

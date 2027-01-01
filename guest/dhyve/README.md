@@ -20,6 +20,7 @@ program inside the VM, the init that calls it, and the build and tests for them.
 | `src/hs_args.c` | Parsing of the data files and the program's environment. Pure C. |
 | `src/hs_root.c` | `chroot` first, then the mounts (`/dev` with `shm` and `pts` of their own), and the loopback interface up. `hs-launch check` also resizes the root RAM disk to 60% of the memory (`hs_root_resize`). |
 | `src/hs_preempt.c` | Seeded preemption and demotion of threads. Can be left out of the build. |
+| `src/hs_faults.c`, `src/hs_fault_run.c`, `src/hs_fault_do.c` | The reader of a fault schedule, when each fault is due (both pure C), and the doing. Only in the Compose image: `hs-supervise` carries out `restart`, `pause` and `cut`, and refuses the other kinds so far. See [Fault schedules](../../docs/dhyve-internals.md#fault-schedules-experimental). |
 | `src/hsctl3_core.c`, `src/hsctl3_real.c` | `hsctl3` (fw_cfg reads and the hypercalls) and its real hardware operations, which `hs-launch` also uses in ready mode. |
 | `init/init.sh` | The generic init. |
 | `build_image.sh` | Builds the base image: a base initrd plus one appended archive (init and `hs-launch`). |
@@ -77,13 +78,14 @@ prints and what it does not do is in [dhyve-internals.md](../../docs/dhyve-inter
 
 ## Tests
 
-- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, the request for a command, and the plan, rules and copying of `hs-supervise`. Plain C11; macOS and Linux.
+- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, the request for a command, the plan, rules and copying of `hs-supervise`, and the fault schedule's reader and clock (`tests/fault_fixtures.txt` is shared with the host's tests). Plain C11; macOS and Linux.
 - `python3 -B tests/test_init.py` and `tests/test_hsframe.py`: init logic against fakes; the reference decoder.
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.
 - `tests/qemu_branch.py`: an image built with `--branch-points` (experimental) is saved in QEMU while its program runs and started again with the same seed and with others; the launcher takes a new seed once and says `HS_BRANCH <seed>`. With an image that was built with `--compose` too, the same for the supervisor and two services. Same limits as `qemu_boot.py`.
 - `tests/qemu_ask.py`: the same kind of image runs one command, or reads one file out, when the restored machine was asked to (`src/hs_ask.h`, `src/hs_ask_run.h`; experimental). Same limits as `qemu_boot.py`.
 - `tests/qemu_ready_docs.py`: takes the wrapper script out of `docs/experimental-dhyve-backend.md` and runs it in QEMU with the stand-ins in `programs/doc_demo.c`, and runs `programs/ready_server.c` over several seeds; so that a change to the document that breaks the script is noticed. Same limits as `qemu_boot.py`.
+- `tests/qemu_faults.py`: the faults that the supervisor carries out by a schedule, in QEMU with images made by hand. Function only, like the others.
 - `python3 -B tests/test_cpio_newc.py`: the archive writer, a pinned digest, and (with `HS_REFERENCE_CPIO_TOOL`) byte equality with the earlier tool.
 - `tests/qemu_e2e.py`: builds a per-target image with the Rust code (`dhyve-user-tool`), boots it in QEMU and judges the real console with the Rust judge. Needs `HS_E2E_BASE`, `HS_E2E_KERNEL`, `HS_E2E_CC` and `qemu-system-x86_64`; skips with a message when any is missing.
 - `sh tests/test_get_guest_image.sh`: the download script with stand-in archives and a stand-in `fetch`, with and without `--compose`.

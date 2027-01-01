@@ -29,6 +29,8 @@ pub(crate) struct RowRules {
     /// says otherwise did not come from this run, and a worker could use it to name an arbitrary failing seed. A search
     /// is not held to it (the rows of a search are optional extras, and older tests and tools send any seed).
     pub seed_base: Option<u64>,
+    /// The run leaves its target's faults out: its rows count in no rate, whatever the worker says.
+    pub in_no_rate: bool,
 }
 
 impl RowRules {
@@ -44,8 +46,13 @@ pub(crate) fn row_rules(payload_json: &str) -> RowRules {
         .as_ref()
         .and_then(|p| p.budget)
         .map_or(MAX_TRIALS_CAP, |b| b.max_trials.clamp(1, MAX_TRIALS_CAP));
+    let in_no_rate = payload.as_ref().is_some_and(|p| p.without_faults);
     let seed_base = payload.filter(|p| p.mode.is_sweep()).map(|p| p.seed);
-    RowRules { limit, seed_base }
+    RowRules {
+        limit,
+        seed_base,
+        in_no_rate,
+    }
 }
 
 /// Whether `held` rows are fewer than the run's budget asked for. `completion_for` labels any run with a stand-in digest

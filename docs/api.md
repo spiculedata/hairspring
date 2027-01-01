@@ -132,8 +132,8 @@ Role `read`. The targets this server's configuration and built-in registry defin
 - `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's
   usual time in `GET /api/me`. Only the experimental `dhyve` backend does.
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
-  `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. It never
-  names a path on the host.
+  `checkpoint_at` (`start` or `ready`), and `ready_timeout_secs` when that is `ready`, with the defaults filled in. A
+  `compose` target with faults (experimental) also has `faults`, with the keys of its table. It never names a path on the host.
 - `services` is there only for a target that starts several services in one machine (`kind = "compose"`, experimental): each with its
   `name`, the `networks` it is on and the services it starts `after`, each of those with `until` (`started`, `healthy`, or `completed`: ended
   with 0). The one with `"test":true` is the test, which starts when all others are ready. For the project in
@@ -146,6 +146,8 @@ Role `read`. The targets this server's configuration and built-in registry defin
   They come from the plan in the pack, read for each answer; the pack's other files are not read, so this is no check of the pack. No
   image, command, variable or path is listed. `services` is left out when this server cannot tell: it has no backend for the target, or cannot
   read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
+- `faults` is there only for a target whose runs put faults between its services (experimental): the list of their kinds, such as
+  `["restart","pause","cut"]`.
 
 The MCP `list_targets` tool returns the same fields.
 
@@ -520,6 +522,7 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 | `target` | required: a target name |
 | `seed` | optional whole number; without it the server picks one |
 | `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial; see [Over HTTP and MCP](guides/measure-a-failure-rate.md#over-http-and-mcp)) |
+| `without_faults` | optional, experimental: `true` runs the one `seed` with the target's faults left out and all else as it is. It needs `seed`, takes no `mode`, is refused for a target without faults, and its trial counts in no rate |
 | `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400. A `max_trials` above 10,000 is held to 10,000, and that is then the number that counts: a sweep that runs all 10,000 has finished. A sweep sent with `max_trials` that ends before its last seed with no failure ends `inconclusive`, not `passed`; without `max_trials` it is `passed` for the seeds it ran. A search is not held to this |
 
 ```text

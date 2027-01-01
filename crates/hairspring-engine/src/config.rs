@@ -1,5 +1,6 @@
 //! `hairspring.toml` parsing and validation.
 use crate::erased::Registry;
+use crate::fault_config::{FaultChoice, Faults, RawFaults, NOT_CARRIED_OUT};
 use crate::hermit_args::{is_passable_name, pass_through_active, ENGINE_OWNED_VARS};
 use crate::scheduler::{check_hermit_args, Heuristic, SchedulerSpec};
 use hairspring_core::point::BackendKind;
@@ -133,6 +134,9 @@ pub enum TargetKind {
         /// As for a process target (experimental).
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         branch_points: bool,
+        /// The faults that are put between the services (experimental); none unless asked for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        faults: Option<Faults>,
     },
 }
 
@@ -176,7 +180,27 @@ pub const PROCESS_BACKENDS: [&str; 2] = [BackendKind::Hermit.as_str(), DHYVE_BAC
 /// The backend a process target uses when its config names none.
 pub const DEFAULT_PROCESS_BACKEND: BackendKind = BackendKind::Hermit;
 
+impl TargetSpec {
+    /// The same target with the faults that `choice` asks for in place of those in the config.
+    pub fn with_faults(&self, choice: &FaultChoice) -> Result<TargetSpec, ConfigError> {
+        let kind = compose_target::with_faults(&self.kind, choice)
+            .map_err(|why| ConfigError::Invalid(format!("target `{}`: {why}", self.name)))?;
+        Ok(TargetSpec {
+            kind,
+            ..self.clone()
+        })
+    }
+}
+
 impl TargetKind {
+    /// The faults put between the services of the target, if any.
+    pub fn faults(&self) -> Option<&Faults> {
+        match self {
+            TargetKind::Compose { faults, .. } => faults.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Where this target's guest is saved. Only a `dhyve` target can say `Ready`.
     pub fn checkpoint_at(&self) -> CheckpointAt {
         match self {
@@ -305,6 +329,7 @@ struct RawTarget {
     branch_limit: Option<u64>,
     checkpoint_at: Option<String>,
     ready_timeout_secs: Option<u64>,
+    faults: Option<RawFaults>,
     branch_points: Option<bool>,
     module: Option<String>,
     pack: Option<String>,
@@ -474,6 +499,18 @@ fn check_ready_timeout_bounds(target: &str, secs: Option<u64>) -> Result<(), Con
     )))
 }
 
+/// The `faults` table of a target that nothing carries faults out for: a mistake in it is said first, and a right one is refused.
+fn check_faults(target: &str, faults: Option<&RawFaults>) -> Result<(), ConfigError> {
+    let Some(faults) = faults else {
+        return Ok(());
+    };
+    let why = match faults.settings() {
+        Err(mistake) => mistake,
+        Ok(_) => NOT_CARRIED_OUT.to_string(),
+    };
+    Err(ConfigError::Invalid(format!("target `{target}`: {why}")))
+}
+
 /// `branch_points` needs the launcher that runs a program from its own root filesystem inside the virtual machine.
 fn check_branch_points(target: &str, raw: &RawTarget) -> Result<(), ConfigError> {
     let refuse = |what: &str| {
@@ -510,6 +547,7 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
             "target `{name}`: `pack` is only valid for kind = \"compose\""
         )));
     }
+    check_faults(&name, raw.faults.as_ref())?;
     let missing = |what: &str| ConfigError::Invalid(format!("target `{name}` requires `{what}`"));
     let scheduler = raw.scheduler();
     if !matches!(raw.kind, RawKind::Process)

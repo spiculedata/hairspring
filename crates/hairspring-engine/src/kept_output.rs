@@ -1,6 +1,7 @@
 //! What a run keeps of its trials' output and detail, the same for every backend that has some: which trials keep it, how
 //! much, and the JSON record the store takes (`{"stdout": ..., "stderr": ...}`).
 use crate::head_tail::HeadTail;
+use crate::kept_faults::{KeptHappenings, EVENTS_KEY, FAULTS_KEY};
 use crate::trial_log::ReportedVerdict;
 
 /// The first trials of a run always keep their detail, so every run has a few examples to look at.
@@ -63,15 +64,19 @@ pub enum End {
 ///
 /// `main` is at the top of the record, as in a trial with one program, so a reader that knows nothing of services still works.
 pub fn output_json(main: Printed, services: &[(&str, Printed)]) -> String {
-    output_json_with_ends(main, services, None)
+    output_json_with(main, services, None, &KeptHappenings::default())
 }
 
-/// As [`output_json`], with how the services ended, in their order, when that is known.
-pub fn output_json_with_ends(
+/// As [`output_json`], with how the services ended, in their order, when that is known, and with the trial's events and faults. Those are
+/// never cut here, and the output has the room that they leave.
+pub fn output_json_with(
     main: Printed,
     services: &[(&str, Printed)],
     ends: Option<&[(&str, End)]>,
+    happenings: &KeptHappenings,
 ) -> String {
+    let events = happenings.events.as_ref().map(|e| serde_json::json!(e));
+    let faults = happenings.faults.as_ref().map(|f| serde_json::json!(f));
     let mut limit = OUTPUT_STREAM_BYTES;
     loop {
         let mut record = record(main, limit);
@@ -84,6 +89,11 @@ pub fn output_json_with_ends(
                     one
                 })
                 .collect();
+        }
+        for (key, value) in [(EVENTS_KEY, &events), (FAULTS_KEY, &faults)] {
+            if let Some(value) = value {
+                record[key] = value.clone();
+            }
         }
         if let Some(ends) = ends {
             record[ENDS_KEY] = ends
@@ -161,7 +171,13 @@ mod tests {
     fn the_ends_are_listed_when_they_are_known_and_the_record_still_fits() {
         let main = Printed::default();
         let value = |ends| -> Value {
-            serde_json::from_str(&output_json_with_ends(main, &[], ends)).unwrap()
+            serde_json::from_str(&output_json_with(
+                main,
+                &[],
+                ends,
+                &KeptHappenings::default(),
+            ))
+            .unwrap()
         };
         assert!(value(None).get(ENDS_KEY).is_none());
         assert_eq!(value(Some(&[]))[ENDS_KEY], serde_json::json!([]));
@@ -177,7 +193,7 @@ mod tests {
             stdout: &long,
             ..main
         };
-        let text = output_json_with_ends(main, &[], Some(&many));
+        let text = output_json_with(main, &[], Some(&many), &KeptHappenings::default());
         assert!(text.len() <= MAX_OUTPUT_JSON_BYTES, "{}", text.len());
     }
 
@@ -233,6 +249,40 @@ mod tests {
             v["services"][1],
             serde_json::json!({"name": "web", "stdout": "web\n", "stderr": ""})
         );
+    }
+
+    #[test]
+    fn events_and_faults_stand_beside_the_output_and_are_never_cut() {
+        use crate::kept_faults::{KeptEvent, KeptEvents, KeptPlan, MAX_KEPT_EVENTS};
+        let event = KeptEvent {
+            seq: 1,
+            at_ns: 2,
+            kind: "end".into(),
+            service: Some("db".into()),
+            network: None,
+            fault: None,
+            detail: Some("1".repeat(50)),
+        };
+        let happenings = KeptHappenings {
+            events: Some(KeptEvents {
+                list: vec![event; MAX_KEPT_EVENTS],
+                lost: 3,
+            }),
+            faults: Some(KeptPlan::default()),
+        };
+        let loud = vec![1u8; 400_000];
+        let printed = Printed {
+            stdout: &loud,
+            ..Printed::default()
+        };
+        let text = output_json_with(printed, &[], None, &happenings);
+        assert!(text.len() <= MAX_OUTPUT_JSON_BYTES);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["events"], serde_json::json!(happenings.events));
+        assert_eq!(v["faults"], serde_json::json!(happenings.faults));
+        assert!(!v["stdout"].as_str().unwrap().is_empty());
+        let v: Value = serde_json::from_str(&output_json(printed, &[])).unwrap();
+        assert!(v.get("faults").is_none() && v.get("events").is_none());
     }
 
     #[test]

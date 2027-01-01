@@ -61,7 +61,6 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
         "HS_SVC 1 check",
         "HS_EVENT 1 123 start 1 -",
         "HS_EXIT 0 0",
-        "HS_EVENT 2 5 cut 0 back end",
         "HS_EVENT 2 5 cut 0/1 -",
         "HS_EVENT 3 5 unhealthy 1 7",
         "HS_SVC_WAIT 1",
@@ -83,6 +82,10 @@ fn the_supervisors_lines_are_read_strictly_and_never_from_a_frame() {
         "HS_EVENT 1 1 cut 2/0 -",
         "HS_CUT",
         "HS_EVENT x 1 a 0 -",
+        "HS_EVENT 1 5 cut 0/1 - more",
+        "HS_EVENT 1 5 dance 0 -",
+        "HS_EVENT 1 5 cut 0 on:1",
+        "HS_EVENT 1 5 start 0 on:1",
         "HS_JOB 1 rc=0",
         "HS_NEW",
         "kernel: hello",
@@ -139,4 +142,25 @@ fn a_start_that_failed_names_the_service_and_the_stage() {
     );
     assert_eq!(text(&log.services[0].check_output), ["cannot reach it"]);
     assert_eq!(log.services[0].last_check, Some(7));
+}
+
+#[test]
+fn the_log_of_events_alone_decides_which_kind_is_about_what() {
+    use hairspring_core::faults::EventLog;
+    for kind in EventKind::ALL.map(EventKind::as_str) {
+        for (target, is_there) in [
+            ("-", true),
+            ("1", true),
+            ("1/0", true),
+            ("2", false),
+            ("2/0", false),
+        ] {
+            for detail in ["-", "0", "on:1", "off:1", "skip:1", "at:5"] {
+                let line = format!("HS_EVENT 1 5 {kind} {target} {detail}");
+                let is_event = EventLog::default().read(line.as_bytes()).is_ok();
+                let log = ComposeLog::of_trial(&lines(&["HS_JOB 1 rc=0", &line]), 2);
+                assert_eq!(log.has_stray, !(is_event && is_there), "{line}");
+            }
+        }
+    }
 }

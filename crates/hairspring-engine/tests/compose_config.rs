@@ -25,6 +25,7 @@ fn a_compose_target_names_its_backend_and_its_pack() {
             trial_timeout_secs: None,
             ready_timeout_secs: None,
             branch_points: false,
+            faults: None,
         }
     );
     assert_eq!((kind.name(), kind.backend_id()), ("compose", "dhyve"));

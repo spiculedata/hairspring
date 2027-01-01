@@ -369,6 +369,10 @@ pub(crate) fn changed_parts(
             "compose_image_sha256",
             "the guest image for Compose projects changed",
         ),
+        (
+            "faults",
+            "the faults that the target asks for are not the same",
+        ),
         ("kernel_sha256", "the guest kernel changed"),
         ("bhyve_sha256", "bhyve changed"),
         ("bhyvectl_sha256", "bhyvectl changed"),

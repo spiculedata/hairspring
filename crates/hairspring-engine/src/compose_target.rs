@@ -1,12 +1,17 @@
 //! `kind = "compose"`: a Docker Compose project that `hairspring compose pack` put into one file, run as one target.
 use super::{
     check_branch_limit, check_memory, check_ready_timeout_bounds, check_trial_timeout, ConfigError,
-    RawTarget, TargetKind, DHYVE_BACKEND_ID,
+    RawTarget, TargetKind, DHYVE_BACKEND_ID, DHYVE_DEFAULT_BRANCH_LIMIT,
 };
+use crate::fault_config::{dhyve_carries, FaultChoice};
+use hairspring_core::faults::Carries;
 use std::num::NonZeroU16;
 
 /// The backends that can run a `compose` target, by id.
 pub const COMPOSE_BACKENDS: [&str; 1] = [DHYVE_BACKEND_ID];
+
+const NOT_A_COMPOSE_TARGET: &str = "only a target of kind = \"compose\" can have faults";
+const FAULTS_OR_POINTS: &str = "a target cannot have both faults and `branch_points = true` yet: a seed that starts from a moment of a trial would keep that trial's faults. Use two targets";
 
 /// The first key in `raw` that a compose target does not take. The pack says what each service runs, so nothing here may say
 /// it a second time.
@@ -61,12 +66,20 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
     check_branch_limit(name, raw.branch_limit)?;
     check_trial_timeout(name, raw.trial_timeout_secs)?;
     check_ready_timeout_bounds(name, raw.ready_timeout_secs)?;
+    let faults = match &raw.faults {
+        None => None,
+        Some(table) => table
+            .resolve(&carries(raw.branch_limit))
+            .map_err(|why| refuse(faults_text(&why)))?,
+    };
     let pack = raw.pack.filter(|pack| !pack.is_empty());
     let pack = pack.ok_or_else(|| {
         refuse(
             "kind = \"compose\" needs `pack`, the file that `hairspring compose pack` wrote".into(),
         )
     })?;
+    let branch_points = raw.branch_points.unwrap_or_default();
+    check_faults_or_points(branch_points, faults.is_some()).map_err(refuse)?;
     Ok(TargetKind::Compose {
         backend,
         pack,
@@ -78,6 +91,47 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
             .ready_timeout_secs
             .and_then(|s| u16::try_from(s).ok())
             .and_then(NonZeroU16::new),
-        branch_points: raw.branch_points.unwrap_or_default(),
+        branch_points,
+        faults,
     })
+}
+
+/// The one backend of [`COMPOSE_BACKENDS`] says what it carries out.
+fn carries(branch_limit: Option<u64>) -> Carries {
+    dhyve_carries(branch_limit.unwrap_or(DHYVE_DEFAULT_BRANCH_LIMIT))
+}
+
+/// The guest does not plan its faults anew yet when a seed starts from a moment inside a trial.
+fn check_faults_or_points(branch_points: bool, has_faults: bool) -> Result<(), String> {
+    match branch_points && has_faults {
+        true => Err(FAULTS_OR_POINTS.to_string()),
+        false => Ok(()),
+    }
+}
+
+/// A trial's room comes from `branch_limit`, which the reason itself can't know.
+fn faults_text(why: &str) -> String {
+    if why.contains("has room for") {
+        format!("{why}: make `window_ms` or `quiet_ms` shorter, or `branch_limit` larger")
+    } else {
+        why.to_string()
+    }
+}
+
+/// `kind` with the faults that `choice` asks for in place of its own.
+pub(super) fn with_faults(kind: &TargetKind, choice: &FaultChoice) -> Result<TargetKind, String> {
+    let mut kind = kind.clone();
+    let TargetKind::Compose {
+        faults,
+        branch_limit,
+        branch_points,
+        ..
+    } = &mut kind
+    else {
+        return Err(NOT_A_COMPOSE_TARGET.to_string());
+    };
+    let chosen = choice.over(faults.as_ref(), &carries(*branch_limit));
+    *faults = chosen.map_err(|why| faults_text(&why))?;
+    check_faults_or_points(*branch_points, faults.is_some())?;
+    Ok(kind)
 }

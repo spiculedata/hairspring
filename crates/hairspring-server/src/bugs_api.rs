@@ -21,7 +21,7 @@ pub async fn bugs(
     read_run_id(&caller, &id)?;
     let key = caller_key(&s, peer, &headers, &caller);
     let found = in_slot(&s.output_searches.clone(), key, move || {
-        s.svc.run_bugs(&id, BugLimits::default())
+        s.svc.run_bugs(&s.engine, &id, BugLimits::default())
     })
     .await?;
     found.map(Json).ok_or_else(ApiError::not_found)
