@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getToken, onUnauthorized } from './api';
+import { getToken, onAdmitted, onUnauthorized } from './api';
 import { Layout } from './components/Layout';
 import { NotFound } from './components/Notices';
 import { TokenPrompt } from './components/TokenPrompt';
@@ -26,7 +26,12 @@ export function App() {
   const organisation = useOrganisation();
   const [needsToken, setNeedsToken] = useState(false);
   const [epoch, setEpoch] = useState(0);
+  const enter = useCallback(() => {
+    setNeedsToken(false);
+    setEpoch((e) => e + 1);
+  }, []);
   useEffect(() => onUnauthorized(() => setNeedsToken(true)), []);
+  useEffect(() => onAdmitted(enter), [enter]);
   const route = matchRoute(path);
   const isRun = route.name === 'run' || route.name === 'seeds';
   const validTrial = route.name !== 'trial' || Number.isSafeInteger(Number(route.seq));
@@ -45,10 +50,7 @@ export function App() {
       <Layout path={path} announcement={title} organisation={organisation} signedOut>
         <TokenPrompt
           refused={getToken() !== null}
-          onDone={() => {
-            setNeedsToken(false);
-            setEpoch((e) => e + 1);
-          }}
+          onDone={enter}
         />
       </Layout>
     );

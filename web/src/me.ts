@@ -10,6 +10,8 @@ export interface Me {
   /** `confirm` is absent from a server that predates confirming from the browser; that is the same as false. */
   readonly can: { readonly read: boolean; readonly run: boolean; readonly admin: boolean; readonly confirm?: boolean; readonly exec?: boolean };
   readonly roles: readonly string[];
+  /** The operator's name for the caller's token, when it has one. */
+  readonly label?: string;
   /** The longest time limit a run may be given; absent for a caller who may not start one, and from an older server. */
   readonly run?: { readonly max_wall_secs: number };
   /** What one confirmation costs, present only when `can.confirm` is true. */
@@ -44,6 +46,7 @@ export function isMe(v: unknown): v is Me {
   if (!isObject(v) || typeof v.role !== 'string' || !ROLE_NAMES.includes(v.role)) return false;
   if (typeof v.open_mode !== 'boolean' || !Array.isArray(v.roles) || !isObject(v.can)) return false;
   if (typeof v.can.read !== 'boolean' || typeof v.can.run !== 'boolean' || typeof v.can.admin !== 'boolean') return false;
+  if (v.label !== undefined && typeof v.label !== 'string') return false;
   // The confirm part is an extra: when it is malformed the role still stands and confirming is simply not offered
   // (`confirmAccess` checks it again), so a bad value there cannot lock the page out of its role.
   return true;

@@ -17,7 +17,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7878/api/me
 
 ## Authentication and roles
 
-Every `/api/` endpoint except `GET /api/health` needs `Authorization: Bearer <token>`. A token has one role, and each
+Every `/api/` endpoint except `GET /api/health` needs `Authorization: Bearer <token>`. (The web UI, once signed in, sends a [session](#apisession) instead; a script should not.) A token has one role, and each
 role includes the ones before it:
 
 | Role | May |
@@ -56,6 +56,9 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 |---|---|---|
 | `GET /api/health` | none | `{"status":"ok","version":"0.1.0"}`; adds `organisation` for a caller with a valid token (see below) |
 | `GET /api/me` | any valid token | who the server takes you to be, and what you may do |
+| `POST /api/session` | any valid token | [sign a browser in](#apisession); used by the web UI |
+| `DELETE /api/session` | the browser's own sign-in | sign this browser out |
+| `DELETE /api/session/all` | any valid token, or a sign-in | sign out every browser that signed in with the same token |
 | `GET /api/targets` | `read` | the targets the server can run (its configuration and the built-in ones), with their budgets, the backend that runs each one and what it can do |
 | `GET /api/runs` | `read` | runs, newest first, with [paging and filters](#paging-and-filters) |
 | `POST /api/runs` | `run` | start a search or a sweep |
@@ -207,6 +210,35 @@ read endpoints, so a missing or wrong token gets the same 401. A real reply for 
 
 The web UI asks this when it loads, to disable the Start run button for a `read` token and to show the Run
 confirmation control only when `can.confirm` is `true`.
+
+## `/api/session`
+
+How the web UI stays signed in. Scripts, agents and workers use a bearer token and need none of this.
+
+`POST /api/session` takes a valid token in `Authorization` and no body. It must come from a page of the server itself: the browser's `Origin` header is required, and
+`Sec-Fetch-Site`, or when the browser sends none the `Host` header, must agree with it. The answer is that of `GET /api/me` with a `session`, and it sets a cookie:
+
+| Field of `session` | Meaning |
+|---|---|
+| `page_key` | the half of the sign-in that the page keeps and sends as `X-Hairspring-UI`. It is given here and nowhere else |
+| `ends_in_secs` | seconds until the sign-in ends, whatever it is used for |
+| `idle_secs` | seconds without use that end it earlier |
+
+The cookie is the other half (`__Host-hairspring-<port>` over https, `hairspring-<port>` over http; `HttpOnly`, `SameSite=Strict`). A request counts as signed in only with **both** halves, from
+a page of this server, and without an `Authorization` header; when there is one, it alone decides. A session is not accepted on `/mcp` or `/api/worker/`, and cannot be used to make another.
+While it lasts, `GET /api/me` has `"session": {"ends_in_secs": N}`. Opening an event stream does not count as use, and a stream ends with its session.
+
+`DELETE /api/session` ends the session the request carries and clears the cookie: `{"ended": true}`, or `{"ended": false}` when there was none. `DELETE /api/session/all` ends every
+session made from the caller's token and answers with their number, `{"ended": 2}`. The token stays valid. The rate limit does not refuse these two to a live session.
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | | the token is missing or wrong |
+| 403 | `not_this_page` | the request does not show that it comes from a page of this server |
+| 404 | `sign_in_off` | the server has no tokens, or sign-ins are switched off (`--sign-in-hours 0`) |
+| 429 | | the [rate limit](#limits-and-errors) |
+
+Sessions are held in the memory of one server: a restart ends them, and another server does not know them. See [deploy.md](deploy.md#sign-ins-to-the-web-ui).
 
 ## `POST /api/failures/{id}/confirm`
 

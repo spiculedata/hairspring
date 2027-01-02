@@ -66,6 +66,10 @@
   Overview starts with the browser; Targets says how one is added and shows kinds and limits in words; Start a run says what the target is and
   what a seed is for; Seed, Backend and Input id open their definition, and the Glossary has thirteen more words. A run that is still going no longer says that it
   stopped. Two runs without a common seed get a sentence on how to start two that can be compared. See `docs/web-ui.md`.
+- The web UI stays signed in: a token is pasted once, and new tabs of the browser do not ask again for 12 hours, or until 4 hours without use. The left column says
+  who is signed in, with which role and until when, with **Sign out** and **Sign out everywhere**; the sign-in page has **Only this tab** for a shared computer. The token is no longer
+  stored in the browser, except in the tab where a server keeps no sign-ins. `hairspring serve` has `--sign-in-hours` (0 switches it off) and `--sign-in-idle-hours`. A restart signs everybody out; several servers behind one address need
+  sticky sessions or `--sign-in-hours 0`. Bearer tokens for the API, MCP and workers work as before. See `docs/web-ui.md`, `docs/deploy.md` and `docs/api.md`.
 - Experimental, off by default: the web UI shows the ways a run failed, once each, in its **Failures** tab; the points inside a trial by the
   output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
   its seed again without the faults; for an admin, where the server allows it, a command run or a file read in a copy of a trial's machine,

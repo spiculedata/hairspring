@@ -50,6 +50,9 @@ describe('signing in', () => {
     expect(getToken()).toBeNull();
     fireEvent.change(screen.getByLabelText(/API token/), { target: { value: ' abc ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(getToken()).toBe('abc');
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/session', expect.objectContaining({ headers: { Authorization: 'Bearer abc' } })));
+    expect(screen.queryByText(/a character that cannot be sent/)).toBeNull();
+    // This server refuses it, and a refused token is stored nowhere.
+    expect(getToken()).toBeNull();
   });
 });

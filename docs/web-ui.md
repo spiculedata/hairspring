@@ -21,8 +21,28 @@ hairspring serve                          # then open http://127.0.0.1:7878
 ```
 
 With no tokens the server listens on loopback only and the UI opens at once. With tokens (`--tokens-file` or
-`HAIRSPRING_TOKENS`) the UI asks for one before it shows anything else, says so when the server does not accept it, keeps it for that browser tab only, and uses the token's role: a `read` token
+`HAIRSPRING_TOKENS`) the UI asks for one before it shows anything else, says so when the server does not accept it, and uses the token's role: a `read` token
 can look at everything, and starting a run needs the `run` role.
+
+### Signing in and out
+
+You paste the token once. The browser then stays signed in, in new tabs too, until you sign out or the time is over: 12 hours after signing in, or 4
+hours without use, unless whoever runs the server set [other times](deploy.md#sign-ins-to-the-web-ui). A page that is open and visible and keeps itself up to date counts as use.
+
+- The left column says who is signed in (the token's label, if it has one), with which role, and until when. On a narrow window it is under **Menu**.
+- **Sign out** ends the sign-in of this browser, in all its tabs. **Other browsers**, then **Sign out everywhere**, ends every browser that signed in with the same
+  token to the same server. Neither cancels the token: whoever has it can sign in again. To cancel it, whoever runs the server removes it there.
+- **Only this tab (for a shared computer)** on the sign-in page keeps the token in the page and nowhere else. Closing or reloading the tab forgets it. On a
+  shared computer without that choice, sign out before you leave: closing the window is not enough, since a browser may restore it.
+- Where the server keeps sign-ins (see below), the token itself is not stored in the browser. What is kept is a cookie that scripts cannot read, and in the browser's local storage a second value without which the cookie is worth nothing.
+- Starting the server again signs everybody out.
+
+Some servers keep no sign-ins: they are switched off, several servers answer at one address, or a proxy or the browser is in the way. The token is then kept for that browser tab,
+across a reload, and the left column says "In this tab only". A tab that was open before the server was updated works like this too, until it is closed.
+The same happens for the next 12 hours when a sign-in was lost within ten minutes of being made, or two were lost within 12 hours before their time. Several servers at one address
+show themselves in this way, but so can a restart of the server, or **Sign out everywhere** chosen in another browser.
+
+With no tokens configured there is nobody to sign in, and nothing of this is shown.
 
 ### 1. Start from Overview
 
@@ -631,7 +651,7 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
   are not the ones the target has now. When nobody chose the limits but the target's have changed since, the run's are filled in and the page says that they now count as chosen. When the server no longer has the target, there is no form. A run without its faults has a button of its own, and a run that began at a
   moment of a trial leads back to that trial's run (both experimental).
 - Starting a run needs a token with the `run` role. The page asks the server for your role ([`GET /api/me`](api.md#get-apime)) when it
-  loads, and again after you save or clear a token. With the `read` role, Start run is disabled and a line beside it
+  loads, and again after you sign in. With the `read` role, Start run is disabled and a line beside it
   says your role cannot start runs and to ask an administrator for the run role. If the server cannot say what your
   role is (an older server, an error, or no answer within 5 seconds), the button stays available and the server
   decides: it answers 403 ("this endpoint requires the run role") and the form says the token cannot start runs.

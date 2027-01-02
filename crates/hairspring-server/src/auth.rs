@@ -1,9 +1,12 @@
 use crate::error::ApiError;
+use crate::sessions::{Live, Moment, Sha};
+use crate::sign_in_api::session_of;
 use crate::token_label;
 use crate::AppState;
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method};
 use hairspring_service::Role;
 use sha2::{Digest, Sha256};
 
@@ -11,7 +14,7 @@ const MIN_TOKEN_LEN: usize = 16;
 
 /// One configured token: its digest, its role and the operator's label for it, if any.
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     digest: [u8; 32],
     role: Role,
     label: Option<String>,
@@ -35,7 +38,7 @@ fn digest(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
-fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+pub(crate) fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -152,24 +155,71 @@ impl Auth {
         &self,
         header: Option<&str>,
     ) -> Option<(Role, String, Option<String>)> {
+        self.entry_of(header)
+            .map(|e| (e.role, e.key(), e.label.clone()))
+    }
+
+    fn entry_of(&self, header: Option<&str>) -> Option<&Entry> {
         let raw = header?;
         let (scheme, rest) = raw.split_once([' ', '\t'])?;
         // RFC 7235: the scheme name is case-insensitive.
         if !scheme.eq_ignore_ascii_case("bearer") {
             return None;
         }
-        let token = rest.trim();
-        let presented = digest(token);
-        let key = format!("t:{}", crate::digest_prefix(token));
+        self.by_digest(&digest(rest.trim()))
+    }
+
+    /// The configured token with this digest.
+    pub(crate) fn by_digest(&self, presented: &Sha) -> Option<&Entry> {
         let mut found: Option<&Entry> = None;
         for entry in &self.tokens {
             // No early exit: timing must not reveal which token matched.
-            if ct_eq(&entry.digest, &presented) {
+            if ct_eq(&entry.digest, presented) {
                 found = Some(entry);
             }
         }
-        found.map(|e| (e.role, key, e.label.clone()))
+        found
     }
+
+    /// The caller a request's `Authorization` header names.
+    pub(crate) fn bearer(&self, headers: &HeaderMap) -> Option<Caller> {
+        let header = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+        self.entry_of(header)
+            .map(|e| e.caller(Via::Bearer(e.digest)))
+    }
+
+    /// The caller a session stands for: its token's role and label as they are configured now, or nobody when the token
+    /// is no longer configured.
+    pub(crate) fn by_session(&self, live: &Live) -> Option<Caller> {
+        self.by_digest(&live.token)
+            .map(|e| e.caller(Via::Session(*live)))
+    }
+}
+
+impl Entry {
+    fn key(&self) -> String {
+        format!("t:{}", crate::hex_prefix(&self.digest))
+    }
+
+    fn caller(&self, via: Via) -> Caller {
+        Caller {
+            role: self.role,
+            key: self.key(),
+            label: self.label.clone(),
+            via,
+        }
+    }
+}
+
+/// What a request showed to be taken for its caller.
+#[derive(Clone, Copy)]
+pub(crate) enum Via {
+    /// Nothing: the server has no tokens.
+    Open,
+    /// The token with this digest, in the `Authorization` header.
+    Bearer(Sha),
+    /// The two halves of a session of the web UI.
+    Session(Live),
 }
 
 /// The authenticated caller of a request.
@@ -180,6 +230,43 @@ pub struct Caller {
     /// The operator's label for this caller's token, from the token configuration only; `None` for an unlabelled
     /// token and in open mode. Never taken from a request.
     pub label: Option<String>,
+    pub(crate) via: Via,
+}
+
+/// Paths that a session of the web UI is never looked at for: agents and workers, which hold a token.
+fn is_bearer_only(path: &str) -> bool {
+    path.starts_with("/mcp") || path.starts_with("/api/worker/")
+}
+
+/// Who a request is from. Everything that asks goes through here (the handlers, the rate limit, the organisation's
+/// name), so that what counts as a caller cannot differ between them. An `Authorization` header alone decides when
+/// there is one: a wrong token never falls back to the session beside it.
+pub(crate) fn identify(
+    s: &AppState,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Option<Caller> {
+    if s.auth.is_open() {
+        return Some(Caller {
+            role: Role::Admin,
+            key: "open".to_string(),
+            label: None,
+            via: Via::Open,
+        });
+    }
+    if headers.contains_key(AUTHORIZATION) {
+        return s.auth.bearer(headers);
+    }
+    if is_bearer_only(path) {
+        return None;
+    }
+    s.auth.by_session(&session_of(s, method, headers)?)
+}
+
+/// An open event stream is not somebody at the page: a hidden tab opens its stream again by itself.
+fn is_event_stream(path: &str) -> bool {
+    path.starts_with("/api/runs/") && path.ends_with("/events")
 }
 
 impl Caller {
@@ -219,22 +306,15 @@ impl FromRequestParts<AppState> for Caller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        if state.auth.is_open() {
-            return Ok(Caller {
-                role: Role::Admin,
-                key: "open".to_string(),
-                label: None,
-            });
-        }
-        let header = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
-        let (role, key, label) = state
-            .auth
-            .identify_with_label(header)
+        let path = parts.uri.path();
+        let caller = identify(state, &parts.method, path, &parts.headers)
             .ok_or_else(ApiError::unauthorized)?;
-        Ok(Caller { role, key, label })
+        if let Via::Session(live) = &caller.via {
+            if !is_event_stream(path) {
+                state.sessions.used(live.id, Moment::now());
+            }
+        }
+        Ok(caller)
     }
 }
 
@@ -389,6 +469,7 @@ mod tests {
             role: Role::Run,
             key: "t:x".into(),
             label: None,
+            via: Via::Open,
         };
         assert!(caller.need(Role::Read).is_ok());
         assert!(caller.need(Role::Run).is_ok());
@@ -442,7 +523,7 @@ mod tests {
                 .identify_with_label(Some(&format!("Bearer {token}")))
                 .unwrap();
             assert_eq!((got, label), (role, None), "{spec:?}");
-            assert_eq!(key, format!("t:{}", crate::digest_prefix(token)));
+            assert_eq!(key, format!("t:{}", crate::hex_prefix(&digest(token))));
         }
     }
 
@@ -553,6 +634,7 @@ mod tests {
             role: Role::Run,
             key: "t:0011223344556677".into(),
             label: label.map(str::to_string),
+            via: Via::Open,
         };
         assert_eq!(caller(Some("ci")).who(), "ci (t:0011223344556677)");
         assert_eq!(caller(None).who(), "t:0011223344556677");
@@ -572,7 +654,13 @@ mod tests {
         let (role, key, label) = a
             .identify_with_label(Some(&format!("Bearer {TOKEN}")))
             .unwrap();
-        let line = Caller { role, key, label }.action_line("worker registered");
+        let line = Caller {
+            role,
+            key,
+            label,
+            via: Via::Open,
+        }
+        .action_line("worker registered");
         assert!(!line.contains(TOKEN), "{line}");
         assert!(line.contains("ci bot"), "{line}");
     }

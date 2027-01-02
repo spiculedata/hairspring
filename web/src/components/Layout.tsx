@@ -3,6 +3,7 @@ import { Mark } from '../brand/Mark';
 import { START_PATH, navigate } from '../router';
 import { SearchBox } from '../search/SearchBox';
 import { ThemeSwitch } from '../shell/ThemeSwitch';
+import { Account } from '../signIn/Account';
 import { WikiLink } from './WikiLink';
 
 /** The sections, in two groups: what runs have produced, then what can be run and where. The gap between them is drawn, not read. */
@@ -152,6 +153,7 @@ export function Layout({
               ))}
             </nav>
           )}
+          {!signedOut && <Account />}
           <ThemeSwitch />
         </div>
         <main id="main" tabIndex={-1} ref={main}>

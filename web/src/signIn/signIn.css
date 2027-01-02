@@ -1,0 +1,10 @@
+/* Who is signed in, above the theme switch. Colours come from the tokens in styles.css only. */
+.account { margin-top: auto; padding: 0 .2rem; font-size: var(--text-s); overflow-wrap: anywhere; }
+.account p { margin: 0 0 .35rem; }
+.account details { margin-top: .5rem; }
+.account details p { margin-top: .35rem; }
+.account button { min-height: 2rem; padding: .2rem .7rem; }
+/* A tick box stands before its words; the other labels stand above their field. */
+.card.narrow .check { margin-top: .6rem; flex-direction: row; gap: .5rem; align-items: baseline; }
+.card.narrow .check input { width: auto; }
+@media (max-width: 860px) { .account button { min-height: 2.75rem; } }

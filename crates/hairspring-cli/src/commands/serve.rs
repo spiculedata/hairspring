@@ -2,11 +2,17 @@ use super::serve_webhook::{webhook_from, WebhookArgs};
 use crate::ctx::{CmdResult, Ctx};
 use clap::Args;
 use hairspring_mcp::McpServer;
-use hairspring_server::{start, Auth, ServerConfig, TrustedProxies, WebhookOn};
+use hairspring_server::{
+    start, Auth, ServerConfig, TrustedProxies, WebhookOn, DEFAULT_SIGN_IN, DEFAULT_SIGN_IN_IDLE,
+    MAX_SIGN_IN,
+};
 use hairspring_service::Role;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
+
+const SECS_PER_HOUR: u64 = 3600;
 
 #[derive(Args)]
 pub struct ServeArgs {
@@ -70,10 +76,44 @@ pub struct ServeArgs {
     /// HAIRSPRING_TRUSTED_PROXY environment variable.
     #[arg(long, value_name = "ADDR[,ADDR...]")]
     pub trusted_proxy: Option<String>,
+    /// Hours after signing in to the web UI until a browser is asked for a token again (0 to 168; 12 when not given).
+    /// 0 keeps no sign-ins: each browser tab then asks for the token and keeps it. Sign-ins are held in this
+    /// server's memory, so a restart ends them, and another server does not know them. Alternative to the
+    /// HAIRSPRING_SIGN_IN_HOURS environment variable.
+    #[arg(long, value_name = "HOURS")]
+    pub sign_in_hours: Option<String>,
+    /// Hours without use that end a sign-in to the web UI earlier (1 to 168; 4 when not given). Alternative to the
+    /// HAIRSPRING_SIGN_IN_IDLE_HOURS environment variable.
+    #[arg(long, value_name = "HOURS")]
+    pub sign_in_idle_hours: Option<String>,
 }
 
 const ORGANISATION_ENV: &str = "HAIRSPRING_ORGANISATION";
 const TRUSTED_PROXY_ENV: &str = "HAIRSPRING_TRUSTED_PROXY";
+const SIGN_IN_ENV: &str = "HAIRSPRING_SIGN_IN_HOURS";
+const SIGN_IN_IDLE_ENV: &str = "HAIRSPRING_SIGN_IN_IDLE_HOURS";
+
+/// A number of whole hours: the flag if given, else the environment variable, else `default`. One that is not a number from
+/// `least` to the longest sign-in is an error that names where it came from.
+fn hours_from(
+    (flag, flag_name): (Option<&str>, &str),
+    (env, env_name): (Option<String>, &str),
+    least: u64,
+    default: Duration,
+) -> CmdResult<Duration> {
+    let (raw, source) = match (flag, env) {
+        (Some(flag), _) => (flag.to_owned(), flag_name),
+        (None, Some(env)) => (env, env_name),
+        (None, None) => return Ok(default),
+    };
+    let most = MAX_SIGN_IN.as_secs() / SECS_PER_HOUR;
+    match raw.trim().parse::<u64>() {
+        Ok(hours) if (least..=most).contains(&hours) => {
+            Ok(Duration::from_secs(hours * SECS_PER_HOUR))
+        }
+        _ => Err(format!("{source}: give whole hours from {least} to {most}").into()),
+    }
+}
 
 /// The trusted proxies: the flag if given (an empty flag trusts none), else the environment variable. A list that is
 /// not valid is an error that names where it came from.
@@ -164,6 +204,18 @@ pub fn run(ctx: &Ctx, args: &ServeArgs, out: &mut dyn Write) -> CmdResult<i32> {
         args.trusted_proxy.as_deref(),
         std::env::var(TRUSTED_PROXY_ENV).ok(),
     )?;
+    config.sign_in = hours_from(
+        (args.sign_in_hours.as_deref(), "--sign-in-hours"),
+        (std::env::var(SIGN_IN_ENV).ok(), SIGN_IN_ENV),
+        0,
+        DEFAULT_SIGN_IN,
+    )?;
+    config.sign_in_idle = hours_from(
+        (args.sign_in_idle_hours.as_deref(), "--sign-in-idle-hours"),
+        (std::env::var(SIGN_IN_IDLE_ENV).ok(), SIGN_IN_IDLE_ENV),
+        1,
+        DEFAULT_SIGN_IN_IDLE,
+    )?;
     let trusted = config.trusted_proxies.to_string();
     config.handle_ctrl_c = true;
     let server = start(config, ctx.service()?, ctx.engine.clone())
@@ -224,8 +276,32 @@ pub fn run_mcp_stdio(ctx: &Ctx) -> CmdResult<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{loose_permissions_warning, organisation_from, trusted_proxies_from};
+    use super::{hours_from, loose_permissions_warning, organisation_from, trusted_proxies_from};
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    #[test]
+    fn hours_come_from_the_flag_then_the_environment_and_a_bad_number_names_its_setting() {
+        let hour = |n: u64| Duration::from_secs(n * 3600);
+        let hours = |flag: Option<&str>, env: Option<&str>, least| {
+            hours_from(
+                (flag, "--flag"),
+                (env.map(str::to_owned), "ENV"),
+                least,
+                hour(12),
+            )
+            .map_err(|e| e.to_string())
+        };
+        assert_eq!(hours(None, None, 0), Ok(hour(12)));
+        assert_eq!(hours(Some("0"), Some("5"), 0), Ok(hour(0)));
+        assert_eq!(hours(None, Some(" 168 "), 0), Ok(hour(168)));
+        for bad in ["169", "-1", "1.5", "", "12h"] {
+            let flag = hours(Some(bad), None, 0).unwrap_err();
+            assert_eq!(flag, "--flag: give whole hours from 0 to 168");
+            assert!(hours(None, Some(bad), 0).unwrap_err().starts_with("ENV: "));
+        }
+        assert!(hours(Some("0"), None, 1).is_err());
+    }
 
     #[test]
     fn the_flag_wins_over_the_environment_and_either_may_be_absent() {

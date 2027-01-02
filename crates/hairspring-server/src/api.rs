@@ -90,12 +90,13 @@ fn reject(rej: JsonRejection) -> ApiError {
 pub async fn health(
     State(s): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    method: axum::http::Method,
     headers: HeaderMap,
 ) -> Json<Value> {
     let mut body = json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") });
     if let Some(name) = &s.organisation {
         let client = crate::client_ip(&s, peer, &headers);
-        if may_see_organisation(&s, client, headers.get(header::AUTHORIZATION)) {
+        if may_see_organisation(&s, client, &method, &headers) {
             body["organisation"] = json!(name.as_ref());
         }
     }
@@ -105,23 +106,30 @@ pub async fn health(
 fn may_see_organisation(
     s: &AppState,
     client: std::net::IpAddr,
-    authorization: Option<&header::HeaderValue>,
+    method: &axum::http::Method,
+    headers: &HeaderMap,
 ) -> bool {
     if s.auth.is_open() {
         return true;
     }
-    let Some(authorization) = authorization else {
+    let caller = crate::auth::identify(s, method, "/api/health", headers);
+    // A wrong token is a guess and is counted. A request without one is not, and neither is half a session.
+    if caller.is_none() && !headers.contains_key(header::AUTHORIZATION) {
         return false;
-    };
-    let authorization = authorization.to_str().ok();
-    crate::admit(s, client, authorization) && s.auth.authenticate(authorization).is_some()
+    }
+    crate::admit(s, client, caller.as_ref()) && caller.is_some()
 }
 
 /// Who the caller is and what they may do, so a client can hide or explain actions instead of guessing from a 403.
 /// It carries the role name and what that role allows, whether the server is in open mode, the operator's label for
 /// the caller's own token when it has one, whether the caller may start a confirmation (`can.confirm`, with what one
-/// costs under `confirm`), the longest a run may be given (`run.max_wall_secs`, for a caller who may start one), and nothing that identifies or could stand in for the token.
+/// costs under `confirm`), the longest a run may be given (`run.max_wall_secs`, for a caller who may start one), when a
+/// browser's sign-in ends, and nothing that identifies or could stand in for the token.
 pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
+    Json(me_body(&s, &caller))
+}
+
+pub(crate) fn me_body(s: &AppState, caller: &Caller) -> Value {
     let can = |needed: Role| caller.role.allows(needed);
     let can_confirm = s.confirms.enabled() && can(Role::Run);
     let mut body = json!({
@@ -148,7 +156,10 @@ pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
     if let Some(label) = &caller.label {
         body["label"] = json!(label);
     }
-    Json(body)
+    if let crate::auth::Via::Session(live) = &caller.via {
+        body["session"] = json!({ "ends_in_secs": live.ends_in.as_secs() });
+    }
+    body
 }
 
 pub async fn targets(
