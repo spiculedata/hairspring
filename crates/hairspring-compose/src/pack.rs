@@ -10,7 +10,7 @@ use crate::near::near;
 use crate::owners::give_to_services;
 use crate::parts::Packer;
 use crate::report::clean;
-use crate::room::{self, Count, Room};
+use crate::room::{self, Count, Part, Room};
 use crate::services::{self, Bind, Built, Source};
 use crate::user;
 use crate::work::{new_file, Work};
@@ -48,6 +48,8 @@ pub struct Packed {
     pub bytes: u64,
     /// The least `memory_mib` that holds the files.
     pub memory: u32,
+    /// The parts that take the most, with what they take.
+    pub largest: String,
     /// What was found while packing.
     pub notices: Vec<String>,
 }
@@ -293,11 +295,15 @@ pub fn pack(
     let work = Work::new(&folder).map_err(io("cannot make a folder beside the pack"))?;
     let images = by_number(&images);
     let mut exported = Vec::new();
+    let mut parts = vec![("the mounted folders".to_string(), room.count().bytes)];
     for (number, image) in images.iter().enumerate() {
         go_on(stop)?;
         let (at, of) = (number + 1, images.len());
         progress(&format!("reading image {at} of {of}: {}", image.reference));
-        exported.push(export_image(image, number, &work, &mut room, stop)?);
+        let before = room.count().bytes;
+        let read = export_image(image, number, &work, &mut room, stop);
+        exported.push(read.map_err(|why| room::explained(why, &room, &parts))?);
+        parts.push((clean(&image.reference), room.count().bytes - before));
     }
     find_users(&mut built, &exported)?;
     if cfg!(target_os = "macos") {
@@ -321,6 +327,7 @@ pub fn pack(
         exported,
         listings,
         room,
+        parts,
     };
     finish(order, stop, &work, read)
 }
@@ -333,6 +340,8 @@ struct WasRead<'a> {
     exported: Vec<Exported>,
     listings: Vec<Listing>,
     room: Room,
+    /// What the mounted folders and each image take.
+    parts: Vec<Part>,
 }
 
 impl WasRead<'_> {
@@ -376,8 +385,11 @@ fn finish(
     }
     packer.add_binds(&read.listings)?;
     packer.add_files(&read.built.files, &mut read.room)?;
+    let copies = "the copies that volumes start with".to_string();
+    read.parts.push((copies, of_volumes.bytes));
     let memory = room::memory(&read.room, of_volumes);
-    let memory = memory.ok_or("the services' files, with the copies that their volumes start with, do not fit the largest `memory_mib`")?;
+    let memory = memory.ok_or("the services' files, with the copies that their volumes start with, do not fit the largest `memory_mib`")
+        .map_err(|why| format!("{why}. The largest: {}", room::largest(&read.parts)))?;
     let manifest = Manifest {
         members: packer.parts.iter().map(|p| p.member.clone()).collect(),
         notices: [order.notices.clone(), notices.clone()].concat(),
@@ -390,6 +402,7 @@ fn finish(
         images: members.len(),
         bytes: read.room.count().bytes + of_volumes.bytes,
         memory,
+        largest: room::largest(&read.parts),
         notices,
     })
 }

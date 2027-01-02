@@ -8,6 +8,12 @@
 
 ### Added
 
+- Experimental, off by default: `hairspring compose pack` names the largest parts of what it packed, and when the files don't fit, what
+  was read before there was no more room. A Compose file that reserves memory or cores (`deploy.resources.reservations`) is no longer
+  refused: they have no effect, and `compose check` says so. A reserved device is still refused. `docs/experimental-compose.md` says at its
+  start what needs the FreeBSD machine, and how to bring a project without changing its files. The last line of `hs-run` now
+  says which command failed, because a verdict quotes the test's last line. The quoted line is part of how failures are
+  grouped, so the same failure found before and after this change can be listed as two groups.
 - Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
   are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
   target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.

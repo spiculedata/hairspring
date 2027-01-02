@@ -172,13 +172,26 @@ const DEPLOY: &Table = &[
     ("resources", Look(|w, at, v| w.object(at, v, RESOURCES))),
 ];
 
-const RESOURCES: &Table = &[("limits", Look(|w, at, v| w.object(at, v, LIMITS)))];
+const RESOURCES: &Table = &[
+    ("limits", Look(|w, at, v| w.object(at, v, LIMITS))),
+    (
+        "reservations",
+        Look(|w, at, v| w.object(at, v, RESERVATIONS)),
+    ),
+];
 
 const LIMITS: &Table = &[
     ("memory", Look(bytes)),
     ("cpus", Notice(ONE_CORE)),
     ("pids", Notice(NO_LIMIT)),
 ];
+
+/// What a service wants to have for itself. `devices` is not here: a service that asks for one cannot do without it.
+const RESERVATIONS: &Table = &[
+    ("memory", Notice(NOT_SET_ASIDE)),
+    ("cpus", Notice(NOT_SET_ASIDE)),
+];
+const NOT_SET_ASIDE: &str = "has no effect: nothing is set aside for one service";
 
 const NETWORK_USE: &Table = &[("aliases", Taken)];
 

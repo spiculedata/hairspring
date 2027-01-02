@@ -28,7 +28,7 @@
 
 enum { ALL_WELL = 0, FAILED = 1, MISUSED = 2, STOPPED = 143 };
 
-/* Whether an ended command counts, and says so. A command that was killed by hs-run says nothing about the system. */
+/* Whether an ended command counts, and says so; the first that does is kept for the last line. A command that was killed by hs-run says nothing about the system. */
 static int counts(hs_run *r, const hs_job *job)
 {
 	char how[32];
@@ -43,6 +43,10 @@ static int counts(hs_run *r, const hs_job *job)
 	}
 	hs_say(&r->jobs, "%s: %s `%s` ended with %s", hint ? "hint, faults are on" : "failed",
 	       hs_kind_name(job->command->kind), job->command->name, hs_ending(job->status, how, sizeof(how)));
+	if (!hint && r->culprit == NULL) {
+		r->culprit = job->command;
+		r->culprit_status = job->status;
+	}
 	return !hint;
 }
 
@@ -305,6 +309,22 @@ static int run_end(hs_run *r)
 	return rc;
 }
 
+/* The last line: a verdict quotes the start of it, and by now other commands were stopped. So the ending comes before the command,
+ * and a line break in a command is written as \n. */
+static void say_what_failed(const hs_run *r)
+{
+	char how[32], name[256];
+	size_t n = 0;
+
+	for (const char *c = r->culprit->name; *c != '\0' && n + 2 < sizeof(name); c++) {
+		if (*c == '\n')
+			name[n++] = '\\';
+		name[n++] = *c == '\n' ? 'n' : *c;
+	}
+	name[n] = '\0';
+	hs_say(&r->jobs, "the test failed with %s: %s `%s`", hs_ending(r->culprit_status, how, sizeof(how)), hs_kind_name(r->culprit->kind), name);
+}
+
 static int run_all(hs_run *r)
 {
 	int rc;
@@ -320,6 +340,8 @@ static int run_all(hs_run *r)
 		hs_say(&r->jobs, "all went well; %llu commands could not do their work", (unsigned long long)r->unanswered);
 	else if (rc == ALL_WELL)
 		hs_say(&r->jobs, "all went well");
+	else if (rc == FAILED && r->culprit != NULL)
+		say_what_failed(r);
 	return rc;
 }
 
