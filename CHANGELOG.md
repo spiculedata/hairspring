@@ -163,8 +163,6 @@
 
 ### Fixed
 
-- On macOS, two trials of a `process` target that started at the same moment could hold each other's output open. If one of them then ran for more than two seconds longer,
-  the other was reported with an incomplete capture. Trials are now started one at a time there. Linux was not affected.
 - Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
   program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
   showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it
@@ -193,6 +191,10 @@
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
+- A trial on a remote worker whose program declares so many SDK properties that their catalog is over the server's 2 MiB request limit is stored
+  like any other. Before, that trial was lost, every later trial that used one of the properties was stored as refused, and a run that passed
+  ended inconclusive. The worker now sends such a catalog ahead of the trial, in parts. **Upgrade the server before its workers:** with an older
+  server the worker says that the server is too old for it, and the run is marked incomplete as before. The limits are unchanged.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.

@@ -537,21 +537,30 @@ def kept_after_the_cut(c, n, tag="O"):
 
 
 LOUD = "while [ ! -e /tmp/go ]; do sleep 1; done; yes loud loud loud loud loud | head -n 40000; "
+PRINTED = "touch /tmp/printed; "
+QUIET = "while [ ! -e /tmp/printed ]; do sleep 1; done; echo quiet words; touch /tmp/said; " + FOREVER
 
 
-def beside_a_loud_one(a, name, after, test="touch /shared/go; sleep 15; echo last words", timeout=400, init=False):
-    """A service that prints about 1 MB and then does `after`, beside a quiet one and the test."""
+def after_the_others(*files, then="echo last words"):
+    """The test starts the others, waits until they have made `files`, and then 5 s for what comes of their last words. How long a guest
+    takes for 1 MB depends on the machine under it, so it has 5 minutes; a test that gives up says so, and fails."""
+    there = " && ".join("[ -e /shared/%s ]" % f for f in files)
+    return "touch /shared/go; n=0; until %s; do n=$((n+1)); [ $n -gt 300 ] && { echo gave up; exit 1; }; sleep 1; done; sleep 5; %s" % (there, then)
+
+
+def beside_a_loud_one(a, name, after, init=False):
+    """A service that prints about 1 MB and then does `after`, which says PRINTED, beside a quiet one and the test."""
     return boot(a, name, plan([], [
         service("loud", sh(LOUD + after), mounts=["volume v /tmp rw"], init=init),
-        service("quiet", sh("while [ ! -e /tmp/go ]; do sleep 1; done; sleep 8; echo quiet words; " + FOREVER), mounts=["volume v /tmp rw"]),
-        service("check", sh(test), test=True, mounts=["volume v /shared rw"]),
-    ]), [a.image], timeout=timeout)
+        service("quiet", sh(QUIET), mounts=["volume v /tmp rw"]),
+        service("check", sh(after_the_others("printed", "said")), test=True, mounts=["volume v /shared rw"]),
+    ]), [a.image], timeout=600)
 
 
 @case
 def reports_come_through_after_a_cut(a):
     event = 'HAIRSPRING_EVENT {"v":1,"kind":"hello"}'
-    r = beside_a_loud_one(a, "reports", "echo noise; echo '%s'; echo '  HAIRSPRING_VIOLATION: paid twice' >&2; echo more noise; %s" % (event, FOREVER))
+    r = beside_a_loud_one(a, "reports", "echo noise; echo '%s'; echo '  HAIRSPRING_VIOLATION: paid twice' >&2; echo more noise; %s" % (event, PRINTED + FOREVER))
     c = r["console"]
     return (ended(c, 0) and cuts(c) == ["0"] and not c.our("HS_LOST") and kept_after_the_cut(c, 0) == ["O0 " + event]
             and kept_after_the_cut(c, 0, "E") == ["E0   HAIRSPRING_VIOLATION: paid twice"] and c.of(1) == ["quiet words"]
@@ -561,14 +570,14 @@ def reports_come_through_after_a_cut(a):
 @case
 def a_crash_after_a_cut_is_seen(a):
     # with `init`, because the first process of a service ignores a signal of its own
-    r = beside_a_loud_one(a, "crash", "kill -SEGV $$", init=True)
+    r = beside_a_loud_one(a, "crash", PRINTED + "kill -SEGV $$", init=True)
     c = r["console"]
     return ended(c, 0) and cuts(c) == ["0"] and c.our("HS_SVC_END") == ["HS_SVC_END 0 139"] and c.of(2) == ["last words"], r
 
 
 @case
 def too_many_reports_are_said_to_be_lost(a):
-    r = beside_a_loud_one(a, "lost", "for i in $(seq 500); do echo HAIRSPRING_VIOLATION: number $i of many; done; " + FOREVER)
+    r = beside_a_loud_one(a, "lost", "for i in $(seq 500); do echo HAIRSPRING_VIOLATION: number $i of many; done; " + PRINTED + FOREVER)
     c = r["console"]
     kept = kept_after_the_cut(c, 0)
     return (ended(c, 0) and cuts(c) == ["0"] and c.our("HS_LOST") == ["HS_LOST 0"] and 50 < len(kept) < 200
@@ -578,11 +587,11 @@ def too_many_reports_are_said_to_be_lost(a):
 @case
 def a_line_cut_in_its_middle_is_ended(a):
     # one line of 1 MB without an end, then an end and a report: the report is a line of its own
-    long = "head -c 1000000 /dev/zero | tr '\\0' x; echo; echo HAIRSPRING_VIOLATION: after the long line; "
+    long = "head -c 1000000 /dev/zero | tr '\\0' x; echo; echo HAIRSPRING_VIOLATION: after the long line; " + PRINTED
     r = boot(a, "middle", plan([], [
         service("loud", sh("while [ ! -e /tmp/go ]; do sleep 1; done; " + long + FOREVER), mounts=["volume v /tmp rw"]),
-        service("check", sh("touch /shared/go; sleep 12"), test=True, mounts=["volume v /shared rw"]),
-    ]), [a.image], timeout=400)
+        service("check", sh(after_the_others("printed", then="true")), test=True, mounts=["volume v /shared rw"]),
+    ]), [a.image], timeout=600)
     c = r["console"]
     at = c.lines.index(next(l for l in c.lines if l.startswith("HS_CUT 0 ")))
     return (ended(c, 0) and cuts(c) == ["0"] and c.lines[at - 1] == "O0 " and c.lines[at - 2].startswith("O0+ x")
@@ -601,11 +610,11 @@ def the_tests_own_cut_is_said(a):
 @case
 def a_chatty_service_does_not_push_out_the_test(a):
     r = boot(a, "chatty", plan([], [
-        service("loud", sh("while [ ! -e /tmp/go ]; do sleep 1; done; yes loud loud loud loud loud"), mounts=["volume v /tmp rw"]),
-        service("quiet", sh("while [ ! -e /tmp/go ]; do sleep 1; done; sleep 6; echo quiet words; " + FOREVER), mounts=["volume v /tmp rw"]),
-        service("check", sh("touch /shared/go; sleep 8; for i in $(seq 200); do echo line $i of the test; done; echo last words"), test=True,
+        service("loud", sh(LOUD + PRINTED + "yes loud loud loud loud loud"), mounts=["volume v /tmp rw"]),
+        service("quiet", sh(QUIET), mounts=["volume v /tmp rw"]),
+        service("check", sh(after_the_others("printed", "said", then="for i in $(seq 200); do echo line $i of the test; done; echo last words")), test=True,
                 mounts=["volume v /shared rw"]),
-    ]), [a.image], timeout=400)
+    ]), [a.image], timeout=600)
     c = r["console"]
     total = sum(len(l) + 1 for l in c.lines[c.ready or 0:])
     return (ended(c, 0) and cuts(c) == ["0"] and c.of(2)[-1] == "last words" and len(c.of(2)) == 201 and c.of(1) == ["quiet words"]
