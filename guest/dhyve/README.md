@@ -78,7 +78,7 @@ prints and what it does not do is in [dhyve-internals.md](../../docs/dhyve-inter
 
 ## Tests
 
-- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, the request for a command, the plan, rules and copying of `hs-supervise`, and the fault schedule's reader and clock (`tests/fault_fixtures.txt` is shared with the host's tests). Plain C11; macOS and Linux.
+- `tests/run_unit.sh [CC]`: framing, escaping, the stream, the plan, the data files, ready mode's word, pipes and fields, the autogroup setting, the second look at the seed, the request for a command, the plan, rules and copying of `hs-supervise`, and the fault schedule's reader and clock (`tests/fault_fixtures.txt` is shared with the host's tests). Plain C11; macOS and Linux. CI runs it on Ubuntu 24.04 with GCC and clang.
 - `python3 -B tests/test_init.py` and `tests/test_hsframe.py`: init logic against fakes; the reference decoder.
 - `tests/test_build.sh BASE CPIO_TOOL CC SCRATCH`: clean compile in all feature sets; byte-equal rebuilds.
 - `tests/qemu_boot.py`: boots the built image in QEMU for function only. It says nothing about dhyve.

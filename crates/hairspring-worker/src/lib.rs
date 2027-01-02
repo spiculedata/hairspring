@@ -21,7 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trials::request_batches;
+use trials::{request_batches, send_batch};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
@@ -76,6 +76,8 @@ impl std::error::Error for WorkerError {}
 enum CallError {
     Transport(String),
     Status(u16, String),
+    /// Nothing was sent, or what was sent was not taken, for a reason that sending it again does not change.
+    Undeliverable(String),
 }
 
 impl fmt::Display for CallError {
@@ -87,6 +89,7 @@ impl fmt::Display for CallError {
                 "server answered {code}: {}",
                 body.chars().take(200).collect::<String>()
             ),
+            CallError::Undeliverable(why) => f.write_str(why),
         }
     }
 }
@@ -97,6 +100,7 @@ impl CallError {
         match self {
             CallError::Transport(_) => true,
             CallError::Status(code, _) => *code == STATUS_TOO_MANY_REQUESTS || *code >= 500,
+            CallError::Undeliverable(_) => false,
         }
     }
 
@@ -399,8 +403,8 @@ fn deliver_trials(
     let rest = &outcome.trial_log[sent.min(total)..];
     let path = format!("/api/worker/jobs/{}/trials", job.job_id);
     for batch in request_batches(rest) {
-        let body = json!({ "worker_id": worker_id, "worker_secret": secret, "trials": batch });
-        if let Err(e) = api.post_reliably(&path, &body, &AtomicBool::new(false)) {
+        let post = |body: &Value| api.post_reliably(&path, body, &AtomicBool::new(false));
+        if let Err(e) = send_batch(&post, (worker_id, secret), batch) {
             eprintln!(
                 "hairspring-worker: could not deliver {} trial records of job {}: {e}",
                 batch.len(),

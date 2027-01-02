@@ -146,6 +146,18 @@ fn start_attempt(
 
 type Applied = std::result::Result<i64, String>;
 
+const DECIDED_ROW: &str = "a decided catalog row cannot change";
+
+/// Decides an undecided catalog row. Whether it did: the statement itself leaves a decided row alone.
+fn decide_catalog_row(tx: &mut Transaction, run_id: &str, row: &CatalogRowRecord) -> Result<bool> {
+    let (idx, line) = (row.idx as i32, row.loc_line.map(to_db));
+    let changed = tx.execute(
+        "UPDATE run_catalog SET kind=$1, must_hit=$2, msg=$3, loc_file=$4, loc_line=$5, loc_func=$6, decided=$7 WHERE run_id=$8 AND idx=$9 AND NOT decided",
+        &[&row.kind, &row.must_hit, &row.msg, &row.loc_file, &line, &row.loc_func, &row.decided, &run_id, &idx],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Applies one catalog row: the next index, or the one-time decision of an undecided row.
 fn apply_catalog_row(
     tx: &mut Transaction,
@@ -189,7 +201,7 @@ fn apply_catalog_row(
         return Ok(Ok(size));
     }
     if existing.decided {
-        return Ok(Err("a decided catalog row cannot change".to_string()));
+        return Ok(Err(DECIDED_ROW.to_string()));
     }
     if existing.prop_id != row.prop_id {
         return Ok(Err("a decision cannot rename a catalog id".to_string()));
@@ -199,10 +211,9 @@ fn apply_catalog_row(
             "an update to an existing catalog row must decide it".to_string()
         ));
     }
-    tx.execute(
-        "UPDATE run_catalog SET kind=$1, must_hit=$2, msg=$3, loc_file=$4, loc_line=$5, loc_func=$6, decided=$7 WHERE run_id=$8 AND idx=$9",
-        &[&row.kind, &row.must_hit, &row.msg, &row.loc_file, &line, &row.loc_func, &row.decided, &run_id, &idx],
-    )?;
+    if !decide_catalog_row(tx, run_id, row)? {
+        return Ok(Err(DECIDED_ROW.to_string()));
+    }
     Ok(Ok(size))
 }
 
@@ -665,4 +676,48 @@ pub(crate) fn discard_earlier_attempts(
         start_attempt(tx, run_id, attempt)?.map_err(StoreError::Backend)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decided(kind: &str) -> CatalogRowRecord {
+        CatalogRowRecord {
+            idx: 0,
+            prop_id: "a.b".to_string(),
+            kind: kind.to_string(),
+            must_hit: true,
+            msg: String::new(),
+            loc_file: None,
+            loc_line: None,
+            loc_func: None,
+            decided: true,
+        }
+    }
+
+    /// No public call reaches this: `apply_catalog_row` looks first.
+    #[test]
+    fn the_statement_itself_leaves_a_decided_row_alone() {
+        let Ok(url) = std::env::var("HAIRSPRING_TEST_PG_URL") else {
+            eprintln!("skipped: set HAIRSPRING_TEST_PG_URL to run the PostgreSQL tests");
+            return;
+        };
+        let schema = crate::new_id("d").replace('-', "_");
+        crate::PgStore::connect_in_schema(&url, &schema, 1).unwrap();
+        let mut c = Client::connect(&url, postgres::NoTls).unwrap();
+        c.batch_execute(&format!(
+            "SET search_path = \"{schema}\";
+             INSERT INTO runs(id,target,backend,state,seed,config_json,created_at) VALUES ('r','t','sim','running',1,'{{}}',1);
+             INSERT INTO run_catalog(run_id,idx,prop_id,kind,must_hit,msg,decided) VALUES ('r',0,'a.b','always',FALSE,'',FALSE);"
+        ))
+        .unwrap();
+        let mut tx = c.transaction().unwrap();
+        assert!(decide_catalog_row(&mut tx, "r", &decided("sometimes")).unwrap());
+        assert!(!decide_catalog_row(&mut tx, "r", &decided("reachable")).unwrap());
+        tx.commit().unwrap();
+        assert_eq!(get_catalog(&mut c, "r").unwrap(), [decided("sometimes")]);
+        c.batch_execute(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+            .unwrap();
+    }
 }

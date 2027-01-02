@@ -654,7 +654,8 @@ fn a_run_cancelled_while_it_waits_for_an_experiment_keeps_its_lease_until_then_a
     use std::time::{Duration, Instant};
     let (svc, store, _) = setup();
     let cfg = ServiceConfig {
-        lease_secs: 1,
+        // Renewed every third of it, so a busy machine may lose more than two seconds.
+        lease_secs: 4,
         ..ServiceConfig::default()
     };
     let svc = svc.with_config(cfg);
@@ -692,7 +693,7 @@ fn a_run_cancelled_while_it_waits_for_an_experiment_keeps_its_lease_until_then_a
         };
         until("the worker has it", &|| run().state == RunState::Running);
         let waited = Instant::now();
-        while waited.elapsed() < Duration::from_millis(2_500) {
+        while waited.elapsed() < Duration::from_secs(6) {
             assert!(
                 svc.lease("w2").unwrap().is_none(),
                 "it was taken from the worker that waits with it"

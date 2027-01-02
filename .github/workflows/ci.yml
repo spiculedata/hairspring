@@ -169,6 +169,28 @@ jobs:
         working-directory: guest/commands
         run: sh tests/run.sh ${{ matrix.cc }}
 
+  # The unit tests of the guest supervisor of the experimental dhyve backend. They are C11 built with -Werror, and GCC
+  # finds things (format-truncation, for one) that the clang of a Mac does not. One of them, box_enter, is for Linux only.
+  # They need no root, no FreeBSD and no virtual machine.
+  guest-unit:
+    name: Guest unit tests (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compiler version
+        run: ${{ matrix.cc }} --version
+      - name: Test
+        run: sh guest/dhyve/tests/run_unit.sh ${{ matrix.cc }}
+
   rust-sdk:
     name: Rust SDK (release, fat LTO)
     runs-on: ubuntu-24.04
@@ -690,6 +712,7 @@ jobs:
       - dhyve-cli
       - rust-ubuntu-container
       - c-sdk
+      - guest-unit
       - rust-sdk
       - go-example
       - go-sdk

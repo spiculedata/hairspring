@@ -170,7 +170,9 @@ statistics of each run.
   fingerprint, timing, the worker that reported it and whether that worker was trusted at the time, and a compact
   binary digest). Passing trials have rows too. The seed is stored as its bit pattern and served as a decimal
   string, because a scheduling seed can exceed 2^53.
-- `run_catalog`: every property id a run has seen, with a small index that digests refer to.
+- `run_catalog`: every property id a run has seen, with a small index that digests refer to. A row that a conclusive trial
+  has decided cannot change: the store refuses it, and the one statement that decides a row leaves a decided one alone. No
+  statement updates a stored trial or confirmation check. The schema has no trigger for any of this.
 - `run_properties`: the per-property counts for the run. Rates are not stored; `k` and `n` are, and the interval is
   computed when it is read.
 - Kept detail (a versioned JSON record of one trial's folded events) and output tails go to the blob table, for
@@ -179,7 +181,10 @@ statistics of each run.
 
 Before it runs, a worker may report the hashes of the inputs of its run to `POST /api/worker/jobs/{job}/inputs` (see
 "Run inputs (schema version 8)" below). A worker sends its trials to `POST /api/worker/jobs/{job}/trials` in batches of at most 256 records and about
-1.5 MiB. The server decodes every digest, checks each field against the protocol limits, applies the catalog
+1.5 MiB. A record that is over the 2 MiB request limit by itself has its catalog changes sent ahead of it to the same path, in parts of at
+most 1.5 MiB (`"trials": []` and `"catalog": [...]`; a request that holds both is a 400). The server checks the rows as it checks a trial's own,
+against the same limit of 16,384 ids for a run (that an excluded trial has no catalog is not checked for rows sent ahead), and answers with `catalog_rows`. A server that predates this answers without that key;
+the worker then says that the server is too old and does not send the record. The server decodes every digest, checks each field against the protocol limits, applies the catalog
 changes, and stores the batch all or nothing. Sending a batch again changes nothing. A record that breaks a rule does not
 cost the batch: the server stores a stand-in for it with its number, its seed, its verdict (a pass that the record's own
 digest contradicts becomes `unusable`) and a reason that starts with `ROW_REFUSED_REASON` ("not stored as sent: "), then

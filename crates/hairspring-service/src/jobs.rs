@@ -775,8 +775,8 @@ impl Service {
             (Ok(Err(e)), _) => {
                 self.complete(&job.job_id, worker_id, &RunOutcome::error(e.to_string()))?
             }
-            // A backend whose runs are slow to set up is not started again: the run ends as an error now, and says that
-            // what was judged before the crash is not in its counts.
+            // A backend whose runs are slow to set up is not started again: the run ends as an error now. The trials and
+            // findings stored before the crash are kept, and its counts are those of the stored trials.
             (Err(_), _) if !engine.retries_after_crash(&job.target) => self.complete(
                 &job.job_id,
                 worker_id,

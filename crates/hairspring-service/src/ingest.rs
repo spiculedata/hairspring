@@ -432,6 +432,46 @@ impl Service {
         self.ingest_authenticated(job_id, worker_id, reports)
     }
 
+    /// Stores catalog rows from a remote worker ahead of the trial that brings them, after checking its secret. A
+    /// worker uses it for a trial whose catalog does not fit in one request with the trial. The rows are checked as a
+    /// trial's own are and count towards the same limit for the run, but nothing here says whether the trial may have a
+    /// catalog at all (an excluded one may not): it is checked without it when it arrives. All or nothing; sending rows again
+    /// changes nothing. Returns how many rows were taken.
+    pub fn ingest_catalog_with_secret(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        secret: Option<&str>,
+        updates: &[CatalogUpdate],
+    ) -> Result<u64> {
+        self.authenticate_worker(worker_id, secret)?;
+        let (run, job) = self.run_open_for(job_id, worker_id)?;
+        apply_updates(self.catalog_for(&run, &job)?, updates)?;
+        let batch = TrialBatch {
+            catalog: updates.iter().map(row_record).collect(),
+            trials: Vec::new(),
+            kept_bytes_cap: self.cfg.kept_bytes_per_run,
+            digest_bytes_cap: self.cfg.digest_bytes_per_run,
+        };
+        let trusted = self.worker_is_trusted(worker_id)?;
+        let outcome = self.send_batch(job_id, worker_id, trusted, &batch)?;
+        self.receipt(job_id, worker_id, outcome, 0)?;
+        Ok(updates.len() as u64)
+    }
+
+    /// The job that `worker_id` holds and its run, when the run still takes rows.
+    fn run_open_for(&self, job_id: &str, worker_id: &str) -> Result<(RunRecord, Job)> {
+        let job = self.owned_running_job(job_id, worker_id)?;
+        let run = self
+            .store
+            .get_run(&job.run_id)?
+            .ok_or_else(|| ServiceError::NotFound(format!("run {}", job.run_id)))?;
+        if run.state.is_terminal() {
+            return Err(invalid("the run is already finished"));
+        }
+        Ok((run, job))
+    }
+
     /// Everything after authentication: the caller has already shown it is `worker_id`.
     fn ingest_authenticated(
         &self,
@@ -444,14 +484,7 @@ impl Service {
                 "a batch may hold at most {MAX_TRIALS_PER_BATCH} trials"
             )));
         }
-        let job = self.owned_running_job(job_id, worker_id)?;
-        let run = self
-            .store
-            .get_run(&job.run_id)?
-            .ok_or_else(|| ServiceError::NotFound(format!("run {}", job.run_id)))?;
-        if run.state.is_terminal() {
-            return Err(invalid("the run is already finished"));
-        }
+        let (run, job) = self.run_open_for(job_id, worker_id)?;
         let mut catalog = self.catalog_for(&run, &job)?;
         let rules = crate::sweep::row_rules(&job.payload_json);
         let (mut trials, mut rows) = (Vec::with_capacity(reports.len()), Vec::new());
@@ -498,6 +531,17 @@ impl Service {
             batch.trials = with_stand_ins(std::mem::take(&mut batch.trials));
             outcome = self.send_batch(job_id, worker_id, trusted, &batch)?;
         }
+        self.receipt(job_id, worker_id, outcome, refused_rows)
+    }
+
+    /// What the worker is told of a batch the store has answered. A batch that was taken renews the job's lease.
+    fn receipt(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        outcome: IngestOutcome,
+        refused: u32,
+    ) -> Result<IngestReceipt> {
         match outcome {
             IngestOutcome::Applied {
                 inserted,
@@ -507,7 +551,7 @@ impl Service {
                 Ok(IngestReceipt {
                     inserted,
                     duplicates,
-                    refused: refused_rows,
+                    refused,
                 })
             }
             IngestOutcome::NotLeased => Err(invalid("job is not leased by this worker")),
