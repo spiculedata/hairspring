@@ -873,40 +873,6 @@ fn given(line: &str) -> String {
 }
 
 #[test]
-fn a_finding_of_a_branch_is_not_replayed_or_confirmed_from_the_usual_start() {
-    let rig = rig("bp-no-replay");
-    let spec = spec(&rig);
-    let (_, request) = parent(&rig, &spec);
-    from_now(&rig, &["user timeline", "timeline exit_odd"]);
-    let out = run(
-        &rig,
-        &spec,
-        RunRequest::new("demo", 200).with_branch(request),
-        2,
-    );
-    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
-    assert_eq!(bundle.params["branch_of"], "run_a/1");
-    // The machine was made ready for the run that was branched from, whose first seed is 101, and the finding's own seed is 201.
-    assert_eq!(bundle.params["prepare_seed"], "101");
-    assert_eq!(bundle.seed, 201);
-    let before = rig.start_words().len();
-    let text = replay(&rig, &spec, &bundle).unwrap_err();
-    assert!(text.contains("chosen moment"), "{text}");
-    let text = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
-        .confirm(
-            &spec,
-            None,
-            &bundle,
-            &ConfirmRequest::default(),
-            &mut |_| true,
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(text.contains("chosen moment"), "{text}");
-    assert_eq!(rig.start_words().len(), before, "nothing was started");
-}
-
-#[test]
 fn a_replay_of_a_target_with_branch_points_gives_the_guest_what_the_trial_had() {
     let rig = rig("bp-replay");
     let spec = spec(&rig);

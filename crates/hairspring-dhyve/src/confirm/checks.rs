@@ -2,13 +2,16 @@
 use super::pace::{Pace, Stop};
 use super::start::{Ran, Seen, Start};
 use super::{
-    machine_for, Case, Host, NotOpened, StartIs, NEW_START_HIT, OLDER_BUNDLE, START_NOT_KNOWN,
+    machine_for, seeds_of, with_faults_of, Case, Host, NotOpened, StartIs, NEW_START_HIT,
+    OLDER_BUNDLE, START_NOT_KNOWN,
 };
 use crate::ending::{EndState, Ending, Miss};
 use crate::input_id::{InputId, UNKNOWN};
-use crate::run::{input_now, Machine};
+use crate::run::{input_now, Machine, OTHER_DEVICES};
 use crate::session::Session;
+use crate::way::WayBack;
 use hairspring_core::faults::Schedule;
+use hairspring_engine::branch::{BranchStep, PointAt};
 use hairspring_engine::config::{TargetKind, TargetSpec};
 use hairspring_engine::confirm::{
     CheckKind, CheckResult, CheckStatus, ENVIRONMENT_CHANGED_KEY, OTHER_FAILURE_KEY,
@@ -23,6 +26,10 @@ const DID_NOT_FAIL: &str = "the seed did not fail";
 const SAME_PROGRAM: &str = "the control is the same program as the target: its guest image is the same, so it is not a control; nothing was run for it";
 const SAME_BUT_CWD: &str = "the control is the same program as the target with another `cwd`, so it is not a control; nothing was run for it. If `cwd` decides which build runs, name that build by its full path in `command`";
 const OTHER_FAULTS: &str = "this seed has other faults in the control than in the target, because its services or networks are not the same ones, so it is not a control; nothing was run for it";
+/// Said of a check whose way to the moment of a branch ended with other devices.
+const POINT_DEVICES: &str = "point_devices";
+const NO_CONTROL_POINT: &str =
+    "the control did not get to the moment that the seed starts from, so it says nothing";
 const SEED_NOT_TAKEN: &str = "the control never picked up its seed after it said `ready`, so that it does not fail says nothing";
 /// Why a seed of the check had a second go (the first time), and how many had one.
 const SECOND_GO: &str = "second_go";
@@ -53,6 +60,8 @@ pub(super) struct Checks<'c> {
     fresh: Fresh<'c>,
     /// The end of every run of the seed that gave the recorded failure.
     ends: Vec<Ending>,
+    /// The devices differed when the moment of a branch was reached from a start of the target.
+    has_other_devices: bool,
 }
 
 /// What several runs of a seed came to.
@@ -181,6 +190,7 @@ impl<'c> Checks<'c> {
             reruns,
             fresh: Fresh::NotYet,
             ends: Vec::new(),
+            has_other_devices: false,
         }
     }
 
@@ -225,9 +235,12 @@ impl<'c> Checks<'c> {
         if matches!(self.fresh, Fresh::NotYet) {
             let made = Start::fresh(&self.case.machine, self.case.prepare_seed, pace)?;
             self.fresh = match made {
-                Ok(start) => Fresh::Made {
-                    is: self.case.start_is(&start),
-                    start: Box::new(start),
+                Ok(mut start) => match start.go_on(self.case, pace)? {
+                    Ok(()) => Fresh::Made {
+                        is: self.case.start_is(&start),
+                        start: Box::new(start),
+                    },
+                    Err(why) => Fresh::Failed(why),
                 },
                 Err(why) => Fresh::Failed(format!("no fresh start could be made: {why}")),
             };
@@ -251,11 +264,17 @@ impl<'c> Checks<'c> {
         let case = self.case;
         let mut own = own;
         let save = if own.is_some() { "recorded" } else { "fresh" };
+        if let Some(start) = own.as_mut() {
+            if let Err(why) = start.go_on(case, pace)? {
+                let result = self.inconclusive(kind, started, why);
+                return Ok(result.with_detail("save", save));
+            }
+        }
         let mut ends = Vec::new();
         // An older bundle does not say how its run ended, so the runs are compared with the first of them.
         let mut first = self.ends.first().cloned();
         let compared_with_first = !case.recorded.says_how_it_ended();
-        let (tally, is) = {
+        let (tally, is, other_devices) = {
             let (start, is) = match own.as_mut() {
                 Some(start) => (start, StartIs::Recorded),
                 None => match self.fresh(pace)? {
@@ -285,14 +304,15 @@ impl<'c> Checks<'c> {
                     }
                 }
             });
-            (tally, is)
+            (tally, is, start.has_other_devices())
         };
         let done = tally.passed + tally.failed + tally.inconclusive;
         if let (0, Some(stop)) = (done, tally.stopped) {
             return Err(stop);
         }
         self.ends.append(&mut ends);
-        let open = case.open_miss(is);
+        self.has_other_devices |= other_devices;
+        let open = case.open_miss(is, other_devices);
         // A run that failed in another way outranks one that did not fail: the seed is not fixed.
         let is_a_miss = tally.failed > 0 && tally.other_failure.is_none();
         let status = if is_a_miss && open.is_none() {
@@ -307,6 +327,16 @@ impl<'c> Checks<'c> {
             .with_counts(tally.passed, tally.failed, tally.inconclusive)
             .with_detail("save", save)
             .with_detail("prepare", is.text());
+        if let Some(way) = &case.way {
+            let text = format!("gone again and checked: {}", way.text());
+            result = result.with_detail("point", text);
+        }
+        if other_devices {
+            result = result.with_detail(POINT_DEVICES, OTHER_DEVICES);
+        }
+        if let Some(note) = case.faults_note() {
+            result = result.with_detail("faults", note);
+        }
         if !case.recorded.says_how_it_ended() {
             result = result.with_detail("compared_with", OLDER_BUNDLE);
         }
@@ -391,13 +421,30 @@ impl<'c> Checks<'c> {
                 }
             }
         }
-        if faults_of(&machine, seed) != faults_of(&self.case.machine, seed) {
+        let way = self.case.way.as_ref();
+        let seeds = seeds_of(self.case.bundle, way);
+        let is_other = |s: &u64| faults_of(&machine, *s) != faults_of(&self.case.machine, *s);
+        if seeds.iter().any(is_other) {
             return Ok(named(self.inconclusive(kind, started, OTHER_FAULTS)));
         }
+        let machine = match with_faults_of(machine, self.case.bundle, way) {
+            Ok(machine) => machine,
+            Err(_) => return Ok(named(self.inconclusive(kind, started, OTHER_FAULTS))),
+        };
         let mut start = match Start::fresh(&machine, self.case.prepare_seed, pace)? {
             Ok(start) => start,
             Err(why) => return Ok(named(self.inconclusive(kind, started, why))),
         };
+        let mut point = None;
+        if let Some(way) = way {
+            match start.go(way, true, pace)? {
+                Ok(counts) => point = Some(control_point(way, &counts)),
+                Err(why) => {
+                    let why = format!("{NO_CONTROL_POINT}: {why}");
+                    return Ok(named(self.inconclusive(kind, started, why)));
+                }
+            }
+        }
         let tally = run_seed(&mut start, seed, self.reruns, "control", pace, |end| {
             if end.failed() {
                 Judged::Failed(FLAG_STILL_FAILS.to_string())
@@ -423,6 +470,12 @@ impl<'c> Checks<'c> {
             tally.failed,
             tally.inconclusive,
         );
+        if let Some(point) = point {
+            result = result.with_detail("point", point);
+        }
+        if start.has_other_devices() {
+            result = result.with_detail(POINT_DEVICES, OTHER_DEVICES);
+        }
         if status == CheckStatus::Pass {
             result = result.with_detail("note", NOTE_CLEAN);
         }
@@ -479,6 +532,10 @@ impl<'c> Checks<'c> {
             if let Some(result) = not_the_start(self, case.start_is(&start)) {
                 return Ok(result);
             }
+            if let Err(why) = start.go_on(case, pace)? {
+                return Ok(self.inconclusive(kind, started, why));
+            }
+            self.has_other_devices |= start.has_other_devices();
             let ran = start.run(case.seed, pace);
             second_go = ran.second_go;
             pace.ran("strict verify");
@@ -545,6 +602,9 @@ impl<'c> Checks<'c> {
             )
             .with_artefact(bare(&states[0].regs))
             .with_artefact(bare(&states[0].mem));
+        if self.has_other_devices {
+            result = result.with_detail(POINT_DEVICES, OTHER_DEVICES);
+        }
         if second_start {
             result = result.with_detail("compared_with", "the bundle does not hold how its run ended, so a second fresh start was made and compared");
         }
@@ -558,10 +618,21 @@ impl<'c> Checks<'c> {
     }
 }
 
-/// The faults that `seed` has on `machine`.
+/// Which moment of its own trial the control's seed started from.
+fn control_point(way: &WayBack, counts: &[u64]) -> String {
+    let by_line = |s: &BranchStep| matches!(s.at, PointAt::AfterLine { .. });
+    let how = if way.request.steps.iter().all(by_line) {
+        "right after its own output line with the same text"
+    } else {
+        "a moment named by its branch count, and at the same count another program is at another moment of its work, so a clean result says less"
+    };
+    format!("the control's own trial of the same seed, {how}; branches there: {counts:?}")
+}
+
+/// The faults that `machine` itself draws for `seed`, whatever the bundle holds.
 fn faults_of(machine: &Machine, seed: u64) -> Option<Schedule> {
     let faults = machine.session.project.as_ref()?.faults.as_ref()?;
-    faults.schedule(seed).ok()
+    faults.drawn(seed).ok()
 }
 
 /// Whether two inputs run the same program. The guest image decides it: the packs of two Compose projects can differ in what is only for

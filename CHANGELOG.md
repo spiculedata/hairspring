@@ -120,6 +120,11 @@
   shown on a real machine and not covered by the support matrix. Each service of any Compose target can now read the present seed in
   `/run/hairspring/seed`; one with a read-only mount at `/run` needs an empty folder `hairspring` in it, or the start is refused with
   an error that says so. A program of a target with `branch_points = true` has the file too. See `docs/experimental-compose.md`.
+- Experimental, off by default: a finding of `hairspring branch` can now be replayed and confirmed, for a single program and for a Compose project.
+  Its bundle holds the way to the moment its seed started from, and `hairspring replay` and `hairspring confirm` go that way again and check it before they run
+  the seed; when it is not the recorded way, the result is inconclusive. A bundle from an earlier version does not hold the way and is refused: run the
+  branch again. The bundle of a finding with faults now holds the faults themselves, so a replay does not depend on how a build draws them. Not yet
+  shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`.
 - `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
   what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
   `docs/api.md`.

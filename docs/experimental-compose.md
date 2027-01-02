@@ -273,6 +273,7 @@ the guest's part in QEMU; not yet shown on a real machine. For a project:
   from it. A service that has read its seed or drawn its random numbers before the point keeps them, and `HAIRSPRING_SEED`
   of the test stays the first trial's.
 - A finding is judged on everything since the first save, also on what the services printed before the point.
+- Such a finding can be replayed and confirmed too: both go the way to the point again first. See "A finding of a branch" in the same section there.
 - With [faults](#faults-between-the-services), a fault that had begun at the point goes on to its end, and every later one comes from the new seed. A later fault of
   the new seed is left out when it would clash with one that is still on. A time without faults that the test asked for goes on.
   The stored trial holds the seeds and the moment at which each took over (`faults.seeds`), which with the target's settings give its faults
@@ -377,7 +378,8 @@ and `quiet_ms` together must fit into the target's `branch_limit`.
 - **A trial that does not show that its faults were carried out** is an error, never a pass. A fault may be up to two seconds late. When the
   guest reports nothing more after a fault's moment, the trial is taken to have ended before it, and the bundle and the page say so.
 - **The plan depends on the pack.** A service or network more, or in another order, gives every seed other faults.
-- **A replay and a confirmation** run the seed with the same faults. The target has to ask for them as it did: when they came from `--faults` or
+- **A replay and a confirmation** run the seed with the same faults. They take them from the finding's bundle, which holds the whole plan of each seed
+  of its trial (`fault_plan.<seed>`), and say so when this build would draw others. For a bundle of an older version they are drawn again from the seed. The target has to ask for them as it did: when they came from `--faults` or
   `--fault-kinds`, put them into the target's table first, or the replay is refused. The control needs the same table, and the same services and networks;
   with others its seed has other faults, and the check says that it shows nothing. A finding of a run with `--without-faults` is run again without them.
 

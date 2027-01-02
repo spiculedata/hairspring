@@ -682,9 +682,22 @@ looks, so those seeds are errors.
 
 **What is stored.** A branch is a run of its own, a sweep whose trials start at the point. The run it starts from does not change. A
 branch's trial can be branched from again, once: two levels at most. One command runs at most 1000 seeds, and a run
-with all its branches has at most 1000 branch runs. A finding's bundle records `branch_of` and `branch_steps`; such a bundle cannot be
-replayed or confirmed, because its seed started from a save that no prepare makes: both commands say so and run nothing. The seeds of a branch run one
+with all its branches has at most 1000 branch runs. The seeds of a branch run one
 at a time, whatever `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` says. `hairspring gc` removes a run and its branches together or not at all.
+
+**A finding of a branch** can be replayed and confirmed like any other. Its bundle records the way to its start: `branch_of`, the trial it
+went on from; `branch_steps`, the seed and the count of each stop; `branch_way`, each stop as it was asked for and what its trial had stored;
+`branch_devices`, whether the devices were in the same state (`same` or `differ`);
+and for a Compose project with faults the faults of every seed. `hairspring replay` and `hairspring confirm` make the machine ready, go that
+way again with all the checks above, and run the seed from there. If a trial on the way is not the recorded one, or the way leads to another moment, the
+seed is not run and the result is inconclusive (exit code 3), never "fixed". The way is gone once for each start, so a replay costs about three trials more
+for each stop, and a confirmation that many for each start it makes: give a long one more time with `--wall-secs`.
+When only the devices' state differed on the way, in this check or for the finding itself, the seed runs and the result says so; a seed that then
+does not fail is inconclusive. A control that then does not fail still passes; its result names the difference. A replay has no time limit of its own.
+The control of `--control` goes its own way: it runs the same seeds to its own output line with the same text, or to the same count when the moment was named by its count. At
+the same count another program is at another moment of its work, so a clean result says less, and the result says so. What the control's trials on the way give is not compared
+with what the target's gave. A control that never gets to the moment is inconclusive.
+A bundle of an older version has no `branch_way`. It is refused before anything runs; run the branch again and use the bundle of the new finding.
 
 **Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
 wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed. A

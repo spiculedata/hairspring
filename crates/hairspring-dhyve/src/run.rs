@@ -24,7 +24,7 @@ use crate::user_run::{set_up, set_up_compose, Program, UserRun};
 use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
-use hairspring_engine::branch::{same_input, BranchReceipt, SavedPoint};
+use hairspring_engine::branch::{same_input, SavedPoint};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
 use hairspring_engine::no_answer::{with_first_reason, NoAnswer};
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
@@ -199,22 +199,6 @@ fn bundle_params(
         params.push(("image_launch_off", image.off_text()));
     }
     params
-}
-
-/// The bundle field that only a finding of a branch has.
-pub(crate) const BRANCH_OF: &str = "branch_of";
-
-/// What a finding of a branch says of where its seed started.
-fn branch_params(receipt: &BranchReceipt) -> Vec<(&'static str, String)> {
-    let steps: Vec<String> = receipt
-        .steps
-        .iter()
-        .map(|s| format!("{}@{}", s.seed, s.branches))
-        .collect();
-    vec![
-        (BRANCH_OF, format!("{}/{}", receipt.run_id, receipt.trial)),
-        ("branch_steps", steps.join(",")),
-    ]
 }
 
 fn failure(
@@ -572,7 +556,7 @@ fn run_prepared(
 }
 
 /// Said beside the result of a branch whose check found it so.
-const OTHER_DEVICES: &str = "the machine's devices were not in the same state at the end when the trial went on from the save at the point. Its output, branch count, registers and memory were the same, so the seeds were run";
+pub(crate) const OTHER_DEVICES: &str = "the machine's devices were not in the same state at the end when the trial went on from the save at the point. Its output, branch count, registers and memory were the same, so the seeds were run";
 
 /// Said once at the start of a run saved at `ready`: what every seed has in common.
 const SERVICES_ONCE_NOTE: &str = "the services start once, and that start is the same for every seed; each seed goes on from the save that is made when all of them are ready.";
@@ -831,7 +815,7 @@ fn run_loop(
             .map(|(name, value)| (*name, value.clone())),
     );
     params.push((
-        "checkpoint_branch_count",
+        crate::way::SAVE_COUNT,
         prepared.record.keys.branch_count.to_string(),
     ));
     params.push((crate::ending::PREPARE_SEED, prepare_seed.to_string()));
@@ -891,6 +875,7 @@ fn run_loop(
             prepared: &prepared,
             request,
             judge: &judge,
+            is_other_program: false,
             say: &mut say,
         };
         match walk.reach() {
@@ -924,7 +909,7 @@ fn run_loop(
                         }
                     };
                 }
-                params.extend(branch_params(&reached.receipt));
+                params.extend(crate::way::params(request, &reached.receipt));
                 from_point = Some((reached, saves));
             }
             Ok((Way::Lines(lines), _)) => {
@@ -976,12 +961,7 @@ fn run_loop(
         None => u64::from(session.seeds_at_once()),
     };
     let start = match &from_point {
-        Some((p, _)) => SeedStart {
-            session: &p.session,
-            prepared: &p.base,
-            look: Some(p.next_look()),
-            limit: Some(p.limit),
-        },
+        Some((p, _)) => p.start(),
         None => SeedStart {
             session,
             prepared: &prepared,
@@ -1011,10 +991,7 @@ fn run_loop(
                 Err(e) => return count.tally.errored(e.to_string(), started),
             };
             let first = match &from_point {
-                Some((p, _)) => {
-                    p.session
-                        .restore_at(&p.base, p.first_run, ordinal32, inputs, p.limit)
-                }
+                Some((p, _)) => p.restore(ordinal32, inputs),
                 None if at_once > 1 => session.restore_alone(&prepared, ordinal32, inputs),
                 None => session.restore_trial(&prepared, ordinal32, inputs),
             };

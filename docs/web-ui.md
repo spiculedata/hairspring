@@ -313,7 +313,8 @@ proof of one bug, and the page says so. When no output of a passing trial was ke
 are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
 
 **A replay without an answer.** A replay can end with **No answer**: it ran and shows nothing about the failure, for the reason that is given. It can
-also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
+also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed. A failure that was found from a moment inside
+a trial (experimental) is replayed from that moment, which is reached and checked again first. When its bundle is from an older version that did not record the way there, the page offers no replay and says to run the branch again.
 
 **Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
 output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. **Run other seeds from a moment of it**, on a trial's page, leads to the same form, with the trial filled in. Two of its fields can stay empty. **First seed** is the first of the new seeds, and the others follow it in order; without one the server picks it. The

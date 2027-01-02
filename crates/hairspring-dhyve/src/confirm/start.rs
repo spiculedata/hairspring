@@ -1,12 +1,15 @@
 //! The saved starts that a seed is run from again: one made afresh, or the finding's own when it was kept.
 use super::pace::{Pace, Stop};
 use super::Case;
+use crate::branch::{took_seed, NoPoint, Reached, Saves, Walk, Way};
 use crate::ending::Ending;
 use crate::error::{InfraError, InfraKind};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
 use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
 use crate::second_go::{once_more_after_wrong_stop, SeedStart};
+use crate::trial::TrialRun;
+use crate::way::WayBack;
 use hairspring_engine::verdict::Verdict;
 
 /// What to do about a machine that did not stop where it was told to, once its seed has had its second go or could not have one.
@@ -41,6 +44,14 @@ pub(super) struct Start<'m> {
     _remove: Option<RemoveOnDrop>,
     /// The number of the next restore, so that no VM name is used twice.
     next: u32,
+    /// Where the seeds start when that is not the save itself.
+    point: Option<Point>,
+}
+
+/// A moment of an earlier trial that was reached from a start, and its save.
+struct Point {
+    reached: Box<Reached>,
+    _saves: Saves,
 }
 
 impl<'m> Start<'m> {
@@ -77,6 +88,7 @@ impl<'m> Start<'m> {
             held: None,
             _remove: Some(remove),
             next: 0,
+            point: None,
         }))
     }
 
@@ -93,12 +105,94 @@ impl<'m> Start<'m> {
             held: Some(held),
             _remove: None,
             next: 0,
+            point: None,
         })
     }
 
     /// The hash of the saved memory. The two small device files differ between equal prepares and are not compared.
     pub(super) fn memory(&self) -> &str {
         &self.prepared.record.hashes[0]
+    }
+
+    /// For a finding of a branch: goes the recorded way to the moment its seed started from, with every check of the branch. `Ok(Err(..))`
+    /// says why the seed is not to be run.
+    pub(super) fn go_on(
+        &mut self,
+        case: &Case,
+        pace: &mut Pace,
+    ) -> Result<Result<(), String>, Stop> {
+        let Some(way) = &case.way else {
+            return Ok(Ok(()));
+        };
+        let (then, now) = (
+            way.request.save_count,
+            self.prepared.record.keys.branch_count,
+        );
+        let why = if then != now {
+            format!("the machine was made ready at another branch count ({then} then, {now} now), so the same count is another moment")
+        } else {
+            match self.go(way, false, pace)? {
+                Err(why) => why,
+                Ok(counts) if counts != way.counts => format!(
+                    "the way led to another moment: {} was recorded, and the stops came after {counts:?} branches",
+                    way.text()
+                ),
+                Ok(_) => return Ok(Ok(())),
+            }
+        };
+        self.point = None;
+        Ok(Err(case.not_run(self, &why)))
+    }
+
+    /// Goes `way` from this start, which is then where the seeds start, and gives the counts of the stops.
+    pub(super) fn go(
+        &mut self,
+        way: &WayBack,
+        is_other_program: bool,
+        pace: &mut Pace,
+    ) -> Result<Result<Vec<u64>, String>, Stop> {
+        let machine = self.machine;
+        let judge = |trial: &TrialRun| {
+            let project = machine.session.project.as_deref();
+            judge_for(
+                project,
+                machine.user.is_some(),
+                machine.ready,
+                trial,
+                machine.timeout_secs,
+            )
+        };
+        let walk = Walk {
+            session: &machine.session,
+            prepared: &self.prepared,
+            request: &way.request,
+            judge: &judge,
+            is_other_program,
+            say: &mut |text| pace.next(text).is_ok(),
+        };
+        let reached = walk.reach();
+        let (reached, saves) = match reached {
+            Ok((Way::Point(reached), saves)) => (reached, saves),
+            Ok((Way::Lines(_), _)) => return Ok(Err("no point was asked for".to_string())),
+            Err(NoPoint::Because(why)) => return Ok(Err(why)),
+            Err(NoPoint::Cancelled) => return Err(pace.stop().unwrap_or(Stop::Cancelled)),
+        };
+        // The save has been restored and judged; what the seeds from the point do says nothing of it.
+        if let Some(held) = &mut self.held {
+            held.judged();
+        }
+        let counts = reached.receipt.steps.iter().map(|s| s.branches).collect();
+        self.point = Some(Point {
+            reached,
+            _saves: saves,
+        });
+        Ok(Ok(counts))
+    }
+
+    /// Whether the machine's devices were in another state when the trial went on from the save at the point.
+    pub(super) fn has_other_devices(&self) -> bool {
+        let point = self.point.as_ref();
+        point.is_some_and(|p| !p.reached.receipt.same_devices)
     }
 
     /// Runs `seed` once from this start, and removes what the trial left. A seed whose machine did not stop where it was told to has
@@ -108,14 +202,20 @@ impl<'m> Start<'m> {
         let ordinal = self.next;
         self.next += 1;
         let session = &machine.session;
-        let from = SeedStart {
-            session,
-            prepared: &self.prepared,
-            look: None,
-            limit: None,
+        let point = self.point.as_ref().map(|p| &p.reached);
+        let from = match point {
+            Some(reached) => reached.start(),
+            None => SeedStart {
+                session,
+                prepared: &self.prepared,
+                look: None,
+                limit: None,
+            },
         };
-        let first = from.inputs(seed);
-        let first = first.and_then(|inputs| session.restore_trial(&self.prepared, ordinal, inputs));
+        let first = from.inputs(seed).and_then(|inputs| match point {
+            Some(reached) => reached.restore(ordinal, inputs),
+            None => session.restore_trial(&self.prepared, ordinal, inputs),
+        });
         let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, || {
             pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
         });
@@ -130,6 +230,11 @@ impl<'m> Start<'m> {
         let framed = machine.user.is_some();
         let project = machine.session.project.as_deref();
         let judged = judge_for(project, framed, machine.ready, &trial, machine.timeout_secs);
+        let judged = match point {
+            // What was printed before the point is the first trial's; a guest that did not take the seed only repeats it.
+            Some(_) => judged.and_then(|j| took_seed(&trial, seed).map(|()| j)),
+            None => judged,
+        };
         let seen = match &judged {
             Ok(judged) => match Ending::of(judged, &trial, framed, project) {
                 Some(end) => Seen::Ended(end),
@@ -142,7 +247,7 @@ impl<'m> Start<'m> {
             },
             Err(e) => Seen::NoAnswer(text_of(e)),
         };
-        if let Some(held) = &mut self.held {
+        if let Some(held) = self.held.as_mut().filter(|_| point.is_none()) {
             match (&seen, &judged) {
                 (Seen::Ended(_), _) => held.judged(),
                 (Seen::NoAnswer(_), Ok(j)) if j.started => held.no_answer(j),

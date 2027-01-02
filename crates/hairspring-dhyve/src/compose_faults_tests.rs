@@ -364,7 +364,9 @@ fn a_finding_names_each_fault_and_what_became_of_it() {
     let (seed, schedule) = some_seed(&plan);
     let first = schedule.faults()[0];
     let lines = serial(&console(&schedule, first.start_ns));
-    let params = plan.bundle_params(seed, &lines);
+    let mut params = plan.bundle_params(seed, &lines);
+    let held = params.pop().unwrap();
+    assert_eq!(held, (format!("fault_plan.{seed}"), schedule.to_text()));
     assert_eq!(params.len(), schedule.faults().len());
     assert_eq!(params[0].0, "fault.1");
     let begins = format!("{} {} at ", first.kind.as_str(), plan.name_of(first.target));
@@ -716,7 +718,8 @@ fn a_quiet_time_moves_the_faults_after_it_and_ends_the_one_that_is_on() {
             let why = plan.why_not_done(seed, &serial(&trial_of(&fewer)));
             assert!(why.is_some(), "without {word}: {fewer:#?}");
         }
-        let params = plan.bundle_params(seed, &serial(&lines));
+        let mut params = plan.bundle_params(seed, &serial(&lines));
+        assert_eq!(params.pop().unwrap().1, schedule.to_text());
         assert!(
             params[0].1.contains("; ended early at ")
                 && params[0].1.ends_with(", because the test asked for quiet"),

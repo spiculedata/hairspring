@@ -12,6 +12,7 @@ use crate::ckptmeta::has_register_area;
 use crate::compose_log::frame_of;
 use crate::error::{InfraError, InfraKind};
 use crate::frames;
+use crate::fwcfg::Inputs;
 use crate::host::Timings;
 use crate::judge::Judged;
 use crate::layout::RunPaths;
@@ -19,6 +20,7 @@ use crate::middle_stop::StopAt;
 use crate::prepare::Prepared;
 use crate::ready_errors::image_has;
 use crate::safe_open::open_regular;
+use crate::second_go::SeedStart;
 use crate::serial::{self, Serial};
 use crate::session::Session;
 use crate::timeline::{self, Timeline};
@@ -28,7 +30,7 @@ use crate::vmname::VmName;
 use hairspring_engine::branch::{
     BranchReceipt, BranchRequest, BranchStep, PointAt, PointLine, ReachedStep, MAX_POINT_LINE_CHARS,
 };
-use hairspring_engine::trial_log::TrialReport;
+use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -134,6 +136,22 @@ impl Reached {
     pub(crate) fn next_look(&self) -> u64 {
         self.receipt.steps.len() as u64
     }
+
+    /// Where the seeds from the point start.
+    pub(crate) fn start(&self) -> SeedStart<'_> {
+        SeedStart {
+            session: &self.session,
+            prepared: &self.base,
+            look: Some(self.next_look()),
+            limit: Some(self.limit),
+        }
+    }
+
+    /// Runs the seed of `inputs` as the `ordinal`th from the point, counted from 0.
+    pub(crate) fn restore(&self, ordinal: u32, inputs: Inputs) -> Result<TrialRun, InfraError> {
+        self.session
+            .restore_at(&self.base, self.first_run, ordinal, inputs, self.limit)
+    }
 }
 
 /// What came of the steps on the way.
@@ -172,6 +190,9 @@ pub(crate) struct Walk<'a> {
     pub prepared: &'a Prepared,
     pub request: &'a BranchRequest,
     pub judge: Judge<'a>,
+    /// The program is not the one whose trials the request names, as a control is not: how each of its own trials on the way goes is
+    /// not compared with what is stored. All else is checked.
+    pub is_other_program: bool,
     /// Says what is being done; false ends the run.
     pub say: &'a mut dyn FnMut(&str) -> bool,
 }
@@ -307,7 +328,14 @@ impl Walk<'_> {
         let (verdict, reason) = crate::run::reported(&judged.verdict);
         // The stored reason went through the same function, which makes it one line and cuts it.
         let now = TrialReport::without_events(0, step.seed, verdict, &reason, 0);
-        if (now.verdict, &now.reason) != (step.verdict, &step.reason) {
+        let has_answer = !matches!(verdict, ReportedVerdict::Infra | ReportedVerdict::Unusable);
+        if self.is_other_program && !has_answer {
+            return because(format!(
+                "seed {} gave no answer on the way: {reason}",
+                step.seed
+            ));
+        }
+        if !self.is_other_program && (now.verdict, &now.reason) != (step.verdict, &step.reason) {
             return because(format!(
                 "seed {} did not give the stored result again: it was `{}`{} and is now `{}`{}",
                 step.seed,
@@ -325,7 +353,8 @@ impl Walk<'_> {
             ));
         };
         let stored = step.behaviour.as_deref().unwrap_or("");
-        if let Some(what) = behaviour::difference(stored, &now) {
+        let differs = behaviour::difference(stored, &now);
+        if let Some(what) = differs.filter(|_| !self.is_other_program) {
             return because(format!(
                 "the repeat of seed {} is not the stored trial, although it ended with the same result; what differs: {what}",
                 step.seed
