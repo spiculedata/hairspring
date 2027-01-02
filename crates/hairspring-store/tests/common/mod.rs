@@ -102,6 +102,11 @@ pub fn runs_lifecycle(s: &dyn Store) {
         ),
         (RunState::Failed, Some(3000), 99, 3, Some("boom"))
     );
+    // From a worker that did not hear that the run had ended.
+    s.update_progress(&r.id, 10, 2).unwrap();
+    let late = s.get_run(&r.id).unwrap().unwrap();
+    assert_eq!((late.steps, late.trials), (99, 3));
+    assert!(s.update_progress("nope", 1, 1).is_err());
 }
 
 pub fn run_listing_and_missing(s: &dyn Store) {

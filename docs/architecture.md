@@ -720,7 +720,9 @@ changes.
   record. `reporter_trusted` is the reporting worker's trust when it reported, as for trial rows. `attempt` is the job's attempt
   number (its lease count, from 1).
 - **Attempts.** A job that is leased again (its worker was lost, or the server restarted mid-run) is a new attempt, and
-  its trials replace the earlier attempt's. Its inputs do too: a record from a later attempt replaces the row whole
+  its trials replace the earlier attempt's. Whether it reached its step limit is judged as for a first attempt, and whether it ran out of time from its own lease, not from that of
+  the first attempt. A worker whose lease ran out while it could not reach the server stops at its next progress report once
+  the run was given to another: nothing it still has is stored, and the counts of a run that has ended never change. The attempt's inputs replace the earlier ones as well: a record from a later attempt replaces the row whole
   (fields, missing names, reporter and trust), the same attempt again is a repeat (the first reporter, trust and time
   stay) or, if different, a conflict, and a record from an earlier attempt is refused as stale. A record is also stale when its attempt is older than the attempt the run's stored trials
   belong to, even with no row to compare to (the check and the write are one transaction. On PostgreSQL it locks the run row with `SELECT ... FOR UPDATE`, as a

@@ -163,6 +163,8 @@ pub trait Store: Send + Sync {
     fn list_runs_page(&self, filter: &RunFilter, offset: u64, limit: u32)
         -> Result<Vec<RunRecord>>;
     fn mark_running(&self, id: &str, now: i64) -> Result<()>;
+    /// How far a queued or running run has got. A run that has ended keeps the counts it ended with: a late report, as
+    /// from a worker whose run was given to another, changes nothing.
     fn update_progress(&self, id: &str, steps: u64, trials: u64) -> Result<()>;
     /// Moves a queued or running run to a final state. Returns false (changing nothing) if it was already final.
     fn finish_run(
