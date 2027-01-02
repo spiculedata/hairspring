@@ -49,7 +49,7 @@ $ hairspring replay .hairspring/bundles/pubsub-buggy-3893b41f.hairspring   # exi
 
 <p align="center"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/failure-confirmation-dark.png">
-  <img src="docs/images/ui/failure-confirmation-light.png" alt="The failure page for pubsub-buggy: a minimal 8-step reproduction of a duplicate-delivery bug, with Replay, Download bundle and a line that says the sim backend has no confirmation checks" width="760">
+  <img src="docs/images/ui/failure-confirmation-light.png" alt="The failure page for pubsub-buggy: seed 5 failed, the 8 steps that still fail, Replay, Download bundle and a line that says the sim backend has no confirmation checks" width="760">
 </picture></p>
 
 You can use Hairspring from the command line, a [web UI](docs/web-ui.md), a REST API, an MCP server for AI agents, a

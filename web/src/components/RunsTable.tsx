@@ -4,6 +4,7 @@ import { runPath, START_PATH } from '../router';
 import { StatusBadge } from './StatusBadge';
 import { Link } from './Layout';
 import { RecordLink } from './RecordLink';
+import { BranchSign } from '../runRequest/BranchSign';
 import { TimeStamp } from './TimeStamp';
 import { SIMULATION_BACKEND } from '../startRunWording';
 import { NO_VALUE, plural } from '../wording';
@@ -32,6 +33,7 @@ export function RunsTable({ runs, filtered = false }: { runs: readonly Run[]; fi
           <tr key={r.id}>
             <td>
               <RecordLink to={runPath(r.id)} target={r.target} id={r.id} />
+              <BranchSign run={r} />
               <span className="muted steps-note">{hasSteps(r) ? plural(r.steps, 'step', 'steps') : plural(r.trials, 'trial', 'trials')}</span>
             </td>
             <td>

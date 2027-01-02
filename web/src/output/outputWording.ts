@@ -14,7 +14,7 @@ export const NOT_FINISHED = 'The run has not finished, so more trials can follow
 export const GROUPS: readonly TrialGroup[] = ['failed', 'passed', 'other'];
 export const TEXT_STATES: readonly TextState[] = ['present', 'absent', 'unknown'];
 
-const GROUP_LABELS: Record<TrialGroup, string> = { failed: 'Failed', passed: 'Passed', other: 'Other' };
+const GROUP_LABELS: Record<TrialGroup, string> = { failed: 'Failed', passed: 'Did not fail', other: 'Other' };
 const TEXT_LABELS: Record<TextState, string> = { present: 'Has the text', absent: 'Does not have it', unknown: 'Cannot tell' };
 const WHY: Record<string, string> = {
   not_kept: 'no output was kept',
@@ -25,9 +25,9 @@ const WHY: Record<string, string> = {
   lost: 'part of the output was lost before it was recorded',
 };
 
-/** The words of the API and the command line, so that one search reads the same in all three. */
-export const outcomeLabel = (c: TrialClass): string => (c === 'pass' ? 'passed' : classLabel(c));
-export const filterLabel = (verdict: string): string => (verdict === 'pass' ? 'passed' : verdictFilterLabel(verdict));
+/** The words of the other pages. The API and the command line say "passed" for a trial that did not fail. */
+export const outcomeLabel = (c: TrialClass): string => classLabel(c);
+export const filterLabel = (verdict: string): string => verdictFilterLabel(verdict);
 export const groupLabel = (g: TrialGroup): string => GROUP_LABELS[g];
 export const textLabel = (t: TextState): string => TEXT_LABELS[t];
 /** Why it cannot be told for a trial; a reason this browser does not know still says that something was not read. */
@@ -58,7 +58,11 @@ export function gapSentences(s: SeedsSoFar): string[] {
 }
 
 /** The verdict that was asked for, before "trial": the filters are named, so that no answer is read as one for the whole run. */
-const kindOf = (q: OutputQuery): string => (q.verdict === undefined ? '' : `${filterLabel(q.verdict)} `);
+function kindOf(q: OutputQuery): { readonly one: string; readonly many: string } {
+  if (q.verdict === undefined) return { one: 'trial', many: 'trials' };
+  if (q.verdict === 'pass') return { one: 'trial that did not fail', many: 'trials that did not fail' };
+  return { one: `${filterLabel(q.verdict)} trial`, many: `${filterLabel(q.verdict)} trials` };
+}
 
 /** The answer about one seed, which is about one trial at most. */
 function seedAnswer(s: SeedsSoFar, q: OutputQuery, seed: string): string {
@@ -80,7 +84,7 @@ export function answerSentence(s: SeedsSoFar, q: OutputQuery): string {
   if (q.seed !== undefined) return seedAnswer(s, q, q.seed);
   const present = countOf(s, 'present');
   const kind = kindOf(q);
-  const looked = plural(s.read.trials, `${kind}trial`, `${kind}trials`);
+  const looked = plural(s.read.trials, kind.one, kind.many);
   const where = q.stream === undefined ? '' : ` in ${q.stream}`;
   if (s.cursor !== undefined) return `The search stopped after ${looked}, before the end of the run. ${formatCount(present)} of them have the text${where} so far.`;
   if (s.read.trials === 0) return 'No stored trial fits, so nothing was searched.';
@@ -88,7 +92,8 @@ export function answerSentence(s: SeedsSoFar, q: OutputQuery): string {
   if (present > 0) return `${formatCount(present)} of ${looked} have the text${where}.`;
   if (!readEverything(s)) return `No line that was read has the text${where}, but not everything could be read. Of ${looked}, ${formatCount(s.read.searched)} ${s.read.searched === 1 ? 'was' : 'were'} read whole.`;
   if (q.verdict === undefined && q.stream === undefined) return `No trial has the text. All output of ${looked} was read.`;
-  return `No ${kind}trial has the text${where}. ${looked} ${s.read.trials === 1 ? 'was' : 'were'} searched, and nothing else.`;
+  const none = q.verdict === 'pass' ? `None of the ${kind.many}` : `No ${kind.one}`;
+  return `${none} has the text${where}. ${looked} ${s.read.trials === 1 ? 'was' : 'were'} searched, and nothing else.`;
 }
 
 export const LINES_NOT_REACHED = 'Some trials have the text, but the search for its lines stopped before it reached them.';

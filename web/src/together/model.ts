@@ -3,6 +3,7 @@ import type { OutputLine } from '../router';
 import { byPoint, type Branch, type BranchPoint } from '../savedPoint/branches';
 import type { TrialEvent, TrialEvents } from '../timeline/types';
 import type { StreamName } from '../trial/types';
+import { quotesIn, serviceIn } from './named';
 
 /** The server's words for a stream's last line when output was lost before it was recorded. */
 export const LOST_NOTE = "[... some of this trial's output was lost, here or before ...]";
@@ -97,6 +98,15 @@ export function filterRows(rows: readonly Row[], { service, stream, only = '' }:
     if (r.type === 'event') return service === undefined || r.event.service === undefined || r.event.service === service.name;
     return (service === undefined || r.service.number === service.number) && (stream === undefined || r.stream === stream) && (only === '' || holds(r, only));
   });
+}
+
+/** The last line that the message of a failure quotes whole, in double quotes. When the message names a service, only a line of that service is meant. */
+export function quotedLine(rows: readonly Row[], message: string): LineRow | undefined {
+  const quoted = quotesIn(message);
+  const named = rows.filter((r): r is LineRow => r.type === 'line' && !r.isNote && quoted.has(r.text.trim()));
+  const service = serviceIn(message);
+  const own = service === undefined ? named : named.filter((r) => r.service.name === service);
+  return own.at(-1);
 }
 
 /** The lines between two events, and the moments among them. */

@@ -9,8 +9,6 @@ import type { FaultPlan, TrialEvent, TrialEvents } from './types';
 const NAME_CHARS = 128;
 const DETAIL_CHARS = 200;
 const TABLE_MAX_HEIGHT = 480;
-/** A longer table starts closed: the drawing and the sentences come first. */
-const OPEN_ROWS = 20;
 
 const Name = ({ text }: { text: string }) => <GuestText text={text} max={NAME_CHARS} expandable={false} />;
 
@@ -40,7 +38,8 @@ function Row({ event: e }: { event: TrialEvent }) {
 function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | undefined }) {
   const quiet = quietTimes(events);
   return (
-    <>
+    <details>
+      <summary>{w.planSummary(plan.planned.length)}</summary>
       <p>{w.windowText(plan)}</p>
       {quiet.length > 0 && <p>{w.quietText(quiet, events?.lost ?? 0)}</p>}
       <ScrollRegion label={`${w.PLAN_LABEL}, scrollable`} hint={w.TABLE_HINT} maxHeight={TABLE_MAX_HEIGHT}>
@@ -79,14 +78,14 @@ function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | un
           </tbody>
         </table>
       </ScrollRegion>
-    </>
+    </details>
   );
 }
 
 function EventTable({ events }: { events: TrialEvents }) {
   const n = events.list.length;
   return (
-    <details open={n <= OPEN_ROWS}>
+    <details>
       <summary>{events.lost > 0 ? w.keptSummary(n) : w.tableSummary(n)}</summary>
       <ScrollRegion label={`${w.TABLE_LABEL}, scrollable`} hint={w.TABLE_HINT} maxHeight={TABLE_MAX_HEIGHT}>
         <table aria-label={w.TABLE_LABEL}>

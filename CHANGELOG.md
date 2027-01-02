@@ -221,6 +221,10 @@
 
 ### Changed
 
+- The web UI has one page for a failure and the trial that ran it, at both of their addresses. What failed and its most important limit come first, then one button for what to do next,
+  then what was recorded, with replay, confirmation and the bundle beside it. A run's page also starts with its answer, and a failure with its seed comes first in it. Pages use the width of the
+  window up to 1,440 pixels. A trial that did not fail is called "did not fail" in the trace, the tables and the searches. A check says what happened to the failure, for example "Failed again", and not "Pass". The failures in `GET /api/runs/{id}` have the new key
+  `seed`. See `docs/web-ui.md` and `docs/api.md`.
 - A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
   other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
   Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,

@@ -59,6 +59,19 @@ describe('status map for findings and checks', () => {
     expect(checkStatusEntry(status)).toEqual({ label, tone });
     expect(Object.keys(CHECK_STATUSES)).toContain(status);
   });
+  it.each([
+    ['same_seed_rerun', 'pass', 'Failed again', 'confirm'],
+    ['same_seed_rerun', 'fail', 'Did not fail in the same way', 'idle'],
+    ['bundle_replay', 'pass', 'Failed again', 'confirm'],
+    ['fixed_control', 'pass', 'Fixed build did not fail', 'idle'],
+    ['fixed_control', 'fail', 'Fixed build still fails', 'idle'],
+    ['strict_verify', 'pass', 'Agrees with the recording', 'confirm'],
+    ['strict_verify', 'fail', 'Does not agree', 'idle'],
+    ['same_seed_rerun', 'inconclusive', 'Inconclusive', 'idle'],
+    ['a_new_kind', 'pass', 'Pass', 'good'],
+  ])('says of a %s with %s what happened to the failure: "%s", in the %s tone', (kind, status, label, tone) => {
+    expect(checkStatusEntry(status, kind)).toEqual({ label, tone });
+  });
   it('shows an unknown word as a neutral "Unknown", never in a pass or confirmation tone', () => {
     for (const w of ['', 'ok', 'PASS', 'confirm', 'reproduced', 'toString', '__proto__']) {
       expect(findingEntry(w)).toEqual({ label: 'Unknown', tone: 'idle' });
@@ -126,7 +139,7 @@ describe('ConfirmationLadder', () => {
   });
   it('says confirmed and verified with the confirmation tone, and whether the environment is pinned', () => {
     const pinned = renderToString(<ConfirmationLadder finding="confirmed" environmentPinned />);
-    expect(pinned).toContain('badge-confirm');
+    expect(pinned).toContain('ladder-current');
     expect(text(pinned)).toContain('Environment pinned');
     const loose = renderToString(<ConfirmationLadder finding="verified" environmentPinned={false} />);
     expect(text(loose)).toContain('Environment not pinned');
@@ -172,8 +185,8 @@ describe('CheckTable', () => {
     expect(text(renderToString(<CheckTable checks={[check({ kind: kind as CheckView['kind'] })]} confirmationId="conf_a" />))).toContain(label);
   });
   it.each([
-    ['pass', 'Pass', 'badge-good'],
-    ['fail', 'Fail', 'badge-bad'],
+    ['pass', 'Failed again', 'badge-confirm'],
+    ['fail', 'Did not fail in the same way', 'badge-idle'],
     ['inconclusive', 'Inconclusive', 'badge-idle'],
     ['skipped', 'Skipped', 'badge-idle'],
   ])('shows the status %s as "%s"', (status, label, cls) => {
@@ -183,7 +196,7 @@ describe('CheckTable', () => {
   });
   it('shows counts exactly as given', () => {
     const html = renderToString(<CheckTable checks={[check({ counts: { passed: 2, failed: 1, inconclusive: 4 } })]} confirmationId="conf_a" />);
-    expect(text(html)).toContain('2 passed, 1 failed, 4 inconclusive');
+    expect(text(html)).toContain('2 failed in the same way, 1 did not, 4 gave no answer');
   });
   it('shows an inconclusive check in a neutral tone with the environment note, never as a fail or a pass', () => {
     const c = check({
@@ -246,23 +259,24 @@ describe('CheckTable', () => {
     const unnamed = renderToString(<CheckTable checks={[check({ runner_trusted: false })]} confirmationId={null} />);
     expect(text(unnamed)).not.toContain(line);
   });
-  it('puts the note on what Pass means above the table, and names the headings', () => {
+  it('puts the note on what each result means above the table, and names the headings', () => {
     const html = renderToString(<CheckTable checks={[check()]} confirmationId="conf_a" />);
-    const note = 'Pass means the failure repeated';
+    const note = 'say whether the failure came back in the same way';
     expect(text(html)).toContain(note);
     expect(html.indexOf(note)).toBeLessThan(html.indexOf('<table'));
     expect(html).toContain('>Check result<');
     expect(html).toContain('>Runs counted<');
   });
-  it('says exactly what Pass and Fail mean for each kind of check, with strict verify apart from the reruns', () => {
+  it('says exactly what each kind of check says, with strict verify apart from the reruns', () => {
     const t = text(renderToString(<CheckTable checks={[check()]} confirmationId="conf_a" />));
-    expect(t).toContain(
-      'For the same-seed rerun and the bundle replay, Pass means the failure repeated, and Fail means it did not. ' +
-        'For the strict verify, Pass means the result file says verified with bitwise parity and a matched verdict, and the verify run failed the way the recording did; ' +
-        'Fail means the verify did not agree with the recording. ' +
-        'For the fixed control, Pass means the fixed build is clean at the seed.',
-    );
-    expect(t).not.toContain('the bundle replay and the strict verify, Pass');
+    for (const line of [
+      'The same-seed rerun and the bundle replay say whether the failure came back in the same way.',
+      'The strict verify agrees when the result file says verified with bitwise parity and a matched verdict, and the verify run failed the way the recording did',
+      'The fixed control runs the fixed build at the same seed.',
+      'Inconclusive and Skipped show nothing either way.',
+    ]) {
+      expect(t).toContain(line);
+    }
   });
   it('keeps table semantics: column scopes, a hidden caption, and a scroll wrapper', () => {
     const html = renderToString(<CheckTable checks={[check()]} confirmationId="conf_a" />);

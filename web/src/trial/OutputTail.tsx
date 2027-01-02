@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { GuestText } from '../components/GuestText';
-import { lineNotKept, OUTPUT_ORDER_NOTE, outputOmitted, outputTrimmed } from '../wording';
+import { lineNotKept, OUTPUT_HOW, OUTPUT_ORDER_NOTE, outputOmitted, outputTrimmed } from '../wording';
 import { OUTPUT_LINE_CHARS, OUTPUT_MAX_CHARS, prepareAt, prepareTail, type PreparedTail } from './output';
 import type { StreamName } from './types';
 
@@ -24,6 +24,8 @@ interface Props {
   /** The line the page was opened at, by its number in the kept text. */
   target?: number;
   onDownload: (stream: StreamName) => void;
+  /** Scroll the box to its end when it is first shown. */
+  atEnd?: boolean;
 }
 
 /** The part of a stream's text that is shown: around the line the page was opened at, or else its end. */
@@ -31,9 +33,9 @@ export function shownPart(text: string, target: number | undefined): PreparedTai
   return target === undefined ? prepareTail(text) : prepareAt(text, target);
 }
 
-type BodyProps = Pick<Props, 'stream' | 'state' | 'hits' | 'onlyHits' | 'target'>;
+type BodyProps = Pick<Props, 'stream' | 'state' | 'hits' | 'onlyHits' | 'target' | 'atEnd'>;
 
-function Lines({ stream, tail, hits, onlyHits, target }: Omit<BodyProps, 'state'> & { tail: PreparedTail }) {
+function Lines({ stream, tail, hits, onlyHits, target, atEnd }: Omit<BodyProps, 'state'> & { tail: PreparedTail }) {
   const box = useRef<HTMLPreElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   // Opened at a line: bring it into view, and put the keyboard in the box that scrolls it.
@@ -42,6 +44,13 @@ function Lines({ stream, tail, hits, onlyHits, target }: Omit<BodyProps, 'state'
     line.current.scrollIntoView?.({ block: 'center' });
     box.current?.focus({ preventScroll: true });
   }, [target, stream]);
+  const wasAtEnd = useRef(false);
+  // Only the box scrolls, and only the first time: a reader who comes back to it finds it where it was left.
+  useEffect(() => {
+    if (atEnd !== true || target !== undefined || box.current === null || wasAtEnd.current) return;
+    wasAtEnd.current = true;
+    box.current.scrollTop = box.current.scrollHeight;
+  }, [atEnd, target, stream]);
   return (
     <pre ref={box} className="output-tail" tabIndex={0} role="group" aria-label={`${stream} tail`}>
       {tail.lines.map((text, i) => {
@@ -80,19 +89,21 @@ function Body({ state, target, ...rest }: BodyProps) {
     <>
       {isMissing && <p role="alert">{lineNotKept(target)}</p>}
       {isTrimmed && <p className="muted">{outputTrimmed(tail.charsDropped, tail.linesDropped, tail.linesAfter)}</p>}
-      <p className="muted">{OUTPUT_ORDER_NOTE}</p>
       <Lines tail={tail} target={target} {...rest} />
     </>
   );
 }
 
 /** One kept output stream: escaped text only, bounded, with what was cut said aloud and a download for the rest. */
-export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, target, onDownload }: Props) {
+export function OutputPanel({ stream, state, omittedBytes, hits, onlyHits, target, onDownload, atEnd }: Props) {
   return (
     <div className="output-stream">
-      <p className="muted">{stream} (escaped, 64 KiB kept at most)</p>
+      <details>
+        <summary>{OUTPUT_HOW}</summary>
+        <p className="muted">{`${stream} (escaped, 64 KiB kept at most). ${OUTPUT_ORDER_NOTE}`}</p>
+      </details>
       {omittedBytes > 0 && <p className="muted">{outputOmitted(omittedBytes)}.</p>}
-      <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} target={target} />
+      <Body stream={stream} state={state} hits={hits} onlyHits={onlyHits} target={target} atEnd={atEnd} />
       <button type="button" className="secondary" onClick={() => onDownload(stream)}>
         {`Download ${stream}`}
       </button>

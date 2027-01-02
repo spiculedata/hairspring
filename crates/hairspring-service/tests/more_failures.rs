@@ -10,6 +10,7 @@ use hairspring_engine::trial_log::ReportedVerdict;
 use hairspring_props::claim_text::{BuildRecord, Label, SeedSelection};
 use hairspring_props::AssertKind::Always;
 use hairspring_service::{PropertyQuery, Service, ServiceError};
+use hairspring_store::NewFailure;
 
 const TRUSTED: &str = "remote";
 const TRIALS: u64 = 6;
@@ -140,6 +141,8 @@ fn every_reported_failure_is_stored_in_seed_order() {
         messages,
         vec!["violated at sched-seed 3", "violated at sched-seed 5"]
     );
+    let seeds: Vec<_> = detail.failures.iter().map(|f| f.seed.as_deref()).collect();
+    assert_eq!(seeds, [Some("3"), Some("5")]);
 }
 
 #[test]
@@ -161,6 +164,30 @@ fn a_failed_trial_names_the_failure_of_its_own_seed_and_a_failure_its_seed() {
         seeds.collect::<Vec<_>>(),
         [Some("3".into()), Some("5".into())]
     );
+}
+
+#[test]
+fn a_failure_whose_bundle_cannot_be_read_has_no_seed_and_the_run_still_opens() {
+    let (svc, store, engine) = setup();
+    let job = lease_with_budget(&svc, &engine, "w", TRIALS);
+    let bundle_hash = store.put_blob(b"not a bundle").unwrap();
+    let stored = store
+        .add_failure(
+            &NewFailure {
+                run_id: job.run_id.clone(),
+                target: "lock-lease".into(),
+                message: "violated".into(),
+                original_len: 1,
+                shrunk_len: 1,
+                bundle_hash,
+                steps_json: "[]".into(),
+            },
+            1,
+        )
+        .unwrap();
+    assert_eq!(svc.get_failure(&stored.id).unwrap().unwrap().seed, None);
+    let detail = svc.get_run(&job.run_id).unwrap().unwrap();
+    assert_eq!(detail.failures[0].seed, None);
 }
 
 #[test]

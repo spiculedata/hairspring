@@ -55,6 +55,7 @@ export const stoppedNote = (side: SideName): string =>
 export const incompleteNote = (side: SideName): string => `The stored trial data of run ${side} is incomplete.`;
 export const unverifiedNote = (side: SideName): string => `Run ${side} includes trial data from a worker that is not trusted.`;
 
+export const NOT_A_BRANCH = 'no';
 export const resultLabel: Readonly<Record<SeedResult, string>> = {
   failed: 'Failed',
   did_not_fail: 'Did not fail',

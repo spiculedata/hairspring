@@ -198,6 +198,7 @@ fn summary(f: &FailureRecord) -> FailureSummary {
         shrunk_len: f.shrunk_len,
         bundle_hash: f.bundle_hash.clone(),
         created_at: f.created_at,
+        seed: None,
         finding: None,
     }
 }
@@ -403,6 +404,7 @@ impl Service {
             .iter()
             .map(|f| {
                 Ok(FailureSummary {
+                    seed: self.seed_of_failure(f)?,
                     finding: Some(self.finding_summary(&f.id)?),
                     ..summary(f)
                 })

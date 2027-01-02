@@ -128,6 +128,7 @@ export function becameText(b: Became): string {
 
 export const lostText = (lost: number): string => `${plural(lost, 'later event was', 'later events were')} not kept, so the end of the trial is not shown.`;
 export const tableSummary = (n: number): string => (n === 1 ? 'The one event' : `All ${formatCount(n)} events in order`);
+export const planSummary = (n: number): string => (n === 1 ? 'The planned fault and what became of it' : `The ${formatCount(n)} planned faults and what became of them`);
 export const keptSummary = (n: number): string => `The first ${formatCount(n)} events in order`;
 
 export const WITHOUT_FAULTS = 'Run again without the faults';

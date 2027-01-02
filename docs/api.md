@@ -59,7 +59,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/targets` | `read` | the targets the server can run (its configuration and the built-in ones), with their budgets, the backend that runs each one and what it can do |
 | `GET /api/runs` | `read` | runs, newest first, with [paging and filters](#paging-and-filters) |
 | `POST /api/runs` | `run` | start a search or a sweep |
-| `GET /api/runs/{id}` | `read` | one run, with its failures |
+| `GET /api/runs/{id}` | `read` | one run, with its failures; each has the `seed` its bundle runs, as a string, left out when the bundle cannot be read |
 | `POST /api/runs/{id}/cancel` | `run` | cancel a queued or running run |
 | `GET /api/runs/{id}/points` | `read` | experimental: whether other seeds can be run from a moment of the run's trials, and the branches there are |
 | `POST /api/runs/{id}/points` | `run` | experimental: run other seeds from a moment of a trial |

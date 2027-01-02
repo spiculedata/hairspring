@@ -1,5 +1,5 @@
 import type { PropertyStatus } from './types';
-import { CHECK_STATUS_LABELS, FINDING_LABELS } from './confirmationWording';
+import { CHECK_RESULTS, CHECK_STATUS_LABELS, FINDING_LABELS } from './confirmationWording';
 import { REPLAY_DID_NOT_FAIL, REPLAY_FAILED_AGAIN, REPLAY_FAILED_OTHERWISE, REPLAY_NO_ANSWER, UNKNOWN_LABEL, statusLabel } from './wording';
 
 /**
@@ -77,7 +77,12 @@ export const CHECK_STATUSES: Readonly<Record<string, StatusEntry>> = Object.free
 });
 
 export const findingEntry = (status: string): StatusEntry => lookup(FINDING_STATES, status);
-export const checkStatusEntry = (status: string): StatusEntry => lookup(CHECK_STATUSES, status);
+/** A check that made the failure come back is no good news, and one that did not is no bad news: both are said in words, without a pass or fail colour. */
+export function checkStatusEntry(status: string, kind = ''): StatusEntry {
+  const words = Object.hasOwn(CHECK_RESULTS, kind) ? CHECK_RESULTS[kind] : undefined;
+  if (words === undefined || (status !== 'pass' && status !== 'fail')) return lookup(CHECK_STATUSES, status);
+  return { label: words[status], tone: status === 'pass' && kind !== 'fixed_control' ? 'confirm' : 'idle' };
+}
 
 /**
  * What a worker is doing, by the three words the server works out. Busy takes the live tone, a worker that has gone

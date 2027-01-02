@@ -6,6 +6,8 @@ import type { Stretch } from './model';
 export const ALL_SERVICES = 'All services';
 export const BOTH_STREAMS = 'stdout and stderr';
 export const LIST_LABEL = 'Output of all services with the events of the trial';
+export const NAMED = 'named in the message';
+export const ORDER_SUMMARY = 'How sure the order of these lines is';
 /** What the order rests on, and what it does not show. */
 export const ORDER_NOTE =
   'Lines are in the order in which they reached the machine’s console. Two things are certain: the lines of one stream are in the order they were written, and each line was written before the machine noted any event below it. ' +

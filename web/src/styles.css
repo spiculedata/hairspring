@@ -69,7 +69,7 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font-ui); }
 code, pre, kbd, samp { font-family: var(--font-mono); font-size: .94em; }
 /* A grid item with auto margins is sized to its content, not its column; width and min-width keep every page the width of the column. */
-main { width: 100%; min-width: 0; max-width: 1080px; margin: 0; padding: 1rem 24px 4rem; }
+main { width: 100%; min-width: 0; max-width: 1440px; margin: 0; padding: 1rem 24px 4rem; }
 a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .18em; }
 a:hover { text-decoration-thickness: 2px; }
 .time-relative { display: block; white-space: nowrap; font-size: .8rem; }
@@ -84,6 +84,7 @@ p { max-width: 75ch; }
 /* A run or failure in a list: its target, and under it its id on one line. */
 .record { display: inline-block; max-width: 100%; text-decoration: none; }
 .record-target { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.branch-sign { display: block; font-size: .8rem; overflow-wrap: anywhere; }
 .record-id { display: block; white-space: nowrap; font-size: .8rem; color: var(--text-muted); }
 a.record:hover .record-target { text-decoration: underline; }
 table { width: 100%; border-collapse: collapse; margin-top: 1rem; }

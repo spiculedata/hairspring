@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { OutputLine } from '../router';
+import { isQuotedIn } from '../together/named';
 import { findLines } from './output';
 import { OutputPanel, shownPart, type TailState } from './OutputTail';
 import { matchText } from '../wording';
@@ -13,6 +14,10 @@ interface Props {
   /** The line the page was opened at: its stream is shown first, and the line is marked and brought into view. */
   target?: OutputLine;
   onDownload: (stream: StreamName) => void;
+  /** Show the end of each stream first: a failed trial says there what went wrong. */
+  atEnd?: boolean;
+  /** What failed: until the reader chooses, the stream with the line that it quotes is shown. */
+  message?: string;
 }
 
 const NO_HITS: ReadonlySet<number> = new Set();
@@ -36,13 +41,22 @@ function hitsFor(state: TailState | undefined, query: string, line: number | und
  * lines it matches. Every panel stays in the page and the others are hidden, so nothing about a stream is lost by
  * looking at the other. The find text is only ever compared with the lines, never shown as markup.
  */
-export function OutputViewer({ streams, tails, omittedBytes, target, onDownload }: Props) {
+export function OutputViewer({ streams, tails, omittedBytes, target, onDownload, atEnd = false, message }: Props) {
   const [active, setActive] = useState<StreamName>(target?.stream ?? streams[0] ?? 'stdout');
   const lineOf = (s: StreamName) => (target?.stream === s ? target.line : undefined);
   const opened = target?.stream;
   useEffect(() => {
     if (opened !== undefined) setActive(opened);
   }, [opened, target?.line]);
+  const hasChosen = useRef(false);
+  const choose = (s: StreamName) => {
+    hasChosen.current = true;
+    setActive(s);
+  };
+  const quoting = message === undefined || opened !== undefined ? undefined : streams.find((s) => tails[s]?.status === 'ready' && isQuotedIn(tails[s].text, message));
+  useEffect(() => {
+    if (quoting !== undefined && !hasChosen.current) setActive(quoting);
+  }, [quoting]);
   const [query, setQuery] = useState('');
   const [onlyHits, setOnlyHits] = useState(false);
   const base = useId();
@@ -52,7 +66,7 @@ export function OutputViewer({ streams, tails, omittedBytes, target, onDownload 
     if (next === undefined) return;
     e.preventDefault();
     const stream = streams[next];
-    setActive(stream);
+    choose(stream);
     tabRefs.current.get(stream)?.focus();
   };
   const hitSets = useMemo(() => new Map(streams.map((s) => [s, hitsFor(tails[s], query, target?.stream === s ? target.line : undefined)])), [streams, tails, query, target?.stream, target?.line]);
@@ -62,7 +76,7 @@ export function OutputViewer({ streams, tails, omittedBytes, target, onDownload 
       <div className="output-tools">
         <div role="tablist" aria-label="Output stream" className="output-tabs">
           {streams.map((s, index) => (
-            <button key={s} ref={(el) => { if (el) tabRefs.current.set(s, el); else tabRefs.current.delete(s); }} tabIndex={s === active ? 0 : -1} onKeyDown={(e) => onTabKey(e, index)} type="button" role="tab" id={`${base}-tab-${s}`} aria-selected={s === active} aria-controls={`${base}-panel-${s}`} className={s === active ? 'tab tab-on' : 'tab'} onClick={() => setActive(s)}>
+            <button key={s} ref={(el) => { if (el) tabRefs.current.set(s, el); else tabRefs.current.delete(s); }} tabIndex={s === active ? 0 : -1} onKeyDown={(e) => onTabKey(e, index)} type="button" role="tab" id={`${base}-tab-${s}`} aria-selected={s === active} aria-controls={`${base}-panel-${s}`} className={s === active ? 'tab tab-on' : 'tab'} onClick={() => choose(s)}>
               {s}
             </button>
           ))}
@@ -80,7 +94,7 @@ export function OutputViewer({ streams, tails, omittedBytes, target, onDownload 
       </div>
       {streams.map((s) => (
         <div key={s} role="tabpanel" id={`${base}-panel-${s}`} aria-labelledby={`${base}-tab-${s}`} hidden={s !== active}>
-          <OutputPanel stream={s} state={tails[s] ?? { status: 'absent' }} omittedBytes={omittedBytes[s]} hits={hitSets.get(s) ?? NO_HITS} onlyHits={onlyHits} target={lineOf(s)} onDownload={onDownload} />
+          <OutputPanel stream={s} state={tails[s] ?? { status: 'absent' }} omittedBytes={omittedBytes[s]} hits={hitSets.get(s) ?? NO_HITS} onlyHits={onlyHits} target={lineOf(s)} onDownload={onDownload} atEnd={atEnd && s === active} />
         </div>
       ))}
     </div>

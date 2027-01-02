@@ -12,7 +12,7 @@ import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
 import { PropertyOverviewPanel } from '../explorer/PropertyOverviewPanel';
 import { usePropertyOverview } from '../explorer/usePropertyOverview';
 import { OutputSearchPanel } from '../output/OutputSearchPanel';
-import { failureText } from '../failureText';
+import { failureText, headline } from '../failureText';
 import { useReportMissing, useReportSubject } from '../PageStatus';
 import { navigate, useSearch } from '../router';
 import { RunPanel } from '../runPanel/RunPanel';
@@ -23,6 +23,7 @@ import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
 import { WaysOfFailing } from '../ways/WaysOfFailing';
 import { SOME_STORED, STORED_FAILURES } from '../ways/waysWording';
+import { isFramed, isStepwise } from '../failure/steps';
 import { noFailuresText, plural } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
 import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
@@ -79,16 +80,16 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
         updatedAt={detail.updatedAt}
       />
       {run.error && <p className="error" role="alert">{run.error}</p>}
-      {tab !== 'seeds' && (
-        <ErrorBoundary label="Trials at a glance" onRetry={strip.reload}>
-          <Trace runId={run.id} model={strip} />
+      {detail.data && (
+        <ErrorBoundary label="What this run shows" onRetry={detail.reload}>
+          <RunPanel detail={detail.data} page={properties.page} />
         </ErrorBoundary>
       )}
       <RunNextSteps run={run} failures={failures} firstFailing={firstFailing < 0 ? undefined : firstFailing} onCancel={live ? cancel : undefined} />
       {cancelMsg && <p className="muted" role="status">{cancelMsg}</p>}
-      {detail.data && (
-        <ErrorBoundary label="What this run shows" onRetry={detail.reload}>
-          <RunPanel detail={detail.data} page={properties.page} />
+      {tab !== 'seeds' && (
+        <ErrorBoundary label="Trials at a glance" onRetry={strip.reload}>
+          <Trace runId={run.id} model={strip} />
         </ErrorBoundary>
       )}
       {undecided ? <Loading what="what this run recorded" /> : <Tabs
@@ -137,8 +138,8 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
             <ul className="stored-failures">
               {failures.map((f) => (
                 <li key={f.id}>
-                  <Link to={`/failures/${f.id}`}><GuestText text={failureText(f.message).what} max={MESSAGE_CHARS} expandable={false} /></Link><RerunsMark message={f.message} /> <code className="record-id">{f.id}</code>
-                  {f.shrunk_len > 0 && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
+                  <Link to={`/failures/${f.id}`}>{f.seed !== undefined && `Seed ${f.seed}: `}<GuestText text={headline(failureText(f.message, isFramed(run.backend)).what)} max={MESSAGE_CHARS} expandable={false} /></Link><RerunsMark message={f.message} isFramed={isFramed(run.backend)} /> <code className="record-id">{f.id}</code>
+                  {f.shrunk_len > 0 && isStepwise(run.backend) && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
                 </li>
               ))}
             </ul>

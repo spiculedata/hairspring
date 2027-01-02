@@ -42,7 +42,7 @@ describe.each(PLACES)('a trace that is not whole, on %s', (_, place) => {
 
   it('says so when the rest could not be loaded', async () => {
     await shown(serve(() => json({ error: 'boom' }, 500)), /could not be loaded.*A failure may be missing/);
-    expect(document.body.textContent).toContain('4 judged: 4 held');
+    expect(document.body.textContent).toContain('4 judged: 4 did not fail');
   });
 
   it('says so while the rest is loading', async () => {

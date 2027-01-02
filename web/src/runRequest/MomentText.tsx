@@ -4,7 +4,7 @@ import { trialPath } from '../router';
 import type { Run } from '../types';
 import { formatCount } from '../wording';
 import { readRequest, type Moment } from './request';
-import { MOMENT_NOT_READ } from './requestWording';
+import { MOMENT_BY_COUNT, MOMENT_NOT_READ } from './requestWording';
 
 /** The trial and the moment of it that a branch began from, with the way to that trial. */
 export function MomentText({ moment }: { moment: Moment }) {
@@ -20,7 +20,7 @@ export function MomentText({ moment }: { moment: Moment }) {
           {moment.at.after_line.occurrence > 1 && ` (match ${formatCount(moment.at.after_line.occurrence)})`}
         </>
       ) : (
-        `${formatCount(moment.at.branches)} processor branches after the save`
+        <span title={`${formatCount(moment.at.branches)} processor branches after the save`}>{MOMENT_BY_COUNT}</span>
       )}
     </>
   );

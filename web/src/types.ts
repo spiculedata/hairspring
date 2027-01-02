@@ -105,6 +105,8 @@ export interface FailureSummary {
   shrunk_len: number;
   bundle_hash: string;
   created_at: number;
+  /** The seed its bundle runs, as a string. Present on the failures of `GET /api/runs/{id}` where the bundle can be read. */
+  seed?: string;
   finding?: FindingSummary;
 }
 

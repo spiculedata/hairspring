@@ -63,7 +63,7 @@ describe('OutputSearchPanel', () => {
     expect(rows).toEqual([
       ['Trials', 'Has the text', 'Does not have it', 'Cannot tell'],
       ['Failed', '1', '0', '0'],
-      ['Passed', '0', '1', '1'],
+      ['Did not fail', '0', '1', '1'],
       ['Other', '0', '0', '0'],
     ]);
   });

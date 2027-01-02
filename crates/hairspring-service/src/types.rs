@@ -133,6 +133,9 @@ pub struct FailureSummary {
     pub shrunk_len: usize,
     pub bundle_hash: String,
     pub created_at: i64,
+    /// The seed the failure's bundle runs, as a string. Present on a run's failures where the bundle can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
     /// Where the failure's stored confirmation checks leave it. Present on a run's failures, left out of lists of
     /// failures across runs, and absent from a summary stored before checks existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

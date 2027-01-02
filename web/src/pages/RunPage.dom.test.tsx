@@ -313,10 +313,23 @@ describe('RunPage, where to go next', () => {
     expect(trail.textContent).toContain('lock-lease');
   });
 
-  it('puts the failure first, and the first failing trial of the strip second', async () => {
+  it.each([['sim', true], ['hermit', false]])('counts the steps of a stored failure only where the backend has steps: %s', async (backend, counted) => {
+    const stored = [{ id: 'fail_1', run_id: 'run_1', target: 'lock-lease', message: 'm', original_len: 3, shrunk_len: 3, bundle_hash: 'aa', created_at: 1 }];
+    await mount('?tab=failures', { run: { ...run, backend }, failures: stored } as never);
+    expect(document.querySelector('.stored-failures')?.textContent?.includes('(3 steps)')).toBe(counted);
+  });
+
+  it.each([['hermit', true], ['wasm', false]])('reads a count of reruns only out of a message whose backend makes one: %s', async (backend, isRead) => {
+    const message = `property violated at sched-seed 3 (x); ${'reproduced'} 1/3`;
+    const stored = [{ id: 'fail_1', run_id: 'run_1', target: 'lock-lease', message, original_len: 0, shrunk_len: 0, bundle_hash: 'aa', created_at: 1 }];
+    await mount('?tab=failures', { run: { ...run, backend }, failures: stored } as never);
+    expect(document.querySelector('.stored-failures')?.textContent?.includes('in the same way in 1 of 3 reruns')).toBe(isRead);
+  });
+
+  it('has one button to the failure, whose page has the trial too', async () => {
     const { container } = await mount('', undefined, undefined, 'ppvpv');
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Open the first failing trial' }).getAttribute('href')).toBe('/runs/run_1/trials/2'));
-    expect(screen.getByRole('link', { name: 'Open the failure' }).getAttribute('href')).toBe('/failures/fail_1');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Open the failure' }).getAttribute('href')).toBe('/failures/fail_1'));
+    expect(screen.queryByRole('link', { name: 'Open the first failing trial' })).toBeNull();
     expect(filled(container)).toEqual(['Open the failure']);
   });
 

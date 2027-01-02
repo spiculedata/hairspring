@@ -13,7 +13,7 @@ export type StatusBadgeProps =
   /** Where a failure stands, as the server derives it from its stored checks. */
   | { readonly kind: 'finding'; readonly status: string }
   /** One stored check's result. */
-  | { readonly kind: 'check'; readonly status: string }
+  | { readonly kind: 'check'; readonly status: string; readonly check?: string }
   /** What a worker is doing, as the server works it out. */
   | { readonly kind: 'workerState'; readonly state: string }
   /** Whether an administrator has marked a worker trusted. */
@@ -41,7 +41,7 @@ function viewOf(props: StatusBadgeProps): BadgeView {
     case 'finding':
       return { ...findingEntry(props.status), title: `Server state: ${props.status}` };
     case 'check':
-      return { ...checkStatusEntry(props.status), title: `Server status: ${props.status}` };
+      return { ...checkStatusEntry(props.status, props.check), title: `Server status: ${props.status}` };
     case 'workerState':
       return { ...workerStateEntry(props.state), title: `Server state: ${props.state}` };
     case 'workerTrust':

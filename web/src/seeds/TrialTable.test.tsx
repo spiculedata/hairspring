@@ -58,7 +58,7 @@ describe('TrialTable', () => {
   });
 
   it('shows a clean pass with a mark and words', () => {
-    expect(textOf(render([seedRow()]))).toContain('✓ held');
+    expect(textOf(render([seedRow()]))).toContain('– did not fail');
   });
 
   it('names the first failing ids and counts the rest', () => {
