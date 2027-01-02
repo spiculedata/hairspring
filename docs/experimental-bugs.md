@@ -81,8 +81,10 @@ shared first, each with the first trial and the place where it was printed. Trea
   hundred after that. The answer says how many outputs were read, and why the others weren't.
 - The `dhyve` backend (experimental) keeps the output of failing trials and of some passing ones by the same rule; see "What is stored of a
   trial" in [its page](experimental-dhyve-backend.md). Runs stored by an earlier version have none.
-- `sim` and `wasm` targets store no output, exit code or property counts for a trial. There the groups come from the
-  reason alone, which names a property if one failed; no line is ever called new, and all trials that only say `exit code 1` are one group.
+- `wasm` targets keep the lines that the module wrote with `log`, by the same rule as Hermit. Of a `sim` target each failing trial keeps the steps of its walk and no
+  passing trial keeps anything, so no line of it is ever called new.
+- `sim` and `wasm` targets store no exit code or property counts for a trial. There the groups come from the
+  reason, which names a property if one failed, and all trials that only say `exit code 1` are one group.
 - A passing trial is one whose verdict is a pass, whether or not it counts towards a failure rate.
 - A run made by a tool that does not write to the run store, such as the Dapr simulator, cannot be shown.
 - Output with a part missing is used, but a line that was cut in half is never called new.

@@ -147,23 +147,33 @@ fn end_json(name: &str, end: End) -> serde_json::Value {
     one
 }
 
+/// Writes one stream into a record.
+pub(crate) fn put_stream(
+    record: &mut serde_json::Value,
+    name: &str,
+    kept: HeadTail,
+    incomplete: bool,
+) {
+    let (mut text, omitted) = kept.finish();
+    if incomplete {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(INCOMPLETE_NOTE);
+        text.push('\n');
+    }
+    record[name] = text.into();
+    if omitted.is_truncated() {
+        record[format!("{name}_omitted_bytes")] = omitted.bytes.into();
+    }
+}
+
 fn record(printed: Printed, limit: usize) -> serde_json::Value {
     let mut record = serde_json::json!({});
     for (name, bytes) in [("stdout", printed.stdout), ("stderr", printed.stderr)] {
         let mut kept = HeadTail::new(limit);
         kept.push(bytes);
-        let (mut text, omitted) = kept.finish();
-        if printed.incomplete {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(INCOMPLETE_NOTE);
-            text.push('\n');
-        }
-        record[name] = text.into();
-        if omitted.is_truncated() {
-            record[format!("{name}_omitted_bytes")] = omitted.bytes.into();
-        }
+        put_stream(&mut record, name, kept, printed.incomplete);
     }
     if printed.incomplete {
         record[INCOMPLETE_KEY] = true.into();

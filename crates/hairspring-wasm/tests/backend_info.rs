@@ -11,5 +11,5 @@ fn wasm_states_what_it_has_and_nothing_more() {
     assert!(caps.replay && caps.shrink);
     assert!(!caps.confirm && !caps.strict_verify && !caps.snapshot_branch);
     assert!(!caps.fault_injection && !caps.multi_process);
-    assert_eq!(info.limits.max_parallelism, None);
+    assert_eq!(info.limits.max_parallelism, Some(64));
 }

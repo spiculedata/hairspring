@@ -113,6 +113,17 @@ It prints `FAILED counter (sim)` with a four-step trace (read, read, write, writ
 binary has only the targets you register, so the built-in demos aren't in it. The model in
 [`crates/hairspring-pubsub`](../../crates/hairspring-pubsub) is a larger example.
 
+## What a sweep keeps, and several trials at once
+
+With `--sweep`, each failing trial keeps the steps of its walk, as it was before shrinking: one line for each step, with the state after it, such as
+`step 3: write -> Counter { .. }`. It is stored as the trial's standard output, so `hairspring search-output` and the web UI can show it. A passing
+trial tries thousands of walks and keeps none. A trial keeps 64 KiB, from the beginning and the end, and a run 64 MiB in all.
+
+A `sim` target in `hairspring.toml` can have `parallelism` (1 to 64, default 1), the number of trials that run at once. The results are the same and in the same order as
+with 1, unless the run ends at its time limit. It helps with a large step budget (`max_steps`): all trials of a run share it, a trial that finds nothing takes 100,000
+steps, and the trials near the end of the budget often run one after another again. With a small budget, such as the default of 200,000, a run can therefore take longer than with 1.
+A run that is cancelled, or a search that has found its failure, waits for the trials that are still running.
+
 ## Going further
 
 `hairspring check` visits every state your model can reach. It needs your model to implement `Sim::state_key`,

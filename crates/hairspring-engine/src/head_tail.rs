@@ -44,7 +44,7 @@ impl Omitted {
 }
 
 /// The first `ceil(cap / 2)` and the last `floor(cap / 2)` bytes of what is pushed, and an account of the rest.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HeadTail {
     head_cap: usize,
     tail_cap: usize,
@@ -77,6 +77,18 @@ impl HeadTail {
         let from_rest = overflow - from_window;
         self.omitted = self.omitted.with(rest[..from_rest].iter().copied());
         self.tail.extend(&rest[from_rest..]);
+    }
+
+    /// The same capture as if it had been made with `cap`, which must not be more than its own. Its count of omitted bytes is right;
+    /// their hash is not that of the stream's order.
+    pub(crate) fn within(&self, cap: usize) -> HeadTail {
+        let mut shorter = HeadTail::new(cap);
+        shorter.push(&self.head);
+        let (older, newer) = self.tail.as_slices();
+        shorter.push(older);
+        shorter.push(newer);
+        shorter.omitted.bytes += self.omitted.bytes;
+        shorter
     }
 
     /// The kept text, with a marker where bytes were left out, and what was left out.
@@ -113,6 +125,20 @@ mod tests {
         assert_eq!(text, "helloworld");
         assert_eq!(omitted, Omitted::default());
         assert!(!omitted.is_truncated());
+    }
+
+    #[test]
+    fn a_capture_made_shorter_is_the_one_a_smaller_cap_would_have_made() {
+        for len in 0..40usize {
+            let stream: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
+            let mut large = HeadTail::new(15);
+            large.push(&stream);
+            for cap in 0..=15 {
+                let (text, omitted) = large.within(cap).finish();
+                let (want, lost) = capture(cap, &[&stream]);
+                assert_eq!((text, omitted.bytes), (want, lost.bytes), "{len} {cap}");
+            }
+        }
     }
 
     #[test]

@@ -1,9 +1,10 @@
+use crate::trials::Ran;
 use crate::vm::{CompiledModule, RunResult, VmConfig, WasmVm};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::BackendKind;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
-use hairspring_engine::backend_info::{BackendVersion, Capabilities};
-use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
+use hairspring_engine::backend_info::{BackendLimits, BackendVersion, Capabilities};
+use hairspring_engine::config::{Budget, TargetKind, TargetSpec, MAX_PARALLELISM};
 use hairspring_engine::report::{
     DoctorDivergence, DoctorReport, FailureReport, ReplayOutcome, RunOutcome, Step,
 };
@@ -11,7 +12,7 @@ use hairspring_engine::EngineError;
 use std::time::{Duration, Instant};
 
 const BUILD: &str = env!("CARGO_PKG_VERSION");
-const CANCELLED: &str = "cancelled";
+pub(crate) const CANCELLED: &str = "cancelled";
 const MIN_FUEL: u64 = 10_000;
 /// Re-executions the shrinker may spend before settling for what it has.
 const MAX_SHRINK_RUNS: usize = 3000;
@@ -49,7 +50,7 @@ impl WasmBackend {
     }
 
     fn read_module(&self, spec: &TargetSpec) -> Result<(Vec<u8>, String), String> {
-        let TargetKind::Wasm { module } = &spec.kind else {
+        let TargetKind::Wasm { module, .. } = &spec.kind else {
             return Err("not a wasm target".to_string());
         };
         let meta =
@@ -240,6 +241,20 @@ pub(crate) struct Failing<'a> {
     pub wall_left: Duration,
 }
 
+impl<'a> Failing<'a> {
+    /// `None` for a trial that did not fail, and for one whose machine was not kept because an earlier one failed.
+    pub(crate) fn of(loaded: &'a Loaded<'a>, ran: Ran) -> Option<Failing<'a>> {
+        Some(Failing {
+            loaded,
+            seed: ran.seed,
+            key: failure_key(&ran.result)?,
+            vm: ran.vm?,
+            result: ran.result,
+            wall_left: ran.wall_left,
+        })
+    }
+}
+
 impl WasmBackend {
     /// The report of a failing trial: its decisions shrunk to the fewest that fail the same way, replayed, and bundled.
     pub(crate) fn failure_report(&self, failing: Failing<'_>) -> FailureReport {
@@ -317,6 +332,13 @@ impl Backend for WasmBackend {
         }
     }
 
+    fn limits(&self) -> BackendLimits {
+        BackendLimits {
+            max_parallelism: Some(MAX_PARALLELISM),
+            ..BackendLimits::default()
+        }
+    }
+
     fn supports(&self, kind: &TargetKind) -> bool {
         matches!(kind, TargetKind::Wasm { .. })
     }
@@ -355,65 +377,7 @@ impl Backend for WasmBackend {
         if req.mode.is_sweep() {
             return Ok(crate::sweep::run(self, &loaded, budget, progress));
         }
-        let module = &loaded.module;
-        let started = Instant::now();
-        let wall = Duration::from_secs(budget.wall_secs);
-        let trials = budget.max_trials.max(1);
-        for i in 0..trials {
-            if i > 0 && started.elapsed() >= wall {
-                return Ok(RunOutcome::passed(
-                    i,
-                    i,
-                    started.elapsed().as_millis() as u64,
-                ));
-            }
-            let seed = req.seed.wrapping_add(i);
-            let mut vm = match module.instantiate(seed, Vec::new(), self.vm_config(fuel, false)) {
-                Ok(vm) => vm,
-                Err(e) => return Ok(RunOutcome::error(e.to_string())),
-            };
-            let wall_left = wall
-                .saturating_sub(started.elapsed())
-                .max(Duration::from_secs(1));
-            let result = vm.run_with_wall(wall_left);
-            if result == RunResult::TimedOut {
-                // Out of wall-clock budget: inconclusive, never a finding.
-                return Ok(RunOutcome::passed(
-                    i,
-                    i,
-                    started.elapsed().as_millis() as u64,
-                ));
-            }
-            if let Some(key) = failure_key(&result) {
-                let failure = self.failure_report(Failing {
-                    loaded: &loaded,
-                    seed,
-                    key,
-                    result,
-                    vm,
-                    wall_left,
-                });
-                return Ok(RunOutcome::failed(
-                    i + 1,
-                    i + 1,
-                    started.elapsed().as_millis() as u64,
-                    failure,
-                ));
-            }
-            if !progress(Progress {
-                steps: i + 1,
-                trials: i + 1,
-                message: format!("{} of {trials} seeds explored", i + 1),
-                input_id: None,
-            }) {
-                return Ok(RunOutcome::error(CANCELLED));
-            }
-        }
-        Ok(RunOutcome::passed(
-            trials,
-            trials,
-            started.elapsed().as_millis() as u64,
-        ))
+        Ok(crate::search::run(self, &loaded, budget, progress))
     }
 
     fn replay(&self, spec: &TargetSpec, bundle: &Bundle) -> Result<ReplayOutcome, EngineError> {

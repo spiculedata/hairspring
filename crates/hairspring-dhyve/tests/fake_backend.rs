@@ -204,6 +204,7 @@ fn a_target_that_is_not_a_process_is_refused() {
     let mut s = spec(AMPLE_SECS);
     s.kind = TargetKind::Wasm {
         module: "m.wasm".into(),
+        parallelism: 1,
     };
     let err = backend(&rig, quick())
         .run(&s, &RunRequest::new("demo", 1), budget(1), &mut |_| true)

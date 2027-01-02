@@ -110,8 +110,8 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 
 | Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
 |---|---|---|---|---|---|---|---|---|---|
-| `sim` | yes | no | yes | no | no | no | no | no | not stated |
-| `wasm` | yes | no | yes | no | no | no | no | no | not stated |
+| `sim` | yes | no | yes | no | no | no | no | no | 64 |
+| `wasm` | yes | no | yes | no | no | no | no | no | 64 |
 | `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
 | `dhyve` (experimental, off by default) | yes | yes | no | yes | yes (experimental) | `compose` targets only (experimental) | yes | yes | 1 |
 
@@ -265,7 +265,7 @@ added in version 2 already hold every verdict; since schema version 6 the mode i
 Stored run mode).
 
 - **Trials.** The same unit as in search (one seed on the process and WebAssembly backends, one exploration round on a
-  simulation target), run in the same batches of `parallelism`, judged in seed order, bounded by the trial budget, the
+  simulation target), run `parallelism` at once (in batches on the process backend; `sim` and `wasm` start the next as soon as one ends), judged in seed order, bounded by the trial budget, the
   wall-clock budget and, for simulations, the step budget. The progress callback is called after every batch and a
   cancel keeps the trials judged so far.
 - **Stored as judged.** A backend hands over each row once nothing can change it any more (on Hermit a violation is

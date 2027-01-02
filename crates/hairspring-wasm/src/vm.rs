@@ -1,8 +1,10 @@
 use hairspring_core::rng::Rng;
+use hairspring_engine::kept_capture::Captured;
 use std::fmt;
+use std::time::{Duration, Instant};
 use wasmtime::{
     Caller, Config, Engine, Extern, Global, Instance, Linker, Memory, Module, Mutability, Store,
-    StoreLimits, StoreLimitsBuilder, Trap, Val,
+    StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline, Val,
 };
 
 /// Separates the stream that answers `choose` from the one behind `rand_u64`, so replaying with forced
@@ -13,9 +15,11 @@ const MAX_DECISIONS: usize = 100_000;
 const MAX_TABLE_ELEMENTS: usize = 10_000;
 /// Epoch deadline meaning "never": large, but far enough from `u64::MAX` not to overflow when added.
 const NO_DEADLINE: u64 = 1 << 62;
-const WATCHDOG_TICK: std::time::Duration = std::time::Duration::from_millis(5);
+const WATCHDOG_TICK: Duration = Duration::from_millis(5);
 const MAX_LOG_LINES: usize = 200;
 const MAX_MESSAGE_BYTES: usize = 200;
+/// Most bytes of one log line in the record of what a trial printed. The steps of a failure show [`MAX_MESSAGE_BYTES`] of it.
+const MAX_PRINTED_LINE: usize = 1024;
 const WASM_PAGE: usize = 65_536;
 
 #[derive(Debug)]
@@ -76,8 +80,11 @@ struct HostState {
     cursor: usize,
     choices: Vec<(u32, u64)>,
     log: Vec<String>,
+    printed: Captured,
     violation: Option<String>,
     clock_ms: u64,
+    /// When the run of this guest must end, in real time.
+    must_end: Option<Instant>,
     limits: StoreLimits,
 }
 
@@ -91,6 +98,7 @@ struct HostSnapshot {
     cursor: usize,
     choices: Vec<(u32, u64)>,
     log: Vec<String>,
+    printed: Captured,
     clock_ms: u64,
 }
 
@@ -157,8 +165,10 @@ impl CompiledModule {
             cursor: 0,
             choices: Vec::new(),
             log: Vec::new(),
+            printed: Captured::default(),
             violation: None,
             clock_ms: 0,
+            must_end: None,
             limits: StoreLimitsBuilder::new()
                 .memory_size(cfg.max_memory_bytes)
                 .table_elements(MAX_TABLE_ELEMENTS)
@@ -173,6 +183,7 @@ impl CompiledModule {
             .set_fuel(cfg.fuel)
             .map_err(|e| WasmError::Runtime(e.to_string()))?;
         store.set_epoch_deadline(NO_DEADLINE);
+        store.epoch_deadline_callback(|c| Ok(when_the_epoch_moves(c.data())));
         let linker = host_linker(&self.engine)?;
         let instance = linker
             .instantiate(&mut store, &self.module)
@@ -186,8 +197,17 @@ impl CompiledModule {
     }
 }
 
-fn guest_bytes(c: &mut Caller<'_, HostState>, ptr: i32, len: i32) -> Vec<u8> {
-    let len = (len.max(0) as usize).min(MAX_MESSAGE_BYTES);
+/// All guests of a module share one epoch, so the watchdog of another may have moved it: only a guest's own time ends it.
+fn when_the_epoch_moves(guest: &HostState) -> UpdateDeadline {
+    match guest.must_end.is_some_and(|end| Instant::now() >= end) {
+        true => UpdateDeadline::Interrupt,
+        false => UpdateDeadline::Continue(1),
+    }
+}
+
+/// At most `most` of the `len` bytes at `ptr`.
+fn guest_bytes(c: &mut Caller<'_, HostState>, ptr: i32, len: i32, most: usize) -> Vec<u8> {
+    let len = (len.max(0) as usize).min(most);
     let Some(Extern::Memory(mem)) = c.get_export("memory") else {
         return Vec::new();
     };
@@ -249,10 +269,17 @@ fn host_linker(engine: &Engine) -> Result<Linker<HostState>, WasmError> {
         "hairspring",
         "log",
         |mut c: Caller<'_, HostState>, ptr: i32, len: i32| {
-            let text = String::from_utf8_lossy(&guest_bytes(&mut c, ptr, len)).into_owned();
+            let shown = guest_bytes(&mut c, ptr, len, MAX_MESSAGE_BYTES);
+            let line = match guest_bytes(&mut c, ptr, len, MAX_PRINTED_LINE) {
+                // The line ends outside the memory: what is shown of it may still be inside.
+                none if none.is_empty() => shown.clone(),
+                line => line,
+            };
             let s = c.data_mut();
+            s.printed.incomplete |= len.max(0) as usize > line.len();
+            s.printed.line(&line);
             if s.log.len() < MAX_LOG_LINES {
-                s.log.push(text);
+                s.log.push(String::from_utf8_lossy(&shown).into_owned());
             }
         },
     )
@@ -261,7 +288,8 @@ fn host_linker(engine: &Engine) -> Result<Linker<HostState>, WasmError> {
         "hairspring",
         "fail",
         |mut c: Caller<'_, HostState>, ptr: i32, len: i32| -> wasmtime::Result<()> {
-            let text = String::from_utf8_lossy(&guest_bytes(&mut c, ptr, len)).into_owned();
+            let text = String::from_utf8_lossy(&guest_bytes(&mut c, ptr, len, MAX_MESSAGE_BYTES))
+                .into_owned();
             c.data_mut().violation = Some(text);
             Err(wasmtime::Error::msg("hairspring: property violated"))
         },
@@ -321,18 +349,19 @@ impl WasmVm {
     }
 
     /// Like [`WasmVm::run`] but also stops the guest after `wall` of real time.
-    pub fn run_with_wall(&mut self, wall: std::time::Duration) -> RunResult {
+    pub fn run_with_wall(&mut self, wall: Duration) -> RunResult {
         use std::sync::atomic::{AtomicBool, Ordering};
+        self.store.data_mut().must_end = Instant::now().checked_add(wall);
         self.store.set_epoch_deadline(1);
         let engine = self.compiled.engine.clone();
         let done = std::sync::Arc::new(AtomicBool::new(false));
         let watchdog_done = done.clone();
         let watchdog = std::thread::spawn(move || {
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             while !watchdog_done.load(Ordering::SeqCst) {
+                // Again and again until the guest has ended: one that is just looking at the time does not see a single move.
                 if started.elapsed() >= wall {
                     engine.increment_epoch();
-                    return;
                 }
                 std::thread::sleep(WATCHDOG_TICK);
             }
@@ -382,6 +411,11 @@ impl WasmVm {
 
     pub fn log_lines(&self) -> Vec<String> {
         self.store.data().log.clone()
+    }
+
+    /// What it logged, for the record of its trial.
+    pub(crate) fn printed(&self) -> &Captured {
+        &self.store.data().printed
     }
 
     /// Hash of everything observable from outside: decisions, log lines and any violation.
@@ -443,6 +477,7 @@ impl WasmVm {
                 cursor: s.cursor,
                 choices: s.choices.clone(),
                 log: s.log.clone(),
+                printed: s.printed.clone(),
                 clock_ms: s.clock_ms,
             },
         })
@@ -476,6 +511,7 @@ impl WasmVm {
         s.cursor = snap.host.cursor;
         s.choices = snap.host.choices.clone();
         s.log = snap.host.log.clone();
+        s.printed = snap.host.printed.clone();
         s.clock_ms = snap.host.clock_ms;
         s.violation = None;
         Ok(())
@@ -508,3 +544,7 @@ fn restore_global(
     g.set(store, val)
         .map_err(|e| WasmError::Runtime(e.to_string()))
 }
+
+#[cfg(test)]
+#[path = "vm_tests.rs"]
+mod tests;

@@ -21,7 +21,7 @@ This comes from `crates/hairspring-wasm/src/lib.rs`. A guest imports these from 
 | `rand_u64() -> i64` | Seeded randomness |
 | `now_ms() -> i64` | A virtual clock |
 | `sleep_ms(ms: i64)` | Advance the virtual clock |
-| `log(ptr: i32, len: i32)` | A log line: `len` bytes of UTF-8 at `ptr` in the guest's memory |
+| `log(ptr: i32, len: i32)` | A log line: `len` bytes of UTF-8 at `ptr` in the guest's memory, of which at most 1,024 are kept |
 | `fail(ptr: i32, len: i32)` | A violated property, with the message at `ptr`; stops the run |
 
 The guest exports `run() -> i32` and a `memory`. If `run` returns 0, the run succeeded. The backend's source also says:
@@ -299,6 +299,16 @@ That is 11 of the 20 seeds, from 1 up to but not including 21. The `...` stands 
 that passed are runs where the interleaving didn't lose an update. A pass says only that the seeds we tried didn't fail. The wiki's
 [Sweeps and confirmation](https://github.com/spiculedata/hairspring/wiki/Sweeps-and-Confirmation) page explains how to read a sweep and how `confirm` works. We haven't tried `confirm` on a wasm
 target.
+
+A sweep keeps what the module wrote with `log`, as the trial's standard output: for every trial that failed, for the first 32, and for
+about one in a hundred of the rest. `hairspring search-output RUN_ID TEXT` finds a line in it (it counts the passing trials of a `wasm` target under `other`), and the trial's page in the web UI shows it. A trial keeps
+64 KiB, from the beginning and the end, and a run 64 MiB in all. What was left out is counted or marked. The steps of a failure show fewer of the
+lines: the first 200, and 200 bytes of each.
+
+A target can run several seeds at once: put `parallelism = 4` (1 to 64, default 1) in its table. The trials are still judged in the order of their seeds, so
+the results are the same as with one at a time, as long as no time limit ends the run or the shrinking of its failure. Keep it at or below the number of your processor cores.
+Each running trial can use up to 64 MiB of memory, so 64 at once can need 4 GiB. A run that is cancelled, or a search that has found its failure, waits until the trials that are still running end, at
+their step limit or at the time limit of the run at the latest.
 
 ## What wasm cannot do
 

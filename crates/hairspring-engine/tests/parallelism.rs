@@ -30,9 +30,46 @@ fn parallelism_is_range_checked() {
     assert_eq!(parallelism("parallelism = 64").unwrap(), 64);
 }
 
+/// The setting of a simulation and of a WebAssembly module.
+fn of_the_others(extra: &str) -> Vec<Result<u32, ConfigError>> {
+    [
+        "kind = \"sim\"\nsim = \"lock-lease\"",
+        "kind = \"wasm\"\nmodule = \"m.wasm\"",
+    ]
+    .iter()
+    .map(|kind| {
+        let config = Config::parse(&format!("[target.x]\n{kind}\n{extra}\n"))?;
+        Ok(config.targets["x"].kind.parallelism())
+    })
+    .collect()
+}
+
 #[test]
-fn parallelism_is_rejected_on_other_target_kinds() {
-    let err = Config::parse("[target.s]\nkind = \"sim\"\nsim = \"lock-lease\"\nparallelism = 2\n")
-        .unwrap_err();
-    assert!(matches!(&err, ConfigError::Invalid(m) if m.contains("process")));
+fn simulations_and_wasm_modules_take_it_with_the_same_default_and_range() {
+    for (extra, want) in [("", 1), ("parallelism = 4", 4), ("parallelism = 64", 64)] {
+        for got in of_the_others(extra) {
+            assert_eq!(got.unwrap(), want, "{extra}");
+        }
+    }
+    for extra in ["parallelism = 0", "parallelism = 65"] {
+        for got in of_the_others(extra) {
+            assert!(
+                matches!(&got, Err(ConfigError::Invalid(m)) if m.contains("must be 1-64")),
+                "{got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_simulation_and_a_module_still_refuse_what_only_a_process_has() {
+    for got in of_the_others("pass_env = true")
+        .into_iter()
+        .chain(of_the_others("chaos = true"))
+    {
+        assert!(
+            matches!(&got, Err(ConfigError::Invalid(m)) if m.contains("process")),
+            "{got:?}"
+        );
+    }
 }

@@ -7,82 +7,89 @@
 use crate::backend::{Progress, RunRequest};
 use crate::config::Budget;
 use crate::erased::Erased;
+use crate::kept_capture::Allowance;
 use crate::report::RunOutcome;
-use crate::sim_backend::{failure_report, CANCELLED, ROUND_STEPS};
+use crate::sim_backend::{failure_report, walk_output, CANCELLED, ROUND_STEPS};
+use crate::sim_rounds::{rounds, Round};
 use crate::sweep::{assemble, assemble_error, SweepEnd};
 use crate::trial_log::{ReportedVerdict, TrialReport};
 use crate::EngineError;
-use hairspring_core::explore::{branching, Config as ExploreConfig};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(crate) fn run(
     root: &Erased,
     req: &RunRequest,
     budget: Budget,
+    width: u32,
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<RunOutcome, EngineError> {
     let started = Instant::now();
-    let wall = Duration::from_secs(budget.wall_secs);
     let max_trials = budget.max_trials.max(1);
     let mut rows: Vec<TrialReport> = Vec::new();
     let mut failure = None;
     let mut steps_total = 0u64;
-    for round in 0..max_trials {
-        let remaining = budget.max_steps.saturating_sub(steps_total);
-        if round > 0 && (remaining == 0 || started.elapsed() >= wall) {
-            break;
-        }
-        let seed = req.seed.wrapping_add(round);
-        let max_steps = ROUND_STEPS.min(remaining).max(1);
-        let trial_started = Instant::now();
-        let found = branching(
-            root,
-            &ExploreConfig {
-                seed,
-                max_steps,
-                ..ExploreConfig::default()
+    let mut allowance = Allowance::default();
+    let mut broken = None;
+    let mut cancelled = false;
+    rounds(root, req.seed, budget, width, |round| {
+        steps_total += round.steps();
+        let first = match (&round.found, &failure) {
+            (Some(f), None) => match failure_report(root, req, round.seed, f) {
+                Ok(report) => Some(report),
+                Err(e) => {
+                    broken = Some(e);
+                    return false;
+                }
             },
-        );
-        let (verdict, reason) = match &found {
-            Some(f) => (
-                ReportedVerdict::Violation,
-                format!("invariant violated after {} steps", f.steps_executed),
-            ),
-            // A round that had fewer steps than a whole round, because the run's step budget was nearly spent, did not
-            // run its seed: recorded as cut. A violation it found stays one.
-            None if max_steps < ROUND_STEPS => (
-                ReportedVerdict::Cut,
-                format!("cut after {max_steps} steps: the run's step budget was spent"),
-            ),
-            None => (ReportedVerdict::Pass, String::new()),
-        };
-        steps_total += found.as_ref().map_or(max_steps, |f| f.steps_executed);
-        let first = match (&found, &failure) {
-            (Some(f), None) => Some(failure_report(root, req, seed, f)?),
             _ => None,
         };
-        let elapsed_ms = trial_started.elapsed().as_millis() as u64;
-        let row = TrialReport::without_events(round, seed, verdict, &reason, elapsed_ms);
+        let row = allowance.keep(row(root, &round));
         req.judged_trial(&row);
         rows.push(row);
         if let Some(first) = first {
             req.judged_finding(&first);
             failure = Some(first);
         }
-        let keep_going = progress(Progress {
+        cancelled = !progress(Progress {
             steps: steps_total,
-            trials: round + 1,
-            message: format!("{} of {max_trials} trials run", round + 1),
+            trials: round.number + 1,
+            message: format!("{} of {max_trials} trials run", round.number + 1),
             input_id: None,
         });
-        if !keep_going {
-            return Ok(assemble_error(
-                CANCELLED,
-                end(rows, failure, steps_total, started),
-            ));
-        }
+        !cancelled
+    });
+    if let Some(e) = broken {
+        return Err(e);
     }
-    Ok(assemble(end(rows, failure, steps_total, started)))
+    let end = end(rows, failure, steps_total, started);
+    Ok(match cancelled {
+        true => assemble_error(CANCELLED, end),
+        false => assemble(end),
+    })
+}
+
+fn row(root: &Erased, round: &Round) -> TrialReport {
+    let (verdict, reason) = match &round.found {
+        Some(f) => (
+            ReportedVerdict::Violation,
+            format!("invariant violated after {} steps", f.steps_executed),
+        ),
+        // A round that had fewer steps than a whole round, because the run's step budget was nearly spent, did not
+        // run its seed: recorded as cut. A violation it found stays one.
+        None if round.max_steps < ROUND_STEPS => (
+            ReportedVerdict::Cut,
+            format!(
+                "cut after {} steps: the run's step budget was spent",
+                round.max_steps
+            ),
+        ),
+        None => (ReportedVerdict::Pass, String::new()),
+    };
+    let found = round.found.as_ref();
+    TrialReport {
+        output: found.map(|f| walk_output(root, &f.path).output_json()),
+        ..TrialReport::without_events(round.number, round.seed, verdict, &reason, round.elapsed_ms)
+    }
 }
 
 fn end(

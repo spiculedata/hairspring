@@ -59,6 +59,10 @@ export interface Target {
   capabilities?: Capabilities | null;
   /** How long one confirmation started here may take, when the backend states its own; else `/api/me` says it. */
   confirm_wall_secs?: number;
+  /** Whether other seeds can be run from a moment of its trials (experimental). Read with `hasBranchPoints`. */
+  branch_points?: boolean;
+  /** Whether a command can be run at such a moment (experimental); the server must allow it too. */
+  commands?: boolean;
   /** Only for a `dhyve` target. */
   dhyve?: DhyveSettings;
   /** The services of a `compose` target (experimental), in the project's order. Absent when the server cannot tell. Read with `servicesOf`. */

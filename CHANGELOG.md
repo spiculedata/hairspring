@@ -11,6 +11,12 @@
 - Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
   are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
   target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.
+- `parallelism` (1 to 64, default 1) is now also a setting of `sim` and `wasm` targets: that many trials run at once. Results are judged and stored in the order of the
+  seeds and are the same as with one at a time, unless a time limit ends the run or the shrinking of a failure.
+- A sweep of a `wasm` target keeps what the module wrote with `log`, and a sweep of a `sim` target keeps the steps of each failing trial's walk, as the trial's standard
+  output. The output search, the ways a run failed and the trial's page show it. The limits are those of the other backends. Trials stored before have none, and are shown as before.
+- Experimental, off by default: a target with `branch_points = true` says so itself in `GET /api/targets` and in the MCP `list_targets` tool (`branch_points`, `commands`), and the web UI
+  goes by that and not by the backend's name. `dhyve.branch_points` stays. See `docs/api.md`.
 - `hairspring targets --json` prints the objects of `GET /api/targets`, one in a line. Without it, a target that can have moments or faults
   (experimental) gets a second line that says whether they are on.
 - `hairspring trials RUN` lists a stored run's trials with the filters of the API, `hairspring output RUN --trial N` (or `--seed S`) prints what one trial wrote, as far as it was
