@@ -151,6 +151,8 @@ export interface ServiceOutput extends OutputPart {
 export interface TrialDetailResponse extends OutputPart {
   run_id: string;
   trial: TrialRow;
+  /** The failure stored for this trial's own seed; null when there is none. Absent from a server too old to say. */
+  failure_id?: string | null;
   /** `events` and `faults` only for a guest that runs several services. */
   guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan; /** How services ended; checked where it is read. */ ends?: unknown };
   /** The other services; the output fields above are then the test service's. Absent when there is one program. */
@@ -188,6 +190,7 @@ export function isTrialDetail(v: unknown): v is TrialDetailResponse {
   if (!isObject(v) || !isObject(v.trial) || !isObject(v.guest) || !isObject(v.output_omitted_bytes)) return false;
   if (typeof v.trial.seed !== 'string' || typeof v.trial.verdict !== 'string' || !isObject(v.trial.guest)) return false;
   if (!Array.isArray(v.output_streams)) return false;
+  if (v.failure_id !== undefined && v.failure_id !== null && typeof v.failure_id !== 'string') return false;
   if (v.output_services !== undefined && !(Array.isArray(v.output_services) && v.output_services.every(isServiceOutput))) return false;
   if (v.output_order !== undefined && !isOrder(v.output_order)) return false;
   const { events, faults } = v.guest;

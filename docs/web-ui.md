@@ -39,7 +39,7 @@ the newest stored failures. Its first sentence says how many of these runs are f
 *The same page in the dark theme.*
 
 **Finding your way.** The column at the left is the same on every page: **Start a run**; then what runs have left (Overview, Runs,
-Failures, Compare), what can be run and where (Targets, Workers), and the Glossary. On a narrow window it is behind the
+Failures, Compare), what can be run and where (Targets, Workers), the Glossary and **Help**, which opens the public wiki in a new tab. On a narrow window it is behind the
 **Menu** button. A page below one of these starts with a trail, such as Runs / pubsub-buggy / Trial 0, and each part of it is a
 link. Each page has one filled button at most besides Start a run: the usual next step. Command and K, or Control and K, moves
 to the search box.
@@ -93,7 +93,7 @@ for a simulation, its step budget (for a WebAssembly target, the instructions on
 [start form](#start-a-run-or-a-sweep-from-the-web-ui) filled in from it. A run stored without its settings says so, and then the link only chooses its target.
 
 **Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
-judging order. Each is shown only when there is one.
+judging order. Each is shown only when there is one. While the run is going, **Progress** says how many trials are done and how many it has at most.
 
 The panel states only what the server reports for the run: how many trials ran, the first failing seed, and,
 for a finished sweep, the counts and the rate. "What it does not show" says what the numbers do not mean, for example
@@ -119,9 +119,10 @@ Open a failure from Failures, from a run's Failures tab, or from the search box.
 failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
 recorded with it, or **Show every state**. The `dhyve` backend
 stores a failing seed without steps, so its page is headed "a stored failure" and lists none. **Replay** runs the stored steps once more on the server and says whether this bundle
-fails again. The page says while a replay is going on, and starts no second one. When the server refuses because the machine, or software on it that the run depends on, is not as it was when the failure was recorded, the page says that nothing was run, gives the
-server's reason, and offers **Replay all the same**. The result then says so too: if the
-failure does not come back, that shows nothing about a fix. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
+fails again. The page says while a replay is going on, and starts no second one. For a `process` target run with Hermit, the server refuses a replay when the files of the system's
+dynamic loader have changed since the failure was recorded, for example after a package upgrade; other changes only give a warning. The experimental `dhyve` backend also refuses when the build of
+Hairspring or the host's own VM software has changed. The page then says that nothing was run, gives the server's reason, and offers **Replay all the same**. The result then says so too: if the
+failure does not come back, that shows nothing about a fix. **Open trial** leads to the trial that ran this failure's seed, when it is stored. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
 
@@ -259,11 +260,13 @@ returns" and leaves the announcing to the banner. A section whose request was an
 
 The copy buttons on a page (Copy link, Copy summary and, on the failure page, Copy bundle) share one status message: it
 says **Copied**, or says the copy did not work and to select the text and copy it yourself. Text too wide for the
-window scrolls inside its own box; click or tab into the box to scroll it from the keyboard.
+window scrolls inside its own box; click or tab into the box to scroll it from the keyboard. A summary holds what failed, the seed, the target,
+the ids, where the failure stands and the link, and for a trial the id of the first property that failed. What failed is the failure's message. It comes from the program under test and can quote a line that the program printed, so read it before
+you paste it. The message and the property id are cut, kept on one line, and written as Markdown code, so that they can notify nobody and load nothing where Markdown is read. A summary holds nothing else of the output, no steps and no bundle.
 
 A Glossary page at `/glossary` defines the words the pages use (seed, trial, sweep, bundle and so on). A word with
 a dotted underline, such as Confirmation on the failure page or Seed on a run's page, opens its definition when pressed or activated from the
-keyboard, with a link to the glossary entry. Most definitions are shortened from the wiki Glossary.
+keyboard, with a link to the glossary entry. Most definitions are shortened from the wiki Glossary, which the page links to.
 
 ## Tabs on the run page
 
@@ -275,8 +278,8 @@ A run page shows the run's title and state, its facts, its trace, what to do nex
 arrive). The chosen tab is kept in the address as `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
 is the plain address `/runs/<run id>`, which also opens on it. A failed run of which no trial reported a property opens on **Failures** instead, which
 is then the first tab, and Properties is `?tab=properties`. An address with an unknown tab name opens the first tab. Filters are shown only when there is
-something to filter. The seed explorer also has two boxes, which a run without such trials answers with an empty table: **Degraded** lists only trials whose property report is partly
-missing or does not fit, and **Perturbing** only those whose eval lines change the schedule. A box that is off leaves nothing out.
+something to filter. The seed explorer also has two boxes, which a run without such trials answers with an empty table: **Degraded** lists only trials whose property report is
+missing, in part or whole, or does not fit, and **Perturbing** only those whose eval lines change the schedule. A box that is off leaves nothing out.
 Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
 has an address of its own, `/runs/<run id>/seeds`, which also holds its filters; `?tab=seeds` leads there too. The selected tab is marked by a bold label and a thicker
@@ -320,7 +323,7 @@ a trial (experimental) is replayed from that moment, which is reached and checke
 output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. **Run other seeds from a moment of it**, on a trial's page, leads to the same form, with the trial filled in. Two of its fields can stay empty. **First seed** is the first of the new seeds, and the others follow it in order; without one the server picks it. The
 range must not hold the trial's own seed, which would only repeat the trial: the server refuses that. **Time limit** is for the new seeds and not for the repeat of the trial; without one the target's own limit counts. A branch
 whose trial was not repeated and checked has no result from its point: the page says so and gives no count of failures. A run that is itself a branch says where it starts, and
-says that its seeds start there only once that check is stored.
+says that its seeds start there only once that check is stored. Its page and the pages of its trials say under the title that it is a branch, with a link to the trial it began in.
 
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
 slowed or lost packets, or whose clock was wrong, and in the shaded time no fault begins. A fault of the whole machine, such as a wrong clock, has a line of its own. The sentence above the drawing says how many of the planned faults were
@@ -407,7 +410,7 @@ so it can be bookmarked or shared. The page needs the `read` role and starts not
   Otherwise it says that it is not known: the server sends the target's name and the backend, which do not show whether
   the program, its settings and the machine were the same. In both cases the page says that it cannot tell what a
   difference between the runs means. It never says that two runs had equal inputs. It also says when the budgets differ.
-- **Facts and counts**: target, backend, state, how the run ended, time, first seed, budget, trials, steps and failure
+- **Facts and counts**: target, backend, state, how the run ended, time, first seed, budget, trials, steps (of a simulation) and failure
   records of each run, and its stored trials counted as failed, did not fail or no clear result. A trial that was
   inconclusive, cut short, unusable or hit by an infrastructure error has no clear result, and neither has a pass that
   lost events or sent no report. A simulation trial that did not fail counts as one that did not fail, although the seed
@@ -464,7 +467,7 @@ worker and how many are held by workers. Each row of the table is one worker:
   from it within one lease length (two minutes by default), Not seen recently when it was last heard from longer ago.
   The state is worked out each time the page loads.
 - **Trust**: Trusted or Untrusted, as set by an administrator. Claims need trusted workers; data from an untrusted
-  worker is shown, labelled as unverified. With the `admin` role each row has a button, **Trust** or **Stop trusting**, which says what changes and
+  worker is shown, labelled as unverified. With the `admin` role each row has a button, **Trust** or **Stop trusting** with the worker's name, which says what changes and
   asks before it does anything. A change counts for what the worker reports afterwards: trials that are stored keep the label they have. A remote worker that
   registers again is a new one, and starts untrusted. The server's own workers are trusted again each time the server starts. Without the role the page says that an administrator can do it. The same by HTTP is
   [`POST /api/workers/{id}/trust`](api.md#post-apiworkersidtrust).
@@ -486,9 +489,19 @@ Capabilities still show from the fields such a server does send: Trust from `tru
 response has no list of workers, the page says it could not load them. The
 table is inside a scroll region, so on a narrow screen it scrolls sideways and the page does not.
 
+## The trial page's own links
+
+**Open its stored failure** leads from a failed trial to the failure stored for that very trial. A run stores only some of its failures; for a failed trial without one the page says
+that the server names none, and has no link. The links under **On this page** put the section into the address, so that a copied address opens the page there.
+
+## How the pages are sent
+
+A file whose name has a hash of its contents is kept by the browser for a year. The page itself is asked for each time, and is not sent again when it has not changed.
+Text is sent compressed to a browser that takes gzip.
+
 ## Side navigation and colour theme
 
-The web UI has a side navigation column with **Start a run** and links to Overview, Runs, Failures, Compare, Targets, Workers and the Glossary; the link for the
+The web UI has a side navigation column with **Start a run** and links to Overview, Runs, Failures, Compare, Targets, Workers, the Glossary and the wiki (**Help**); the link for the
 section you are in is marked. On a narrow window (860 pixels wide or less) it is behind the **Menu** button; Escape closes it.
 At the foot of the column is a **Colour theme** switch with three buttons: System (follow the browser or operating system setting,
 the default), Light and Dark. The choice is saved in your browser's local storage, so it is remembered per browser and
@@ -512,7 +525,7 @@ The top bar of the web UI has a search box (shown only when the server has `GET 
 Type at least 2 characters of a run id, failure id, target name, property id, seed or schedule fingerprint. It waits for
 a short pause in typing, then lists matches in groups. Down and Up move through them, Enter opens the highlighted one (or
 the first), and Escape closes the list; a second Escape clears the text. Only ASCII letters, digits and `_ - . : /` are
-accepted, up to 64 characters; the box says so rather than sending anything else. Property ids come from the program
+accepted, up to 64 characters; the box says so rather than sending anything else, and says where to search what programs printed: in the **Output** tab of a run. Property ids come from the program
 under test and are shown as escaped text. "No matches." means none among the recent runs the search looks in, and the
 box says how many; see [`GET /api/search?q=...`](api.md#get-apisearchq) for what is looked at. A hit whose id the page cannot
 link to (for example a run id containing `.` or `:`, which the server accepts) is left out, and the box says "Some
@@ -572,6 +585,7 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
   `inconclusive`, not passed. A time limit alone counts too, because the form then sends the target's number of trials with it.
   With both boxes empty, such a sweep is passed for the trials it ran.
 - The seed is optional, as on the command line.
+- For a target whose runs have faults (experimental, Compose projects), the form says which kinds and at what level. They cannot be changed here.
 - `/start?from=<run id>`, which **Run again with these settings** on a run's page opens, fills the form in from that run: target, run type, seed and limits.
   The same seeds run again, on the target as it is configured now; clear the seed for new ones. The limits stay empty when the run had the target's own and nobody chose them, so that the new run is judged
   the same way. The page says what it could not take over: limits above what the form takes, a seed above 2^53 (use the command line), or faults or a backend that

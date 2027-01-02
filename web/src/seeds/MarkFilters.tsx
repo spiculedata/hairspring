@@ -1,7 +1,7 @@
 import type { SeedFilters } from './filters';
 
 const MARKS = [
-  { key: 'degraded', label: 'Degraded: part of the property report is missing or does not fit' },
+  { key: 'degraded', label: 'Degraded: the property report is missing, in part or whole, or does not fit' },
   { key: 'perturbing', label: 'Perturbing: its eval lines change the schedule' },
 ] as const;
 

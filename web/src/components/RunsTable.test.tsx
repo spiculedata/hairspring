@@ -54,13 +54,14 @@ describe('the Runs table on a phone, from the stylesheet', () => {
   const css = readSource('styles.css');
   const phone = css.slice(css.indexOf('@media (max-width: 40rem)'));
 
-  it('hides the optional columns, and an id stays on one line under its target', () => {
+  it('hides the optional columns, and an id takes a second line only when there is no room for it on one', () => {
     expect(phone).toMatch(/table\.runs \.opt\s*\{\s*display:\s*none/);
     expect(css).toMatch(/\.record-id \{[^}]*white-space:\s*nowrap/);
+    expect(phone).toMatch(/\.record-id \{[^}]*white-space: normal; overflow-wrap: anywhere/);
     expect(css).toMatch(/\.record-target \{[^}]*overflow-wrap:\s*anywhere/);
   });
 
-  it('never breaks a word inside a badge or a cell: only the name of a target may break anywhere', () => {
+  it('never breaks a word inside a badge or a cell: only the name of a target and an id may break anywhere', () => {
     expect(phone).not.toMatch(/table\.runs td\s*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(css).toMatch(/\.badge \{[^}]*white-space:\s*nowrap/);
   });

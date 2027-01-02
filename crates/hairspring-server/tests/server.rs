@@ -560,6 +560,29 @@ fn ui_is_served_with_spa_fallback_and_no_directory_escape() {
     assert!(!c.get("/..%2f..%2fetc/passwd").body.contains("root:"));
 }
 
+#[test]
+fn a_page_that_the_browser_has_is_not_sent_again() {
+    let (srv, _) = boot(tokens(), 0, 0);
+    let ask = |more: &str| {
+        raw(
+            srv.addr(),
+            &format!(
+                "GET / HTTP/1.1\r\nHost: {}\r\n{more}Connection: close\r\n\r\n",
+                srv.addr()
+            ),
+        )
+        .to_lowercase()
+    };
+    let first = ask("");
+    assert!(first.contains("cache-control: no-cache"), "{first}");
+    // A build without the UI in it has one short page, which is sent each time.
+    if let Some(tag) = first.lines().find_map(|l| l.strip_prefix("etag: w/")) {
+        let again = ask(&format!("If-None-Match: W/{tag}\r\n"));
+        assert!(again.starts_with("http/1.1 304"), "{again}");
+        assert!(!again.contains("<!doctype"), "{again}");
+    }
+}
+
 // ---- hardening (security review) ----
 use std::io::{Read, Write};
 use std::net::TcpStream;

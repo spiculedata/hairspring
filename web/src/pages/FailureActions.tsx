@@ -7,36 +7,37 @@ import { trialApi } from '../trial/api';
 import type { FailureSummary } from '../types';
 
 /**
- * The sequence number of the run's first violating trial. A failed lookup, or a run with none kept (a simulation
+ * The sequence number of the trial that ran this failure's seed. A failed lookup, or a run with no such trial (a simulation
  * target has no trials), shows no link and no error: the failure page is complete without it.
  */
-function useFirstViolationSeq(runId: string): number | undefined {
+function useTrialOf(runId: string, seed: string | undefined): number | undefined {
   const [seq, setSeq] = useState<number>();
   useEffect(() => {
     setSeq(undefined);
+    if (seed === undefined) return;
     const ctl = new AbortController();
     trialApi
-      .firstViolation(runId, ctl.signal)
-      .then((row) => {
-        if (!ctl.signal.aborted && row !== undefined) setSeq(row.seq);
+      .seqOfSeed(runId, seed, ctl.signal)
+      .then((of) => {
+        if (!ctl.signal.aborted) setSeq(of);
       })
       .catch(() => undefined);
     return () => ctl.abort();
-  }, [runId]);
+  }, [runId, seed]);
   return seq;
 }
 
 /**
- * What a reader can do from a bundle failure: open the run's failing trial, copy the link, copy a summary with no program
- * text and, when the bundle is given, copy the bundle. The copy buttons share one live region.
+ * What a reader can do from a bundle failure: open the trial that failed, copy the link, copy a summary with no program
+ * output and, when the bundle is given, copy the bundle. The copy buttons share one live region.
  */
-export function FailureActions({ record, bundle }: { record: FailureSummary; bundle?: string }) {
-  const seq = useFirstViolationSeq(record.run_id);
+export function FailureActions({ record, seed, finding, bundle }: { record: FailureSummary; seed?: string; finding?: string; bundle?: string }) {
+  const seq = useTrialOf(record.run_id, seed);
   const trialHref = seq === undefined ? undefined : trialPath(record.run_id, seq);
   const link = (): string => new URL(failurePath(record.id) ?? window.location.pathname, window.location.href).href;
   const items: CopyItem[] = [
     { label: 'Copy link', text: link },
-    { label: 'Copy summary', text: () => failureSummary({ record, link: link() }) },
+    { label: 'Copy summary', text: () => failureSummary({ record, seed, finding, link: link() }) },
     ...(bundle === undefined ? [] : [{ label: 'Copy bundle', text: () => bundle }]),
   ];
   return (

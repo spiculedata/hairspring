@@ -4,6 +4,7 @@ import { GuestText } from '../components/GuestText';
 import { Link } from '../components/Layout';
 import { EMPTY_QUERY, outputSearchPath } from '../output/query';
 import type { OutputLine } from '../router';
+import type { Run } from '../types';
 import { missingDetailText, OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
 import { AboutSection } from './AboutSection';
 import { rankedCaveats } from './caveats';
@@ -35,6 +36,8 @@ export interface TrialViewProps {
   detail: TrialDetailResponse;
   /** The target of the run, for the way back to it; left out until it has loaded. */
   target?: string;
+  /** The run, once it has loaded: a branch says that it is one. */
+  run?: Run;
   context: RunContext | undefined;
   tails: Partial<Record<StreamName, TailState>>;
   onDownload: (stream: StreamName, service?: number) => void;
@@ -84,7 +87,7 @@ function LostOutput({ services }: { services: readonly { readonly number: number
  * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, target, context, tails, onDownload, line, service = 0, onService, together, actions, experiments }: TrialViewProps) {
+export function TrialView({ detail, target, run, context, tails, onDownload, line, service = 0, onService, together, actions, experiments }: TrialViewProps) {
   const { trial } = detail;
   const kept = detail.guest.detail;
   const props = kept?.props;
@@ -103,7 +106,7 @@ export function TrialView({ detail, target, context, tails, onDownload, line, se
   const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || shownLine?.stream === s);
   return (
     <>
-      <TrialHeader runId={detail.run_id} target={target} trial={trial} context={context} />
+      <TrialHeader runId={detail.run_id} target={target} run={run} trial={trial} context={context} />
       {actions}
       {lead !== undefined && <p className="note caveat">{lead}</p>}
       <TrialNav items={navItems(hasDetail, happened, experiments !== undefined)} />

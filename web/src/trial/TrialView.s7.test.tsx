@@ -22,8 +22,7 @@ describe('TrialView navigation', () => {
   it('has an in-page list of links and a select for phones, both naming the sections', () => {
     const html = view();
     expect(html).toMatch(/<nav[^>]*aria-label="On this page"/);
-    expect(html).toMatch(/<button[^>]*data-target="threads-title"[^>]*>Threads<\/button>/);
-    expect(html).not.toContain('href="#');
+    expect(html).toContain('<a href="#threads-title">Threads</a>');
     expect(html).toMatch(/<select[^>]*aria-label="Jump to section"/);
     expect(html).toMatch(/<option[^>]*value="output-title"/);
   });

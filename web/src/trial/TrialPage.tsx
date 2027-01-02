@@ -7,7 +7,7 @@ import { EarlierExperiments, useEarlierExperiments } from '../experiments/Earlie
 import { ExperimentsPanel } from '../experiments/ExperimentsPanel';
 import { execAccess } from '../me';
 import { useMe } from '../meStore';
-import { useReportMissing } from '../PageStatus';
+import { useReportMissing, useReportSubject } from '../PageStatus';
 import { outputLineFromSearch, runPath, useSearch } from '../router';
 import { usePolling } from '../usePolling';
 import { Trace } from '../seeds/Trace';
@@ -19,7 +19,7 @@ import { FailingNeighbours } from './FailingNeighbours';
 import { TrialActions } from './TrialActions';
 import { outputPart } from './outputPart';
 import { isApart, TrialView } from './TrialView';
-import { downloadOutput, useOutputTails, useRunContext, useRunTarget, useTrialDetail } from './useTrial';
+import { downloadOutput, useOutputTails, useRun, useRunContext, useTrialDetail } from './useTrial';
 import type { StreamName } from './types';
 
 const LOOKUP_RETRY_MS = 30_000;
@@ -27,8 +27,9 @@ const LOOKUP_RETRY_MS = 30_000;
 function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const detail = useTrialDetail(runId, seq);
   const context = useRunContext(runId);
-  const targetLookup = useRunTarget(runId);
-  const target = targetLookup.data;
+  const run = useRun(runId);
+  const target = run.data?.target;
+  const targetLookup = { ...run, data: target };
   const strip = useStrip(runId, false);
   const search = useSearch();
   const line = outputLineFromSearch(search);
@@ -42,6 +43,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   const earlier = useEarlierExperiments(runId, seq);
   const [downloadError, setDownloadError] = useState<string>();
   useReportMissing(detail.notFound);
+  useReportSubject(target);
 
   if (detail.notFound) return <NotFound what="trial" />;
   if (detail.error && !detail.data) return <LoadFailed what="this trial" message={detail.error} network={detail.networkError} />;
@@ -55,6 +57,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
       <TrialView
         detail={detail.data}
         target={target}
+        run={run.data}
         context={context}
         tails={tails}
         onDownload={onDownload}
@@ -67,7 +70,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
           <>
             <Trace runId={runId} model={strip} here={seq} />
             <FailingNeighbours runId={runId} codes={strip.strip.codes} seq={seq} />
-            <TrialActions runId={runId} trial={detail.data.trial} context={context} target={target} hadFaults={canLeaveOut(detail.data.guest.faults)} />
+            <TrialActions runId={runId} trial={detail.data.trial} failureId={detail.data.failure_id} context={context} target={target} hadFaults={canLeaveOut(detail.data.guest.faults)} />
           </>
         }
       />

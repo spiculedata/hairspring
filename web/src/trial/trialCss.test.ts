@@ -21,9 +21,7 @@ describe('trial.css source order', () => {
     }
   });
 
-  it('draws the section buttons as links, in the clickable colour with an underline', () => {
-    const rule = /\.trial-nav-list button\.linklike \{([^}]*)\}/.exec(css);
-    expect(rule?.[1]).toContain('color: var(--accent)');
-    expect(rule?.[1]).toContain('text-decoration: underline');
+  it('makes the section links tall enough to press', () => {
+    expect(/\.trial-nav-list a \{([^}]*)\}/.exec(css)?.[1]).toContain('min-height: 24px');
   });
 });

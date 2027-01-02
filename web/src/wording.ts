@@ -359,8 +359,9 @@ export function codeMark(code: StripCode): string {
 
 /** Why a trial the engine judged a pass is left out of every rate. */
 function excludedWhy(t: { degraded: boolean; report_missing: boolean }): string {
-  if (t.degraded) return 'degraded';
+  // A program that sends no report has nothing that could be damaged, whatever else the trial is marked with.
   if (t.report_missing) return 'no report';
+  if (t.degraded) return 'degraded';
   return 'not rated';
 }
 

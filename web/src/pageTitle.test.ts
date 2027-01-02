@@ -23,6 +23,10 @@ describe('pageTitle', () => {
     for (const t of titles) expect(t.endsWith(' · Hairspring')).toBe(true);
   });
 
+  it('puts the target first once it is known, as a browser cuts the end', () => {
+    expect(pageTitle(matchRoute('/runs/run_12'), 'shop')).toBe('shop · Run run_12 · Hairspring');
+  });
+
   it('names the thing the page is about', () => {
     expect(title('/runs/run_12')).toBe('Run run_12 · Hairspring');
     expect(title('/runs/run_12/trials/7')).toBe('Trial 7 of run run_12 · Hairspring');

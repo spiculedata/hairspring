@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api';
 import type { StartRunBody } from '../startRun';
+import { FAULTS_LEAD } from '../startRunWording';
 import type { Target } from '../types';
 import { StartRunForm } from './StartRunForm';
 
@@ -75,6 +76,14 @@ describe('StartRunForm', () => {
     expect(q('#target-note').textContent).toBe('One program. d');
     expect(q('select').getAttribute('aria-describedby')).toBe('target-note');
     expect(container.textContent).toContain('The same seed makes the same choices again');
+  });
+
+  it('names the faults of a target that has some, and says nothing for one that has none', () => {
+    const shop: Target = { name: 'shop', kind: 'compose', description: 'd', faults: ['cut', 'kill'] };
+    const { container, rerender } = render(<StartRunForm targets={[shop]} start={() => ok()} onStarted={vi.fn()} />);
+    expect(container.textContent).toContain(FAULTS_LEAD);
+    rerender(<StartRunForm targets={[{ ...shop, faults: [] }]} start={() => ok()} onStarted={vi.fn()} />);
+    expect(container.textContent).not.toContain(FAULTS_LEAD);
   });
 
   it('shows the limit of instructions of a WebAssembly target: a trial that passes it fails', () => {

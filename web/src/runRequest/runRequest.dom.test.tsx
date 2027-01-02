@@ -71,7 +71,7 @@ describe('the link that runs it again', () => {
     expect(screen.getByRole('link', { name: 'Run again with these settings' }).getAttribute('href')).toBe('/start?from=run_1');
     cleanup();
     steps(run(undefined));
-    expect(screen.getByRole('link', { name: 'Run this target again' }).getAttribute('href')).toBe('/start?target=shop');
+    expect(screen.getByRole('link', { name: 'Start a run of this target' }).getAttribute('href')).toBe('/start?target=shop');
   });
 });
 

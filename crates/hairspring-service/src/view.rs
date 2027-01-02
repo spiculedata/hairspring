@@ -271,6 +271,8 @@ pub struct ServiceOutput {
 pub struct TrialDetail {
     pub run_id: String,
     pub trial: TrialRow,
+    /// The failure stored for this trial's own seed, or `null`: a run stores only some of its failures.
+    pub failure_id: Option<String>,
     pub guest: GuestDetail,
     pub output_streams: Vec<&'static str>,
     pub output_omitted_bytes: OmittedBytes,

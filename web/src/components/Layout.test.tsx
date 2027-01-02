@@ -22,6 +22,10 @@ describe('Layout', () => {
     expect(html.match(/<nav /g)).toHaveLength(1);
   });
 
+  it('has a way to the help that is not on this server, in a new tab', () => {
+    expect(render('/')).toMatch(/<a href="https:\/\/github\.com\/spiculedata\/hairspring\/wiki" target="_blank" rel="noopener noreferrer">/);
+  });
+
   it('puts the side column behind the Menu button on phones, with no fixed widths that could scroll sideways', () => {
     const shell = readSource('shell/shell.css');
     const phone = shell.slice(shell.indexOf('@media (max-width: 860px)'));

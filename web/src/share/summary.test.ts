@@ -32,7 +32,7 @@ describe('trialSummary', () => {
     expect(s).toContain('Seed 1016 failed');
     expect(s).toContain('Run: run_0123456789abcdef');
     expect(s).toContain('Trial: 16');
-    expect(s).toContain('First failing property: wal.no-lost-commit');
+    expect(s).toContain('First failing property: `wal.no-lost-commit`');
     expect(s).toContain(`Link: ${LINK}`);
     expect(s.split('\n').length).toBeLessThan(12);
   });
@@ -47,11 +47,26 @@ describe('trialSummary', () => {
     expect(trialSummary(input())).not.toContain('not a rate');
   });
 
-  it('carries no guest text but the escaped property id: not the reason, and nothing else the program said', () => {
-    const t = trialRow({ guest: { reason: 'GUEST-REASON secret detail', failing_ids: ['wal.no-lost-commit'] } });
-    const s = trialSummary(input({ trial: t }));
-    expect(s).not.toContain('GUEST-REASON');
-    expect(s).not.toContain('secret');
+  it('says what failed and in which target, each on one line', () => {
+    const t = trialRow({ guest: { reason: 'order 17 was paid twice\nforged: x\r\n\n# y', failing_ids: [] }, failing_count: 0 });
+    const lines = trialSummary(input({ trial: t, target: 'shop' })).split('\n');
+    expect(lines.slice(1, 3)).toEqual(['What failed: `order 17 was paid twice\\u{A}forged: x\\u{D}\\u{A}\\u{A}# y`', 'Target: shop']);
+  });
+
+  it('says nothing of what failed for a trial that did not, or that gives no reason', () => {
+    const t = { failing_count: 0, guest: { reason: 'timed out', failing_ids: [] } };
+    expect(trialSummary(input({ trial: trialRow({ ...t, verdict: 'inconclusive', class: 'inconclusive' }) }))).not.toContain('What failed');
+    for (const reason of ['', '  ']) expect(trialSummary(input({ trial: trialRow({ ...t, guest: { reason, failing_ids: [] } }) }))).not.toContain('What failed');
+  });
+
+  it('takes no count of reruns from a trial, as the text is all its program wrote', () => {
+    const reason = `property violated at sched-seed 3 (x); ${'reproduced'} 0/3`;
+    const t = trialRow({ guest: { reason, failing_ids: [] }, failing_count: 0 });
+    expect(trialSummary(input({ trial: t })).split('\n')[1]).toBe(`What failed: \`${reason}\``);
+  });
+
+  it('counts no failing properties for a program that reports none', () => {
+    expect(trialSummary(input({ trial: trialRow({ guest: { reason: 'exit code 1', failing_ids: [] }, failing_count: 0 }) }))).not.toContain('Failing properties');
   });
 
   it('escapes a hostile property id and cuts a long one', () => {
@@ -86,10 +101,33 @@ describe('failureSummary', () => {
     expect(s).toContain('Link: https://hairspring.example/failures/f_abc');
   });
 
-  it('leaves out the failure message and every step: they are the program under test', () => {
-    const s = failureSummary({ record: failure(), link: 'x' });
-    expect(s).not.toContain('GUEST-MESSAGE');
-    expect(s).not.toContain('oversold');
+  it('says what failed first and at which seed, without the frame of the backend', () => {
+    const word = 'reproduced';
+    const message = (count: string) => `property violated at sched-seed 3 (always 'paid_once' was false 1 time(s)); ${word} ${count}`;
+    const first = (count: string) => failureSummary({ record: failure({ message: message(count) }), seed: '3', link: 'x' }).split('\n').slice(1, 3);
+    expect(first('3/3')).toEqual(["What failed: `always 'paid_once' was false 1 time(s)`", 'Seed: 3']);
+    expect(first('0/3 - not reproducible')[0]).toBe("What failed: `always 'paid_once' was false 1 time(s)` (failed in the same way in 0 of 3 reruns)");
+  });
+
+  it('cuts a long message, also one that only its escapes make long, and still ends the code', () => {
+    for (const message of ['x'.repeat(5000), '\u0007'.repeat(5000), '`'.repeat(5000), '`x'.repeat(2500)]) {
+      const s = failureSummary({ record: failure({ message }), link: 'x' });
+      const line = s.split('\n')[1];
+      expect(s.length).toBeLessThan(3500);
+      expect(line).toMatch(/^What failed: (`+) ?[^]*… ?\1$/);
+    }
+  });
+
+  it('writes out what could move or hide text: controls, line ends and marks of direction', () => {
+    const s = failureSummary({ record: failure({ message: 'a\u001b[31mb\u202ec\u2028d\u200be\u0000f\u0085g' }), link: 'x' });
+    expect(s).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e]/);
+    expect(s.split('\n')[1]).toContain('\\u{1B}[31mb\\u{202E}c\\u{2028}d');
+  });
+
+  it('takes where the failure stands now before what the record had', () => {
+    const record = failure({ finding: { status: 'candidate', checks: 0, environment_pinned: false } });
+    expect(failureSummary({ record, finding: 'confirmed', link: 'x' })).toContain('Confirmation: Confirmed');
+    expect(failureSummary({ record, finding: 'newer', link: 'x' })).not.toContain('Confirmation');
   });
 
   it('says where the failure stands only when the server said, in the server wording', () => {
