@@ -88,6 +88,10 @@ at least one trial of the group failed, and the wide part is as high as the shar
 When the page does not have every trial, a line beside the counts says so: the others are still loading, could not be loaded, or are past the
 first 250,000.
 
+**What was asked for**, under the facts, opens the request as the server stored it: the kind of run, its seeds, the most trials it could run, its time limit and,
+for a simulation, its step budget (for a WebAssembly target, the instructions one trial may run). **Run again with these settings** opens the
+[start form](#start-a-run-or-a-sweep-from-the-web-ui) filled in from it. A run stored without its settings says so, and then the link only chooses its target.
+
 **Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
 judging order. Each is shown only when there is one.
 
@@ -115,7 +119,9 @@ Open a failure from Failures, from a run's Failures tab, or from the search box.
 failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
 recorded with it, or **Show every state**. The `dhyve` backend
 stores a failing seed without steps, so its page is headed "a stored failure" and lists none. **Replay** runs the stored steps once more on the server and says whether this bundle
-fails again. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
+fails again. The page says while a replay is going on, and starts no second one. When the server refuses because the machine, or software on it that the run depends on, is not as it was when the failure was recorded, the page says that nothing was run, gives the
+server's reason, and offers **Replay all the same**. The result then says so too: if the
+failure does not come back, that shows nothing about a fix. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
 
@@ -269,7 +275,8 @@ A run page shows the run's title and state, its facts, its trace, what to do nex
 arrive). The chosen tab is kept in the address as `?tab=output`, `?tab=failures` or `?tab=activity`; the Properties tab
 is the plain address `/runs/<run id>`, which also opens on it. A failed run of which no trial reported a property opens on **Failures** instead, which
 is then the first tab, and Properties is `?tab=properties`. An address with an unknown tab name opens the first tab. Filters are shown only when there is
-something to filter.
+something to filter. The seed explorer also has two boxes, which a run without such trials answers with an empty table: **Degraded** lists only trials whose property report is partly
+missing or does not fit, and **Perturbing** only those whose eval lines change the schedule. A box that is off leaves nothing out.
 Following a tab adds a history entry, so Back returns to the tab before. With the keyboard, Left and Right (wrapping),
 Home and End move between the tabs and select the one reached; Tab then moves into the tab's content. The seed explorer
 has an address of its own, `/runs/<run id>/seeds`, which also holds its filters; `?tab=seeds` leads there too. The selected tab is marked by a bold label and a thicker
@@ -306,10 +313,12 @@ proof of one bug, and the page says so. When no output of a passing trial was ke
 are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
 
 **A replay without an answer.** A replay can end with **No answer**: it ran and shows nothing about the failure, for the reason that is given. It can
-also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
+also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed. A failure that was found from a moment inside
+a trial (experimental) is replayed from that moment, which is reached and checked again first. When its bundle is from an older version that did not record the way there, the page offers no replay and says to run the branch again.
 
 **Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
-output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. **Run other seeds from a moment of it**, on a trial's page, leads to the same form, with the trial filled in. A branch
+output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. **Run other seeds from a moment of it**, on a trial's page, leads to the same form, with the trial filled in. Two of its fields can stay empty. **First seed** is the first of the new seeds, and the others follow it in order; without one the server picks it. The
+range must not hold the trial's own seed, which would only repeat the trial: the server refuses that. **Time limit** is for the new seeds and not for the repeat of the trial; without one the target's own limit counts. A branch
 whose trial was not repeated and checked has no result from its point: the page says so and gives no count of failures. A run that is itself a branch says where it starts, and
 says that its seeds start there only once that check is stored.
 
@@ -348,7 +357,8 @@ and an exit code is told without a judgement.
 
 This part has been tried on a server with stand-in VM programs and a made-up Compose project, not with a real machine.
 
-**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. For a Compose project it
+**A target's page** (`/targets/<name>`, from the Targets list) shows what the target is, what its runs can do and its newest runs. **Start from a moment** and **Faults** have a row each, which goes by the
+target and not only by its backend: yes, not switched on for this target (with the setting that does it), no because of its backend or because it runs one program, or not known because this server does not have the backend. For a Compose project it
 also lists the services that one stored trial of the newest run names: the faults each had, and the exit code of one that ended by itself. When not all events were kept it says that
 the end is not known. How the test itself ended is on the trial's page.
 
@@ -358,13 +368,15 @@ The **Output** tab of a run looks for a text in what the run's trials wrote to s
 text, choose which trials and which stream if you want fewer, and press **Search**. The text is looked for within a line and
 is not a pattern. The search is part of the address, so a link to it can be shared.
 
+**Seed** searches only the trial that ran that seed. The answer is then about that one trial, and says when the run has no such trial or kept no output of it.
+
 - One sentence gives the answer. It says that no trial has the text only when all output of every trial was read. With a filter it
   names what was searched, for example "No failed trial has the text in stderr", because it knows nothing about the rest.
 - Under it is a list of what was not read: trials that kept no output, output that was cut, trials that are not stored, or a run that has not
   finished, was cancelled or ended in an error. Such a run may have run trials that were never reported.
 - **Seeds** splits the trials into those that have the text, those that do not and those for which it cannot be told, by
   failed, passed and other, and lists the seeds of each. "Other" holds trials without an answer and those left out of the rates.
-- **Lines** shows each matching line with one line before and after it. Its link opens the trial's page at that line.
+- **Lines** shows each matching line with one line before and after it, or as many as **Lines around** says (0 to 5). Its link opens the trial's page at that line.
 
 Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
 [some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
@@ -452,7 +464,9 @@ worker and how many are held by workers. Each row of the table is one worker:
   from it within one lease length (two minutes by default), Not seen recently when it was last heard from longer ago.
   The state is worked out each time the page loads.
 - **Trust**: Trusted or Untrusted, as set by an administrator. Claims need trusted workers; data from an untrusted
-  worker is shown, labelled as unverified. The page does not change trust. An administrator does that with
+  worker is shown, labelled as unverified. With the `admin` role each row has a button, **Trust** or **Stop trusting**, which says what changes and
+  asks before it does anything. A change counts for what the worker reports afterwards: trials that are stored keep the label they have. A remote worker that
+  registers again is a new one, and starts untrusted. The server's own workers are trusted again each time the server starts. Without the role the page says that an administrator can do it. The same by HTTP is
   [`POST /api/workers/{id}/trust`](api.md#post-apiworkersidtrust).
 - **Capabilities**: what the worker said about itself when it registered, one line per key. The server does not check
   it. Text that was not JSON is reported as unreadable, and long values are cut to 120 characters and at most 8 lines are shown.
@@ -558,6 +572,11 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
   `inconclusive`, not passed. A time limit alone counts too, because the form then sends the target's number of trials with it.
   With both boxes empty, such a sweep is passed for the trials it ran.
 - The seed is optional, as on the command line.
+- `/start?from=<run id>`, which **Run again with these settings** on a run's page opens, fills the form in from that run: target, run type, seed and limits.
+  The same seeds run again, on the target as it is configured now; clear the seed for new ones. The limits stay empty when the run had the target's own and nobody chose them, so that the new run is judged
+  the same way. The page says what it could not take over: limits above what the form takes, a seed above 2^53 (use the command line), or faults or a backend that
+  are not the ones the target has now. When nobody chose the limits but the target's have changed since, the run's are filled in and the page says that they now count as chosen. When the server no longer has the target, there is no form. A run without its faults has a button of its own, and a run that began at a
+  moment of a trial leads back to that trial's run (both experimental).
 - Starting a run needs a token with the `run` role. The page asks the server for your role ([`GET /api/me`](api.md#get-apime)) when it
   loads, and again after you save or clear a token. With the `read` role, Start run is disabled and a line beside it
   says your role cannot start runs and to ask an administrator for the run role. If the server cannot say what your

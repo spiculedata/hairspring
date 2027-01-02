@@ -1,3 +1,4 @@
+import { AbilityRows } from '../abilityRows/AbilityRows';
 import { abilitiesText, kindText, limitsText, machineLines } from '../abilities';
 import { api } from '../api';
 import { Crumbs } from '../components/Crumbs';
@@ -10,7 +11,6 @@ import { runsPage } from '../lists/listApi';
 import { useReportMissing } from '../PageStatus';
 import { startPath, TARGETS_PATH } from '../router';
 import { ServicesSection } from '../services/ServicesSection';
-import { faultKindsText } from '../services/servicesWording';
 import { SEVERAL_SERVICES, type Target } from '../types';
 import { usePolling } from '../usePolling';
 
@@ -18,8 +18,7 @@ const RUNS_SHOWN = 5;
 const POLL_MS = 10_000;
 
 function Facts({ target: t }: { target: Target }) {
-  const abilities = abilitiesText(t.capabilities);
-  const faults = faultKindsText(t.faults);
+  const abilities = abilitiesText(t.capabilities, ['snapshot_branch', 'fault_injection']);
   return (
     <dl className="facts">
       <dt><Term term="kind">Kind</Term></dt>
@@ -39,15 +38,10 @@ function Facts({ target: t }: { target: Target }) {
       {t.dhyve !== undefined && (
         <>
           <dt>Machine</dt>
-          <dd>{machineLines(t.dhyve).join('; ')}</dd>
+          <dd>{machineLines({ ...t.dhyve, faults: undefined, branch_points: undefined }).join('; ')}</dd>
         </>
       )}
-      {faults !== undefined && (
-        <>
-          <dt>Faults</dt>
-          <dd>{faults}</dd>
-        </>
-      )}
+      <AbilityRows target={t} />
       {t.budget !== undefined && (
         <>
           <dt>Limits of one run</dt>

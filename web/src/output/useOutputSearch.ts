@@ -76,7 +76,7 @@ export function useOutputSearch(runId: string, query: OutputQuery, turn: number)
   const stateRef = useRef(state);
   stateRef.current = state;
   const controller = useRef<AbortController>(undefined);
-  const { text, ignoreCase, verdict, stream } = query;
+  const { text, ignoreCase, verdict, stream, seed, around } = query;
 
   const start = useCallback(
     (from: OutputSearch) => {
@@ -86,7 +86,7 @@ export function useOutputSearch(runId: string, query: OutputQuery, turn: number)
       const update: Update = (part) => {
         if (!ctl.signal.aborted) setState((prev) => ({ ...prev, ...part }));
       };
-      const q: OutputQuery = { text, ignoreCase, verdict, stream };
+      const q: OutputQuery = { text, ignoreCase, verdict, stream, seed, around };
       setState({ ...from, busy: true, error: undefined });
       const work = async () => {
         const seeds = from.seeds !== undefined && from.seeds.cursor === undefined ? from.seeds : await readSeeds(runId, q, from.seeds, update, ctl.signal);
@@ -96,7 +96,7 @@ export function useOutputSearch(runId: string, query: OutputQuery, turn: number)
         .catch((e: unknown) => update({ error: e instanceof Error ? e.message : String(e) }))
         .finally(() => update({ busy: false }));
     },
-    [runId, text, ignoreCase, verdict, stream],
+    [runId, text, ignoreCase, verdict, stream, seed, around],
   );
 
   useEffect(() => {

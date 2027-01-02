@@ -8,6 +8,11 @@
 
 ### Added
 
+- The web UI has controls for what so far needed the HTTP API or the command line. A run's page shows what was asked for, and **Run again with these settings** opens the start
+  form filled in from it. The output search takes a seed and the number of lines around a match. The seed explorer filters degraded and perturbing trials. A replay
+  that was refused because the machine or its software changed can be run all the same, and is labelled so. An administrator can trust a worker, or stop trusting it, on the Workers page. See `docs/web-ui.md`.
+- Experimental, off by default: in the web UI, other seeds from a moment of a trial can be given their first seed and a time limit, and a target's page says whether its runs can start from
+  a moment and have faults, and if not, why. See `docs/web-ui.md`.
 - The web UI explains itself better to somebody new. Signing in says where a token comes from and when one was not accepted; an empty
   Overview starts with the browser; Targets says how one is added and shows kinds and limits in words; Start a run says what the target is and
   what a seed is for; Seed, Backend and Input id open their definition, and the Glossary has thirteen more words. A run that is still going no longer says that it
@@ -115,6 +120,11 @@
   shown on a real machine and not covered by the support matrix. Each service of any Compose target can now read the present seed in
   `/run/hairspring/seed`; one with a read-only mount at `/run` needs an empty folder `hairspring` in it, or the start is refused with
   an error that says so. A program of a target with `branch_points = true` has the file too. See `docs/experimental-compose.md`.
+- Experimental, off by default: a finding of `hairspring branch` can now be replayed and confirmed, for a single program and for a Compose project.
+  Its bundle holds the way to the moment its seed started from, and `hairspring replay` and `hairspring confirm` go that way again and check it before they run
+  the seed; when it is not the recorded way, the result is inconclusive. A bundle from an earlier version does not hold the way and is refused: run the
+  branch again. The bundle of a finding with faults now holds the faults themselves, so a replay does not depend on how a build draws them. Not yet
+  shown on a real machine and not covered by the support matrix; see `docs/experimental-dhyve-backend.md`.
 - `GET /api/targets` and the MCP `list_targets` tool list the services of a target of `kind = "compose"` (experimental) with their networks and
   what each waits for, before any run, and `GET /api/runs/{id}/trials/{seq}` says in `guest.ends` how a trial's services ended. See
   `docs/api.md`.

@@ -46,7 +46,8 @@ describe('TargetPage', () => {
     render(<TargetPage name="plain" />);
     await screen.findByRole('heading', { name: 'Newest runs' });
     expect(screen.queryByRole('heading', { name: 'Services' })).toBeNull();
-    expect(text()).not.toContain('Faults');
+    expect(screen.getByText('Faults').nextElementSibling?.textContent).toBe('not known: this server does not have the backend');
+    expect(text()).toContain('Start from a moment');
     expect(seedsApi.trials).not.toHaveBeenCalled();
   });
 

@@ -8,6 +8,8 @@ import { UpdatedAt } from '../components/UpdatedAt';
 import { useMe } from '../meStore';
 import type { Worker } from '../types';
 import { usePolling } from '../usePolling';
+import { TrustControl } from './TrustControl';
+import { trustNote } from './trustWording';
 import { capabilityLines, hiddenIdNote, holdingReported, idColumnShown, jobsSummary } from './workersModel';
 import {
   attemptsText,
@@ -31,7 +33,6 @@ import {
   STATE_NOT_REPORTED,
   STATE_NOTE,
   TRUST_NOT_REPORTED,
-  TRUST_NOTE,
   WORKERS_HEADING,
 } from './workersWording';
 
@@ -55,7 +56,7 @@ function Holding({ worker }: { worker: Worker }) {
   );
 }
 
-function WorkerRow({ worker, showId }: { worker: Worker; showId: boolean }) {
+function WorkerRow({ worker, showId, onTrustChanged }: { worker: Worker; showId: boolean; onTrustChanged: (() => void) | undefined }) {
   return (
     <tr>
       <td>{worker.name}</td>
@@ -64,6 +65,7 @@ function WorkerRow({ worker, showId }: { worker: Worker; showId: boolean }) {
       </td>
       <td>
         {worker.trusted === undefined ? <span className="muted">{TRUST_NOT_REPORTED}</span> : <StatusBadge kind="workerTrust" trusted={worker.trusted} />}
+        {onTrustChanged !== undefined && <TrustControl worker={worker} onChanged={onTrustChanged} />}
       </td>
       <td>
         <ul className="worker-list">
@@ -85,13 +87,14 @@ function WorkerRow({ worker, showId }: { worker: Worker; showId: boolean }) {
 
 /**
  * The workers the server lists: what each is doing, whether it is trusted, what it said it can do and what it holds,
- * with the queue behind them. It only reads. The id column follows what the server sent: the id is a credential, so a
+ * with the queue behind them. An admin can change the trust; the rest only reads. The id column follows what the server sent: the id is a credential, so a
  * read caller is told why it is missing. A server that does not report state leaves those cells saying so.
  */
 export function WorkersPage() {
   const w = usePolling(api.workersOverview, POLL_MS);
   const me = useMe();
   const workers = w.data?.workers;
+  const canTrust = me.status === 'ready' && me.me.can.admin;
   const showId = workers !== undefined && idColumnShown(workers);
   return (
     <>
@@ -122,7 +125,7 @@ export function WorkersPage() {
             </thead>
             <tbody>
               {workers.map((worker, i) => (
-                <WorkerRow key={worker.id ?? `${worker.name}-${i}`} worker={worker} showId={showId} />
+                <WorkerRow key={worker.id ?? `${worker.name}-${i}`} worker={worker} showId={showId} onTrustChanged={canTrust ? w.reload : undefined} />
               ))}
             </tbody>
           </table>
@@ -130,7 +133,7 @@ export function WorkersPage() {
       )}
       {hiddenIdNote(me) && <p className="muted">{ID_HIDDEN_NOTE}</p>}
       <p className="muted">{STATE_NOTE}</p>
-      <p className="muted">{TRUST_NOTE}</p>
+      <p className="muted">{trustNote(me)}</p>
       <p className="muted">{CAPS_NOTE}</p>
     </>
   );

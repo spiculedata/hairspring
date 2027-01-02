@@ -37,11 +37,11 @@ export function limitsText({ kind, budget }: Pick<Target, 'kind' | 'budget'>): s
 export const NO_ABILITIES = 'none of the optional features';
 export const ABILITIES_NOT_KNOWN = 'not known: this server does not have the backend';
 
-/** Empty for a server too old to send them. */
-export function abilitiesText(c: Capabilities | null | undefined): string {
+/** Empty for a server too old to send them. `leaveOut` names those the page says elsewhere. */
+export function abilitiesText(c: Capabilities | null | undefined, leaveOut: readonly (keyof Capabilities)[] = []): string {
   if (c === undefined) return '';
   if (c === null) return ABILITIES_NOT_KNOWN;
-  const has = (Object.keys(ABILITY_LABELS) as (keyof Capabilities)[]).filter((k) => c[k] === true);
+  const has = (Object.keys(ABILITY_LABELS) as (keyof Capabilities)[]).filter((k) => c[k] === true && !leaveOut.includes(k));
   return has.length === 0 ? NO_ABILITIES : has.map((k) => ABILITY_LABELS[k]).join(', ');
 }
 
@@ -67,9 +67,11 @@ export const noReplayText = (backend: string): string =>
 export const noConfirmText = (backend: string): string =>
   `The ${backend} backend has no confirmation checks, so this failure cannot be confirmed here.`;
 
-const OF_A_BRANCH = 'This seed ran from a chosen moment of an earlier trial, so its bundle cannot be';
-/** A finding of a branch has this field in its bundle; its backend refuses to replay or confirm it. */
-const isOfABranch = (bundle: string | undefined): boolean => bundle !== undefined && /^param\.branch_of=/m.test(bundle);
+/** The seed of a branch went on from a moment of an earlier trial. A bundle of an older version does not hold how to get there. */
+const WITHOUT_ITS_WAY =
+  'This seed ran from a chosen moment of an earlier trial, and its bundle is from an older version that did not record how to get there. Run the branch again and use the new finding: this one cannot be';
+const lacksItsWay = (bundle: string | undefined): boolean =>
+  bundle !== undefined && /^param\.branch_of=/m.test(bundle) && !/^param\.branch_way=/m.test(bundle);
 
 export interface Refusals {
   /** Why there is no replay; undefined when there is one, or when that is not known. */
@@ -111,6 +113,6 @@ export function useBranchPoints(targetName: string | undefined): boolean {
 
 export function useRefusals(targetName: string | undefined, bundle?: string): Refusals {
   const targets = usePolling(api.targets, 3_600_000, () => true);
-  if (isOfABranch(bundle)) return { replay: `${OF_A_BRANCH} replayed.`, confirm: `${OF_A_BRANCH} confirmed.` };
+  if (lacksItsWay(bundle)) return { replay: `${WITHOUT_ITS_WAY} replayed.`, confirm: `${WITHOUT_ITS_WAY} confirmed.` };
   return refusalsOf(targets.data?.find((t) => t.name === targetName));
 }

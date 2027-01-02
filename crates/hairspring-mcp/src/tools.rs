@@ -183,11 +183,11 @@ fn explain(f: &FailureDetail) -> String {
     for step in &f.steps {
         s.push_str(&format!("{}. {}\n", step.index + 1, step.label));
     }
-    // The seed of a finding of a branch means something only from the point, so its bundle is refused.
-    let of_a_branch = hairspring_core::bundle::Bundle::decode(&f.bundle)
-        .is_ok_and(|b| b.params.contains_key("branch_of"));
-    s.push_str(match of_a_branch {
-        true => "Its seed ran from a chosen moment of an earlier trial, so its bundle cannot be replayed or confirmed.",
+    // The seed of a finding of a branch means something only from the point. A bundle that does not hold the way there is refused.
+    let lacks_its_way = hairspring_core::bundle::Bundle::decode(&f.bundle)
+        .is_ok_and(|b| b.params.contains_key("branch_of") && !b.params.contains_key("branch_way"));
+    s.push_str(match lacks_its_way {
+        true => "Its seed ran from a chosen moment of an earlier trial, and its bundle is from an older version that did not record how to get there, so it cannot be replayed or confirmed. Run the branch again and use the new finding.",
         false => "Use replay_bundle with the bundle to confirm it still fails after a fix.",
     });
     s
@@ -475,7 +475,7 @@ mod tests {
 
     /// `replay_bundle` refuses a finding of a branch, so its explanation must not send the reader there.
     #[test]
-    fn the_explanation_of_a_finding_of_a_branch_does_not_say_to_replay_it() {
+    fn the_explanation_of_a_finding_of_a_branch_says_to_replay_it_only_when_it_holds_the_way() {
         let finding = |params: &str| {
             let bundle = format!(
                 "hairspring-bundle v2\nseed=201\nbuild=b\ntarget=demo\nbackend=dhyve\n{params}path=\n"
@@ -498,12 +498,14 @@ mod tests {
             ),
             "{own}"
         );
-        let of_a_branch = explain(&finding("param.branch_of=run_a/1\n"));
-        assert!(!of_a_branch.contains("Use replay_bundle"), "{of_a_branch}");
+        let old = explain(&finding("param.branch_of=run_a/1\n"));
+        assert!(!old.contains("Use replay_bundle"), "{old}");
         assert!(
-            of_a_branch.ends_with("cannot be replayed or confirmed."),
-            "{of_a_branch}"
+            old.contains("cannot be replayed or confirmed. Run the branch again"),
+            "{old}"
         );
+        let with_its_way = "param.branch_of=run_a/1\nparam.branch_way=[]\n";
+        assert!(explain(&finding(with_its_way)).contains("Use replay_bundle"));
     }
 
     fn test_engine() -> hairspring_engine::engine::Engine {

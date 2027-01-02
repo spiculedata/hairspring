@@ -42,3 +42,6 @@ table.seeds button.fp-filter { min-height: 24px; line-height: 24px; font-family:
   table.seeds col:nth-child(n+5),
   table.seeds th:nth-child(n+5), table.seeds td:nth-child(n+5) { display: none; }
 }
+.mark-filters { border: 0; margin: 0; padding: 0; min-width: 0; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+.mark-filters legend { padding: 0; font-size: .85rem; color: var(--text-muted); }
+.mark-filters .inline-check { flex-direction: row; align-items: center; gap: .4rem; min-height: 24px; }

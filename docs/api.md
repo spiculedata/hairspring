@@ -340,7 +340,7 @@ $ curl -s -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: appl
 ```
 
 A `run` token gets `{"error":"this endpoint requires the admin role"}` (403). Send `{"trusted":false}` to withdraw
-trust. The Workers page of the web UI shows trust and does not change it.
+trust. On the Workers page of the web UI an administrator can do the same.
 
 ## `GET /api/search?q=...`
 

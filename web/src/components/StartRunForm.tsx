@@ -21,6 +21,7 @@ import {
   WASM_KIND,
 } from '../startRunWording';
 import { runPath } from '../router';
+import { baseBudget, withBase, type Asked } from '../runRequest/filledIn';
 import type { Budget, Run, Target } from '../types';
 import { formatCount, plural } from '../wording';
 
@@ -28,6 +29,8 @@ interface Props {
   readonly targets: readonly Target[];
   /** The target chosen when the form opens; a name that is not in the list is ignored. */
   readonly initialTarget?: string;
+  /** The settings of an earlier run to open with. Read once. */
+  readonly asked?: Asked;
   readonly start: (body: StartRunBody) => Promise<{ run: Pick<Run, 'id'> }>;
   /** Called with the path of the new run's page. */
   readonly onStarted: (path: string) => void;
@@ -79,12 +82,12 @@ function FieldError({ id, message }: { id: string; message: string | undefined }
 }
 
 /** The start-run form: target, search or sweep, an optional seed and time limit and, for a sweep, the number of trials. */
-export function StartRunForm({ targets, initialTarget = '', start, onStarted, access = { canStart: true } }: Props) {
-  const [targetName, setTargetName] = useState(initialTarget);
-  const [mode, setMode] = useState<RunMode>('search');
-  const [seedText, setSeedText] = useState('');
-  const [trialsText, setTrialsText] = useState('');
-  const [secondsText, setSecondsText] = useState('');
+export function StartRunForm({ targets, asked, initialTarget = '', start, onStarted, access = { canStart: true } }: Props) {
+  const [targetName, setTargetName] = useState(asked?.target ?? initialTarget);
+  const [mode, setMode] = useState<RunMode>(asked?.mode ?? 'search');
+  const [seedText, setSeedText] = useState(asked?.seedText ?? '');
+  const [trialsText, setTrialsText] = useState(asked?.trialsText ?? '');
+  const [secondsText, setSecondsText] = useState(asked?.secondsText ?? '');
   const [errors, setErrors] = useState<StartFormErrors>({});
   const [message, setMessage] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -93,12 +96,15 @@ export function StartRunForm({ targets, initialTarget = '', start, onStarted, ac
   const seedInput = useRef<HTMLInputElement>(null);
   const trialsInput = useRef<HTMLInputElement>(null);
   const secondsInput = useRef<HTMLInputElement>(null);
-  const target = targets.find((t) => t.name === targetName) ?? targets[0];
+  const listed = targets.find((t) => t.name === targetName) ?? targets[0];
+  const base = baseBudget(listed?.budget, asked, listed?.name, mode);
+  const target = listed === undefined ? undefined : { ...listed, budget: base };
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (target === undefined || inFlight.current || !access.canStart) return;
-    const built = buildStartRun({ target, mode, seedText, trialsText, secondsText });
+    const fields = buildStartRun({ target, mode, seedText, trialsText, secondsText });
+    const built = withBase(fields, listed?.budget, base);
     setMessage(undefined);
     if (!built.ok) {
       setErrors(built.errors);

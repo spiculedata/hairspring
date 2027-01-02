@@ -5,14 +5,19 @@ import { StartRunForm } from '../components/StartRunForm';
 import { startAccess } from '../me';
 import { useMe } from '../meStore';
 import { navigate, useSearch } from '../router';
+import { FromRun } from '../runRequest/FromRun';
 import { START_INTRO, START_NO_TARGETS } from '../startRunWording';
 import { usePolling } from '../usePolling';
 
-/** The form that starts a search or a sweep. `?target=` in the address chooses the target, when the server lists one of that name. */
+/**
+ * The form that starts a search or a sweep. `?target=` in the address chooses the target, when the server lists one of that name;
+ * `?from=` names a run whose settings are filled in.
+ */
 export function StartPage() {
   const targets = usePolling(api.targets, 60_000);
   const access = startAccess(useMe());
-  const wanted = new URLSearchParams(useSearch()).get('target') ?? undefined;
+  const search = useSearch();
+  const wanted = new URLSearchParams(search).get('target') ?? undefined;
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: 'Start a run' }]} />
@@ -22,7 +27,11 @@ export function StartPage() {
       {targets.data === undefined && targets.error === undefined && <Loading what="targets" />}
       {targets.data?.length === 0 && <p>{START_NO_TARGETS}</p>}
       {targets.data !== undefined && targets.data.length > 0 && (
-        <StartRunForm targets={targets.data} initialTarget={wanted} start={api.startRun} onStarted={navigate} access={access} />
+        <FromRun search={search} targets={targets.data}>
+          {(asked) => (
+            <StartRunForm targets={targets.data ?? []} asked={asked} initialTarget={wanted} start={api.startRun} onStarted={navigate} access={access} />
+          )}
+        </FromRun>
       )}
     </>
   );
