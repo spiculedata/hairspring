@@ -188,7 +188,8 @@ hairspring --config examples/language-fixtures/c/hairspring.toml test at-c-buggy
 
 The default wall-clock budget is 60 seconds, so a sweep of 100 trials may be cut short. `--budget-secs` raises it, up to
 86,400 (one day) for a run on your own machine with `hairspring test`. The sweep ends when that time is used up, whatever
-trials are left. The server, the web page and the MCP server keep their 600-second maximum.
+trials are left. The server, the web page and the MCP server hold a run to 600 seconds, unless
+the server was started with another `--max-run-secs`.
 
 A sweep that ends that way says so on its last lines, in the text and, for `--format json`, on standard error. It says how
 many of the seeds you asked for ran, why it stopped, and which seed to continue from (`--seeds NEXT..END`). The JSON

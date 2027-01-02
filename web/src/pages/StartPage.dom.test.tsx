@@ -40,6 +40,12 @@ describe("Start page: the form follows the caller's role", () => {
     resetMeForTests();
   });
 
+  it('offers the time limit this server gives', async () => {
+    serve(() => json({ ...me('run'), run: { max_wall_secs: 7200 } }));
+    const { container } = render(<StartPage />);
+    await waitFor(() => expect(container.textContent).toContain('Time limit in seconds (1 to 7,200)'));
+  });
+
   it('disables Start run for a read caller and explains why in one line', async () => {
     serve(() => json(me('read')));
     const { container } = render(<StartPage />);

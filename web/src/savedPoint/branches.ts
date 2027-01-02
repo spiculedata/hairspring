@@ -157,11 +157,11 @@ export function buildMoment(input: MomentInput): { readonly at?: PointAt; readon
   return { at: { after_line: { text: input.text, occurrence } }, errors };
 }
 
-export function buildStartBranch(input: BranchFormInput): BranchFormResult {
+export function buildStartBranch(input: BranchFormInput, maxSeconds?: number): BranchFormResult {
   const trial = whole(input.trial, 0);
   const seeds = whole(input.seeds, 1, MAX_BRANCH_SEEDS);
   const moment = buildMoment(input);
-  const options = readOptions(input);
+  const options = readOptions(input, maxSeconds);
   const errors: BranchErrors = { ...moment.errors, ...options.errors };
   if (trial === undefined) errors.trial = 'Give the number of a trial of this run; the first is 0';
   if (seeds === undefined) errors.seeds = 'Seeds must be between 1 and 1,000';

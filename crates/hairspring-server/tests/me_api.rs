@@ -62,12 +62,16 @@ fn get(srv: &RunningServer, path: &str, token: Option<&str>) -> Reply {
 }
 
 fn expected(role: &str, open: bool, read: bool, run: bool, admin: bool) -> Value {
-    json!({
+    let mut body = json!({
         "role": role,
         "open_mode": open,
         "can": { "read": read, "run": run, "admin": admin, "confirm": false },
         "roles": ["read", "run", "admin"],
-    })
+    });
+    if run {
+        body["run"] = json!({ "max_wall_secs": 600 });
+    }
+    body
 }
 
 #[test]

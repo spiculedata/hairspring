@@ -129,7 +129,8 @@ queued --lease--> running --finish_job--> done            (run: passed | inconcl
    \--cancel--> failed (run: cancelled)                    a running job is told to stop at its next progress report
 ```
 
-- A lease lasts `lease_secs`; workers renew it with a heartbeat thread even when a run is silent.
+- A lease lasts `lease_secs`; workers renew it with a heartbeat thread even when a run is silent. A heartbeat also counts as
+  having seen the worker, which for a run of hours is the only sign of it.
 - `finish_job` is one transaction: failure rows, run state, the `finished` event and closing the job. A stale
   worker cannot overwrite a finished or cancelled run.
 - **Trial temporary files.** A trial timeout and Ctrl-C end Hermit with `SIGKILL`, which skips the clean-up Hermit does
@@ -373,9 +374,13 @@ Stored run mode).
   with several targets an error beats a violation, which beats 3. A sweep whose seed count the budget decided stays
   `passed`, exit 0, with the line.
 - **Wall-clock cap.** `Budget::clamp` holds `wall_secs` to 600 for every caller that starts a run through the service
-  (the server, its worker route and the MCP server), which protects a shared worker from being held by one request.
-  `Engine::with_wall_cap_secs` widens it for one engine; only `hairspring test` does, and only to what the person at the
-  keyboard asked for with `--budget-secs` or the target's budget (at most 86,400), since that run is on their own machine.
+  (the server, its worker route and the MCP server), unless the server was started with another limit, which protects a shared worker from being held by one request.
+  `Engine::with_wall_cap_secs` changes it for one engine, to at most 86,400. `hairspring test` does, to what the person at the
+  keyboard asked for with `--budget-secs` or the target's budget, since that run is on their own machine. `hairspring serve
+  --max-run-secs` does for a whole server. The cap is applied when a run is accepted and stored in its job; whoever executes
+  the job (`Engine::for_accepted`) gives it that time, so a worker or a server with another cap does not cut it.
+- **A stop of the server.** A run in progress is finished first if its budget is at most 600 seconds. A longer one is
+  given back to the queue, and its next attempt begins at the first seed.
 - **What the server decides.** The stored `stopped_at_first_failure` flag is false for a sweep, from the run's mode and
   not from the outcome, so its properties have rates. A failed sweep that holds fewer rows than its budget without
   having reached its wall-clock or step limit (what a worker that predates sweeps produces: it ignores the mode and

@@ -80,10 +80,11 @@ describe('the start page opened from a run', () => {
     { name: 'other', kind: 'sim', description: '', budget: { max_steps: 1, max_trials: 2, wall_secs: 3 } },
     { name: 'shop', kind: 'sim', description: '', budget: own, faults: ['cut'] },
   ];
-  function open(answer: Run | number, role = 'run', list: unknown[] = targets) {
+  function open(answer: Run | number, role = 'run', list: unknown[] = targets, limit?: { secs: number; after: Promise<void> }) {
     const bodies: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/me') return json({ role, open_mode: false, can: { read: true, run: role !== 'read', admin: false }, roles: ['read', 'run', 'admin'] });
+      if (url === '/api/me') await limit?.after;
+      if (url === '/api/me') return json({ ...(limit && { run: { max_wall_secs: limit.secs } }), role, open_mode: false, can: { read: true, run: role !== 'read', admin: false }, roles: ['read', 'run', 'admin'] });
       if (url === '/api/targets') return json({ targets: list });
       if (url === '/api/runs/run_1') return typeof answer === 'number' ? json({ error: 'not found' }, answer) : json({ run: answer, failures: [] });
       if (url === '/api/runs' && init?.method === 'POST') {
@@ -118,6 +119,22 @@ describe('the start page opened from a run', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/runs/run_2'));
   });
 
+  it('waits for the time limit of the server, and does not cut a longer one to 600 seconds', async () => {
+    let answer = () => {};
+    const after = new Promise<void>((done) => (answer = done));
+    const bodies = open(run(stored({ range_named: true, budget: { ...own, wall_secs: 5000 } })), 'run', targets, { secs: 7200, after });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/runs/run_1', expect.anything()));
+    // Long enough for the run's answer to be drawn, if it were.
+    await new Promise((done) => setTimeout(done, 50));
+    expect(text()).toContain('the settings of the run');
+    expect(screen.queryByLabelText(/^Time limit/)).toBeNull();
+    answer();
+    expect((await screen.findByLabelText<HTMLInputElement>('Time limit in seconds (1 to 7,200)')).value).toBe('5000');
+    expect(text()).not.toContain('at most.');
+    await press('Start sweep');
+    await waitFor(() => expect(bodies).toMatchObject([{ budget: { wall_secs: 5000 } }]));
+  });
+
   it('sends no limits for a run that had the target’s own', async () => {
     const bodies = open(run(stored({ mode: 'search' })));
     await press('Start run');
@@ -130,6 +147,14 @@ describe('the start page opened from a run', () => {
     expect(text()).toContain('30 trials');
     await press('Start run');
     await waitFor(() => expect(bodies).toEqual([{ target: 'shop', seed: 7, mode: 'search', budget: { max_steps: 50, max_trials: 30, wall_secs: 60 } }]));
+  });
+
+  it('keeps the target’s own time above 600 seconds when the server allows it', async () => {
+    const list = [{ ...targets[1], budget: { ...own, wall_secs: 5000 } }];
+    const bodies = open(run(stored({ mode: 'search', budget: { max_steps: 50, max_trials: 30, wall_secs: 5000 } })), 'run', list, { secs: 7200, after: Promise.resolve() });
+    fireEvent.change(await screen.findByLabelText(/^Time limit/), { target: { value: '' } });
+    await press('Start run');
+    await waitFor(() => expect(bodies).toEqual([{ target: 'shop', seed: 7, mode: 'search', budget: { max_steps: 50, max_trials: 30, wall_secs: 5000 } }]));
   });
 
   it('starts one seed without the faults with a button of its own', async () => {

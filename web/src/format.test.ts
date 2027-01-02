@@ -20,6 +20,9 @@ describe('formatDuration', () => {
     expect(formatDuration(850)).toBe('850 ms');
     expect(formatDuration(12_340)).toBe('12.3 s');
     expect(formatDuration(125_000)).toBe('2m 5s');
+    expect(formatDuration(3_599_000)).toBe('59m 59s');
+    expect(formatDuration(7_384_000)).toBe('2h 3m 4s');
+    expect(formatDuration(86_400_000)).toBe('24h 0m 0s');
   });
 });
 

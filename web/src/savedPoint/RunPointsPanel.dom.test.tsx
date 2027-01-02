@@ -177,6 +177,14 @@ describe('RunPointsPanel', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start the branch' }).disabled).toBe(true);
   });
 
+  it('gives the form the time limit of the server', async () => {
+    vi.mocked(api.me).mockResolvedValue({ role: 'run', open_mode: false, can: { read: true, run: true, admin: false }, roles: ['read', 'run', 'admin'], run: { max_wall_secs: 7200 } });
+    answer(points([]));
+    mount();
+    fireEvent.click(await screen.findByText('Run other seeds from another moment'));
+    expect(await screen.findByLabelText('Time limit in seconds (1 to 7,200, optional)')).toBeTruthy();
+  });
+
   it('shows text of the program as text', async () => {
     answer(points([branch({ line: '<b>x</b>\u202e' })]));
     const { container } = mount();

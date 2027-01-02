@@ -87,6 +87,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `POST /api/failures/{id}/confirm` | `run` | [confirm a failure on the server](#post-apifailuresidconfirm); off unless the server was started with `--max-confirmations` |
 | `GET /api/bundles/{hash}` | `read` | a stored bundle as text |
 | `POST /api/replay` | `run` | [replay a bundle](#post-apireplay) |
+| `GET /api/webhook` | `admin` | [the message sent when a run ends](#get-apiwebhook), and which did not arrive |
 | `GET /api/workers` | `read` (worker ids from `run`) | [the workers and the queue](#get-apiworkers) |
 | `POST /api/workers/{id}/trust` | `admin` | [set whether a worker is trusted](#post-apiworkersidtrust) |
 | `POST /api/worker/register` | `run` | a remote worker registers; the reply holds its secret |
@@ -134,6 +135,7 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   The flags describe the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
+- `budget` is what the target's runs are held to on this server: a longer `wall_secs` in the configuration is shown as the server's own limit.
 - `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's
   usual time in `GET /api/me`. Only the experimental `dhyve` backend does.
 - `dhyve` is there only for a target of the experimental `dhyve` backend: its guest's `memory_mib`, `branch_limit` and
@@ -175,7 +177,7 @@ out when it is not known, or when the trial kept no output.
 read endpoints, so a missing or wrong token gets the same 401. A real reply for a `run` token:
 
 ```json
-{"can":{"admin":false,"confirm":false,"read":true,"run":true},"open_mode":false,"role":"run","roles":["read","run","admin"]}
+{"can":{"admin":false,"confirm":false,"read":true,"run":true},"open_mode":false,"role":"run","roles":["read","run","admin"],"run":{"max_wall_secs":600}}
 ```
 
 - `role` is the caller's role: `read`, `run` or `admin`. `can` spells out what that role allows, and `roles` lists
@@ -185,6 +187,9 @@ read endpoints, so a missing or wrong token gets the same 401. A real reply for 
   which a client should read as `false`. When it is `true` the reply also has `confirm`, with `wall_secs` (the
   budget of one confirmation, in seconds) and `max_running` (how many the server runs at once), for example
   `"confirm":{"max_running":2,"wall_secs":120}`. A server with the setting off says nothing about limits.
+- `run` is present for a caller who may start runs: `"run":{"max_wall_secs":600}` is the longest time limit, in seconds, that
+  a run may be given here (600, or what the operator set with `--max-run-secs`, at most 86,400). A request for more is held
+  to it, not refused. A server that predates the setting has no `run` key and holds every run to 600.
 - `open_mode` is `true` when the server has no API tokens and only accepts same-origin local requests. Every caller is
   then treated as `admin`.
 - `label` is present only when the operator gave the caller's own token a label in the token configuration (see
@@ -277,6 +282,28 @@ server process knows it:
 server's log) and carries `reason`, a fixed sentence. The state is kept in memory, so a restart forgets it; the
 stored checks, which are what counts, come from `GET /api/failures/{id}/checks`. `enabled` is `false` when the server
 was started without `--max-confirmations`. An id that is not a failure id, or an unknown failure, is `404`.
+
+## `GET /api/webhook`
+
+Whether the server sends a message when a run ends, and how that goes. Only an `admin` may ask; others get 403. The setting
+is the operator's and cannot be changed here: see [deploy.md](deploy.md#a-message-when-a-run-ends). Without it the answer is
+`{"on":false}`. With it (an example, not a captured reply):
+
+```json
+{
+  "on": true, "to": "https://hooks.example.com", "runs": "failed",
+  "waiting": 0, "sent": 12, "failed": 1, "dropped": 0, "last_sent_at": 1730000060000,
+  "failures": [
+    { "run_id": "run_…", "at": 1730000000000, "reason": "the receiver answered 503", "attempts": 3 }
+  ]
+}
+```
+
+- `to` is the scheme and host of the address. The rest of it is never shown, because it may hold a key.
+- `runs` is `failed` (runs that failed or ended in an error) or `all`.
+- `sent`, `failed` and `dropped` are counted in memory since the server started. `dropped` messages were never tried: 256
+  were waiting already, or the server was stopping. `failures` holds the last 20 that did not arrive, newest first, each with a fixed
+  reason; nothing of the receiver's answer is kept but its status.
 
 ## `GET /api/workers`
 
@@ -552,7 +579,7 @@ Needs the `run` role. Starts a run and answers `201 Created` with the run, queue
 | `seed` | optional whole number; without it the server picks one |
 | `mode` | optional: `search` (the default; stops at the first confirmed failure) or `sweep` (runs the whole trial budget, continues after a failure and stores every trial; see [Over HTTP and MCP](guides/measure-a-failure-rate.md#over-http-and-mcp)) |
 | `without_faults` | optional, experimental: `true` runs the one `seed` with the target's faults left out and all else as it is. It needs `seed`, takes no `mode`, is refused for a target without faults, and its trial counts in no rate |
-| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, 600 seconds, whoever asks: only `hairspring test` on your own machine accepts a longer `--budget-secs`); an unknown key is a 400. A `max_trials` above 10,000 is held to 10,000, and that is then the number that counts: a sweep that runs all 10,000 has finished. A sweep sent with `max_trials` that ends before its last seed with no failure ends `inconclusive`, not `passed`; without `max_trials` it is `passed` for the seeds it ran. A search is not held to this |
+| `budget` | optional object with `max_steps`, `max_trials` and `wall_secs`. Values are clamped to the server's maxima (50,000,000 steps, 10,000 trials, and 600 seconds unless the server was started with another `--max-run-secs`; `run.max_wall_secs` in `GET /api/me` gives the number); an unknown key is a 400. A `max_trials` above 10,000 is held to 10,000, and that is then the number that counts: a sweep that runs all 10,000 has finished. A sweep sent with `max_trials` that ends before its last seed with no failure ends `inconclusive`, not `passed`; without `max_trials` it is `passed` for the seeds it ran. A search is not held to this |
 
 ```text
 $ curl -s -X POST -H "Authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \

@@ -403,3 +403,20 @@ export interface Coverage {
   downsampled: boolean;
   points: CoveragePoint[];
 }
+
+/** The message that the server sends when a run ends, when the operator set one. */
+export interface WebhookOn {
+  readonly on: true;
+  /** The scheme and the host only. */
+  readonly to: string;
+  /** `failed` or `all`. */
+  readonly runs: string;
+  readonly waiting: number;
+  readonly sent: number;
+  readonly failed: number;
+  readonly dropped: number;
+  readonly last_sent_at: number | null;
+  readonly failures: readonly { readonly run_id: string; readonly at: number; readonly reason: string; readonly attempts: number }[];
+}
+
+export type WebhookStatus = { readonly on: false } | WebhookOn;

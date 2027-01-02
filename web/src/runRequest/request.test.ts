@@ -101,6 +101,15 @@ describe('what the start form is filled in with', () => {
     ]);
   });
 
+  it('goes by the time limit of this server', () => {
+    const r = run(stored({ range_named: true, budget: { ...own, wall_secs: 7200 } }));
+    const request = readRequest(r);
+    if (request === undefined) throw new Error('no request');
+    const target = { name: 'shop', kind: 'sim', description: '', budget: own };
+    expect(filledIn({ run: r, request, target, maxSeconds: 7200 })).toMatchObject({ asked: { secondsText: '7200' }, notes: [] });
+    expect(filledIn({ run: r, request, target, maxSeconds: 3600 })).toMatchObject({ asked: { secondsText: '3600' }, notes: [tooLong(7200, 3600)] });
+  });
+
   it('says when the run had other faults than the target has now', () => {
     const other = 'The run had other faults than this target has now. They cannot be chosen here: the new run gets the target’s own.';
     const faults = { level: 'low', kinds: ['cut'], window_ms: 5000 };
@@ -126,5 +135,17 @@ describe('the budget behind the fields of the form', () => {
     expect(baseBudget(own, asked, 'other', 'search')).toBe(own);
     expect(baseBudget(own, undefined, 'shop', 'search')).toBe(own);
     expect(baseBudget(undefined, asked, 'shop', 'search')).toBeUndefined();
+  });
+
+  it('holds the target’s own time to the limit of this server', () => {
+    const wide: Budget = { ...own, wall_secs: 9000 };
+    expect(baseBudget(wide, asked, 'shop', 'sweep')?.wall_secs).toBe(600);
+    expect(baseBudget(wide, asked, 'shop', 'sweep', 7200)?.wall_secs).toBe(7200);
+  });
+  it('is sent when it is not the target’s own under the limit of this server', () => {
+    const built = { ok: true as const, body: { target: 'shop', mode: 'sweep' as const } };
+    const [hour, twoHours]: Budget[] = [{ ...own, wall_secs: 3600 }, { ...own, wall_secs: 7200 }];
+    expect(withBase(built, hour, twoHours), 'both are 600 on a server with that limit').toBe(built);
+    expect(withBase(built, hour, twoHours, 7200)).toMatchObject({ body: { budget: twoHours } });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { confirmAccess, isMe, startAccess, type Me, type MeState } from './me';
+import { confirmAccess, isMe, longestRunSecs, startAccess, type Me, type MeState } from './me';
 
 const me = (role: Me['role'], open = false): Me => ({
   role,
@@ -30,6 +30,17 @@ describe('isMe', () => {
       { ...me('run'), roles: 'read' },
     ];
     for (const b of bad) expect(isMe(b)).toBe(false);
+  });
+});
+
+describe('longestRunSecs', () => {
+  it('is what the server says', () => {
+    expect(longestRunSecs(ready({ ...me('run'), run: { max_wall_secs: 7200 } }))).toBe(7200);
+  });
+  it('is 600 for a server that does not say, or says it in the wrong shape', () => {
+    expect(longestRunSecs(ready(me('run')))).toBe(600);
+    expect(longestRunSecs({ status: 'loading' })).toBe(600);
+    for (const bad of [0, -1, '7200', null]) expect(longestRunSecs(ready({ ...me('run'), run: { max_wall_secs: bad } } as unknown as Me))).toBe(600);
   });
 });
 

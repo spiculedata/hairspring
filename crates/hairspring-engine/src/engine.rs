@@ -1,6 +1,6 @@
 use crate::backend::{Backend, Progress, ReplayOptions};
 use crate::backend_info::{BackendInfo, TargetService};
-use crate::config::{Config, TargetSpec, PROCESS_BACKENDS};
+use crate::config::{Budget, Config, TargetSpec, LOCAL_WALL_SECS_CAP, PROCESS_BACKENDS};
 use crate::confirm::{
     CheckKind, CheckResult, CheckStatus, ConfirmLimits, ConfirmRequest, ENVIRONMENT_CHANGED_KEY,
     RAN_KEY,
@@ -64,14 +64,22 @@ impl Engine {
         self.wall_cap_secs
     }
 
-    /// Lets runs of this engine be given a wall clock of up to `secs` (at least one). Only for an engine that runs on
-    /// its owner's own machine at their request: a server or an MCP server keeps the default of 600, so that a caller
+    /// Lets runs of this engine be given a wall clock of up to `secs` (at least one). Only at the request of whoever owns
+    /// the machine, on a command line or when starting a server: otherwise the default of 600 stays, so that a caller
     /// that is not the owner cannot hold a worker for longer.
     pub fn with_wall_cap_secs(self, secs: u64) -> Engine {
         Engine {
             wall_cap_secs: secs.max(1),
             ..self
         }
+    }
+
+    /// The engine for a run that a server accepted with `budget`. The limit was applied then, by that server, so the run
+    /// has the time it was given also here, up to [`crate::config::LOCAL_WALL_SECS_CAP`].
+    pub fn for_accepted(&self, budget: Option<Budget>) -> Engine {
+        let given = budget.map_or(0, |b| b.wall_secs.min(LOCAL_WALL_SECS_CAP));
+        self.clone()
+            .with_wall_cap_secs(given.max(self.wall_cap_secs))
     }
 
     pub(crate) fn registry(&self) -> &Registry {

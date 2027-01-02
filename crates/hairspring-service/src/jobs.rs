@@ -7,7 +7,7 @@ use crate::sanitize;
 use crate::types::{JobPayload, LeasedJob, RunDetail, StartRun};
 use crate::{Result, Service, ServiceError};
 use hairspring_engine::backend::Progress;
-use hairspring_engine::config::Budget;
+use hairspring_engine::config::{Budget, MAX_WALL_SECS_CAP};
 use hairspring_engine::engine::{Engine, RunRequest};
 use hairspring_engine::judged::{JudgedBuffer, JudgedSink};
 use hairspring_engine::mode::RunMode;
@@ -47,8 +47,9 @@ type EngineResult =
 enum OnStop<'a> {
     /// Give the job up for another attempt (a server shutting down).
     Requeue,
-    /// The same, but only while the run still waits to be started.
-    RequeueWaiting,
+    /// The same, but a run that was started is given up only when it was given more time than the ordinary limit: a stop
+    /// cannot wait hours for it, and a service manager would kill it anyway.
+    RequeueUnlessShort,
     /// Lease only the job of the run named, and cancel that run (a foreground command interrupted from the terminal).
     Cancel(&'a str),
 }
@@ -177,7 +178,18 @@ impl Service {
         }
     }
 
+    /// A worker's sign of life for the job it holds. A worker that runs one job for hours is heard from only here, so it
+    /// also counts as having been seen (a worker not seen for a day may be removed from the list).
     pub fn heartbeat(&self, job_id: &str, worker_id: &str) -> Result<bool> {
+        let alive = self.renew_lease(job_id, worker_id)?;
+        if alive {
+            // A foreground command holds a job without being in the worker list, which is not an error.
+            let _ = self.store.touch_worker(worker_id, now_ms());
+        }
+        Ok(alive)
+    }
+
+    fn renew_lease(&self, job_id: &str, worker_id: &str) -> Result<bool> {
         Ok(self
             .store
             .heartbeat_job(job_id, worker_id, self.cfg.lease_secs, now_ms())?)
@@ -251,7 +263,7 @@ impl Service {
     pub fn report_job_progress(&self, job_id: &str, worker_id: &str, p: &Progress) -> Result<bool> {
         let job = self.owned_running_job(job_id, worker_id)?;
         self.report_progress(&job.run_id, p)?;
-        self.heartbeat(job_id, worker_id)?;
+        self.renew_lease(job_id, worker_id)?;
         let cancelled = self
             .store
             .get_run(&job.run_id)?
@@ -374,8 +386,11 @@ impl Service {
             FinishOutcome::NotLeased => Err(ServiceError::InvalidRequest(
                 "job is not leased by this worker".to_string(),
             )),
-            FinishOutcome::Applied | FinishOutcome::RunAlreadyFinal => {
+            outcome @ (FinishOutcome::Applied | FinishOutcome::RunAlreadyFinal) => {
                 self.forget_progress(&job.run_id);
+                if outcome == FinishOutcome::Applied {
+                    self.tell_run_ended(&job.run_id, state);
+                }
                 Ok(())
             }
         }
@@ -581,9 +596,13 @@ impl Service {
             kind: "finished",
             payload_json: &payload,
         };
-        self.store
+        let ended = self
+            .store
             .finish_run_as_error(run_id, reason, &event, now)?;
         self.forget_progress(run_id);
+        if ended {
+            self.tell_run_ended(run_id, RunState::Error);
+        }
         Ok(())
     }
 
@@ -610,14 +629,15 @@ impl Service {
     }
 
     /// Like [`Service::execute_next`], for a worker of a server. When `stopping` becomes true, a run that still waits for an
-    /// experiment is not started and goes back to the queue. One that was started is run to its end.
+    /// experiment is not started and goes back to the queue. One that was started is run to its end, unless it was given more
+    /// than [`MAX_WALL_SECS_CAP`] seconds: that one goes back to the queue too, and the next attempt starts it over.
     pub fn execute_next_serving(
         &self,
         engine: &Engine,
         worker_id: &str,
         stopping: &AtomicBool,
     ) -> Result<bool> {
-        self.execute_next_on_stop(engine, worker_id, stopping, OnStop::RequeueWaiting)
+        self.execute_next_on_stop(engine, worker_id, stopping, OnStop::RequeueUnlessShort)
     }
 
     /// Like [`Service::execute_next`], but stops the job (and requeues it) when `stop` becomes true.
@@ -654,7 +674,7 @@ impl Service {
         // A foreground command leases only the job of its own run; a worker leases the oldest of any run.
         let leased = match on_stop {
             OnStop::Cancel(own_run) => self.lease_run(worker_id, own_run)?,
-            OnStop::Requeue | OnStop::RequeueWaiting => self.lease(worker_id)?,
+            OnStop::Requeue | OnStop::RequeueUnlessShort => self.lease(worker_id)?,
         };
         let Some(job) = leased else {
             return Ok(false);
@@ -671,8 +691,10 @@ impl Service {
             without_faults: job.without_faults,
             branch: job.branch.clone(),
         };
+        let engine = &engine.for_accepted(job.budget);
         let abort = Cell::new(Abort::None);
         let started = Cell::new(false);
+        let long = job.budget.is_some_and(|b| b.wall_secs > MAX_WALL_SECS_CAP);
         let done = AtomicBool::new(false);
         let heartbeat_every = Duration::from_millis(
             (self.cfg.lease_secs * 1000 / HEARTBEAT_DIVISOR).max(MIN_HEARTBEAT.as_millis() as u64),
@@ -691,10 +713,10 @@ impl Service {
                 }
             });
             let go_on = || {
-                let may_stop = on_stop != OnStop::RequeueWaiting || !started.get();
+                let may_stop = on_stop != OnStop::RequeueUnlessShort || long || !started.get();
                 if may_stop && stop.load(Ordering::SeqCst) {
                     abort.set(match on_stop {
-                        OnStop::Requeue | OnStop::RequeueWaiting => Abort::Stop,
+                        OnStop::Requeue | OnStop::RequeueUnlessShort => Abort::Stop,
                         OnStop::Cancel(_) => Abort::Cancelled,
                     });
                     return false;
@@ -730,7 +752,7 @@ impl Service {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 engine.run(&req, &mut |p| {
                     // A store that does not answer says nothing about the lease, and the run goes on.
-                    if matches!(self.heartbeat(&job.job_id, worker_id), Ok(false)) {
+                    if matches!(self.renew_lease(&job.job_id, worker_id), Ok(false)) {
                         abort.set(Abort::Lost);
                         return false;
                     }

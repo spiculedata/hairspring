@@ -17,6 +17,8 @@ interface Props {
   /** The address's query string, which can name a run (`?from=`). */
   readonly search: string;
   readonly targets: readonly Target[];
+  /** The longest time limit this server gives a run; undefined until it is known, because the form is filled in only once. */
+  readonly maxSeconds: number | undefined;
   /** The start form, filled in when a run is given. */
   readonly children: (asked: Asked | undefined) => ReactNode;
 }
@@ -35,7 +37,7 @@ function BranchAgain({ run, from }: { run: Run; from: Moment | undefined }) {
   );
 }
 
-function Filled({ run, targets, children }: { run: Run } & Pick<Props, 'targets' | 'children'>) {
+function Filled({ run, targets, maxSeconds, children }: { run: Run; maxSeconds: number } & Pick<Props, 'targets' | 'children'>) {
   const target = targets.find((t) => t.name === run.target);
   const request = readRequest(run);
   if (target === undefined) {
@@ -65,7 +67,7 @@ function Filled({ run, targets, children }: { run: Run } & Pick<Props, 'targets'
       </>
     );
   }
-  const { asked, notes } = filledIn({ run, request, target });
+  const { asked, notes } = filledIn({ run, request, target, maxSeconds });
   return (
     <>
       <p className="filled-in">
@@ -79,9 +81,9 @@ function Filled({ run, targets, children }: { run: Run } & Pick<Props, 'targets'
   );
 }
 
-function Loaded({ id, targets, children }: { id: string } & Pick<Props, 'targets' | 'children'>) {
+function Loaded({ id, targets, maxSeconds, children }: { id: string } & Omit<Props, 'search'>) {
   const detail = usePolling(() => api.run(id), RETRY_MS, () => true);
-  if (detail.data !== undefined) return <Filled run={detail.data.run} targets={targets}>{children}</Filled>;
+  if (detail.data !== undefined && maxSeconds !== undefined) return <Filled run={detail.data.run} targets={targets} maxSeconds={maxSeconds}>{children}</Filled>;
   if (detail.notFound) {
     return (
       <>
@@ -100,7 +102,7 @@ function Loaded({ id, targets, children }: { id: string } & Pick<Props, 'targets
 }
 
 /** Puts the settings of the run that the address names into the start form, or says why they cannot be used. Without one it is only the form. */
-export function FromRun({ search, targets, children }: Props) {
+export function FromRun({ search, targets, maxSeconds, children }: Props) {
   const id = new URLSearchParams(search).get('from') ?? '';
-  return isRunId(id) ? <Loaded key={id} id={id} targets={targets}>{children}</Loaded> : <>{children(undefined)}</>;
+  return isRunId(id) ? <Loaded key={id} id={id} targets={targets} maxSeconds={maxSeconds}>{children}</Loaded> : <>{children(undefined)}</>;
 }

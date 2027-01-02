@@ -304,7 +304,8 @@ stored pass, and checks that did not run are skipped; then the server exits, wit
 get SIGKILL, so keep `TimeoutStopSec` at its default or raise it above your targets' trial timeout, or systemd will
 send SIGKILL first and nothing is stored. The unit was edited for `KillMode=mixed` after `systemd-analyze verify` was
 run on it, and was not run through systemd again; the behaviour of both modes is from systemd's documentation, and was
-checked here only with a test that signals the server and a fake Hermit together.
+checked here only with a test that signals the server and a fake Hermit together. A run that was given more than 600 seconds is
+waited for only until its trial in progress has ended: see [long runs](#runs-of-more-than-ten-minutes).
 
 `/etc/hairspring/tokens` must be owned by the `hairspring` user and readable by nobody else (mode 600), as created in
 [the token section](#3-create-tokens). The server listens on loopback; the worker's `--server` address is the proxy's
@@ -489,6 +490,92 @@ docker compose up --build -d
 - `hairspring --version` inside an image built without the build arguments in the Dockerfile prints `(unknown)` for the
   commit.
 
+## Runs of more than ten minutes
+
+A server holds every run to 600 seconds. `hairspring serve --max-run-secs SECS` sets another limit, up to 86400 (one day).
+Only whoever starts the server can set it: a caller of the API, the MCP endpoint or the web UI is told the limit, and a
+request for more is held to it. A target's own `wall_secs` still applies to a run that names no time limit.
+
+Know this before you raise it:
+
+- **A run keeps one worker for as long as it takes.** Anyone with a `run` token can keep a worker busy for the whole limit,
+  and every worker by starting as many runs. Other runs wait in the queue meanwhile. Give `run` tokens accordingly, or
+  start more workers. Anyone with a `run` token can also cancel a run.
+- **A run that is started again begins at its first seed.** When its worker is lost, a run is given to another worker, at
+  most three times in all; losing the third worker, or stopping its server, ends the run as an error. The new attempt has the whole time limit again, and its trials replace those of the attempt
+  before; only the failures that were already found are kept. So a run of eight hours that loses its worker after seven starts from nothing.
+- **Stopping the server.** A run that was given 600 seconds or less is finished before the server stops, as before. One that
+  was given more goes back to the queue after the trial in progress, and begins again at its first seed when a server or a
+  worker takes it. That counts as one of the three times. Some backends notice the stop only after a group of trials, and
+  a target with a long `trial_timeout_secs` can make that wait long too.
+- A run keeps the time limit it was accepted with, also when the server is started again with a lower one.
+- A worker on another machine must be as new as the server: an older one stops a run after 600 seconds. It keeps the
+  result of a run for a server it cannot reach for as long as the run took, at least two minutes and at most one hour.
+- **A finished result can still be refused.** When the server was away for more than two minutes, it gives the run to the next
+  free worker, also one of its own, and that one begins at the first seed. What the first worker then sends is refused, and
+  its hours of work are lost, except for failures stored before. The same happens when the server was away while the run went on.
+
+## A message when a run ends
+
+The server can send one signed HTTP `POST` to one address of yours when a run ends. It is off unless whoever starts the
+server sets it; no caller of the API can turn it on, change it or see the whole address.
+
+```bash
+openssl rand -hex 32 > /etc/hairspring/webhook-secret      # mode 600, owned by the service user
+export HAIRSPRING_WEBHOOK_URL='https://hooks.example.com/hairspring'
+hairspring serve --webhook-secret-file /etc/hairspring/webhook-secret --public-url https://hairspring.example.com
+```
+
+- `--webhook-url` sets the address too, but other users of the machine can read a command line, so use the environment variable
+  for an address with a key in it. It must be `https://`. `http://` is accepted only for this machine (a loopback address).
+  An address with a user name or password is refused.
+- The secret is needed: at least 16 characters, from the file or from `HAIRSPRING_WEBHOOK_SECRET`. It is never logged or shown.
+- `--webhook-on failed`, the default, sends for runs that failed or ended in an error. `all` sends for every run, cancelled ones
+  included.
+- `--public-url` is the start of the link in the message. The default is the address the server listens on; it is needed
+  when that is `0.0.0.0` or `[::]`.
+
+The message is this and nothing else (an example):
+
+```json
+{"run_id":"run_…","target":"checkout","status":"failed","counts":{"trials":120,"inconclusive":2,"steps":0,"failures":1},"link":"https://hairspring.example.com/runs/run_…"}
+```
+
+`status` is the run's state: `passed`, `inconclusive`, `failed`, `error` or `cancelled`. There is no output of a program in it, no error
+text, no seed and no token; whoever follows the link needs a token as usual.
+
+**Check the signature.** `Hairspring-Timestamp` holds the time of sending, in seconds since 1970, and `Hairspring-Signature` holds `v1=` and
+the HMAC-SHA256, in hex, of the timestamp, a full stop and the body as it was sent. In Python:
+
+```python
+import hashlib, hmac, time
+
+def is_genuine(secret: bytes, timestamp: str, signature: str, body: bytes) -> bool:
+    expected = "v1=" + hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature) and abs(time.time() - int(timestamp)) < 300
+```
+
+The secret is used without spaces or line ends around it, so strip what you read from the file. A message can arrive twice (its
+answer was lost, say), so treat a second one for the same run as the first.
+
+**Delivery.** An answer of 200 to 299 counts as delivered. Each attempt may take 5 seconds. After no answer, or 408, 429 or 500 and above, it is
+tried again after 5 seconds and once more after 30; any other answer is final. A redirect is not followed. Messages are sent one
+after another from a queue of their own, so a slow receiver never holds up or fails a run. What is not delivered is dropped: it is one
+line in the server's log, and an admin sees it on the Workers page and in [`GET /api/webhook`](api.md#get-apiwebhook). The queue is in
+memory, at most 256 runs long. A server that stops tries each waiting message once, for about 5 seconds in all; one
+that is killed sends nothing more. The server that ends
+a run sends its message, so give each server on one database these settings. Runs that end in `hairspring test` send nothing.
+
+**What you must trust.**
+
+- The server sends wherever you point it, also to an address inside your network that it can reach and others cannot. Only
+  someone who can set its flags or its environment can choose that, so protect the unit file and the environment file.
+- The receiver learns the names of your targets, when runs fail and the address of this server. Anyone who can start a run can
+  cause a message, so a `run` token can make the receiver busy.
+- Anyone with the secret can make a message that looks genuine. Act on a message by asking the server, not by what it says.
+- Certificates are checked against the public authorities built into Hairspring, not those of the machine, so a receiver with a private one is
+  refused. An `https://` message goes through the proxy that the server's environment names (`HTTPS_PROXY` and the like), if any.
+
 ## Reference: serve options
 
 From `hairspring serve --help` on a build of `main`:
@@ -504,5 +591,8 @@ From `hairspring serve --help` on a build of `main`:
 | `--max-connections N` | Open connections at once, 1 to 1000000 (default 512). Not in v0.1-RC1 |
 | `--max-replays N` | Replays at once, 1 to 64 (default 2). Not in v0.1-RC1 |
 | `--max-confirmations N` | Confirmations a `run` token may start from the web UI or `POST /api/failures/{id}/confirm`, at once, 0 to 4 (default 0, which turns it off). Each runs a failure's `process` target, or its `compose` target on the experimental [dhyve backend](experimental-dhyve-backend.md) (off by default, not covered by the support matrix), on this server for up to two minutes, and its checks are trusted like the server's own workers'; see [SECURITY.md](../SECURITY.md#known-limitations-read-these). Not in v0.1-RC1 |
+| `--max-run-secs SECS` | Longest time limit a run started through this server may be given, 1 to 86400 (default 600). See [long runs](#runs-of-more-than-ten-minutes). In no release yet |
+| `--webhook-url URL`, `--webhook-secret-file FILE`, `--webhook-on failed\|all` | Send one signed message when a run ends (also `HAIRSPRING_WEBHOOK_URL`, `HAIRSPRING_WEBHOOK_SECRET`). Off by default; see [a message when a run ends](#a-message-when-a-run-ends). In no release yet |
+| `--public-url URL` | Address under which people open this server, for the link in that message. In no release yet |
 | `--organisation NAME` | Name shown in the web UI's top bar (also `HAIRSPRING_ORGANISATION`). Not in v0.1-RC1 |
 | `--trusted-proxy ADDR[,ADDR...]` | Proxies whose `X-Forwarded-For` is read (also `HAIRSPRING_TRUSTED_PROXY`). Not in v0.1-RC1 |

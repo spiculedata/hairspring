@@ -1,7 +1,8 @@
+use super::serve_webhook::{webhook_from, WebhookArgs};
 use crate::ctx::{CmdResult, Ctx};
 use clap::Args;
 use hairspring_mcp::McpServer;
-use hairspring_server::{start, Auth, ServerConfig, TrustedProxies};
+use hairspring_server::{start, Auth, ServerConfig, TrustedProxies, WebhookOn};
 use hairspring_service::Role;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -35,6 +36,14 @@ pub struct ServeArgs {
     /// cap is refused with 429 and `Retry-After`, not queued; a failure has at most one at a time.
     #[arg(long, default_value_t = 0)]
     pub max_confirmations: usize,
+    /// Longest time limit, in seconds, that a run started through this server may be given (1 to 86400); a request for
+    /// more is held to it. A run keeps one worker for as long as it takes, so with a high limit any run token can keep
+    /// every worker busy for that long. When the server stops, a run given more than 600 seconds
+    /// goes back to the queue after the trial in progress, and is started over, at most three times in all.
+    #[arg(long, value_name = "SECS", default_value_t = hairspring_engine::config::MAX_WALL_SECS_CAP)]
+    pub max_run_secs: u64,
+    #[command(flatten)]
+    pub webhook: WebhookArgs,
     /// Experimental: callers with the admin role may run one command, or read one file out, in a copy of a finished
     /// trial's machine (`POST /api/runs/{id}/experiments`; dhyve targets with `branch_points = true`). The command is root
     /// in that machine. Needs tokens and `--workers` above 0. Never beside a dhyve run of these workers, and not
@@ -143,6 +152,9 @@ pub fn run(ctx: &Ctx, args: &ServeArgs, out: &mut dyn Write) -> CmdResult<i32> {
     config.max_connections = args.max_connections;
     config.max_replays = args.max_replays;
     config.max_confirmations = args.max_confirmations;
+    config.max_run_secs = args.max_run_secs;
+    config.webhook = webhook_from(&args.webhook, |name| std::env::var(name).ok())?;
+    let webhook = config.webhook.clone();
     config.allow_exec = args.allow_exec;
     config.organisation = organisation_from(
         args.organisation.as_deref(),
@@ -171,6 +183,17 @@ pub fn run(ctx: &Ctx, args: &ServeArgs, out: &mut dyn Write) -> CmdResult<i32> {
             out,
             "hairspring: confirmation from the browser is on (up to {} at once): any run token can start one, and its checks are trusted",
             args.max_confirmations
+        )?;
+    }
+    if let Some(hook) = webhook {
+        writeln!(
+            out,
+            "hairspring: a signed message goes to {} when a run {}",
+            hook.url.shown(),
+            match hook.on {
+                WebhookOn::Failed => "fails or ends in an error",
+                WebhookOn::All => "ends",
+            }
         )?;
     }
     if args.allow_exec {

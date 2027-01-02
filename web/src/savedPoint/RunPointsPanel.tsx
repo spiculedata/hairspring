@@ -1,7 +1,7 @@
 import { useRef, type RefObject } from 'react';
 import { useSharesStart } from '../abilities';
 import { LoadFailed } from '../components/Notices';
-import { startAccess } from '../me';
+import { longestRunSecs, startAccess } from '../me';
 import { useMe } from '../meStore';
 import { trialFromHash, useHash } from '../router';
 import { usePolling } from '../usePolling';
@@ -18,7 +18,7 @@ const POLL_MS = 5000;
 const settled = (live: boolean, p: RunPoints): boolean => !live && !p.branches.some(isGoingOn);
 
 function Branches({ points, start, broughtFor }: { points: RunPoints; broughtFor: RefObject<string | undefined>; start: React.ComponentProps<typeof StartBranchForm>['start'] }) {
-  const access = startAccess(useMe());
+  const me = useMe();
   const trial = trialFromHash(useHash());
   return (
     <section className="branches" aria-labelledby="branches-title">
@@ -28,7 +28,7 @@ function Branches({ points, start, broughtFor }: { points: RunPoints; broughtFor
       {points.available && (
         <details key={trial} open={trial !== undefined}>
           <summary>{w.FORM_SUMMARY}</summary>
-          <StartBranchForm start={start} access={access} trial={trial} broughtFor={broughtFor} />
+          <StartBranchForm start={start} access={startAccess(me)} maxSeconds={longestRunSecs(me)} trial={trial} broughtFor={broughtFor} />
         </details>
       )}
     </section>

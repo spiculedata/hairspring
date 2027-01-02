@@ -42,4 +42,15 @@ describe('the first seed and the time limit of a branch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start the branch' }));
     await waitFor(() => expect(start).toHaveBeenCalledWith({ trial: 3, at: { after_line: { text: 'ready', occurrence: 1 } }, seeds: 10, first_seed: '500', wall_secs: 60 }));
   });
+
+  it('go by the time limit of this server', async () => {
+    expect(buildStartBranch({ ...input, seconds: '7200' }, 7200)).toMatchObject({ ok: true, body: { wall_secs: 7200 } });
+    expect(buildStartBranch({ ...input, seconds: '7201' }, 7200)).toMatchObject({ ok: false, errors: { seconds: 'The time limit must be between 1 and 7,200 seconds' } });
+    const start = vi.fn().mockResolvedValue({});
+    render(<StartBranchForm start={start} access={{ canStart: true }} maxSeconds={7200} trial="3" broughtFor={{ current: undefined }} />);
+    fireEvent.change(screen.getByLabelText('Text in the line'), { target: { value: 'ready' } });
+    fireEvent.change(screen.getByLabelText('Time limit in seconds (1 to 7,200, optional)'), { target: { value: '5000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start the branch' }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ wall_secs: 5000 })));
+  });
 });

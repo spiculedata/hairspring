@@ -15,6 +15,7 @@ function serve(role: Me['role'], answer: () => Response = () => json({ ok: true 
   const posts: [string, unknown][] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/me') return json({ role, open_mode: false, can: { read: true, run: role !== 'read', admin: role === 'admin' }, roles: ['read', 'run', 'admin'] });
+    if (url === '/api/webhook') return json({ on: false });
     if (url === '/api/workers') {
       const id = role === 'read' ? {} : { id: 'wrk_1' };
       return json({ workers: [{ ...id, name: 'remote-1', registered_at: NOW, last_seen: NOW, state: 'idle', trusted, capabilities: {}, current_jobs: [], leased_jobs: 0 }] });

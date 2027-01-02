@@ -1,7 +1,7 @@
 import { isMe, type Me } from './me';
 import { parseSse, type SseEvent } from './sse';
 import type { StartRunBody, StartWithoutFaults } from './startRun';
-import type { ConfirmStatus, Coverage, FailureChecks, FailureDetail, FailureSummary, PropertyPage, PropertyQuery, ReplayResult, Run, RunDetail, Target, Worker, WorkersOverview } from './types';
+import type { ConfirmStatus, Coverage, FailureChecks, FailureDetail, FailureSummary, PropertyPage, PropertyQuery, ReplayResult, Run, RunDetail, Target, WebhookStatus, Worker, WorkersOverview } from './types';
 
 const TOKEN_KEY = 'hairspring.token';
 
@@ -221,6 +221,8 @@ export const api = {
     if (!Array.isArray(body?.workers)) throw new Error('The server answered, but not with a list of workers.');
     return body;
   },
+  /** Whether a message is sent when a run ends, and how the last ones went. For an admin. */
+  webhook: () => request<WebhookStatus>('/api/webhook'),
 };
 
 /** Streams run events with fetch (EventSource cannot send an Authorization header), those after the event `after` when it is given. */

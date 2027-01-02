@@ -1,10 +1,12 @@
 import { ApiError } from './api';
 import { formatSeedInput } from './format';
 import type { Budget, Target } from './types';
+import { formatCount } from './wording';
 
 /** The limits the server clamps a run's budget to (`Budget::clamp` in hairspring-engine). The form refuses past them. */
 export const MAX_TRIALS = 10_000;
 export const MAX_STEPS = 50_000_000;
+/** The time limit of a server that does not say its own (`longestRunSecs`), and of one that was started without another. */
 export const MAX_WALL_SECS = 600;
 
 export type RunMode = 'search' | 'sweep';
@@ -33,6 +35,8 @@ export interface StartFormInput {
   /** Only read for a sweep. */
   readonly trialsText: string;
   readonly secondsText: string;
+  /** The longest time limit this server gives a run. */
+  readonly maxSeconds?: number;
 }
 
 export interface StartFormErrors {
@@ -46,7 +50,7 @@ export type StartFormResult = { readonly ok: true; readonly body: StartRunBody }
 export const TRIALS_NOT_WHOLE = 'Trials must be a whole number';
 export const TRIALS_OUT_OF_RANGE = 'Trials must be between 1 and 10,000';
 export const SECONDS_NOT_WHOLE = 'The time limit must be a whole number of seconds';
-export const SECONDS_OUT_OF_RANGE = `The time limit must be between 1 and ${MAX_WALL_SECS} seconds`;
+export const secondsOutOfRange = (max: number): string => `The time limit must be between 1 and ${formatCount(max)} seconds`;
 
 type LimitParse = { readonly ok: true; readonly value: number | undefined } | { readonly ok: false; readonly message: string };
 
@@ -59,7 +63,7 @@ function parseLimit(text: string, max: number, notWhole: string, outOfRange: str
 }
 
 const parseTrials = (text: string): LimitParse => parseLimit(text, MAX_TRIALS, TRIALS_NOT_WHOLE, TRIALS_OUT_OF_RANGE);
-export const parseSeconds = (text: string): LimitParse => parseLimit(text, MAX_WALL_SECS, SECONDS_NOT_WHOLE, SECONDS_OUT_OF_RANGE);
+export const parseSeconds = (text: string, max: number = MAX_WALL_SECS): LimitParse => parseLimit(text, max, SECONDS_NOT_WHOLE, secondsOutOfRange(max));
 
 /** The seeds a sweep of `trials` runs from the seed as typed; undefined when either is not known. */
 export function seedRangeText(seedText: string, trials: number | undefined): string | undefined {
@@ -71,12 +75,12 @@ export function seedRangeText(seedText: string, trials: number | undefined): str
 }
 
 /** The budget the server will hold a run to (none when the server did not send the target's): the target's, with the chosen trials for a sweep and the chosen time limit, within the server's caps. */
-export function enforcedBudget(budget: Budget | undefined, mode: RunMode, trials?: number, seconds?: number): Budget | undefined {
+export function enforcedBudget(budget: Budget | undefined, mode: RunMode, trials?: number, seconds?: number, maxSeconds: number = MAX_WALL_SECS): Budget | undefined {
   if (budget === undefined) return undefined;
   return {
     max_steps: Math.min(budget.max_steps, MAX_STEPS),
     max_trials: Math.min(mode === 'sweep' && trials !== undefined ? trials : budget.max_trials, MAX_TRIALS),
-    wall_secs: Math.min(seconds ?? budget.wall_secs, MAX_WALL_SECS),
+    wall_secs: Math.min(seconds ?? budget.wall_secs, maxSeconds),
   };
 }
 
@@ -86,10 +90,10 @@ export function enforcedBudget(budget: Budget | undefined, mode: RunMode, trials
  * missing field with its default, so sending trials alone would change the steps and seconds too. A target the server
  * sent without a budget gets none from the form either.
  */
-export function buildStartRun({ target, mode, seedText, trialsText, secondsText }: StartFormInput): StartFormResult {
+export function buildStartRun({ target, mode, seedText, trialsText, secondsText, maxSeconds }: StartFormInput): StartFormResult {
   const seed = formatSeedInput(seedText);
   const trials = mode === 'sweep' ? parseTrials(trialsText) : ({ ok: true, value: undefined } as const);
-  const seconds = parseSeconds(secondsText);
+  const seconds = parseSeconds(secondsText, maxSeconds);
   if (!seed.ok || !trials.ok || !seconds.ok) {
     return {
       ok: false,

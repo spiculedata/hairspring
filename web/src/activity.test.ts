@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeEvent } from './activity';
+import { describeEvent, withEvent } from './activity';
 
 const ev = (event: string, data: string) => ({ id: '1', event, data });
 
@@ -45,5 +45,14 @@ describe('describeEvent', () => {
   it('leaves a long value whole, for the text component to cut once with its own marker', () => {
     const d = describeEvent(ev('progress', JSON.stringify({ message: 'x'.repeat(5000) })));
     expect(d.facts[0][1]).toBe('x'.repeat(5000));
+  });
+});
+
+describe('withEvent', () => {
+  it('counts how often the run was started, beyond the lines that are kept', () => {
+    const progress = Array.from({ length: 300 }, () => ev('progress', '{"trials":0,"message":"x"}'));
+    const all = [ev('started', '{}'), ...progress, ev('started', '{}'), ...progress];
+    expect(all.reduce(withEvent, { lines: [] }).starts).toBe(2);
+    expect(withEvent({ lines: [] }, ev('progress', '{}')).starts).toBeUndefined();
   });
 });

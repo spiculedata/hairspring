@@ -2,7 +2,7 @@ import { api } from '../api';
 import { Crumbs } from '../components/Crumbs';
 import { LoadFailed, Loading } from '../components/Notices';
 import { StartRunForm } from '../components/StartRunForm';
-import { startAccess } from '../me';
+import { longestRunSecs, startAccess } from '../me';
 import { useMe } from '../meStore';
 import { navigate, useSearch } from '../router';
 import { FromRun } from '../runRequest/FromRun';
@@ -15,7 +15,8 @@ import { usePolling } from '../usePolling';
  */
 export function StartPage() {
   const targets = usePolling(api.targets, 60_000);
-  const access = startAccess(useMe());
+  const me = useMe();
+  const maxSeconds = longestRunSecs(me);
   const search = useSearch();
   const wanted = new URLSearchParams(search).get('target') ?? undefined;
   return (
@@ -27,9 +28,9 @@ export function StartPage() {
       {targets.data === undefined && targets.error === undefined && <Loading what="targets" />}
       {targets.data?.length === 0 && <p>{START_NO_TARGETS}</p>}
       {targets.data !== undefined && targets.data.length > 0 && (
-        <FromRun search={search} targets={targets.data}>
+        <FromRun search={search} targets={targets.data} maxSeconds={me.status === 'loading' ? undefined : maxSeconds}>
           {(asked) => (
-            <StartRunForm targets={targets.data ?? []} asked={asked} initialTarget={wanted} start={api.startRun} onStarted={navigate} access={access} />
+            <StartRunForm targets={targets.data ?? []} asked={asked} initialTarget={wanted} start={api.startRun} onStarted={navigate} access={startAccess(me)} maxSeconds={maxSeconds} />
           )}
         </FromRun>
       )}

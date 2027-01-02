@@ -294,6 +294,10 @@ Home and End move between the tabs and select the one reached; Tab then moves in
 has an address of its own, `/runs/<run id>/seeds`, which also holds its filters; `?tab=seeds` leads there too. The selected tab is marked by a bold label and a thicker
 underline as well as by colour, and on a phone the tab row scrolls sideways instead of wrapping.
 
+While a run goes on, its page also says how long ago it was first started and what its time limit is. A run whose worker was
+lost, or whose server stopped, may be started again: the page then says how many times it was started, and that it began again
+at its first seed.
+
 **Where the seeds start**, on the Seeds and trials tab, draws the saved point of a run on the dhyve backend
 (experimental, not covered by the support matrix, no results published) and a line from it to each seed, with the seed's
 result in words, by a mark and by colour. Each seed links to its trial. A run of more than 40 trials has one line for
@@ -472,6 +476,9 @@ Under the charts, **Show as a table** lists the same points as figures.
 
 ## The Workers page
 
+For an admin, the Workers page ends with the messages the server sends when a run ends
+([deploy.md](deploy.md#a-message-when-a-run-ends)): whether they are on, to which host, how many arrived and the last that did not.
+
 The Workers page (the address `/workers`) reads [`GET /api/workers`](api.md#get-apiworkers) and shows what
 the server sends, and nothing else. It needs the `read` role. Above the table it says how many jobs are waiting for a
 worker and how many are held by workers. Each row of the table is one worker:
@@ -593,8 +600,10 @@ be stated for the trials it ran; a sweep with no failure says only that those tr
   for a simulation (`sim`) target, its step budget, or for a WebAssembly (`wasm`) target the instructions that one trial may run. A sweep can take a long time. It is bounded by those budgets,
   and a cancel, or three host failures in a row, ends it early.
 - A sweep takes an optional number of trials, from 1 to 10,000 (the server clamps larger values to 10,000). The form
-  sends it inside the target's whole budget, so the target's steps and seconds are unchanged. It cannot change the
-  step or wall-clock budget.
+  sends it inside the target's whole budget, so the target's steps and seconds are unchanged. It does not change the
+  step budget.
+- A time limit is optional too, from 1 second to the longest this server gives a run: 600, unless whoever started it set
+  another with `--max-run-secs`. The form says the number.
 - A sweep for which you give a number of trials or a time limit, and which ends before its last trial with no failure, is
   `inconclusive`, not passed. A time limit alone counts too, because the form then sends the target's number of trials with it.
   With both boxes empty, such a sweep is passed for the trials it ran.
