@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readSource } from '../readSource';
 import * as wording from './workersWording';
 
-const FILES = ['workers/WorkersPage.tsx', 'workers/workersModel.ts', 'workers/workersWording.ts', 'workers/workers.css'];
+const FILES = ['workers/WorkersPage.tsx', 'workers/workersModel.ts', 'workers/workersWording.ts', 'workers/workers.css', 'workers/WebhookStatus.tsx', 'workers/webhookWording.ts'];
 
 describe('the Workers page source', () => {
   it('polls through the shared loop and never starts a timer of its own', () => {

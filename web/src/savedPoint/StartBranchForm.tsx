@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { Access } from '../me';
-import { startErrorText } from '../startRun';
+import { MAX_WALL_SECS, startErrorText } from '../startRun';
 import { buildStartBranch, type BranchErrors, type BranchField, type BranchFormInput, type StartBranchBody } from './branches';
-import { FIRST_SEED_HINT, FIRST_SEED_LABEL, NO_OPTIONS, SECONDS_HINT, SECONDS_LABEL } from './branchOptions';
+import { FIRST_SEED_HINT, FIRST_SEED_LABEL, NO_OPTIONS, SECONDS_HINT, secondsLabel } from './branchOptions';
 import * as w from './branchWording';
 import { holdInView } from './holdInView';
 
@@ -11,6 +11,8 @@ const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1
 interface Props {
   readonly start: (body: StartBranchBody) => Promise<unknown>;
   readonly access: Access;
+  /** The longest time limit the server gives a run. */
+  readonly maxSeconds?: number;
   /** The trial to start with, when the reader came from its page. */
   readonly trial?: string;
   /** The trial for which the reader was already brought to the form. Kept by the caller, because this form is made anew when a run ends. */
@@ -18,7 +20,7 @@ interface Props {
 }
 
 /** Starts a branch. What it starts is shown in the list above it, so the page does not change. */
-export function StartBranchForm({ start, access, trial = '', broughtFor }: Props) {
+export function StartBranchForm({ start, access, maxSeconds = MAX_WALL_SECS, trial = '', broughtFor }: Props) {
   const id = useId();
   const [input, setInput] = useState({ ...EMPTY, trial });
   const [errors, setErrors] = useState<BranchErrors>({});
@@ -32,7 +34,7 @@ export function StartBranchForm({ start, access, trial = '', broughtFor }: Props
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (inFlight.current || !access.canStart) return;
-    const built = buildStartBranch(input);
+    const built = buildStartBranch(input, maxSeconds);
     setMessage(undefined);
     setErrors(built.ok ? {} : built.errors);
     if (!built.ok) {
@@ -109,7 +111,7 @@ export function StartBranchForm({ start, access, trial = '', broughtFor }: Props
       )}
       {field('seeds', w.SEEDS_LABEL)}
       {field('firstSeed', FIRST_SEED_LABEL, true, FIRST_SEED_HINT)}
-      {field('seconds', SECONDS_LABEL, true, SECONDS_HINT)}
+      {field('seconds', secondsLabel(maxSeconds), true, SECONDS_HINT)}
       <p className="start-explain muted">{w.PROGRAM_SEED_NOTE}</p>
       <div className="row">
         <button type="submit" className="secondary" disabled={pending || !access.canStart} aria-describedby={access.note === undefined ? undefined : `${id}-access`}>

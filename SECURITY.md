@@ -80,6 +80,12 @@ agents.
   tool error (MCP) at once. A replay that is running keeps its slot until the target finishes, even if the client
   disconnects, so a `run` token can keep the replay slots busy for the length of the target's own timeouts; other
   endpoints are unaffected.
+- A run keeps one worker for up to its time limit, and any `run` token can start runs. By default the limit is 600
+  seconds. `--max-run-secs` raises it to at most one day, and then a `run` token can keep every worker busy for that long.
+- The message sent when a run ends (`--webhook-url`, off by default) is a request the server makes to an address the operator
+  chose, which may be one that only the server can reach. Callers cannot set or read the address, but anyone who can start a run can cause a
+  message. It is signed, holds no program output, and is not sent over plain http except to the same machine. See "A message when a
+  run ends" in [docs/deploy.md](docs/deploy.md#a-message-when-a-run-ends).
 - **Confirming from the browser (`--max-confirmations`, off by default) lets any `run` token move a claim either way,
   and spends the server's machine time.** A confirmation runs the failure's `process` target on the server, up to
   3 reruns and a replay within 120 seconds, and the server records the checks as its own trusted runner, the same as

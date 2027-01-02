@@ -21,6 +21,7 @@ mod run_on;
 pub mod search_output;
 mod search_output_text;
 pub mod serve;
+mod serve_webhook;
 mod sweep_note;
 pub mod targets;
 pub mod test;

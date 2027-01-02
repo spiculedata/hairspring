@@ -120,7 +120,7 @@ fn may_see_organisation(
 /// Who the caller is and what they may do, so a client can hide or explain actions instead of guessing from a 403.
 /// It carries the role name and what that role allows, whether the server is in open mode, the operator's label for
 /// the caller's own token when it has one, whether the caller may start a confirmation (`can.confirm`, with what one
-/// costs under `confirm`), and nothing that identifies or could stand in for the token.
+/// costs under `confirm`), the longest a run may be given (`run.max_wall_secs`, for a caller who may start one), and nothing that identifies or could stand in for the token.
 pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
     let can = |needed: Role| caller.role.allows(needed);
     let can_confirm = s.confirms.enabled() && can(Role::Run);
@@ -135,6 +135,9 @@ pub async fn me(State(s): State<AppState>, caller: Caller) -> Json<Value> {
         },
         "roles": [Role::Read.as_str(), Role::Run.as_str(), Role::Admin.as_str()],
     });
+    if can(Role::Run) {
+        body["run"] = json!({ "max_wall_secs": s.engine.wall_cap_secs() });
+    }
     if can_confirm {
         body["confirm"] = crate::confirm_api::limits_for_me(&s.confirms);
     }

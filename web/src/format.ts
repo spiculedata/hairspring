@@ -26,7 +26,8 @@ export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   const secs = Math.round(ms / 1000);
-  return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  const minutes = `${Math.floor((secs % 3600) / 60)}m ${secs % 60}s`;
+  return secs < 3600 ? minutes : `${Math.floor(secs / 3600)}h ${minutes}`;
 }
 
 export type SeedParse = { ok: true; value: number | undefined } | { ok: false; message: string };

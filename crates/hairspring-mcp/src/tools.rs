@@ -37,7 +37,7 @@ const TOOLS: &[Tool] = &[
                     "target": { "type": "string", "description": "Target name from list_targets" },
                     "seed": { "type": "integer", "minimum": 0, "description": "Exploration seed; omit for a random one (recorded in the run)" },
                     "max_steps": { "type": "integer", "minimum": 1, "description": "Step budget override" },
-                    "wall_secs": { "type": "integer", "minimum": 1, "description": "Wall-clock budget override, in seconds; values above 600 are held to 600 here" },
+                    "wall_secs": { "type": "integer", "minimum": 1, "description": "Wall-clock budget override, in seconds; values above WALL_CAP are held to WALL_CAP here" },
                     "mode": { "type": "string", "enum": ["search", "sweep"], "description": "search (default) stops at the first confirmed failure; sweep runs the whole trial budget past every failure and stores every trial, so a rate with an interval can be stated. The summary comes back as `sweep` once the run is over. A simulation target's trial is one exploration round and rounds share max_steps, so with default budgets a simulation sweep runs few trials: raise max_steps" },
                     "max_trials": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Trial budget override (a sweep runs this many trials unless its step or wall-clock budget ends first; a sweep given this number that ends before its last trial with no failure is inconclusive, not passed)" },
                     "wait": { "type": "boolean", "description": "Wait for completion (default false; always true in local stdio mode)" },
@@ -73,8 +73,22 @@ const TOOLS: &[Tool] = &[
     Tool { name: "cancel_run", role: Role::Run, description: "Cancel a queued or running run.", schema: || obj(json!({ "run_id": { "type": "string" } }), &["run_id"]) },
 ];
 
-pub fn list() -> Value {
-    let tools: Vec<Value> = TOOLS.iter().map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": (t.schema)() })).collect();
+/// Stands in a tool's text for the longest time limit a run may have here.
+const WALL_CAP: &str = "WALL_CAP";
+
+/// The tools, for a server that holds runs to `wall_cap_secs`.
+pub fn list(wall_cap_secs: u64) -> Value {
+    let tools: Vec<Value> = TOOLS
+        .iter()
+        .map(|t| {
+            let mut schema = (t.schema)();
+            let said = &mut schema["properties"]["wall_secs"]["description"];
+            if let Some(text) = said.as_str() {
+                *said = json!(text.replace(WALL_CAP, &wall_cap_secs.to_string()));
+            }
+            json!({ "name": t.name, "description": t.description, "inputSchema": schema })
+        })
+        .collect();
     json!({ "tools": tools })
 }
 

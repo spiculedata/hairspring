@@ -8,7 +8,7 @@ import { UpdatedAt } from '../components/UpdatedAt';
 import { formatDuration } from '../format';
 import { Term } from '../glossary/Term';
 import { comparePath, failurePath, trialPath } from '../router';
-import { ranWithoutFaults } from '../runConfig';
+import { ranWithoutFaults, timeLimitSecs } from '../runConfig';
 import { BranchOf } from '../runRequest/MomentText';
 import { readRequest } from '../runRequest/request';
 import { SIMULATION_BACKEND } from '../startRunWording';
@@ -30,6 +30,17 @@ function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
   );
 }
 
+/** How long a run that is going on has taken, and what it may take. The page reads the run again every second. */
+function timeSoFar(run: Run, now: number): string | undefined {
+  if (run.started_at === null || run.finished_at !== null) return undefined;
+  const limit = timeLimitSecs(run);
+  const soFar = `${formatDuration(Math.max(0, Math.floor((now - run.started_at) / 1000)) * 1000)} since it was first started`;
+  return limit === undefined ? soFar : `${soFar}; time limit ${formatDuration(limit * 1000)}`;
+}
+
+export const startedAgain = (starts: number): string =>
+  `${starts} times. Its worker was lost or its server stopped, so it began again at its first seed, with its whole time limit`;
+
 interface HeaderProps {
   readonly run: Run;
   readonly completion: RunCompletion | undefined;
@@ -37,6 +48,8 @@ interface HeaderProps {
   /** What the run is doing before its first trial; shown until then. */
   readonly setUp: string | undefined;
   readonly updatedAt: number | undefined;
+  /** How many times the run was started, as far as its events say. */
+  readonly starts?: number;
 }
 
 /** How far the run is. Only a simulation has steps of its own; for every other backend they are the trials again. */
@@ -48,7 +61,8 @@ function progressText(run: Run, live: boolean): string {
 }
 
 /** Which run this is and how it stands: the trail, the title with its state, and one row of facts. The same on every tab. */
-export function RunHeader({ run, completion, inputId, setUp, updatedAt }: HeaderProps) {
+export function RunHeader({ run, completion, inputId, setUp, updatedAt, starts = 1 }: HeaderProps) {
+  const time = timeSoFar(run, updatedAt ?? Date.now());
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: run.target }]} />
@@ -63,6 +77,8 @@ export function RunHeader({ run, completion, inputId, setUp, updatedAt }: Header
         {ranWithoutFaults(run) && <Fact term="Faults">{FAULTS_LEFT_OUT}</Fact>}
         {inputId !== undefined && <Fact term={<Term term="input-id">Input id</Term>}><code>{inputId}</code></Fact>}
         <Fact term="Progress">{progressText(run, LIVE.has(run.state))}</Fact>
+        {time !== undefined && <Fact term="Time">{time}</Fact>}
+        {starts > 1 && <Fact term="Started">{startedAgain(starts)}</Fact>}
         {setUp !== undefined && <Fact term="Now"><GuestText text={setUp} max={SET_UP_CHARS} expandable={false} /></Fact>}
         <Fact term="Created"><TimeStamp ms={run.created_at} /></Fact>
       </dl>

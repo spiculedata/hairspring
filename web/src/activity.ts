@@ -53,6 +53,8 @@ export interface RunActivity {
   readonly setUp?: string;
   /** The id of the input the run executes, for a backend that gives one. */
   readonly inputId?: string;
+  /** How many times the run was started: more than once when its worker was lost or its server stopped. */
+  readonly starts?: number;
 }
 
 const MAX_LOG_LINES = 200;
@@ -63,11 +65,12 @@ const INPUT_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 export function withEvent(a: RunActivity, e: SseEvent): RunActivity {
   const lines = [...a.lines, e].slice(-MAX_LOG_LINES);
   // A run can be started again, by another worker and on another input: what the last attempt said no longer holds.
-  if (e.event === 'started') return { lines };
+  if (e.event === 'started') return { lines, starts: (a.starts ?? 0) + 1 };
   const fields = e.event === 'progress' ? parseObject(e.data) : undefined;
   if (fields === undefined) return { ...a, lines };
   const { message, trials, input_id: id } = fields;
   return {
+    ...a,
     lines,
     setUp: trials === 0 && typeof message === 'string' && message !== '' ? message : undefined,
     inputId: typeof id === 'string' && INPUT_ID.test(id) ? id : a.inputId,

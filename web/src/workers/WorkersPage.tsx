@@ -10,6 +10,7 @@ import type { Worker } from '../types';
 import { usePolling } from '../usePolling';
 import { TrustControl } from './TrustControl';
 import { trustNote } from './trustWording';
+import { WebhookStatus } from './WebhookStatus';
 import { capabilityLines, hiddenIdNote, holdingReported, idColumnShown, jobsSummary } from './workersModel';
 import {
   attemptsText,
@@ -135,6 +136,7 @@ export function WorkersPage() {
       <p className="muted">{STATE_NOTE}</p>
       <p className="muted">{trustNote(me)}</p>
       <p className="muted">{CAPS_NOTE}</p>
+      {me.status === 'ready' && me.me.can.admin && <WebhookStatus />}
     </>
   );
 }

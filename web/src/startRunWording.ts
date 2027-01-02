@@ -1,3 +1,5 @@
+import { formatCount } from './wording';
+
 /**
  * What the start-run form says. The sentences about search and sweep are the repository's own (docs/architecture.md,
  * "Sweep mode", and the quickstart): a search ends at its first confirmed failure and has no rate; a sweep runs every
@@ -30,7 +32,7 @@ export const SEED_HINT = 'A seed is a number that decides what varies in a trial
 export const FAULTS_LEAD = 'Faults in its trials:';
 export const BUDGET_HEADING = 'Budget the server will enforce';
 export const TRIALS_LABEL = 'Trials (1 to 10,000)';
-export const SECONDS_LABEL = 'Time limit in seconds (1 to 600)';
+export const secondsLabel = (max: number): string => `Time limit in seconds (1 to ${formatCount(max)})`;
 export const TRIALS_PLACEHOLDER = "the target's own";
 export const START_RUN = 'Start run';
 export const START_SWEEP = 'Start sweep';

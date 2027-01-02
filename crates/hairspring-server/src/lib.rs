@@ -19,12 +19,14 @@ mod report_api;
 mod sse;
 mod token_label;
 mod ui;
+mod webhook;
 mod worker_api;
 
 pub use auth::Auth;
 pub use client_addr::TrustedProxies;
 pub use confirm_api::MAX_MAX_CONFIRMATIONS;
 pub use organisation::{parse_organisation, MAX_ORGANISATION_CHARS};
+pub use webhook::{PublicUrl, Webhook, WebhookOn, WebhookSecret, WebhookUrl, MIN_SECRET_CHARS};
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
@@ -34,6 +36,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use confirm_api::Confirmations;
 use experiment_api::Experiments;
+use hairspring_engine::config::{LOCAL_WALL_SECS_CAP, MAX_WALL_SECS_CAP};
 use hairspring_engine::engine::Engine;
 use hairspring_mcp::{McpServer, ReplaySlots, DEFAULT_MAX_REPLAYS};
 use hairspring_service::Service;
@@ -109,6 +112,11 @@ pub struct ServerConfig {
     /// A confirmation runs target code on this server for up to two minutes, so one beyond the cap is refused with
     /// 429 and `Retry-After` rather than queued, and a failure has at most one at a time.
     pub max_confirmations: usize,
+    /// Longest wall clock, in seconds, that a run started through this server may be given: 600 unless set, and at most
+    /// [`LOCAL_WALL_SECS_CAP`]. A request for more is held to it. A run holds one worker for as long as it takes.
+    pub max_run_secs: u64,
+    /// A signed message to one address when a run ends; `None`, the default, sends nothing.
+    pub webhook: Option<Webhook>,
     /// Experimental, off by default: callers with the admin role may run one command, or read one file out, in a copy of a stored
     /// trial's machine (`POST /api/runs/{id}/experiments`). It needs tokens, and [`ServerConfig::embedded_workers`] above 0: nothing
     /// of it is ever given to a remote worker.
@@ -141,6 +149,8 @@ impl ServerConfig {
             max_connections: DEFAULT_MAX_CONNECTIONS,
             max_replays: DEFAULT_MAX_REPLAYS,
             max_confirmations: 0,
+            max_run_secs: MAX_WALL_SECS_CAP,
+            webhook: None,
             allow_exec: false,
             handle_ctrl_c: false,
             organisation: None,
@@ -171,6 +181,11 @@ impl ServerConfig {
             return Err(invalid(
                 "the confirmation cap must be between 0 (off) and 4",
             ));
+        }
+        if !(1..=LOCAL_WALL_SECS_CAP).contains(&self.max_run_secs) {
+            return Err(invalid(&format!(
+                "the time limit of a run must be between 1 and {LOCAL_WALL_SECS_CAP} seconds"
+            )));
         }
         if self.allow_exec && self.auth.is_open() {
             return Err(invalid(experiment_api::NEEDS_TOKENS));
@@ -209,6 +224,8 @@ pub struct AppState {
     pub confirms: Confirmations,
     /// Commands in copies of trials' machines: whether they are allowed, the one that runs and the answers kept.
     pub experiments: Experiments,
+    /// Sends the message when a run ends, when the operator set one.
+    webhook: Option<Arc<webhook::Sender>>,
     /// Searches of kept output running now.
     pub output_searches: Arc<output_api::SearchSlots>,
     /// Time allowed for reading a request body.
@@ -250,6 +267,7 @@ pub struct RunningServer {
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
+    webhook: Option<webhook::Sending>,
 }
 
 impl RunningServer {
@@ -279,6 +297,10 @@ impl RunningServer {
         }
         for w in self.workers.drain(..) {
             let _ = w.join();
+        }
+        // After the workers, which may have ended a run just now.
+        if let Some(sending) = self.webhook.take() {
+            sending.stop();
         }
     }
 }
@@ -467,6 +489,7 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/bundles/{hash}", get(api::get_bundle))
         .route("/api/replay", post(api::replay))
+        .route("/api/webhook", get(webhook::status))
         .route("/api/workers", get(api::workers))
         .route("/api/workers/{id}/trust", post(api::set_worker_trust))
         .route("/api/worker/register", post(worker_api::register))
@@ -559,9 +582,11 @@ fn spawn_workers(
 /// Binds the listener and starts serving on a background thread.
 pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<RunningServer> {
     config.validate()?;
+    let engine = engine.with_wall_cap_secs(config.max_run_secs);
     let listener = std::net::TcpListener::bind(config.addr)?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
+    let (svc, webhook) = webhook::begin(config.webhook.clone(), addr, svc)?;
     let stopping = Arc::new(AtomicBool::new(false));
     let replays = ReplaySlots::new(config.max_replays);
     let state = AppState {
@@ -583,6 +608,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         replays,
         confirms: Confirmations::new(config.max_confirmations),
         experiments: Experiments::new(config.allow_exec, config.embedded_workers),
+        webhook: webhook.as_ref().map(|w| w.sender.clone()),
         output_searches: Arc::new(output_api::SearchSlots::default()),
         body_read_timeout: config.body_read_timeout,
         organisation: config.organisation_name()?,
@@ -645,6 +671,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         stopping,
         thread: Some(thread),
         workers,
+        webhook,
     })
 }
 
@@ -683,6 +710,7 @@ mod tests {
             replays: ReplaySlots::new(1),
             confirms: Confirmations::new(0),
             experiments: Experiments::new(false, 0),
+            webhook: None,
             body_read_timeout: Duration::from_secs(5),
             organisation: None,
             trusted_proxies: Arc::new(TrustedProxies::default()),

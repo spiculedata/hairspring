@@ -131,6 +131,22 @@ describe('the time limit', () => {
   });
 });
 
+describe('the time limit of a server that was started with another', () => {
+  it('is accepted up to that limit and refused past it', () => {
+    expect(buildStartRun(input({ secondsText: '7200', maxSeconds: 7200 }))).toMatchObject({ ok: true, body: { budget: { wall_secs: 7200 } } });
+    expect(buildStartRun(input({ secondsText: '7201', maxSeconds: 7200 }))).toEqual({
+      ok: false,
+      errors: { seconds: 'The time limit must be between 1 and 7,200 seconds' },
+    });
+    expect(buildStartRun(input({ secondsText: '31', maxSeconds: 30 }))).toMatchObject({ ok: false });
+  });
+  it('is what the shown budget is held to', () => {
+    const b = { max_steps: 1, max_trials: 1, wall_secs: 9e9 };
+    expect(enforcedBudget(b, 'search', undefined, undefined, 7200)?.wall_secs).toBe(7200);
+    expect(enforcedBudget({ ...b, wall_secs: 60 }, 'search', undefined, undefined, 30)?.wall_secs).toBe(30);
+  });
+});
+
 describe('seedRangeText', () => {
   it('names the first and last seed of a sweep', () => {
     expect(seedRangeText('1000', 50)).toBe('Seeds 1000 to 1049');

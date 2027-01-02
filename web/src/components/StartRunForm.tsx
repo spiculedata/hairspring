@@ -3,7 +3,7 @@ import { kindText } from '../abilities';
 import { levelText } from '../abilityRows/words';
 import type { Access } from '../me';
 import { faultKindsText } from '../services/servicesWording';
-import { buildStartRun, enforcedBudget, parseSeconds, seedRangeText, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
+import { MAX_WALL_SECS, buildStartRun, enforcedBudget, parseSeconds, seedRangeText, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
 import {
   BUDGET_HEADING,
   FAULTS_LEAD,
@@ -11,8 +11,8 @@ import {
   RUN_TYPE_LEGEND,
   SEARCH_EXPLAINED,
   SEARCH_LABEL,
+  secondsLabel,
   SEED_HINT,
-  SECONDS_LABEL,
   SIMULATION_KIND,
   START_RUN,
   START_SWEEP,
@@ -39,6 +39,8 @@ interface Props {
   readonly onStarted: (path: string) => void;
   /** Whether the caller's role may start a run, and the one line that says why not. Absent means no restriction is known. */
   readonly access?: Access;
+  /** The longest time limit the server gives a run. */
+  readonly maxSeconds?: number;
 }
 
 const ACCESS_NOTE_ID = 'start-access-note';
@@ -85,7 +87,7 @@ function FieldError({ id, message }: { id: string; message: string | undefined }
 }
 
 /** The start-run form: target, search or sweep, an optional seed and time limit and, for a sweep, the number of trials. */
-export function StartRunForm({ targets, asked, initialTarget = '', start, onStarted, access = { canStart: true } }: Props) {
+export function StartRunForm({ targets, asked, initialTarget = '', start, onStarted, access = { canStart: true }, maxSeconds = MAX_WALL_SECS }: Props) {
   const [targetName, setTargetName] = useState(asked?.target ?? initialTarget);
   const [mode, setMode] = useState<RunMode>(asked?.mode ?? 'search');
   const [seedText, setSeedText] = useState(asked?.seedText ?? '');
@@ -100,14 +102,14 @@ export function StartRunForm({ targets, asked, initialTarget = '', start, onStar
   const trialsInput = useRef<HTMLInputElement>(null);
   const secondsInput = useRef<HTMLInputElement>(null);
   const listed = targets.find((t) => t.name === targetName) ?? targets[0];
-  const base = baseBudget(listed?.budget, asked, listed?.name, mode);
+  const base = baseBudget(listed?.budget, asked, listed?.name, mode, maxSeconds);
   const target = listed === undefined ? undefined : { ...listed, budget: base };
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (target === undefined || inFlight.current || !access.canStart) return;
-    const fields = buildStartRun({ target, mode, seedText, trialsText, secondsText });
-    const built = withBase(fields, listed?.budget, base);
+    const fields = buildStartRun({ target, mode, seedText, trialsText, secondsText, maxSeconds });
+    const built = withBase(fields, listed?.budget, base, maxSeconds);
     setMessage(undefined);
     if (!built.ok) {
       setErrors(built.errors);
@@ -129,8 +131,8 @@ export function StartRunForm({ targets, asked, initialTarget = '', start, onStar
   }
 
   const trials = mode === 'sweep' && /^\d+$/.test(trialsText.trim()) ? Number(trialsText.trim()) : undefined;
-  const seconds = parseSeconds(secondsText);
-  const shown = target === undefined ? undefined : enforcedBudget(target.budget, mode, trials, seconds.ok ? seconds.value : undefined);
+  const seconds = parseSeconds(secondsText, maxSeconds);
+  const shown = target === undefined ? undefined : enforcedBudget(target.budget, mode, trials, seconds.ok ? seconds.value : undefined, maxSeconds);
   const isSweep = mode === 'sweep';
   // Trials are sent inside the whole budget, so without the target's budget there is nothing safe to put them in.
   const canSetTrials = isSweep && target?.budget !== undefined;
@@ -209,7 +211,7 @@ export function StartRunForm({ targets, asked, initialTarget = '', start, onStar
       {target?.budget !== undefined && (
         <div className="field">
           <label>
-            {SECONDS_LABEL}
+            {secondsLabel(maxSeconds)}
             <input
               ref={secondsInput}
               name="seconds"

@@ -78,6 +78,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
         inputId={activity.inputId}
         setUp={live && run.trials === 0 ? activity.setUp : undefined}
         updatedAt={detail.updatedAt}
+        starts={activity.starts}
       />
       {run.error && <p className="error" role="alert">{run.error}</p>}
       {detail.data && (

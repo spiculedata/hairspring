@@ -24,6 +24,13 @@
   says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer
   runs off a narrow screen, and the property table no longer cuts words. `GET /api/runs/{id}/trials/{seq}` has the new key `failure_id`, and `GET /api/failures/{id}` has `seed`. See `docs/web-ui.md` and `docs/api.md`.
 - The server sends the web UI compressed to a browser that takes gzip, and lets it keep the files whose names change with their contents. `npm run build` writes the compressed copies.
+- `hairspring serve --webhook-url URL` sends one signed message when a run fails, or when any run ends (`--webhook-on all`), with the run's id, target,
+  status and counts and a link, and no program output. Off by default, and only whoever starts the server can set it. What did not arrive is
+  shown to an admin on the Workers page and in `GET /api/webhook`. See "A message when a run ends" in `docs/deploy.md`.
+- `hairspring serve --max-run-secs SECS` lets runs started through the server take longer than 600 seconds, up to 86400. The default is unchanged.
+  The API, the MCP tools and the start form say the server's limit, and a run's page says how long it has gone on and whether it was started
+  again. A run that was given more than 600 seconds goes back to the queue when the server stops, and begins again at its first seed. Upgrade
+  remote workers too: an older one stops a run after 600 seconds. See "Runs of more than ten minutes" in `docs/deploy.md`.
 - The web UI has controls for what so far needed the HTTP API or the command line. A run's page shows what was asked for, and **Run again with these settings** opens the start
   form filled in from it. The output search takes a seed and the number of lines around a match. The seed explorer filters degraded and perturbing trials. A replay
   that was refused because the machine or its software changed can be run all the same, and is labelled so. An administrator can trust a worker, or stop trusting it, on the Workers page. See `docs/web-ui.md`.

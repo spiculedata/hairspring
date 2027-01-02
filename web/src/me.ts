@@ -1,3 +1,5 @@
+import { MAX_WALL_SECS } from './startRun';
+
 /** Who the server says the caller is (`GET /api/me`). The role is never worked out from a failed request. */
 export type RoleName = 'read' | 'run' | 'admin';
 
@@ -8,6 +10,8 @@ export interface Me {
   /** `confirm` is absent from a server that predates confirming from the browser; that is the same as false. */
   readonly can: { readonly read: boolean; readonly run: boolean; readonly admin: boolean; readonly confirm?: boolean; readonly exec?: boolean };
   readonly roles: readonly string[];
+  /** The longest time limit a run may be given; absent for a caller who may not start one, and from an older server. */
+  readonly run?: { readonly max_wall_secs: number };
   /** What one confirmation costs, present only when `can.confirm` is true. */
   readonly confirm?: ConfirmLimits;
   /** The limits of an experiment, present only when `can.exec` is true: the server's switch is on and the caller is an admin. */
@@ -46,6 +50,12 @@ export function isMe(v: unknown): v is Me {
 }
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+
+/** The longest time limit, in seconds, that a run may be given here. A server that does not say holds every run to 600. */
+export function longestRunSecs(state: MeState): number {
+  const said = state.status === 'ready' ? state.me.run?.max_wall_secs : undefined;
+  return isCount(said) ? said : MAX_WALL_SECS;
+}
 
 function isConfirmLimits(v: unknown): v is ConfirmLimits {
   return isObject(v) && isCount(v.wall_secs) && isCount(v.max_running);

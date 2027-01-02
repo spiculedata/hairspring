@@ -157,6 +157,9 @@ impl Default for ServiceConfig {
     }
 }
 
+/// What is told that a run ended, with the run's id and the state it ended in (see [`Service::with_run_ended`]).
+pub type RunEnded = dyn Fn(&str, RunState) + Send + Sync;
+
 #[derive(Clone)]
 pub struct Service {
     store: Arc<dyn Store>,
@@ -165,6 +168,7 @@ pub struct Service {
     coverage_cache: Arc<coverage_cache::CoverageCache>,
     run_facts: Arc<run_facts::RunFactsCache>,
     turns: Arc<turns::Turns>,
+    run_ended: Option<Arc<RunEnded>>,
 }
 
 /// 256 random bits from the operating system, as hex.
@@ -228,6 +232,22 @@ impl Service {
             coverage_cache: Arc::default(),
             run_facts: Arc::new(run_facts::new_cache()),
             turns: Arc::default(),
+            run_ended: None,
+        }
+    }
+
+    /// Calls `tell` once for each run that this service, or a clone of it, ends: after it is stored, and on the thread that
+    /// ended it, so `tell` must not wait for anything. A run that another process ends on the same store is not told.
+    pub fn with_run_ended(self, tell: Arc<RunEnded>) -> Service {
+        Service {
+            run_ended: Some(tell),
+            ..self
+        }
+    }
+
+    pub(crate) fn tell_run_ended(&self, run_id: &str, state: RunState) {
+        if let Some(tell) = &self.run_ended {
+            tell(run_id, state);
         }
     }
 
@@ -257,7 +277,8 @@ impl Service {
                 name: t.name.clone(),
                 kind: t.kind.name().to_string(),
                 description: t.description.clone(),
-                budget: t.budget,
+                // What its runs are held to here, which a longer limit in the file does not change.
+                budget: t.budget.clamp_to(engine.wall_cap_secs()),
                 backend: t.kind.backend_id().to_string(),
                 confirm_wall_secs: info
                     .as_ref()
@@ -623,7 +644,11 @@ impl Service {
             kind: "cancelled",
             payload_json: "{}",
         };
-        Ok(self.store.cancel_run_with_event(id, &event, now)?)
+        let cancelled = self.store.cancel_run_with_event(id, &event, now)?;
+        if cancelled {
+            self.tell_run_ended(id, RunState::Cancelled);
+        }
+        Ok(cancelled)
     }
 
     /// Checks the name and that there is room for another worker; returns the time to register at.

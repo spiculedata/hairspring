@@ -26,6 +26,8 @@ use trials::{request_batches, send_batch};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 const RESULT_RETRY_WINDOW: Duration = Duration::from_secs(120);
+/// The longest that the result of a long run is kept for a server that is away.
+const LONG_RESULT_RETRY_WINDOW: Duration = Duration::from_secs(60 * 60);
 const TICK: Duration = Duration::from_millis(25);
 const STATUS_TOO_MANY_REQUESTS: u16 = 429;
 /// How long a worker leaves run inputs alone after a server said it has no endpoint for them.
@@ -192,14 +194,16 @@ impl Api {
         }
     }
 
-    /// Retries transient failures with backoff for up to `RESULT_RETRY_WINDOW`; a finished result is worth keeping.
+    /// Retries transient failures with backoff until `until`, and for `RESULT_RETRY_WINDOW` at least; a finished result is
+    /// worth keeping.
     fn post_reliably(
         &self,
         path: &str,
         body: &Value,
+        until: Instant,
         stop: &AtomicBool,
     ) -> Result<(u16, String), CallError> {
-        let deadline = Instant::now() + RESULT_RETRY_WINDOW;
+        let deadline = until.max(Instant::now() + RESULT_RETRY_WINDOW);
         let mut backoff = Duration::from_millis(200);
         loop {
             match self.post(path, body) {
@@ -217,6 +221,12 @@ impl Api {
             }
         }
     }
+}
+
+/// How long the result of a run that took `took` is offered to a server that cannot be reached: as long as the run took,
+/// within limits. Hours of work are worth more patience than a minute of it.
+fn result_retry_window(took: Duration) -> Duration {
+    took.clamp(RESULT_RETRY_WINDOW, LONG_RESULT_RETRY_WINDOW)
 }
 
 fn check_auth(e: &CallError) -> Result<(), WorkerError> {
@@ -296,7 +306,9 @@ fn execute(
         without_faults: job.without_faults,
         branch: job.branch.clone(),
     };
+    let engine = &engine.for_accepted(job.budget);
     inputs::report(api, engine, worker_id, secret, job);
+    let began = Instant::now();
     let interrupted = Cell::new(false);
     let lost = Cell::new(false);
     let done = AtomicBool::new(false);
@@ -352,13 +364,14 @@ fn execute(
         );
         return Ok(());
     }
+    let until = Instant::now() + result_retry_window(began.elapsed());
     let (path, body) = match result {
         Ok(Ok(_)) if interrupted.get() => (
             job_path("fail"),
             json!({ "worker_id": worker_id, "worker_secret": secret, "error": "interrupted by worker shutdown" }),
         ),
         Ok(Ok(outcome)) => {
-            let outcome = deliver_trials(api, worker_id, secret, job, outcome, sent);
+            let outcome = deliver_trials(api, (worker_id, secret), job, outcome, sent, until);
             (
                 job_path("complete"),
                 completion_body(worker_id, secret, outcome),
@@ -373,7 +386,7 @@ fn execute(
             json!({ "worker_id": worker_id, "worker_secret": secret, "error": "worker panicked while running the target" }),
         ),
     };
-    if let Err(e) = api.post_reliably(&path, &body, &AtomicBool::new(false)) {
+    if let Err(e) = api.post_reliably(&path, &body, until, &AtomicBool::new(false)) {
         check_auth(&e)?;
         // The lease may have expired and been reassigned; nothing more we can do for this job.
         eprintln!(
@@ -390,11 +403,11 @@ fn execute(
 /// trials as passes.
 fn deliver_trials(
     api: &Api,
-    worker_id: &str,
-    secret: &str,
+    (worker_id, secret): (&str, &str),
     job: &LeasedJob,
     outcome: RunOutcome,
     sent: usize,
+    until: Instant,
 ) -> RunOutcome {
     let total = outcome.trial_log.len();
     if total == 0 && sent == 0 {
@@ -403,7 +416,7 @@ fn deliver_trials(
     let rest = &outcome.trial_log[sent.min(total)..];
     let path = format!("/api/worker/jobs/{}/trials", job.job_id);
     for batch in request_batches(rest) {
-        let post = |body: &Value| api.post_reliably(&path, body, &AtomicBool::new(false));
+        let post = |body: &Value| api.post_reliably(&path, body, until, &AtomicBool::new(false));
         if let Err(e) = send_batch(&post, (worker_id, secret), batch) {
             eprintln!(
                 "hairspring-worker: could not deliver {} trial records of job {}: {e}",
@@ -483,6 +496,14 @@ pub fn run_loop_notify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_result_of_a_long_run_is_offered_for_longer() {
+        let secs = Duration::from_secs;
+        assert_eq!(result_retry_window(secs(5)), secs(120));
+        assert_eq!(result_retry_window(secs(900)), secs(900));
+        assert_eq!(result_retry_window(secs(80_000)), secs(3600));
+    }
 
     #[test]
     fn a_rejected_credential_or_an_unknown_worker_means_register_again() {

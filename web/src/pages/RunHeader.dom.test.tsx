@@ -38,4 +38,30 @@ describe('RunHeader', () => {
     cleanup();
     expect(words(run({ config_json: asked({}) }))).not.toContain('branch');
   });
+
+  const going = (over: Partial<Run>, starts?: number) =>
+    render(
+      <RunHeader
+        run={run({ state: 'running', started_at: 1_000, finished_at: null, config_json: '{"budget":{"wall_secs":7200}}', ...over })}
+        completion={undefined}
+        inputId={undefined}
+        setUp={undefined}
+        updatedAt={3_785_000}
+        starts={starts}
+      />,
+    ).container.textContent;
+  it('says how long a run has gone on and what it may take', () => {
+    expect(going({})).toContain('1h 3m 4s since it was first started; time limit 2h 0m 0s');
+    expect(going({ config_json: '{}' })).toContain('1h 3m 4s since it was first started');
+    expect(going({ config_json: '{}' })).not.toContain('time limit');
+  });
+  it('says nothing of it before the run starts or after it ends', () => {
+    expect(going({ started_at: null })).not.toContain('since it was');
+    expect(going({ finished_at: 5_000 })).not.toContain('since it was');
+  });
+  it('says that a run that was started again began at its first seed', () => {
+    expect(going({}, 2)).toContain('2 times. Its worker was lost or its server stopped, so it began again at its first seed');
+    expect(going({}, 1)).not.toContain('first seed');
+    expect(going({})).not.toContain('first seed');
+  });
 });

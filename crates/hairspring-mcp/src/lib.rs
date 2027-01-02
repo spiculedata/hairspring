@@ -166,7 +166,7 @@ impl McpServer {
         match method {
             "initialize" => Reply::Result(self.initialize(params)),
             "ping" => Reply::Result(json!({})),
-            "tools/list" => Reply::Result(tools::list()),
+            "tools/list" => Reply::Result(tools::list(self.engine.wall_cap_secs())),
             "tools/call" => tools::call(self, params, caller),
             "resources/list" => resources::list(self),
             "resources/templates/list" => Reply::Result(resources::templates()),

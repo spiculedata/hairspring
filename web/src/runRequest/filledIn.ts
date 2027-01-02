@@ -77,14 +77,14 @@ export function filledIn({ run, request, target, maxSeconds = MAX_WALL_SECS }: S
 }
 
 /** The limits that count when the fields of the form are empty: the target's own, with what the run had of those without a field. */
-export function baseBudget(own: Budget | undefined, asked: Asked | undefined, target: string | undefined, mode: RunMode): Budget | undefined {
+export function baseBudget(own: Budget | undefined, asked: Asked | undefined, target: string | undefined, mode: RunMode, maxSeconds = MAX_WALL_SECS): Budget | undefined {
   if (own === undefined || asked?.budget === undefined || asked.target !== target) return own;
   const isSearchAgain = mode === 'search' && asked.mode === 'search';
-  return { ...own, max_steps: asked.budget.max_steps, max_trials: isSearchAgain ? asked.budget.max_trials : own.max_trials };
+  return { ...held(own, maxSeconds), max_steps: asked.budget.max_steps, max_trials: isSearchAgain ? asked.budget.max_trials : own.max_trials };
 }
 
 /** The form's request with the base limits in it, when no field was filled in and they are not the target's own. */
-export function withBase(built: StartFormResult, own: Budget | undefined, base: Budget | undefined): StartFormResult {
-  if (!built.ok || built.body.budget !== undefined || own === undefined || base === undefined || sameLimits(own, base)) return built;
+export function withBase(built: StartFormResult, own: Budget | undefined, base: Budget | undefined, maxSeconds = MAX_WALL_SECS): StartFormResult {
+  if (!built.ok || built.body.budget !== undefined || own === undefined || base === undefined || sameLimits(own, base, maxSeconds)) return built;
   return { ok: true, body: { ...built.body, budget: base } };
 }

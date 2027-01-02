@@ -220,4 +220,51 @@ describe('Workers page', () => {
     expect(region?.getAttribute('aria-label')).toBe('Workers');
     expect(region?.querySelector('table.workers')).not.toBeNull();
   });
+
+  const on = {
+    on: true, to: 'https://hooks.example.com', runs: 'failed', waiting: 0, sent: 12, failed: 1, dropped: 0, last_sent_at: NOW,
+    failures: [{ run_id: 'run_bad', at: NOW - 5000, reason: 'the receiver answered 503', attempts: 3 }],
+  };
+  function serveMessages(role: Me['role'], answer: () => Response) {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        asked.push(url);
+        if (url === '/api/me') return json(me(role));
+        if (url === '/api/workers') return json({ workers: [busy] });
+        return url === '/api/webhook' ? answer() : json({ error: 'not found' }, 404);
+      }),
+    );
+    return asked;
+  }
+
+  it('tells an admin where messages go and which did not arrive', async () => {
+    serveMessages('admin', () => json(on));
+    const { container } = render(<WorkersPage />);
+    await waitFor(() => expect(text(container)).toContain('A message goes to https://hooks.example.com for every run that fails or ends in an error.'));
+    expect(text(container)).toContain('12 messages delivered, 1 not delivered, 0 waiting.');
+    expect(text(container)).toContain('run_bad: the receiver answered 503 (3 attempts)');
+    expect(container.querySelector('a[href="/runs/run_bad"]')).not.toBeNull();
+  });
+
+  it('tells an admin that messages are off', async () => {
+    serveMessages('admin', () => json({ on: false }));
+    const { container } = render(<WorkersPage />);
+    await waitFor(() => expect(text(container)).toContain('--webhook-url'));
+  });
+
+  it('says nothing of messages to other roles, nor for a server that does not know them', async () => {
+    const asked = serveMessages('run', () => json(on));
+    const first = render(<WorkersPage />);
+    await waitFor(() => expect(rows(first.container)).toHaveLength(1));
+    expect(asked).not.toContain('/api/webhook');
+    expect(text(first.container)).not.toContain('Messages when a run ends');
+    cleanup();
+    resetMeForTests();
+    const again = serveMessages('admin', () => json({ error: 'not found' }, 404));
+    const old = render(<WorkersPage />);
+    await waitFor(() => expect(again).toContain('/api/webhook'));
+    await waitFor(() => expect(text(old.container)).not.toContain('Messages when a run ends'));
+  });
 });
