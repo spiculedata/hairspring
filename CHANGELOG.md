@@ -158,6 +158,11 @@
 
 ### Fixed
 
+- Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
+  program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
+  showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it
+  named. Branch counts were right, and runs that were started from one (`--at`) began at the right place, but the output line shown with
+  one may be wrong. Compose projects were not affected.
 - The text of a run says why a seed that ended gave no answer, such as output that was cut, how many seeds have that reason and the first of
   them; before, it gave only the count. So does the error of a run in which no seed gave an answer. The dhyve backend (experimental, off by default) no longer advises deleting a
   kept save when the program came to its end and only its output could not be used.
