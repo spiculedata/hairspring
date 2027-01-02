@@ -657,6 +657,8 @@ hairspring branch run_0123456789abcdef --trial 7 --after-line "job 40 done" --se
 hairspring branch run_0123456789abcdef --trial 7 --at 2500000000 --seeds 10
 ```
 
+`hairspring targets` says under each target of this backend whether starting from a moment is on, and for a Compose project also which faults are.
+
 **The point.** It is an exact number of branches the guest's processor has executed since the save that the trial started from.
 You can give the number (`--at`), or name an output line of the trial (`--after-line TEXT`, with `--occurrence N` when more than
 one line holds the text): the point is then right after that line, and the number is worked out while the trial is repeated.

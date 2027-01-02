@@ -29,6 +29,7 @@ mod properties;
 mod property_query;
 mod query;
 mod refused_row;
+mod report_file;
 mod result_cache;
 mod run_facts;
 mod run_inputs;
@@ -61,8 +62,8 @@ pub use list_pages::{
     MAX_LIST_OFFSET, MAX_LIST_PAGE, STATUS_SCAN_CAP,
 };
 pub use output_search::{
-    OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputLimits, OutputPlace,
-    OutputPlaceText, OutputQuery, OutputRead, OutputRun, OutputSeedsPage, OutputTrial,
+    displayable, OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputLimits,
+    OutputPlace, OutputPlaceText, OutputQuery, OutputRead, OutputRun, OutputSeedsPage, OutputTrial,
     DEFAULT_CONTEXT_LINES, DEFAULT_OUTPUT_HITS, DEFAULT_OUTPUT_TRIALS, MAX_CONTEXT_LINES,
     MAX_NEEDLE_CHARS, MAX_OUTPUT_HITS, MAX_OUTPUT_TRIALS,
 };
@@ -74,6 +75,7 @@ pub use query::{
     MAX_SEED_PAGE, MAX_STRIP_PAGE,
 };
 pub use refused_row::ROW_REFUSED_REASON;
+pub use report_file::{ReportFormat, RunReport};
 pub use run_inputs::{RunInputsReceipt, RunInputsSubmission, RunInputsView};
 pub use search::{
     PropertyGuest, PropertyHit, SearchResults, SearchScope, TargetHit, MAX_SEARCH_CHARS,

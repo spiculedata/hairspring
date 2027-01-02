@@ -176,9 +176,9 @@ shows on the Workers page and in `GET /api/workers` as `"state":"idle"`, `"trust
 server it prints `hairspring-worker: registration failed, retrying: cannot reach the server: ...` and keeps trying.
 `--poll-ms` (default 1000) is the wait between polls when the queue is empty.
 
-The `capabilities` a worker reports about itself are not checked by the server. The worker currently always reports
-`{"backends":["sim"]}`, even on a host that can run process targets, so do not use that field to decide whether a worker
-has Hermit.
+The `capabilities` a worker reports about itself are not checked by the server. `backends` names the backends whose machine check
+(`hairspring doctor --backend ID`) found nothing missing when the worker started, so a host that was set up later shows it only after the
+worker is started again. Workers of earlier versions reported `{"backends":["sim"]}` whatever they could run.
 
 ### What a worker host for `process` targets needs
 

@@ -8,6 +8,17 @@
 
 ### Added
 
+- Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
+  are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
+  target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.
+- `hairspring targets --json` prints the objects of `GET /api/targets`, one in a line. Without it, a target that can have moments or faults
+  (experimental) gets a second line that says whether they are on.
+- `hairspring trials RUN` lists a stored run's trials with the filters of the API, `hairspring output RUN --trial N` (or `--seed S`) prints what one trial wrote, as far as it was
+  kept, and `hairspring failures` lists stored failures across runs by run, property or confirmation status. Each has `--json`. Control characters in text of the program
+  under test are spelled out. For a Compose project (experimental) the output comes by service. See `docs/quickstart.md` and `docs/ndjson.md`.
+- MCP tools that only read: `search_output`, `get_trial_output` and, experimental, `get_bugs`. `list_runs` and `list_failures` take the filters and the cursor of the API.
+  They need the role `read`, and over HTTP they share the limit on output searches with the API. See "The same over MCP" in `docs/api.md`.
+- `GET /api/runs/{id}/report?format=junit` or `sarif` gives a finished run as the file that `hairspring test --format` writes for it. Role `read`. See `docs/api.md`.
 - The web UI says and does several things more exactly. A failed trial leads to its own stored failure, and a failure to its own trial; before, both could open another trial's. A
   cancelled run with a failure no longer says that it is not known whether the target fails. The steps of the confirmation ladder say what each takes. A branch (experimental) says under its title that it is one. A run that is going
   says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer

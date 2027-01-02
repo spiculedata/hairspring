@@ -217,7 +217,7 @@ acceptance test, and on what. These guides will help:
 ## For AI agents (MCP)
 
 An AI agent can use Hairspring through MCP. For Claude Code, run `claude mcp add hairspring -- hairspring mcp`. Over HTTP, use
-`POST /mcp`. There are 13 tools, including `list_targets`, `start_run`, `get_failure` and `replay_bundle`. Text that comes
+`POST /mcp`. There are 16 tools, including `list_targets`, `start_run`, `search_output`, `get_failure` and `replay_bundle`. Text that comes
 from the program you're testing is cleaned up and marked as untrusted before the agent sees it. See [`integrations/claude-code`](integrations/claude-code).
 
 ## Backends: how much determinism do you get?

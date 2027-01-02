@@ -11,6 +11,8 @@ hairspring bugs run_0123456789abcdef
 hairspring bugs run_0123456789abcdef --json
 ```
 
+The MCP tool `get_bugs` gives an agent the same groups. When they do not fit in its 64 KiB it leaves out those with the fewest trials and says how many.
+
 For the demo `lock-lease`, swept with `hairspring test lock-lease --sweep --trials 5 --seed 7 --budget-steps 50000000`, it prints
 
 ```text

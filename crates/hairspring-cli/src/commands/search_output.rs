@@ -89,7 +89,7 @@ impl Found {
     }
 }
 
-fn verdict(v: VerdictArg) -> &'static str {
+pub(super) fn verdict(v: VerdictArg) -> &'static str {
     match v {
         VerdictArg::Pass => "pass",
         VerdictArg::Violation => "violation",
@@ -100,7 +100,7 @@ fn verdict(v: VerdictArg) -> &'static str {
     }
 }
 
-fn stream(s: StreamArg) -> &'static str {
+pub(super) fn stream(s: StreamArg) -> &'static str {
     match s {
         StreamArg::Stdout => "stdout",
         StreamArg::Stderr => "stderr",

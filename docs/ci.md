@@ -125,6 +125,9 @@ from the same exploration, use the workflow in the next section and run the comm
 action cannot do this: calling it twice in one job fails on the duplicate `hairspring-results` artifact name); a
 sim run with a fixed seed repeats exactly, and each run costs its own time.
 
+When a Hairspring server holds the run, it gives both files of one run: `GET /api/runs/{id}/report?format=junit` and `format=sarif` (see
+[the API](api.md#a-runs-report-as-a-file)).
+
 ### The same job without the action
 
 If you would rather not depend on this repository's action, these are the same steps spelled out. The shell parts

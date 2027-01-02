@@ -161,6 +161,11 @@ pub trait Backend: Send + Sync {
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
     }
+    /// What it can do with a target of this kind, for a backend that can do more with one kind than with another. Whether it is
+    /// switched on for the target is not asked. The default is what it says for all.
+    fn capabilities_for(&self, _kind: &TargetKind) -> Capabilities {
+        self.capabilities()
+    }
     /// The bounds this backend states. The default states none.
     fn limits(&self) -> BackendLimits {
         BackendLimits::default()
