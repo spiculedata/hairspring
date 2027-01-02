@@ -225,10 +225,24 @@ const TEXT_FILE_BUSY: i32 = 26;
 const SPAWN_RETRIES: u32 = 10;
 const SPAWN_RETRY_PAUSE: Duration = Duration::from_millis(25);
 
+/// macOS cannot make a pipe and mark it close-on-exec in one step. A program that another thread starts between the two
+/// steps inherits the pipe and holds it open for as long as it runs, so programs are started one at a time there. Linux
+/// does both in one step and needs no lock.
+#[cfg(target_os = "macos")]
+static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    #[cfg(target_os = "macos")]
+    let _one_at_a_time = SPAWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cmd.spawn()
+}
+
 pub(crate) fn spawn_with_retry(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     let mut attempt = 0;
     loop {
-        match cmd.spawn() {
+        match spawn(cmd) {
             Err(e) if e.raw_os_error() == Some(TEXT_FILE_BUSY) && attempt < SPAWN_RETRIES => {
                 attempt += 1;
                 std::thread::sleep(SPAWN_RETRY_PAUSE);

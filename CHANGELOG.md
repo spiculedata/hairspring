@@ -158,6 +158,8 @@
 
 ### Fixed
 
+- On macOS, two trials of a `process` target that started at the same moment could hold each other's output open. If one of them then ran for more than two seconds longer,
+  the other was reported with an incomplete capture. Trials are now started one at a time there. Linux was not affected.
 - Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
   program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
   showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it
