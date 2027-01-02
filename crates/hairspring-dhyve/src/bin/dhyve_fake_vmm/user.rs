@@ -56,7 +56,7 @@ pub fn fault_marks(schedule: &Schedule) -> Vec<(u64, String)> {
         let target = match f.target {
             Target::Service(n) => n.to_string(),
             Target::Link(l) => format!("{}/{}", l.service, l.network),
-            Target::Machine => "-".to_string(),
+            Target::Machine | Target::Groups(_) => "-".to_string(),
         };
         let (on, off) = match f.kind {
             FaultKind::Kill | FaultKind::Restart => ("stop", "start"),
@@ -65,6 +65,7 @@ pub fn fault_marks(schedule: &Schedule) -> Vec<(u64, String)> {
             FaultKind::Delay => ("delay", "delay"),
             FaultKind::Loss => ("loss", "loss"),
             FaultKind::Clock => ("clock", "clock"),
+            FaultKind::Partition => ("partition", "partition"),
         };
         let number = f.number;
         marks.push((f.start_ns, format!("{on} {target} on:{number}")));

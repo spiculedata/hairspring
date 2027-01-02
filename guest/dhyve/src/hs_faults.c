@@ -16,7 +16,7 @@
 #define SERVICES 32u
 #define NETWORKS 16u
 
-static const char *const NAMES[] = {"kill", "restart", "pause", "cut", "delay", "loss", "clock"};
+static const char *const NAMES[] = {"kill", "restart", "pause", "cut", "delay", "loss", "clock", "partition"};
 #define KINDS (sizeof(NAMES) / sizeof(NAMES[0]))
 
 /* What is left to read of one line. */
@@ -127,6 +127,37 @@ static int read_index(cursor *c, int is_there, uint64_t max, int *out)
 	return 0;
 }
 
+/* The two groups: nobody in both, somebody in each, and the lowest service in the first. */
+static int read_groups(cursor *c, uint32_t group[2])
+{
+	uint64_t a;
+	uint64_t b;
+	uint64_t all;
+
+	if (number(c, UINT32_MAX, &a) != 0 || number(c, UINT32_MAX, &b) != 0 || a == 0 || b == 0 || (a & b) != 0)
+		return -1;
+	all = a | b;
+	if ((a & (all & (~all + 1))) == 0)
+		return -1;
+	group[0] = (uint32_t)a;
+	group[1] = (uint32_t)b;
+	return 0;
+}
+
+/* Whom it is done to: two words. */
+static int read_target(cursor *c, hs_fault *f)
+{
+	int on_link = f->kind == HS_CUT || f->kind == HS_DELAY || f->kind == HS_LOSS;
+
+	f->service = -1;
+	f->network = -1;
+	f->group[0] = 0;
+	f->group[1] = 0;
+	if (f->kind == HS_PARTITION)
+		return read_groups(c, f->group);
+	return read_index(c, f->kind != HS_CLOCK, SERVICES - 1, &f->service) != 0 ? -1 : read_index(c, on_link, NETWORKS - 1, &f->network);
+}
+
 static int read_amount(cursor *c, int may_be_negative, int32_t *out)
 {
 	const char *w;
@@ -164,13 +195,10 @@ static int in_range(const hs_fault *f, uint64_t window_ns)
 static int read_fault(cursor *c, uint64_t window_ns, hs_fault *f)
 {
 	uint64_t nr;
-	int on_link;
 
 	if (number(c, HS_FAULT_NUMBER_MAX, &nr) != 0 || nr == 0 || read_kind(c, &f->kind) != 0)
 		return -1;
-	on_link = f->kind == HS_CUT || f->kind == HS_DELAY || f->kind == HS_LOSS;
-	if (read_index(c, f->kind != HS_CLOCK, SERVICES - 1, &f->service) != 0 || read_index(c, on_link, NETWORKS - 1, &f->network) != 0 ||
-	    number(c, UINT64_MAX, &f->start_ns) != 0 || number(c, UINT64_MAX, &f->length_ns) != 0 ||
+	if (read_target(c, f) != 0 || number(c, UINT64_MAX, &f->start_ns) != 0 || number(c, UINT64_MAX, &f->length_ns) != 0 ||
 	    read_amount(c, f->kind == HS_CLOCK, &f->amount) != 0 || number(c, UINT64_MAX, &f->seed) != 0 || c->p != c->end)
 		return -1;
 	f->number = (int)nr;
@@ -183,13 +211,15 @@ static int starts_in(const hs_fault *a, const hs_fault *b)
 	return b->kind == HS_KILL || a->start_ns <= b->start_ns + b->length_ns;
 }
 
-/* Both would touch the same target at the same time, or both are kills. */
+/* Both would touch the same target at the same time, or both are kills. Two partitions are on the same one whatever their groups. */
 static int clash(const hs_fault *a, const hs_fault *b)
 {
 	int kills = (a->kind == HS_KILL) + (b->kind == HS_KILL);
 
 	if (kills == 2)
 		return 1;
+	if ((a->kind == HS_PARTITION) != (b->kind == HS_PARTITION))
+		return 0;
 	if (a->service != b->service || (a->network != b->network && kills == 0))
 		return 0;
 	return starts_in(a, b) && starts_in(b, a);

@@ -1,6 +1,6 @@
 //! Drawing a schedule from a seed. Integer arithmetic only. Changing anything here changes what every seed means.
 use super::{
-    Carries, Fault, FaultKind, Level, Link, Schedule, Service, Settings, Target, CLOCK_MS,
+    Carries, Fault, FaultKind, Groups, Level, Link, Schedule, Service, Settings, Target, CLOCK_MS,
     DELAY_US, LOSS_PERMILLE, MAX_NETWORKS, MAX_SERVICES, MAX_WINDOW_MS, MIN_LENGTH_NS,
     MIN_WINDOW_MS, NS_PER_MS,
 };
@@ -31,7 +31,7 @@ pub enum PlanError {
     },
     /// The settings name a service there isn't.
     UnknownService(String),
-    /// The settings name the test service, and no kind of fault on links is allowed.
+    /// The settings name the test service, and no kind of fault that could be done to it is allowed.
     TestService(String),
     Services,
     Links,
@@ -152,12 +152,15 @@ struct AllTargets {
     services: Targets,
     links: Targets,
     machine: Targets,
+    /// Each two services that a partition can come between, as two groups of one.
+    pairs: Targets,
 }
 
 impl AllTargets {
     const fn of(&self, kind: FaultKind) -> &Targets {
         match kind {
             FaultKind::Clock => &self.machine,
+            FaultKind::Partition => &self.pairs,
             _ if kind.on_link() => &self.links,
             _ => &self.services,
         }
@@ -166,7 +169,8 @@ impl AllTargets {
 
 fn targets(s: &Settings, services: &[Service], links: &[Link]) -> AllTargets {
     let any = |on_link: bool| {
-        let mut kinds = s.kinds.iter().filter(|k| **k != FaultKind::Clock);
+        let of_one = |k: &&FaultKind| !matches!(k, FaultKind::Clock | FaultKind::Partition);
+        let mut kinds = s.kinds.iter().filter(of_one);
         kinds.any(|k| k.on_link() == on_link)
     };
     let mut of_services: Targets = services
@@ -189,7 +193,12 @@ fn targets(s: &Settings, services: &[Service], links: &[Link]) -> AllTargets {
         .then_some((Target::Machine, highest))
         .into_iter()
         .collect();
-    for list in [&mut of_services, &mut of_links, &mut machine] {
+    let mut pairs = if s.kinds.contains(&FaultKind::Partition) {
+        pairs(s, services, links)
+    } else {
+        Targets::new()
+    };
+    for list in [&mut of_services, &mut of_links, &mut machine, &mut pairs] {
         list.retain(|(_, level)| *level != Level::Off);
         list.sort_unstable();
     }
@@ -197,7 +206,45 @@ fn targets(s: &Settings, services: &[Service], links: &[Link]) -> AllTargets {
         services: of_services,
         links: of_links,
         machine,
+        pairs,
     }
+}
+
+/// Every two services that may be touched and share a network, with the higher of their levels.
+fn pairs(s: &Settings, services: &[Service], links: &[Link]) -> Targets {
+    let touched: Vec<(u8, Level)> = services
+        .iter()
+        .map(|v| (v.number, s.level_of(v)))
+        .filter(|(_, level)| *level != Level::Off)
+        .collect();
+    let networks = |n: u8| links.iter().filter(move |l| l.service == n);
+    let share = |a: u8, b: u8| networks(a).any(|x| networks(b).any(|y| x.network == y.network));
+    let mut out = Targets::new();
+    for (a, level_a) in &touched {
+        for (b, level_b) in touched.iter().filter(|(b, _)| b > a) {
+            if let Some(two) = Groups::new(1 << a, 1 << b).filter(|_| share(*a, *b)) {
+                out.push((Target::Groups(two), *level_a.max(level_b)));
+            }
+        }
+    }
+    out
+}
+
+/// The two that were picked on different sides, and every other service of `pairs` on the side that its bit of `draw` says.
+/// Whoever is in no pair reaches both groups.
+fn split(picked: Target, pairs: &Targets, draw: u64) -> Target {
+    let bits = |t: &Target| match t {
+        Target::Groups(g) => g.bits(),
+        _ => (0, 0),
+    };
+    let all = pairs.iter().fold(0, |all, (t, _)| {
+        let (a, b) = bits(t);
+        all | a | b
+    });
+    let (a, b) = bits(&picked);
+    let others = all & !(a | b);
+    let to_second = others & draw as u32;
+    Groups::new(a | (others & !to_second), b | to_second).map_or(picked, Target::Groups)
 }
 
 fn pick(from: &Targets, draw: u64) -> Option<Target> {
@@ -235,7 +282,13 @@ fn check_names(s: &Settings, services: &[Service], links: &[Link]) -> Result<(),
         let Some(service) = services.iter().find(|v| v.name == *name) else {
             return Err(PlanError::UnknownService(name.clone()));
         };
-        if service.is_test && *level != Level::Off && !s.kinds.iter().any(|k| k.on_link()) {
+        if service.is_test
+            && *level != Level::Off
+            && !s
+                .kinds
+                .iter()
+                .any(|k| k.on_link() || *k == FaultKind::Partition)
+        {
             return Err(PlanError::TestService(name.clone()));
         }
     }
@@ -259,12 +312,14 @@ impl Schedule {
             .into_iter()
             .filter(|k| settings.kinds.contains(k) && !targets.of(*k).is_empty())
             .collect();
-        let highest = [&targets.services, &targets.links, &targets.machine]
-            .into_iter()
-            .flatten()
-            .map(|(_, level)| *level)
-            .max()
-            .unwrap_or(Level::Off);
+        let lists = [
+            &targets.services,
+            &targets.links,
+            &targets.machine,
+            &targets.pairs,
+        ];
+        let levels = lists.into_iter().flatten().map(|(_, level)| *level);
+        let highest = levels.max().unwrap_or(Level::Off);
 
         let mut faults: Vec<Fault> = Vec::new();
         if !kinds.is_empty() {
@@ -276,6 +331,10 @@ impl Schedule {
                 let kind = kinds[(draws[0] % kinds.len() as u64) as usize];
                 let Some(target) = pick(targets.of(kind), draws[1]) else {
                     continue;
+                };
+                let target = match kind {
+                    FaultKind::Partition => split(target, &targets.pairs, draws[7]),
+                    _ => target,
                 };
                 let fault = draw_fault(kind, target, window_ns, &draws);
                 if !faults.iter().any(|f| f.clashes(&fault)) {

@@ -8,7 +8,7 @@ use crate::kept_output::MAX_SERVICE_NAME_BYTES;
 use crate::trial_log::decimal;
 use hairspring_core::faults::{
     Event, EventTarget, FaultKind, FaultStep, Schedule, Start, TakenAt, Target, CLOCK_MS, DELAY_US,
-    LOSS_PERMILLE, MAX_FAULTS,
+    LOSS_PERMILLE, MAX_FAULTS, MAX_SERVICES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -247,12 +247,15 @@ impl PlannedSeeds {
 pub struct PlannedFault {
     pub number: u8,
     pub kind: String,
-    /// None for a clock, which is the whole machine's.
+    /// None for a clock, which is the whole machine's, and for a partition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     /// For a fault of a service's link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    /// The services on each side of a partition, which no other kind has. Whoever is in neither reaches both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<[Vec<String>; 2]>,
     /// On the clock of the time for faults.
     pub start_ns: u64,
     pub length_ns: u64,
@@ -263,8 +266,24 @@ pub struct PlannedFault {
 }
 
 impl PlannedFault {
+    fn is_sound_partition(&self) -> bool {
+        let is_group = |g: &Vec<String>| !g.is_empty() && g.iter().all(|n| is_name(n));
+        let has_groups = self
+            .groups
+            .as_ref()
+            .is_some_and(|[a, b]| is_group(a) && is_group(b) && a.len() + b.len() <= MAX_SERVICES);
+        has_groups && self.service.is_none() && self.network.is_none() && self.amount.is_none()
+    }
+
     fn is_sound(&self) -> bool {
-        let amount = match FaultKind::parse(&self.kind) {
+        let kind = FaultKind::parse(&self.kind);
+        if kind == Some(FaultKind::Partition) {
+            return self.is_sound_partition();
+        }
+        if self.groups.is_some() {
+            return false;
+        }
+        let amount = match kind {
             None => return false,
             Some(FaultKind::Delay) => self.amount.is_some_and(|a| DELAY_US.contains(&a)),
             Some(FaultKind::Loss) => self.amount.is_some_and(|a| LOSS_PERMILLE.contains(&a)),
@@ -284,17 +303,27 @@ impl PlannedFault {
 impl KeptPlan {
     pub fn new(schedule: &Schedule, names: Names) -> KeptPlan {
         let planned = schedule.faults().iter().filter_map(|f| {
-            let (service, network) = match f.target {
-                Target::Service(n) => names.of(n, None)?,
-                Target::Link(link) => names.of(link.service, Some(link.network))?,
-                Target::Machine => (String::new(), None),
-            };
-            let service = (f.target != Target::Machine).then_some(service);
+            let (mut service, mut network, mut groups) = (None, None, None);
+            match f.target {
+                Target::Service(n) => service = Some(names.of(n, None)?.0),
+                Target::Link(link) => {
+                    let (of, on) = names.of(link.service, Some(link.network))?;
+                    (service, network) = (Some(of), on);
+                }
+                Target::Machine => {}
+                Target::Groups(g) => {
+                    let name = |n| Some(names.of(n, None)?.0);
+                    let first: Option<Vec<String>> = g.first().map(name).collect();
+                    let second: Option<Vec<String>> = g.second().map(name).collect();
+                    groups = Some([first?, second?]);
+                }
+            }
             Some(PlannedFault {
                 number: f.number,
                 kind: f.kind.as_str().to_string(),
                 service,
                 network,
+                groups,
                 start_ns: f.start_ns,
                 length_ns: f.length_ns,
                 amount: Some(f.amount).filter(|a| *a != 0),
@@ -517,6 +546,52 @@ mod tests {
         assert!(wrong(&|f| f.amount = Some(-99)));
         assert!(wrong(&|f| f.amount = Some(i32::MIN)));
         assert!(wrong(&|f| f.kind = "pause".into()));
+    }
+
+    #[test]
+    fn a_partition_is_kept_with_the_names_of_its_two_groups() {
+        let schedule =
+            "hs-faults 1\nrun 5000000000 test\nfault 2 partition 5 2 1000000 2000000 0 0\nend 1\n";
+        let schedule = Schedule::parse(schedule.as_bytes()).unwrap();
+        let services = texts(&["db", "web", "cache"]);
+        let names = Names {
+            services: &services,
+            networks: &[],
+        };
+        let plan = KeptPlan::new(&schedule, names);
+        assert!(plan.is_sound());
+        let json = serde_json::json!(plan);
+        assert_eq!(
+            json["planned"][0],
+            serde_json::json!({"number": 2, "kind": "partition", "groups": [["db", "cache"], ["web"]], "start_ns": 1_000_000, "length_ns": 2_000_000})
+        );
+        assert_eq!(serde_json::from_value::<KeptPlan>(json).unwrap(), plan);
+        let wrong = |change: &dyn Fn(&mut PlannedFault)| {
+            let mut plan = plan.clone();
+            change(&mut plan.planned[0]);
+            !plan.is_sound()
+        };
+        let groups = |a: &[&str], b: &[&str]| Some([texts(a), texts(b)]);
+        assert!(!wrong(&|f| f.groups = groups(&["db"], &["web"])));
+        assert!(wrong(&|f| f.groups = None));
+        assert!(wrong(&|f| f.groups = groups(&["db"], &[])));
+        assert!(wrong(&|f| f.groups = groups(&["db"], &["a\nb"])));
+        assert!(wrong(&|f| f.groups = groups(&["db"; 32], &["web"])));
+        assert!(wrong(&|f| f.service = Some("db".into())));
+        assert!(wrong(&|f| f.network = Some("back".into())));
+        assert!(wrong(&|f| f.amount = Some(1)));
+        assert!(wrong(&|f| f.kind = "clock".into()));
+        assert!(wrong(&|f| f.kind = "pause".into()));
+        // No other kind has groups, whatever else is right about it.
+        let mut other = some().1;
+        other.planned[0].groups = groups(&["db"], &["web"]);
+        assert!(!other.is_sound());
+        // A schedule about a service there is not gives no such fault.
+        let fewer = Names {
+            services: &services[..2],
+            networks: &[],
+        };
+        assert!(KeptPlan::new(&schedule, fewer).planned.is_empty());
     }
 
     #[test]

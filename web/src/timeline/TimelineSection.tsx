@@ -1,10 +1,11 @@
+import { Fragment } from 'react';
 import { GuestText } from '../components/GuestText';
 import { ScrollRegion } from '../components/ScrollRegion';
 import { becameOf, neverAsked, quietTimes, seconds, timelineOf } from './model';
 import './timeline.css';
 import { TimelineChart } from './TimelineChart';
 import * as w from './timelineWording';
-import type { FaultPlan, TrialEvent, TrialEvents } from './types';
+import type { FaultPlan, PlannedFault, TrialEvent, TrialEvents } from './types';
 
 const NAME_CHARS = 128;
 const DETAIL_CHARS = 200;
@@ -35,6 +36,28 @@ function Row({ event: e }: { event: TrialEvent }) {
   );
 }
 
+const Names = ({ of }: { of: readonly string[] }) => (
+  <>
+    {of.map((name, i) => (
+      <Fragment key={name}>
+        {i > 0 && ', '}
+        <Name text={name} />
+      </Fragment>
+    ))}
+  </>
+);
+
+function Whom({ fault: f }: { fault: PlannedFault }) {
+  if (f.groups === undefined) return f.service === undefined ? w.MACHINE : <Name text={f.service} />;
+  return (
+    <>
+      <Names of={f.groups[0]} />
+      {' from '}
+      <Names of={f.groups[1]} />
+    </>
+  );
+}
+
 function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | undefined }) {
   const quiet = quietTimes(events);
   return (
@@ -61,7 +84,7 @@ function PlanTable({ plan, events }: { plan: FaultPlan; events: TrialEvents | un
                 <td>{f.number}</td>
                 <td>{w.faultPlanned(f.kind) ?? <Name text={f.kind} />}</td>
                 <td>
-                  {f.service === undefined ? w.MACHINE : <Name text={f.service} />}
+                  <Whom fault={f} />
                   {f.network !== undefined && (
                     <>
                       {' on '}

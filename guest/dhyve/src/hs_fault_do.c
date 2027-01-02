@@ -92,6 +92,11 @@ static int read_schedule(hs_faults *faults, uint64_t *number)
 				return g_hands->fail("faults-clock", f->number);
 			continue;
 		}
+		if (f->kind == HS_PARTITION) {
+			if (g_plan->nservices < 32 && (f->group[0] | f->group[1]) >> g_plan->nservices != 0)
+				return g_hands->fail("faults-target", f->number);
+			continue;
+		}
 		if (f->service >= g_plan->nservices || (f->network < 0 ? f->service == g_plan->test : !is_on(f->service, f->network)))
 			return g_hands->fail("faults-target", f->number);
 	}
@@ -288,6 +293,11 @@ static int begin(const hs_fault *f)
 		if (rc == 0)
 			say_it(f, "clock", detail);
 		return rc;
+	case HS_PARTITION:
+		rc = g_hands->split(f->group[0], f->group[1]);
+		if (rc == 0)
+			say_it(f, "partition", detail);
+		return rc;
 	default:
 		return g_hands->fail("faults-kind", f->number);
 	}
@@ -327,6 +337,11 @@ static int end(const hs_fault *f)
 		rc = g_hands->clock(0);
 		if (rc == 0)
 			say_it(f, "clock", detail);
+		return rc;
+	case HS_PARTITION:
+		rc = g_hands->split(0, 0);
+		if (rc == 0)
+			say_it(f, "partition", detail);
 		return rc;
 	default:
 		return g_hands->fail("faults-kind", f->number);

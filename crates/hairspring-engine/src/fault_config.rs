@@ -28,7 +28,7 @@ pub(crate) const NOT_CARRIED_OUT: &str =
     "`faults` can't be used here: only a target of kind = \"compose\" can have faults. Take the table out";
 
 /// The kinds of fault that the `dhyve` backend's guest carries out.
-const DHYVE_KINDS: [FaultKind; 7] = FaultKind::ALL;
+const DHYVE_KINDS: [FaultKind; 8] = FaultKind::ALL;
 /// Those that a target has when its table names none. The others are for who asks for them.
 const USUAL_KINDS: [FaultKind; 3] = [FaultKind::Restart, FaultKind::Pause, FaultKind::Cut];
 /// A guest's clock counts branches: this many nanoseconds each.

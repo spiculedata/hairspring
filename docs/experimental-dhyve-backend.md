@@ -443,7 +443,7 @@ confirmation says, runs on this backend back no claim.
 
 ```
 hairspring replay BUNDLE
-hairspring confirm RUN_ID [--control FIXED_TARGET] [--strict-verify]
+hairspring confirm RUN_ID [--control FIXED_TARGET] [--strict-verify] [--needed-faults]
 ```
 
 `confirm` also takes a failure id or a bundle file. Both need the program's folder and the settings as they were: the bundle names them by
@@ -455,8 +455,9 @@ hash and holds neither the program nor the save.
 | `bundle_replay`, and `hairspring replay` | a prepare from the beginning, then the seed once | the recorded failure comes again |
 | `fixed_control` | the target named with `--control`, from a prepare of its own, the seed as often as the reruns | it does not fail. This says only "does not fail at this seed": another program goes another way at a seed |
 | `strict_verify` | no more runs: the ends of the first two checks are compared with each other and with the bundle | the registers, the memory, the number of branches and the output are all equal. The devices' state is noted, not judged |
+| `needed_faults` (`--needed-faults`) | only for a Compose project with faults: the seed with fewer and fewer of its faults | there is a whole answer. It does not change the finding. See "Which faults does it need?" in [experimental-compose.md](experimental-compose.md#faults-between-the-services) |
 
-The control must have the target's environment variables, memory, branch limit, save point and `branch_points`; else it is not run. The same program under
+The control must have the target's environment variables, memory, branch limit, save point and `branch_points`, and for a Compose project the same `checks`; else it is not run. The same program under
 another name, or with only another `cwd`, is no control and is not run either; a fixed program may have another `cwd`. If only `cwd` decides which
 build runs, name the build by its full path in `command`. A control saved at `ready` that never took its seed is inconclusive. With
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.

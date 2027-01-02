@@ -7,6 +7,7 @@ use crate::trial_record::output_sha256;
 use crate::user_judge::seed_read;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::point::encoding::sha256_hex;
+use hairspring_engine::triage::shape;
 use hairspring_engine::verdict::Verdict;
 
 pub(crate) const PREPARE_SEED: &str = "prepare_seed";
@@ -52,6 +53,8 @@ pub(crate) struct Ending {
     /// `violation` or `deadlock`; `None` when the seed did not fail.
     kind: Option<&'static str>,
     text_sha256: String,
+    /// The text without the numbers that can change from run to run.
+    shape: String,
     exit_code: Option<i32>,
     signal: Option<i32>,
     /// `None` when the VM's log did not end with its final state, or there was no console.
@@ -82,6 +85,7 @@ impl Ending {
         Some(Ending {
             kind,
             text_sha256: sha256_hex(text.as_bytes()),
+            shape: shape(text),
             exit_code: judged.exit_code,
             signal: judged.signal,
             state: trial
@@ -112,6 +116,20 @@ impl Ending {
         Some(Miss::Other(format!(
             "the seed failed in another way: {what} is not that of the first rerun"
         )))
+    }
+
+    /// How this failure differs from `first` in more than the numbers in its text: for a run with fewer faults, which takes another way.
+    pub(crate) fn unlike_but_for_numbers(&self, first: &Ending) -> Option<String> {
+        let what = if self.kind != first.kind {
+            "the kind of failure"
+        } else if self.shape != first.shape {
+            "the text of the failure"
+        } else if (self.exit_code, self.signal) != (first.exit_code, first.signal) {
+            "the program's exit status"
+        } else {
+            return None;
+        };
+        Some(format!("{what} is not that of the run with all faults"))
     }
 
     pub(crate) fn failed(&self) -> bool {
@@ -256,4 +274,13 @@ pub(crate) enum Miss {
     NoFailure,
     /// It failed, but not as it should have: neither the finding nor a fix.
     Other(String),
+}
+
+impl Miss {
+    pub(crate) fn text(self) -> String {
+        match self {
+            Miss::NoFailure => "the seed did not fail".to_string(),
+            Miss::Other(how) => how,
+        }
+    }
 }

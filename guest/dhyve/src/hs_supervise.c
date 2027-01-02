@@ -144,6 +144,7 @@ static struct {
 	uint32_t permille;
 	uint64_t seed;
 } g_shape[HS_PLAN_SERVICES][HS_PLAN_NETWORKS]; /* and those that delay or lose packets */
+static uint32_t g_group[2]; /* the two groups of services between which nothing passes, one bit for each; 0: they are not split */
 static unsigned long long g_seq;
 static int g_vmstat = -1;
 static long long g_oom_before;
@@ -735,6 +736,33 @@ static int make_cables(int n, pid_t pid)
 	return 0;
 }
 
+/* Whether a network has services of both groups now, and the side of one of them. Who is in neither group reaches both. */
+static int is_split(int network)
+{
+	uint32_t on = 0;
+	int n;
+	int i;
+
+	for (n = 0; n < g_plan.nservices; n++)
+		for (i = 0; i < g_plan.services[n].nnets; i++)
+			if (g_plan.services[n].nets[i].network == network)
+				on |= (uint32_t)1 << n;
+	return (on & g_group[0]) != 0 && (on & g_group[1]) != 0;
+}
+
+static hs_side side_of(int n)
+{
+	return g_group[0] >> n & 1 ? HS_SIDE_FIRST : g_group[1] >> n & 1 ? HS_SIDE_SECOND : HS_SIDE_BOTH;
+}
+
+/* A cable that was put into its bridge while the services are split has lost its side. */
+static int plug_cable(int n, int network, int up)
+{
+	if (hs_net_cable_set(network, n, up) != 0)
+		return -1;
+	return up && is_split(network) ? hs_net_side(network, n, side_of(n)) : 0;
+}
+
 /* Cuts what is to be cut in a box that is set up and whose program has not started: by then the service's end of the cable is up. The
  * others are healed, so that they work from the program's first moment. */
 static int cut_again(int n)
@@ -747,7 +775,7 @@ static int cut_again(int n)
 		if ((g_shape[n][network].delay_us != 0 || g_shape[n][network].permille != 0) &&
 		    hs_net_cable_shape(network, n, g_shape[n][network].delay_us, g_shape[n][network].permille, g_shape[n][network].seed) != 0)
 			return -1;
-		if (hs_net_cable_set(network, n, !g_cut[n][network]) != 0)
+		if (plug_cable(n, network, !g_cut[n][network]) != 0)
 			return -1;
 	}
 	return 0;
@@ -758,7 +786,7 @@ static int cut_again(int n)
 static int set_cable(int n, int network, int up)
 {
 	g_cut[n][network] = !up;
-	if (g_svc[n].pid == 0 || hs_net_cable_set(network, n, up) == 0 || errno == ENODEV /* it has just ended, not yet collected */)
+	if (g_svc[n].pid == 0 || plug_cable(n, network, up) == 0 || errno == ENODEV /* it has just ended, not yet collected */)
 		return 0;
 	return -1;
 }
@@ -1553,6 +1581,40 @@ static int shape_cable_for_fault(int n, int network, uint32_t delay_us, uint32_t
 	return stop_run_for(n, "shape", "service-setup", errno);
 }
 
+/* Gives each cable on a network its side. A cut one is not in the bridge, and a service that is not running has none: both get theirs later. */
+static int set_sides(int network)
+{
+	int n;
+	int i;
+
+	for (n = 0; n < g_plan.nservices; n++)
+		for (i = 0; i < g_plan.services[n].nnets; i++)
+			if (g_plan.services[n].nets[i].network == network && g_svc[n].pid != 0 && !g_cut[n][network] &&
+			    hs_net_side(network, n, side_of(n)) != 0 && errno != ENODEV)
+				return -1;
+	return 0;
+}
+
+/* Every network is split, or whole again, in one step of its own, one network after the other. */
+static int split_for_fault(uint32_t first, uint32_t second)
+{
+	int on = first != 0;
+	int network;
+
+	if (on) {
+		g_group[0] = first;
+		g_group[1] = second;
+	}
+	for (network = 0; network < HS_PLAN_NETWORKS; network++)
+		if (is_split(network) && ((on && set_sides(network) != 0) || hs_net_split(network, on) != 0))
+			return stop_run("faults-partition", errno);
+	if (!on) {
+		g_group[0] = 0;
+		g_group[1] = 0;
+	}
+	return 0;
+}
+
 /* How far the wall clock is before the monotonic one, in ns. Nothing here uses the wall clock but to set it. */
 static int wall_offset(long long *out)
 {
@@ -1628,7 +1690,7 @@ static uint64_t seed_number(void)
 #endif
 }
 
-static const hs_fault_hands HANDS = {now_ns, event_about, is_gone, stop_for_fault, start_or_fail, set_cable_for_fault, shape_cable_for_fault, set_clock_for_fault, may_set_clock, seed_number, hold_checks,
+static const hs_fault_hands HANDS = {now_ns, event_about, is_gone, stop_for_fault, start_or_fail, set_cable_for_fault, shape_cable_for_fault, set_clock_for_fault, may_set_clock, split_for_fault, seed_number, hold_checks,
 				      all_settled, stop_run, stop_run_for};
 
 /* Collects what has ended, then carries out all that is due. The look at what has ended comes before every single fault: a service

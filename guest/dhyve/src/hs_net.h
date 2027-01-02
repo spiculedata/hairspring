@@ -26,6 +26,12 @@ int hs_net_cable_set(int network, int service, int up);
  * sent after the end of a delay can overtake them. ENODEV as above. Needs sch_netem of a kernel of 6.7 or later: an older one would
  * drop packets by its own random numbers. */
 int hs_net_cable_shape(int network, int service, uint32_t delay_us, uint32_t permille, uint64_t seed);
+/* What may reach what on a bridge while it is split: nothing passes between HS_SIDE_FIRST and HS_SIDE_SECOND, and a port of HS_SIDE_BOTH
+ * reaches every other. hs_net_side says it of one cable that is in the bridge (ENODEV: there is none), and hs_net_split turns it on or off
+ * for the whole bridge in one step. While it is on, a cable that is put into the bridge passes nothing until it has its side. */
+typedef enum { HS_SIDE_BOTH, HS_SIDE_FIRST, HS_SIDE_SECOND } hs_side;
+int hs_net_side(int network, int service, hs_side side);
+int hs_net_split(int network, int on);
 /* Removes a cable, both ends, at once (without waiting for the service's namespace to go). */
 int hs_net_cable_remove(int network, int service);
 /* In the service: gives eth<index> its address and takes it up. */

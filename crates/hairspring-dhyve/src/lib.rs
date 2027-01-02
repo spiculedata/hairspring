@@ -21,6 +21,7 @@ pub mod chain_end;
 pub mod checkpoint;
 pub mod ckptmeta;
 pub mod commands;
+mod compose_crash;
 mod compose_cut;
 mod compose_errors;
 mod compose_faults;

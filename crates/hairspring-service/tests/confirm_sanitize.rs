@@ -149,6 +149,12 @@ fn counts_must_fit_the_status_and_the_limits() {
         &[rerun(CheckStatus::Pass, MAX_RERUNS + 1, 0, 0)],
         "more runs than the limit",
     );
+    let needed = |runs| good(CheckKind::NeededFaults).with_counts(runs, 0, 0);
+    refused(
+        &rig,
+        &[needed(MAX_NEEDED_FAULTS_RUNS + 1)],
+        "more runs than the needed faults may take",
+    );
     refused(
         &rig,
         &[rerun(
@@ -159,6 +165,23 @@ fn counts_must_fit_the_status_and_the_limits() {
         )],
         "counts that overflow",
     );
+    let of = |status, (passed, failed, none)| {
+        let check = CheckResult::new(CheckKind::NeededFaults, status).with_times(1, 2);
+        [check.with_counts(passed, failed, none)]
+    };
+    for (status, counts, why) in [
+        (CheckStatus::Pass, (0, 0, 3), "an answer from no run"),
+        (
+            CheckStatus::Pass,
+            (3, 1, 0),
+            "needed faults with a failed run",
+        ),
+        (CheckStatus::Fail, (3, 1, 0), "needed faults that failed"),
+    ] {
+        refused(&rig, &of(status, counts), why);
+    }
+    record(&rig, &[needed(MAX_NEEDED_FAULTS_RUNS)]).unwrap();
+    record(&rig, &of(CheckStatus::Pass, (5, 0, 2))).unwrap();
 }
 
 #[test]

@@ -110,7 +110,7 @@ export interface FailureSummary {
   finding?: FindingSummary;
 }
 
-export type CheckKind = 'same_seed_rerun' | 'bundle_replay' | 'fixed_control' | 'strict_verify';
+export type CheckKind = 'same_seed_rerun' | 'bundle_replay' | 'fixed_control' | 'strict_verify' | 'needed_faults';
 export type CheckStatus = 'pass' | 'fail' | 'inconclusive' | 'skipped';
 
 /** One stored check. The free text a runner reported is under `guest` and is untrusted. */

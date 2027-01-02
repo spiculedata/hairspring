@@ -23,9 +23,11 @@ export interface TrialEvents {
 export interface PlannedFault {
   readonly number: number;
   readonly kind: string;
-  /** Absent for a fault of the whole machine. */
+  /** Absent for a fault of the whole machine and for a partition. */
   readonly service?: string;
   readonly network?: string;
+  /** The services on each side of a partition. */
+  readonly groups?: readonly [readonly string[], readonly string[]];
   /** How strong it is, in a unit of its kind: microseconds for a delay, packets in a thousand for a loss, milliseconds for a clock (below 0 for back). */
   readonly amount?: number;
   readonly start_ns: number;
@@ -75,7 +77,10 @@ function isPlannedSeeds(v: unknown): boolean {
   return v.taken.every((t) => isObject(t) && isSeed(t.seed) && typeof t.at === 'string' && /^(-|end|\d{1,20})$/.test(t.at));
 }
 
+const isGroup = (v: unknown): boolean => Array.isArray(v) && v.length > 0 && v.every((n) => typeof n === 'string');
+const isGroupsOrNone = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 2 && v.every(isGroup));
+
 function isPlannedFault(f: unknown): boolean {
   if (!isObject(f) || !isCount(f.number) || typeof f.kind !== 'string' || !isCount(f.start_ns) || !isCount(f.length_ns)) return false;
-  return isTextOrNone(f.service) && isTextOrNone(f.network) && (f.amount === undefined || Number.isInteger(f.amount));
+  return isTextOrNone(f.service) && isTextOrNone(f.network) && isGroupsOrNone(f.groups) && (f.amount === undefined || Number.isInteger(f.amount));
 }

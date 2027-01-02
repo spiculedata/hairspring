@@ -60,6 +60,7 @@ export const CHECK_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze
   bundle_replay: 'Bundle replay',
   fixed_control: 'Fixed control',
   strict_verify: 'Strict verify',
+  needed_faults: 'Needed faults',
 });
 
 export const CHECK_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -71,12 +72,15 @@ export const CHECK_STATUS_LABELS: Readonly<Record<string, string>> = Object.free
 
 const FAILED_AGAIN = { pass: 'Failed again', fail: 'Did not fail in the same way' } as const;
 /** What a check showed of this failure, by its kind. The server's own word, pass or fail, says whether the check went as hoped, and is in the tooltip. */
-export const CHECK_RESULTS: Readonly<Record<string, Readonly<Record<'pass' | 'fail', string>>>> = Object.freeze({
+export const CHECK_RESULTS: Readonly<Record<string, Readonly<Partial<Record<string, string>>>>> = Object.freeze({
   same_seed_rerun: FAILED_AGAIN,
   bundle_replay: FAILED_AGAIN,
   fixed_control: { pass: 'Fixed build did not fail', fail: 'Fixed build still fails' },
   strict_verify: { pass: 'Agrees with the recording', fail: 'Does not agree' },
+  // Never stored as a fail.
+  needed_faults: { pass: 'Answered', inconclusive: 'No full answer' },
 });
+export const NEEDED_FAULTS = 'needed_faults';
 const COUNT_WORDS: Readonly<Record<string, readonly [string, string]>> = Object.freeze({
   same_seed_rerun: ['failed in the same way', 'did not'],
   bundle_replay: ['failed in the same way', 'did not'],
@@ -86,7 +90,7 @@ const COUNT_WORDS: Readonly<Record<string, readonly [string, string]>> = Object.
 export const CHECKS_SUMMARY = 'What each result means';
 export const CHECKS_HEADING = 'Checks';
 export const CHECKS_NOTE =
-  'The same-seed rerun and the bundle replay say whether the failure came back in the same way. The strict verify agrees when the result file says verified with bitwise parity and a matched verdict, and the verify run failed the way the recording did. The fixed control runs the fixed build at the same seed. Inconclusive and Skipped show nothing either way. A claim uses only checks from trusted runners.';
+  'The same-seed rerun and the bundle replay say whether the failure came back in the same way. The strict verify agrees when the result file says verified with bitwise parity and a matched verdict, and the verify run failed the way the recording did. The fixed control runs the fixed build at the same seed. The needed faults are answered when the runs show which faults this trial did not fail in the same way without, or that it failed in the same way with none. That is not a cause, and it does not change the finding. Inconclusive and Skipped show nothing either way. No full answer means that the runs did not settle it; the details can still name faults with which the seed failed in the same way. A claim uses only checks from trusted runners.';
 export const UNTRUSTED_COUNTED_NOTE = 'Some checks counted here came from runners that are not trusted.';
 export const TABLE_CAPTION = 'Stored checks for this failure';
 export const OTHER_CONFIRMATION_NOTE =
@@ -108,6 +112,8 @@ export const noChecksCommand = (failureId: string): string => `hairspring confir
 
 /** How many runs of a check ended which way, in the words of its kind; in the server's words for a kind this page does not know. */
 export function countsText(c: { passed: number; failed: number; inconclusive: number }, kind = ''): string {
+  // A run that did not fail is an answer as well, so none of these counts as failed.
+  if (kind === NEEDED_FAULTS) return `${formatCount(c.passed)} gave an answer, ${formatCount(c.inconclusive)} gave none`;
   const words = Object.hasOwn(COUNT_WORDS, kind) ? COUNT_WORDS[kind] : undefined;
   if (words !== undefined) return `${formatCount(c.passed)} ${words[0]}, ${formatCount(c.failed)} ${words[1]}, ${formatCount(c.inconclusive)} gave no answer`;
   return `${formatCount(c.passed)} passed, ${formatCount(c.failed)} failed, ${formatCount(c.inconclusive)} inconclusive`;

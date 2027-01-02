@@ -58,13 +58,32 @@ fn explanation(finding: &str) -> &'static str {
     }
 }
 
+/// How the runs of a check ended. Those for the needed faults have no good or bad end: one that did not fail is an answer as well.
+fn counts_text(line: &CheckLine) -> String {
+    if line.kind == NEEDED_FAULTS {
+        return answers_text(line.passed, line.inconclusive);
+    }
+    format!(
+        "{} passed, {} failed, {} inconclusive",
+        line.passed, line.failed, line.inconclusive
+    )
+}
+
+pub(super) const NEEDED_FAULTS: &str = hairspring_engine::confirm::CheckKind::NeededFaults.as_str();
+
+pub(super) fn answers_text(answered: u32, unanswered: u32) -> String {
+    format!("{answered} gave an answer, {unanswered} gave none")
+}
+
 /// A line per check with its command and notes, and what to make of it when the environment differs.
 pub(super) fn write_checks(out: &mut dyn Write, lines: &[CheckLine]) -> io::Result<()> {
     for line in lines {
         writeln!(
             out,
-            "  {:<16} {:<13} {} passed, {} failed, {} inconclusive",
-            line.kind, line.status, line.passed, line.failed, line.inconclusive
+            "  {:<16} {:<13} {}",
+            line.kind,
+            line.status,
+            counts_text(line)
         )?;
         if !line.command.is_empty() {
             writeln!(out, "    command: {}", line.command)?;

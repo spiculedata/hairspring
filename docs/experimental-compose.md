@@ -215,6 +215,7 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 | `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
 | `branch_points` | `true` to run other seeds from a moment of a trial, see below. Default `false` |
 | `faults` | a table: see [Faults between the services](#faults-between-the-services). Default off |
+| `checks` | a table that switches single checks off: see [Crashes that are found without a test for them](#crashes-that-are-found-without-a-test-for-them). Default: all on |
 
 Any other key of a target is refused by its name, because the file already says what each service runs. A finding can be looked at again
 with `hairspring replay` and checked with `hairspring confirm`, as for a single program: see "Checking a finding again" in
@@ -246,16 +247,57 @@ the project.
 | A service that another one waits for with `service_completed_successfully` ended with 0 | no finding |
 | Any other service ended by itself after the save, with any status | finding: `service db ended with code 1 while the test was running: "..."` |
 | A service reported a failed property or printed a line that starts with `HAIRSPRING_VIOLATION` | finding, unless the seed's time ran out first |
+| A service goes on after a crash that it told of in a known form | finding: `service db printed a Go panic: "panic: boom"`, see below |
 | A service met its own `mem_limit` | finding: `service db used all the memory it may have`. Inconclusive when files took more than a tenth of the limit, because files are in memory here |
 | The whole guest ran out of memory | no answer: raise `memory_mib` |
 | The branches of `branch_limit` or the time were used up | no answer |
 | The test wrote more output than is kept | no answer, unless the seed has a finding: make it print less, for example with a higher log level or shorter stack traces. The text of a run gives the reason, how many seeds have it and the first of them |
-| Another service wrote more output than is kept | the seed keeps its answer, and the run says whose log was cut, in how many seeds and from when. Violations, properties and how the service ended are still seen |
+| Another service wrote more output than is kept | the seed keeps its answer, and the run says whose log was cut, in how many seeds and from when. Violations, properties and how the service ended are still seen. A crash that the service told of after the cut and lived through is not |
 | A violation or property of a service did not fit after such a cut, or the guest image is an older one that keeps none | no answer, unless the seed has a finding: make the service print less |
 
 A seed without an answer is never counted as a pass. A finding's bundle says for each service how it ended (`service_end.NAME`) and
 has its last lines (`service_output.NAME`). When a log was cut, `service_output_cut.NAME` says from when and whether reports were lost too, and the last lines are the last that were kept. For the test it says `not known` when the
 trial did not end in the way that the test reported. What packing left out or changed is repeated beside the finding, because it can be the reason for it.
+
+### Crashes that are found without a test for them
+
+Nothing has to be set up for these. They hold for every service but the one with the test, whose exit status says what it found, and only
+after the save. With a version from before these checks, a service that went on after such a crash was no finding, so a seed that passed before can be a finding now, and an older finding whose trial also printed such a crash can be said to fail in another way when it is confirmed.
+
+| Check | What it finds |
+|---|---|
+| `crash` | the service ended by a signal that a crash gives: 4, 5, 6, 7, 8, 11 or 31 (code 132 to 136, 139 or 159) |
+| `memory` | a process of the service was killed at the service's own `mem_limit` |
+| `go_panic` | on the error output, a line that starts with `panic: ` or `fatal error: `, and within 40 lines the first stack (`goroutine 7 [running]:` or `runtime stack:`) |
+| `rust_panic` | on the error output, `thread 'NAME' panicked at FILE:LINE:COLUMN:`, and the form before Rust 1.73 |
+| `java_fatal` | `# A fatal error has been detected by the Java Runtime Environment:` |
+| `sanitizer` | on the error output, a report of AddressSanitizer, LeakSanitizer, MemorySanitizer, ThreadSanitizer, UndefinedBehaviorSanitizer, HWAddressSanitizer or MemTagSanitizer, or of Go's race detector |
+| `assertion` | on the error output, a failed `assert` of glibc, musl or libstdc++, with its file and line |
+
+- The text has to be there in exactly that form, from the start of the line. A log line that talks about a panic is not taken for one. So
+  a crash is missed when a program catches it, prints it in its own words, or puts a time or JSON around it. That none is found does not show that there was none.
+- Only the text is seen: a service that copies another program's output to its own error output, line by line, is a finding too.
+- A service that goes on after the crash, such as one where only a thread or a child process died, is a finding too. When the service ended,
+  that is the finding, as it always was, and the bundle names the crash (`service_crash.NAME`).
+- **A restart or a kill that Hairspring planned is never counted.** With `init: true` the program is killed a moment before the rest of its service, so what the
+  service printed before such a stop is left out as well: everything since anything else was last written to the log, which can be much more than the last moment. A real crash in there is missed. A crash of *another* service
+  because its neighbour was stopped or cut off does count: that is what the faults are for.
+
+To switch checks off:
+
+```toml
+[target.shop]
+kind = "compose"
+backend = "dhyve"
+pack = "shop.hspack"
+
+[target.shop.checks]
+rust_panic = false        # the web server catches panics in its workers, and that is meant
+```
+
+The run says at its start which are off, and a finding can only be replayed with the same ones (`checks_off` in its bundle). `crash = false` leaves out only an end
+by one of those signals, and `memory = false` only a kill at the limit. **Any other end of a service stays a finding**, so a Go program that ends with code 2 after its panic is found with `go_panic = false` too.
+When files took a good part of the limit there is still no answer.
 
 ### Other seeds from a moment of a trial
 
@@ -342,6 +384,7 @@ Experimental, not covered by the support matrix, no results published. Off by de
 | `delay` | what comes to it from one of its networks comes 1 to 256 ms later for a while. What it sends is not held up. Only when you ask for it by name |
 | `loss` | 1% to 50% of the packets that come to it from one of its networks are dropped for a while. TCP sends lost packets again, so over TCP it looks like a slow network. Only when you ask for it by name |
 | `clock` | the date and time are wrong for a while, 0.1 s to an hour ahead or back, for all services and the test at once. Only when you ask for it by name |
+| `partition` | the services are in two groups, and nothing gets through from one group to the other, on any network, for a while. What a `delay` was already holding back may still arrive. Only when you ask for it by name |
 
 Each seed draws its own faults, and the same seed always draws the same ones. Switch them on for one run, or in the target:
 
@@ -384,6 +427,18 @@ and `quiet_ms` together must fit into the target's `branch_limit`.
   of its trial (`fault_plan.<seed>`), and say so when this build would draw others. For a bundle of an older version they are drawn again from the seed. The target has to ask for them as it did: when they came from `--faults` or
   `--fault-kinds`, put them into the target's table first, or the replay is refused. The control needs the same table, and the same services and networks;
   with others its seed has other faults, and the check says that it shows nothing. A finding of a run with `--without-faults` is run again without them.
+
+**What a `partition` does and does not do.** The seed picks two services that share a network and puts them into different groups, then puts each other service
+that faults may touch into one of the two. Inside its group every service reaches the others as before. At most one partition is on at a time.
+
+- A service that is left alone is in neither group and reaches both: one with the level `off`, and the service with the test unless you name it in the
+  table. So a test sees both sides, which is what it takes to notice that each side has chosen a leader of its own.
+- It needs two services on one network that faults may touch.
+- Packets are dropped, as with a cut. A connection that is open stays open, and TCP sends again what was lost when the groups are together again.
+- It lasts about a second at most, as every fault does. A system that waits longer than that before it takes another node for lost does not notice it.
+- The bundle names both groups, such as `fault.2 = partition db, cache from web at 1.204 s for 0.310 s; over at 1.514 s`, and so does the trial's page.
+- Taking `partition` into `kinds` gives every seed other faults than before. A target without it keeps the faults that its seeds had.
+- It has not been shown yet on the dhyve backend that a seed with this kind of fault repeats exactly.
 
 **What a `clock` fault does and does not do.** Programs see the date jump, and jump back when the fault is over. That reaches expiry times,
 leases, certificates, file times and rules such as "the newest wins". A program that sleeps until a time of day wakes up early or late.
@@ -435,7 +490,33 @@ hairspring test shop --seed 1041 --faults medium --without-faults
 If the seed fails with the same message, it needs no fault. If it passes, that holds for this seed only: the faults also change when things happen. The
 result is named as such and counts in no rate. Over HTTP it is `"without_faults": true` on `POST /api/runs`, with a `seed`.
 
-The guest image has to come from the same version of Hairspring. With an older one the run stops with `The guest image ... cannot carry out faults`.
+**Which faults does it need?** To find the smallest set, give a finding's run or failure id, or its bundle:
+
+```bash
+hairspring confirm FAILURE_ID --needed-faults
+```
+
+After the usual checks this runs the seed again from one save, each time with fewer of its faults: first with all, then with none, then
+without ever smaller groups of them. Each step is a real run, at most 40 in all (`--needed-faults-runs`, 2 to 200), and all of it has to fit into the
+time of the confirmation (`--wall-secs`). A fault keeps its number and its moment. The check `needed_faults` is stored with the others and shown by the
+command and on the failure's page:
+
+| It says | What it means |
+|---|---|
+| `pass`, `faults_left: 2, 7` | in this trial the seed failed in the same way with faults 2 and 7 alone, and it did not when either of them was left out |
+| `pass`, `faults_left: none` | the seed failed in the same way without these faults too, in this trial |
+| `inconclusive` | there is no whole answer: the limit on runs or the time was reached, a run gave no answer, the seed has no faults, or it did not fail in the same way with all its faults. `faults_left`, when it is there, names faults with which it did, and some of them may not be needed |
+
+On the failure's page `pass` reads **Answered** and `inconclusive` reads **No full answer**.
+
+- **This is not the cause.** Taking a fault out also changes when everything after it happens. Another seed may fail without any fault, and there can be another set as small.
+- The failure has to be the same one: the same kind, exit status and text, except for numbers, times, addresses and ids that change from run to run. The first run, with all faults, is compared with the recording itself. A run that fails otherwise counts as one without this failure, and `failed_otherwise` says so.
+- The counts are of runs that gave an answer and runs that gave none. The JSON has the first as `passed`. The check changes nothing in where the finding stands, but without an answer `confirm` exits with 3.
+- The faults are those that the finding's bundle holds. `faults_of_bundle` says so when this version would draw others for the seed.
+- It is refused for a target without faults, for a finding of a run with `--without-faults`, and for a finding of a seed that ran from a chosen moment of an earlier trial. It can't be asked for over HTTP or MCP.
+
+The guest image has to come from the same version of Hairspring. With an older one the run stops with `The guest image ... cannot carry out faults`, or, for a
+target with `partition` in its `kinds`, `The guest image ... cannot split the services into two groups`. A target without `partition` still runs with such an image.
 
 **When it doesn't get that far**
 
@@ -450,7 +531,7 @@ These are errors, not findings, and no seed has run:
 | A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The run's line `dhyve room:` says about how much is left to write. Raise `memory_mib` if your services write more |
 | `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |
 | `The pack of this target cannot be used: ...` | The file is damaged, or of another version. Copy it or pack it again |
-| `The faults of this target cannot be used: there is nothing they could be done to. ...` | Every service is `off` or has done its one job, the project has only the test service, or only `cut`, `delay` and `loss` are allowed and no service is on a network |
+| `The faults of this target cannot be used: there is nothing they could be done to. ...` | Every service is `off` or has done its one job, the project has only the test service, only `cut`, `delay` and `loss` are allowed and no service is on a network, or only `partition` is and no two services share one |
 | ``The faults of this target cannot be used: `delay` needs a service on a network, ...`` | You named a kind that nothing in the project can use. Take it out of `kinds`. When you name none, or exactly the usual three, they are used as far as they can be, and the run says at its start which can't |
 | `kind = "compose" needs a guest image of its own.` | Set `HAIRSPRING_DHYVE_COMPOSE_INITRD`, see above |
 

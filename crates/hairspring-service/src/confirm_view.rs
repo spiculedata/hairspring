@@ -212,7 +212,8 @@ fn view(record: &CheckRecord) -> Result<CheckView> {
 
 /// The newest confirmation in `records`, when inconclusive checks are why it changed nothing: all of them are, or some
 /// are and the finding does not come from it (`source`). One that did not finish is not named here, and nor is one that the
-/// finding comes from because it saw the seed fail in another way.
+/// finding comes from because it saw the seed fail in another way. Which faults the failure needs is not looked at: with or without
+/// an answer it changes nothing in the finding.
 fn latest_without_answer(
     groups: &[Group],
     records: &[CheckRecord],
@@ -223,7 +224,10 @@ fn latest_without_answer(
     if source == Some(newest) && groups.iter().any(saw_a_failure) {
         return None;
     }
-    let own = || records.iter().filter(|r| r.confirmation_id == *newest);
+    let needed_faults = CheckKind::NeededFaults.as_str();
+    let counts = |r: &&CheckRecord| r.confirmation_id == *newest && r.kind != needed_faults;
+    let own = || records.iter().filter(counts);
+    own().next()?;
     let is = |r: &CheckRecord, status: CheckStatus| r.status == status.as_str();
     let all = own().all(|r| is(r, CheckStatus::Inconclusive));
     let some = own().any(|r| is(r, CheckStatus::Inconclusive));

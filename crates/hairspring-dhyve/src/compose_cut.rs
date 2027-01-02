@@ -97,7 +97,7 @@ impl CutTally {
             whose.push(format!("and {more} more, which the trials' pages name"));
         }
         Some(format!(
-            "Logs of services were cut in trials that have an answer, because they were longer than what is kept: {}. Of what came after, only violations and properties were kept, as far as they fitted. The services' ends were seen as always. To see the rest, make the service print less.",
+            "Logs of services were cut in trials that have an answer, because they were longer than what is kept: {}. Of what came after, only violations and properties were kept, as far as they fitted. The services' ends were seen as always, but not what a service printed of a crash that it lived through. To see the rest, make the service print less.",
             whose.join("; ")
         ))
     }

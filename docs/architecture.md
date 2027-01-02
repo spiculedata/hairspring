@@ -525,7 +525,7 @@ and rows, so migrating rewrites no existing row). A failure with no row has neve
   `fail` or `inconclusive` verify never moves a finding below where the other checks put it. A verify that
   Hermit could not run (`no_result`, or `infrastructure_error`) or that timed out is `inconclusive` with its own detail
   text, which carries Hermit's reason and first `Error:` line; see `docs/determinism.md`.
-- A check keeps its kind (`same_seed_rerun`, `bundle_replay`, `fixed_control`, `strict_verify`), status (`pass`, `fail`,
+- A check keeps its kind (`same_seed_rerun`, `bundle_replay`, `fixed_control`, `strict_verify`, and the experimental `needed_faults`, which takes no part in the state), status (`pass`, `fail`,
   `inconclusive`, `skipped`), counts of passed, failed and inconclusive runs, a record of the Hermit command (not a paste-and-run line), bounded JSON for
   its detail, the hashes it saw, the environment identity it ran in, when it started and finished, and the runner and
   whether it was trusted when it reported. The runner label is never served.

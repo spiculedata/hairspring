@@ -69,6 +69,28 @@ describe('TimelineSection', () => {
     expect(isFaultPlan({ window_ns: 5e9, planned: [{ ...whole, amount: 'x' }] })).toBe(false);
   });
 
+  it('draws a partition on the line of every service in its two groups, and names both groups', () => {
+    const { service: _, ...split } = planned(1, 'partition', '', 10, 20);
+    const plan = { window_ns: 5e9, planned: [{ ...split, groups: [['db', 'cache'], ['web']] as [string[], string[]] }] };
+    expect(isFaultPlan(plan)).toBe(true);
+    const list = events([[0, 'go'], [10, 'partition', undefined, { fault: 1, detail: 'on:1' }], [5000, 'healthy', 'other']]);
+    const { container } = render(<TimelineSection events={list} faults={plan} services={['db', 'web', 'cache', 'other']} />);
+    expect([...container.querySelectorAll('.tl-name')].map((l) => l.textContent)).toEqual(['db', 'web', 'cache', 'other']);
+    expect([...container.querySelectorAll('.tl-label')].map((l) => l.textContent)).toEqual(['1: kept apart, group 1', '1: kept apart, group 2', '1: kept apart, group 1']);
+    expect(container.querySelectorAll('.tl-slowed')).toHaveLength(3);
+    expect(text()).toContain('1 of 1 planned fault was carried out. No event says that fault 1 ended.');
+    expect(rowsOf('Planned faults')[1]).toEqual(['1', 'split the services into two groups', 'db, cache from web', '0.010 s', '0.020 s', '–', 'Still on when the trial ended']);
+    expect(text()).toContain('Services split into two groups');
+    for (const groups of [[['db']], [['db'], []], [['db'], [1]], 'db']) expect(isFaultPlan({ window_ns: 5e9, planned: [{ ...split, groups }] })).toBe(false);
+  });
+
+  it('gives a partition a line of its own where its groups are not known', () => {
+    const list = events([[0, 'go'], [10, 'partition', undefined, { fault: 1, detail: 'on:1' }], [20, 'partition', undefined, { fault: 1, detail: 'off:1' }]]);
+    const { container } = render(<TimelineSection events={list} services={['db']} />);
+    expect([...container.querySelectorAll('.tl-name')].map((l) => l.textContent)).toEqual(['db', 'whole machine']);
+    expect(text()).toContain('Services together again');
+  });
+
   it('draws nothing when no service has an event, and keeps the table', () => {
     const { container } = render(<TimelineSection events={events([[0, 'go'], [5e9, 'over']])} faults={{ window_ns: 5e9, planned: [] }} services={[]} />);
     expect(container.querySelector('.tl')).toBeNull();

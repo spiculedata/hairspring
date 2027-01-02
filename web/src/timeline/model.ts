@@ -18,9 +18,13 @@ export interface FaultSpan {
   readonly number: number;
   /** From the plan, or the word of its first event. */
   readonly kind: string;
-  /** Absent for a fault of the whole machine. */
+  /** Absent for a fault of the whole machine and for a partition. */
   readonly service?: string;
   readonly network?: string;
+  /** Of a partition, when its plan was kept. */
+  readonly groups?: PlannedFault['groups'];
+  /** On a service's lane: which of the two groups it is in. */
+  readonly group?: 1 | 2;
   readonly from: number;
   /** Undefined while no event says that it ended. */
   readonly to?: number;
@@ -40,7 +44,7 @@ export interface Lane {
 
 export interface Timeline {
   readonly lanes: readonly Lane[];
-  /** The faults of the whole machine. */
+  /** The faults of the whole machine, and a partition whose groups are not known. */
   readonly machine: readonly FaultSpan[];
   /** The time of the last event, up to which anything is known. */
   readonly last: number;
@@ -53,18 +57,26 @@ export interface Timeline {
 }
 
 function spansOf(events: readonly TrialEvent[], plan: FaultPlan | undefined): FaultSpan[] {
-  const kinds = new Map(plan?.planned.map((f) => [f.number, f.kind]));
+  const plans = new Map(plan?.planned.map((f) => [f.number, f]));
   const spans = new Map<number, FaultSpan>();
   for (const e of events) {
     const step = stepOf(e);
     if (e.fault === undefined) continue;
     const held = spans.get(e.fault);
     if (step === 'begins' && held === undefined) {
-      spans.set(e.fault, { number: e.fault, kind: kinds.get(e.fault) ?? e.kind, service: e.service, network: e.network, from: e.at_ns });
+      const planned = plans.get(e.fault);
+      spans.set(e.fault, { number: e.fault, kind: planned?.kind ?? e.kind, service: e.service, network: e.network, groups: planned?.groups, from: e.at_ns });
     }
     if (step === 'ends' && held !== undefined && held.to === undefined) spans.set(e.fault, { ...held, to: e.at_ns });
   }
   return [...spans.values()];
+}
+
+/** The fault as it is on the lane of `service`, if it is. */
+function onLane(s: FaultSpan, service: string): FaultSpan[] {
+  if (s.service === service) return [s];
+  const at = s.groups?.findIndex((g) => g.includes(service)) ?? -1;
+  return at < 0 ? [] : [{ ...s, group: at === 0 ? 1 : 2 }];
 }
 
 /** The times between an event that `opens` and the next that `closes`. */
@@ -86,7 +98,7 @@ function servicesOf(events: readonly TrialEvent[], plan: FaultPlan | undefined, 
   const [first] = events;
   const test = first?.kind === 'start' && first.service !== undefined ? [first.service] : [];
   const named = events.flatMap((e) => (e.service === undefined ? [] : [e.service]));
-  return [...new Set([...test, ...known, ...named, ...(plan?.planned.flatMap((f) => (f.service === undefined ? [] : [f.service])) ?? [])])];
+  return [...new Set([...test, ...known, ...named, ...(plan?.planned.flatMap((f) => (f.service === undefined ? (f.groups?.flat() ?? []) : [f.service])) ?? [])])];
 }
 
 export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, known: readonly string[]): Timeline {
@@ -97,13 +109,13 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
     const own = list.filter((e) => e.service === service);
     return {
       service,
-      faults: spans.filter((s) => s.service === service),
+      faults: spans.flatMap((s) => onLane(s, service)),
       away: between(own, (e) => e.kind === 'end', (e) => e.kind === 'start'),
     };
   });
   return {
     lanes,
-    machine: spans.filter((s) => s.service === undefined),
+    machine: spans.filter((s) => s.service === undefined && s.groups === undefined),
     last,
     end: Math.max(last, 1),
     quiet: between(list, (e) => e.kind === 'quiet' || e.kind === 'over', (e) => e.kind === 'go'),
@@ -114,7 +126,8 @@ export function timelineOf(events: TrialEvents, plan: FaultPlan | undefined, kno
 
 /** The faults that no event ends, the kills, which have no end, and the time from the end of the last fault to the last event. */
 export function atTheEnd(t: Timeline): { readonly active: readonly FaultSpan[]; readonly killed: readonly FaultSpan[]; readonly since?: number } {
-  const all = [...t.lanes.flatMap((l) => l.faults), ...t.machine];
+  // A partition is on several lanes and is still one fault.
+  const all = [...new Map([...t.lanes.flatMap((l) => l.faults), ...t.machine].map((f) => [f.number, f])).values()];
   const ended = all.flatMap((f) => (f.to === undefined ? [] : [f.to]));
   const open = all.filter((f) => f.to === undefined);
   return { active: open.filter((f) => f.kind !== KILL), killed: open.filter((f) => f.kind === KILL), since: ended.length === 0 ? undefined : t.last - Math.max(...ended) };

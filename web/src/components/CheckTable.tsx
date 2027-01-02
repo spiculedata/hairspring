@@ -12,6 +12,7 @@ import {
   TABLE_CAPTION,
   UNTRUSTED_COUNTED_NOTE,
   countsText,
+  NEEDED_FAULTS,
 } from '../confirmationWording';
 import { Term } from '../glossary/Term';
 import type { CheckView } from '../types';
@@ -69,7 +70,8 @@ function CheckRow({ check, inFinding }: { check: CheckView; inFinding: boolean |
       <td>{check.runner_trusted ? 'Yes' : 'No'}</td>
       {inFinding !== undefined && <td>{inFinding ? 'Yes' : 'No'}</td>}
       <td>
-        <details>
+        {/* What the needed faults came to is all in the details, so they are open. */}
+        <details open={check.kind === NEEDED_FAULTS}>
           <summary>Details</summary>
           <p>
             Command: <code>{<GuestText text={check.guest.command} max={DETAIL_CHARS} />}</code>
@@ -103,7 +105,8 @@ function CheckRow({ check, inFinding }: { check: CheckView; inFinding: boolean |
  */
 export function CheckTable({ checks, confirmationId }: { checks: readonly CheckView[]; confirmationId: string | null }) {
   const named = confirmationId !== null;
-  const counts = (c: CheckView): boolean | undefined => (named ? c.confirmation_id === confirmationId : undefined);
+  // Which faults the failure needs is never read for where the finding stands.
+  const counts = (c: CheckView): boolean | undefined => (named ? c.confirmation_id === confirmationId && c.kind !== NEEDED_FAULTS : undefined);
   const anyOther = named && checks.some((c) => c.confirmation_id !== confirmationId);
   const untrustedCounted = named && checks.some((c) => counts(c) === true && !c.runner_trusted);
   const differs = checks.some((c) => c.status === 'inconclusive' && environmentText(c.guest.detail) === ENV_DIFFERS);

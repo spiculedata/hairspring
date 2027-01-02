@@ -389,6 +389,10 @@ pub(crate) fn changed_parts(
             "faults",
             "the faults that the target asks for are not the same",
         ),
+        (
+            "checks_off",
+            "the checks that the target switches off are not the same",
+        ),
         ("kernel_sha256", "the guest kernel changed"),
         ("bhyve_sha256", "bhyve changed"),
         ("bhyvectl_sha256", "bhyvectl changed"),

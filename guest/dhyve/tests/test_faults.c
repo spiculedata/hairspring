@@ -24,6 +24,10 @@ static void write_text(const hs_faults *s, char *out, size_t cap)
 		char net[16] = "-";
 		char service[16] = "-";
 
+		if (f->kind == HS_PARTITION) {
+			snprintf(service, sizeof(service), "%" PRIu32, f->group[0]);
+			snprintf(net, sizeof(net), "%" PRIu32, f->group[1]);
+		}
 		if (f->network >= 0)
 			snprintf(net, sizeof(net), "%d", f->network);
 		if (f->service >= 0)
@@ -148,7 +152,7 @@ static void test_fixtures(void)
 			fprintf(stderr, "%s\n%s", k->words, out);
 		CHECK(strcmp(out, k->text) == 0);
 	}
-	CHECK(plans == 20 && branches == 9 && refused == 54);
+	CHECK(plans == 26 && branches == 9 && refused == 63);
 }
 
 static void test_field(void)

@@ -1,5 +1,5 @@
 /* What a new seed does to the faults of a trial that goes on (hs_fault_do.c), with stand-ins for the supervisor and for what the
- * machine was given. Only clock faults: they need nothing but a hand. */
+ * machine was given. Only faults of a clock and partitions: they need nothing but a hand. */
 #include "../src/hs_fault_do.h"
 #include "../src/hs_faults.h"
 #include "../src/hs_ready_run.h"
@@ -19,6 +19,7 @@ static int g_reads;
 static long long g_now;
 static char g_said[1024];
 static char g_failed[64];
+static char g_split[64];
 
 int hs_fw_wide(const char *name, unsigned width, char *out)
 {
@@ -57,6 +58,12 @@ static int may_clock(int step_ms)
 	return step_ms != -3600000;
 }
 
+static int split(uint32_t first, uint32_t second)
+{
+	(void)snprintf(g_split, sizeof(g_split), "%u %u", (unsigned)first, (unsigned)second);
+	return 0;
+}
+
 static uint64_t given(void)
 {
 	return g_number;
@@ -80,7 +87,7 @@ static void only_after_a_save(const char *before)
 	memcpy(g_field, before, sizeof(g_field));
 }
 
-static const hs_fault_hands HANDS = {.now = now, .event = event, .clock = set_clock, .may_clock = may_clock, .given = given, .settled = settled, .fail = fail};
+static const hs_fault_hands HANDS = {.now = now, .event = event, .clock = set_clock, .may_clock = may_clock, .split = split, .given = given, .settled = settled, .fail = fail};
 
 /* body: the lines after the first two. */
 static void give(const char *run, const char *body)
@@ -137,6 +144,22 @@ static void test_saved_in_the_read(void)
 	g_number = 0;
 }
 
+/* The groups of a partition go to the supervisor, and none when it is over. A service that is not in the plan stops the run. */
+static void test_partition(void)
+{
+	static hs_plan plan;
+
+	plan.nservices = 3;
+	give("test", "fault 1 clock - - 5000000 20000000 100 0\nfault 2 partition 5 2 10000000 20000000 0 0\nend 2\n");
+	CHECK(hs_fault_do_read(&plan, &HANDS) == 0);
+	g_now = 0;
+	hs_fault_do_go();
+	CHECK(strcmp(at(10), "clock - on:1;partition - on:2;") == 0 && strcmp(g_split, "5 2") == 0);
+	CHECK(strcmp(at(30), "clock - off:1;partition - off:2;") == 0 && strcmp(g_split, "0 0") == 0);
+	plan.nservices = 2;
+	CHECK(hs_fault_do_read(&plan, &HANDS) == 7 && strcmp(g_failed, "faults-target 2") == 0);
+}
+
 int main(void)
 {
 	static hs_plan plan;
@@ -182,6 +205,9 @@ int main(void)
 	CHECK(hs_fault_do_renew("5", 0) == 0 && strcmp(at(200), "branch - seed:5,at:-;") == 0);
 
 	test_saved_in_the_read();
+	test_partition();
+	give("asked", OLD);
+	CHECK(hs_fault_do_read(&plan, &HANDS) == 0);
 
 	/* what cannot be used stops the run */
 	give("test", NEW);

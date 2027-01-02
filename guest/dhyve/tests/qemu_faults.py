@@ -111,6 +111,53 @@ def nothing_passes_for_just_as_long_as_a_cut_lasts(a):
 
 
 @case
+def a_partition_stops_all_between_two_groups_and_nothing_else(a):
+    # `a` and `c` against `b`, on two networks; `n` is in no group and reaches everybody. Each asks the others again and again and says how
+    # long that took. A question that was asked in the partition waits for it to be over, or fails.
+    ask = ("mkdir -p /www; echo hi > /www/x; httpd -p 80 -h /www; now() { read u _ < /proc/uptime; echo ${u%%.*}${u#*.}0; }; while :; do for w in %s; do "
+           "s=$(now); if wget -T 1 -q -O /dev/null http://$w/x 2>/dev/null; then r=ok; else r=no; fi; echo $w $r $s $(now); done; sleep 0.05; done")
+    nets = {"a": [0], "b": [0, 1], "c": [0, 1], "n": [0, 1]}
+    names = list(nets)
+    faults = [(1, "partition", 5, 2, 1000, 1000), (2, "partition", 1, 6, 3000, 1000)]
+    r = with_faults(a, "groups", plan(["front", "back"], [
+        *(service(k, sh(ask % " ".join(o for o in names if o != k)), nets=v) for k, v in nets.items()), service("check", sh("sleep 6"), test=True),
+    ]), schedule(faults, 5000))
+    c = r["console"]
+    go = go_time(r) // MS
+    want = [{"ab", "bc"}, {"ab", "ac"}]  # whoever waits for one cannot ask the next, so either of the two may say it
+    asked = [(k, *l.split()) for i, k in enumerate(names) for l in c.of(i)]
+    slow = [(x, y, int(s) - go, int(e) - go) for x, y, w, s, e in asked if w == "no" or int(e) - int(s) > 500]
+    shut = [{"".join(sorted(x + y)) for x, y, s, e in slow if s < t + 1000 and e > t} for t in (1000, 3000)]
+    fine = all(any(x == k and y == o and w == "ok" and go + 2100 < int(s) and int(e) < go + 3000 for x, y, w, s, e in asked)
+               and any(x == k and y == o and w == "ok" and go + 5100 < int(s) for x, y, w, s, e in asked) for k in names for o in names if o != k)
+    said = [e[2:] for e in c.events() if e[2] == "partition"]
+    outside = [q for q in slow if q[2] > 4100 or 0 < q[2] and q[3] < 1000 or (2100 < q[2] < 2900 and q[3] < 3000)]
+    r["out"] = [[sorted(s) for s in shut], fine, outside, len(asked), said]
+    return exits(c, 0) and shut == want and fine and not outside and said == [("partition", "-", w) for w in ("on:1", "off:1", "on:2", "off:2")], r
+
+
+@case
+def nothing_passes_for_just_as_long_as_a_partition_lasts(a):
+    # The last three: a service that is started again in a partition, one whose cut is healed in it, and one that begins while the service
+    # is stopped. Nothing may slip through a cable that is put back before the partition is over.
+    faults = [(1, "partition", 1, 2, 500, 12), (2, "partition", 1, 2, 1000, 60), (3, "partition", 1, 2, 1500, 300), (4, "partition", 1, 2, 2300, 1000),
+              (5, "restart", 0, None, 2500, 200), (6, "cut", 0, 0, 3900, 300), (7, "partition", 1, 2, 4000, 800),
+              (8, "restart", 0, None, 5300, 300), (9, "partition", 1, 2, 5400, 700)]
+    r = with_faults(a, "split", plan(["n"], [
+        service("beacon", ["/hs-leader", "beacon", "10.77.0.3"], nets=[0]), service("ear", ["/hs-leader", "gaps", "9000"], nets=[0]),
+        service("check", sh("sleep 9"), test=True),
+    ]), schedule(faults, 6500))
+    c = r["console"]
+    at = {d: t // MS for _, t, _, _, d in c.events()}
+    want = [(at["on:%d" % x], at["off:%d" % y]) for x, y in ((1, 1), (2, 2), (3, 3), (4, 4), (6, 7), (8, 9))]
+    heard = [tuple(int(w) for w in l.split()[1:]) for l in c.of(1)]
+    seen = [g for g in heard if g[0] >= go_time(r) // MS + 100]
+    r["out"] = {"nothing to pass": want, "gaps": seen}
+    late = [8, 8, 8, 1025, 8, 1025]  # see nothing_passes_for_just_as_long_as_a_cut_lasts
+    return exits(c, 0) and len(seen) == len(want) and all(abs(g[0] - x[0]) <= 8 and 0 <= g[1] - x[1] <= l for g, x, l in zip(seen, want, late)), r
+
+
+@case
 def the_network_works_as_soon_as_a_service_is_started_again(a):
     # several times within one second, and just after a cut: the kernel puts off news of cables that comes so fast
     faults = [(1, "cut", 0, 0, 500, 12)] + [(i, "restart", 0, None, 300 + 250 * i, 50) for i in range(2, 9)]
@@ -614,10 +661,10 @@ def as_the_host_reads_it(a, name, text, r):
 @case
 def the_host_is_tested_with_what_this_guest_writes(a):
     text = schedule([(1, "pause", 0, None, 200, 200), (2, "restart", 0, None, 600, 200), (3, "cut", 0, 0, 2200, 200), (4, "delay", 1, 0, 2600, 200, 50000, 0),
-                     (5, "loss", 1, 0, 3000, 200, 300, 7), (6, "clock", None, None, 3400, 200, 60000, 0), (7, "kill", 1, None, 3800, 0)], 4500)
+                     (5, "loss", 1, 0, 3000, 200, 300, 7), (6, "clock", None, None, 3400, 200, 60000, 0), (7, "partition", 1, 2, 3800, 200), (8, "kill", 1, None, 4200, 0)], 4900)
     r = with_faults(a, "every-kind", plan(["n"], [
         service("web", sh("echo up; " + FOREVER), nets=[0], health=(5000, 60, 0, ["true"])), service("other", sh("echo up; " + FOREVER), nets=[0]),
-        service("check", sh("sleep 5.5; echo done"), test=True, nets=[0]),
+        service("check", sh("sleep 5.9; echo done"), test=True, nets=[0]),
     ]), text)
     return as_the_host_reads_it(a, "every-kind", text, r) and exits(r["console"], 0), r
 

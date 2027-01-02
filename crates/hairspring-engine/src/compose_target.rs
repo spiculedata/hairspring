@@ -90,6 +90,7 @@ pub(super) fn convert(name: &str, raw: RawTarget) -> Result<TargetKind, ConfigEr
             .and_then(NonZeroU16::new),
         branch_points: raw.branch_points.unwrap_or_default(),
         faults,
+        checks: raw.checks.unwrap_or_default(),
     })
 }
 

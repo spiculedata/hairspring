@@ -7,10 +7,10 @@ use hairspring_core::faults::{FaultKind, Schedule};
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::ask::{Ask, End, What};
-use hairspring_engine::backend::{Backend, RunRequest};
+use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::branch::{BranchRequest, BranchStep, PointAt};
 use hairspring_engine::config::{Budget, TargetKind, TargetSpec};
-use hairspring_engine::confirm::{CheckKind, CheckStatus, ConfirmRequest};
+use hairspring_engine::confirm::{CheckKind, CheckResult, CheckStatus, ConfirmRequest};
 use hairspring_engine::kept_faults::{KeptEvents, KeptPlan};
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
@@ -44,6 +44,7 @@ fn shop_with(name: &str, pack: &TestPack) -> Shop {
             ready_timeout_secs: None,
             branch_points: false,
             faults: None,
+            checks: Default::default(),
         },
         budget: Budget::default(),
     };
@@ -404,7 +405,7 @@ fn with_faults(mut shop: Shop, table: &str) -> Shop {
     if let TargetKind::Compose { faults, .. } = &mut shop.spec.kind {
         *faults = Some(faults_of(table));
     }
-    let base = [BASE, b" faults-ask"].concat();
+    let base = [BASE, b" faults-ask faults-partition"].concat();
     std::fs::write(shop.rig.root.join("img/compose"), base).unwrap();
     // A guest that does not say that it started the test shows no pass, whatever it says of its faults.
     shop.rig.events(&["HS_SVC 2 check"]);
@@ -449,6 +450,28 @@ fn each_seed_gets_its_own_faults_and_the_same_ones_every_time() {
     shop.rig.reset();
     shop.run(3);
     assert_eq!(faults_given(&shop), first);
+}
+
+/// A guest image from before partitions runs what it knows, and is refused for what it does not.
+#[test]
+fn an_older_guest_image_is_refused_only_for_a_target_with_partitions() {
+    let older = [BASE, b" faults-ask"].concat();
+    let run = |name: &str, kinds: &str| {
+        let table = format!("level = \"high\"\nkinds = [{kinds}]");
+        let shop = with_faults(shop(name), &table);
+        std::fs::write(shop.rig.root.join("img/compose"), &older).unwrap();
+        let out = shop.run(1);
+        (out, faults_given(&shop).len())
+    };
+    let (out, given) = run("cb-old-image-cut", "\"cut\"");
+    assert_eq!((out.status, given), (RunStatus::Passed, 1));
+    let (out, given) = run("cb-old-image-split", "\"cut\", \"partition\"");
+    assert_eq!((out.status, given), (RunStatus::Error, 0));
+    let said = out.error.unwrap();
+    assert!(
+        said.contains("cannot split the services") && said.contains("No service was started"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1684,4 +1707,226 @@ fn a_finding_with_a_quiet_time_is_found_again_and_another_start_is_refused() {
         refused.contains("the faults that the target asks for"),
         "{refused}"
     );
+}
+
+/// Confirms the finding of `found_with_faults` and looks for the faults it needs in at most `runs` runs; `trials` says how each trial
+/// after the prepare goes, the last one for all that follow. Gives the check and the faults that each of its runs had.
+fn needed_faults(
+    (shop, backend, bundle): (&Shop, &DhyveBackend, &Bundle),
+    runs: u32,
+    trials: &[&str],
+) -> (CheckResult, Vec<Vec<u8>>) {
+    shop.rig.forget_calls();
+    let before = faults_given(shop).len();
+    shop.rig.modes(&[&["user"], trials].concat());
+    let req = ConfirmRequest {
+        needed_faults: Some(runs),
+        reruns: 1,
+        ..ConfirmRequest::default()
+    };
+    let checks = backend.confirm(&shop.spec, None, bundle, &req, &mut |_| true);
+    let mut checks = checks.unwrap();
+    assert_eq!(checks.len(), 3, "{checks:?}");
+    let starts = shop.rig.start_words().len();
+    let given = faults_given(shop);
+    let numbers = |line: &String| {
+        let faults = line.split('|').filter_map(|l| l.strip_prefix("fault "));
+        let number = |l: &str| l.split(' ').next().unwrap().parse().unwrap();
+        faults.map(number).collect::<Vec<u8>>()
+    };
+    // The rerun and the replay come first. The prepare, which is given no faults, is not among them.
+    let own: Vec<Vec<u8>> = given[before + 2..].iter().map(numbers).collect();
+    assert_eq!(starts, 3 + own.len(), "one start was made for all of them");
+    (checks.pop().unwrap(), own)
+}
+
+fn detail<'a>(check: &'a CheckResult, key: &str) -> &'a str {
+    check.detail.get(key).map_or("", String::as_str)
+}
+
+#[test]
+fn the_faults_that_a_finding_needs_are_found_by_running_its_seed_with_fewer() {
+    let (shop, backend, bundle, given) = found_with_faults("cb-needed", false);
+    let case = (&shop, &backend, &bundle);
+    let all: Vec<u8> = (1..=given.matches("|fault ").count() as u8).collect();
+    assert!(all.len() >= 3, "{given}");
+    let last = all.len();
+    let two = format!("user exit=1 exit_needs=2,{last}");
+    let (check, runs) = needed_faults(case, 100, &[&two]);
+    assert_eq!(check.kind, CheckKind::NeededFaults);
+    assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    assert_eq!(detail(&check, "faults_left"), format!("2, {last}"));
+    assert!(detail(&check, "shows").contains("does not show that they are its cause"));
+    assert!(
+        detail(&check, "faults").starts_with("fault 2: "),
+        "{check:?}"
+    );
+    assert_eq!(runs[0], all);
+    assert!(runs[1].is_empty());
+    let left = vec![2, last as u8];
+    assert!(runs.contains(&left) && runs.contains(&vec![2]) && runs.contains(&left[1..].to_vec()));
+    assert_eq!(check.counts.total() as usize, runs.len());
+    assert_eq!(
+        detail(&check, "runs"),
+        format!("{} of at most 100", runs.len())
+    );
+
+    // It fails without any of them.
+    let (check, runs) = needed_faults(case, 100, &["user exit=1"]);
+    assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    assert_eq!(detail(&check, "faults_left"), "none");
+    assert!(detail(&check, "shows")
+        .contains("failed in the same way without these faults too, in this trial"));
+    assert_eq!(runs, [all, vec![]]);
+}
+
+#[test]
+fn needed_faults_without_a_whole_answer_are_no_pass() {
+    let (shop, backend, bundle, _) = found_with_faults("cb-needed-open", false);
+    let case = (&shop, &backend, &bundle);
+    let fails = "user exit=1";
+    // Out of runs: what is left still failed, and nothing more is claimed.
+    let (check, runs) = needed_faults(case, 3, &["user exit=1 exit_needs=2"]);
+    assert_eq!(check.status, CheckStatus::Inconclusive, "{check:?}");
+    assert_eq!(runs.len(), 3);
+    assert!(detail(&check, "stopped").contains("limit on runs"));
+    assert!(detail(&check, "shows").contains("some of them may not be"));
+    // The seed does not fail again with all of them.
+    let (check, runs) = needed_faults(case, 100, &[fails, fails, "user"]);
+    assert_eq!(check.status, CheckStatus::Inconclusive, "{check:?}");
+    assert_eq!(runs.len(), 1);
+    assert!(
+        detail(&check, "inconclusive").contains("did not fail in the same way with all its faults")
+    );
+    assert!(!check.detail.contains_key("shows"), "{check:?}");
+    // No run has an end.
+    let (check, _) = needed_faults(case, 100, &[fails, fails, "user no_exit"]);
+    assert_eq!(check.status, CheckStatus::Inconclusive, "{check:?}");
+    assert!(!detail(&check, "no_answer").is_empty(), "{check:?}");
+    assert!(!check.detail.contains_key("faults_left"), "{check:?}");
+    // With fewer faults it fails, but otherwise: that is not this failure.
+    let (check, _) = needed_faults(case, 100, &[fails, fails, fails, "user exit=3"]);
+    assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    assert_ne!(detail(&check, "faults_left"), "none");
+    assert!(
+        detail(&check, "failed_otherwise").contains("in another way"),
+        "{check:?}"
+    );
+}
+
+/// A run without an answer on the way does not spoil an answer that is whole without it, and it is counted.
+#[test]
+fn a_whole_answer_stays_one_when_a_run_on_the_way_gave_none() {
+    let (shop, backend, bundle, _) = found_with_faults("cb-needed-gap", false);
+    let needs = "user exit=1 exit_needs=2";
+    let trials = [needs, needs, needs, needs, "user no_exit", needs];
+    let (check, runs) = needed_faults((&shop, &backend, &bundle), 100, &trials);
+    assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    assert_eq!(detail(&check, "faults_left"), "2");
+    assert_eq!((check.counts.failed, check.counts.inconclusive), (0, 1));
+    assert_eq!(check.counts.passed as usize, runs.len() - 1);
+    assert!(
+        detail(&check, "no_answer").starts_with("1 of the runs"),
+        "{check:?}"
+    );
+}
+
+#[test]
+fn needed_faults_are_not_looked_for_where_there_were_none() {
+    let (shop, backend, bundle, _) = found_with_faults("cb-needed-none", true);
+    shop.rig.forget_calls();
+    let req = ConfirmRequest {
+        needed_faults: Some(10),
+        ..ConfirmRequest::default()
+    };
+    let refused = backend.confirm(&shop.spec, None, &bundle, &req, &mut |_| true);
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("needed none of them"), "{refused}");
+    assert!(shop.rig.start_words().is_empty());
+}
+
+#[test]
+fn the_needed_faults_are_looked_for_among_those_that_the_bundle_holds() {
+    let (shop, backend, mut bundle, _) = found_with_faults("cb-needed-held", false);
+    let key = "fault_plan.100";
+    let drawn = Schedule::parse(bundle.params[key].as_bytes()).unwrap();
+    let held = drawn.keeping(|f| f.number != 1);
+    bundle.params.insert(key.into(), held.to_text());
+    let case = (&shop, &backend, &bundle);
+    let (check, runs) = needed_faults(case, 100, &["user exit=1 exit_needs=2"]);
+    assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    assert_eq!(detail(&check, "faults_left"), "2");
+    let numbers: Vec<u8> = held.faults().iter().map(|f| f.number).collect();
+    assert_eq!(runs[0], numbers);
+    assert!(runs.iter().all(|run| !run.contains(&1)), "{runs:?}");
+    assert!(detail(&check, "faults_of_bundle").contains("would draw other faults"));
+}
+
+#[test]
+fn the_needed_faults_of_a_finding_of_a_branch_are_refused_before_anything_starts() {
+    let (shop, request) = branching_with_faults("cb-needed-branch", 1800);
+    let bundle = found_by_a_branch(&shop, &request);
+    let starts = shop.rig.start_words().len();
+    let req = ConfirmRequest {
+        needed_faults: Some(10),
+        ..ConfirmRequest::default()
+    };
+    let refused = shop
+        .backend()
+        .confirm(&shop.spec, None, &bundle, &req, &mut |_| true);
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("chosen moment"), "{refused}");
+    assert!(refused.contains("nothing was run"), "{refused}");
+    assert_eq!(shop.rig.start_words().len(), starts);
+}
+
+/// What was asked to stop says how far it came, and starts nothing more.
+#[test]
+fn looking_for_needed_faults_can_be_stopped() {
+    let (shop, backend, bundle, _) = found_with_faults("cb-needed-stop", false);
+    shop.rig.forget_calls();
+    shop.rig.modes(&["user", "user exit=1 exit_needs=2"]);
+    let req = ConfirmRequest {
+        needed_faults: Some(100),
+        reruns: 1,
+        ..ConfirmRequest::default()
+    };
+    let mut tell = |p: Progress| !p.message.starts_with("needed faults 2 ");
+    let checks = backend.confirm(&shop.spec, None, &bundle, &req, &mut tell);
+    let check = checks.unwrap().pop().unwrap();
+    assert_eq!(check.status, CheckStatus::Inconclusive, "{check:?}");
+    assert_eq!(check.counts.total(), 2);
+    assert_eq!(detail(&check, "stopped"), "cancelled");
+}
+
+#[test]
+fn a_crash_that_a_service_tells_of_is_a_finding_and_can_be_switched_off() {
+    let mut shop = shop("cb-crash");
+    shop.rig.events(&[
+        "HS_SVC 2 check",
+        "E0 panic: boom",
+        "E0",
+        "E0 goroutine 7 [running]:",
+    ]);
+    let out = shop.run(1);
+    let failure = out.failure.as_ref().expect("a finding");
+    assert!(
+        failure.message.contains("service db printed a Go panic"),
+        "{failure:?}"
+    );
+    let with_all = params(&out);
+    assert!(with_all.contains_key("service_crash.db") && !with_all.contains_key("checks_off"));
+
+    let off = "[target.a]\nkind = \"compose\"\nbackend = \"dhyve\"\npack = \"p\"\n[target.a.checks]\ngo_panic = false\n";
+    let config = hairspring_engine::config::Config::parse(off).unwrap();
+    if let TargetKind::Compose { checks, .. } = &mut shop.spec.kind {
+        *checks = config.targets["a"].kind.checks();
+    }
+    let backend = shop.backend();
+    let out = shop.run_as(&backend, RunRequest::new("shop", 100), 1);
+    assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
+    assert!(backend
+        .notices()
+        .join("\n")
+        .contains("switched off for this target: go_panic"));
 }

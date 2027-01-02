@@ -5,7 +5,7 @@ import type { FaultPlan, PlannedFault, PlannedSeeds, TrialEvent } from './types'
 
 export const TITLE = 'What happened, in guest time';
 export const NOT_KEPT = 'This trial had faults, but its events were not kept, so there is nothing to draw.';
-export const KEY = 'A gap is a service that was stopped, paused or cut off. A dashed line is one whose network was slowed or lost packets, or whose clock was wrong. In the shaded time no fault begins.';
+export const KEY = 'A gap is a service that was stopped, paused or cut off. A dashed line is one whose network was slowed or lost packets, that could not reach another group of services, or whose clock was wrong. In the shaded time no fault begins.';
 export const OUTPUT_HAS_NO_TIME = 'Output lines have no time of their own, so they are not in the time line. Each service is in the order it was recorded.';
 export const PLAN_LABEL = 'Planned faults';
 export const MACHINE = 'whole machine';
@@ -15,24 +15,26 @@ export const TABLE_HINT = 'Scroll to see more of the table.';
 
 const DONE: Readonly<Record<string, string>> = {
   kill: 'killed', restart: 'restarted', pause: 'paused', cut: 'cut off', delay: 'slowed', loss: 'losing packets', stop: 'stopped', clock: 'clock wrong',
+  partition: 'kept apart',
 };
 /** What a fault of this kind does to its service; undefined for a kind this page does not know. */
 export const faultDone = (kind: string): string | undefined => DONE[kind];
 
 const PLANNED: Readonly<Record<string, string>> = {
   kill: 'kill a service', restart: 'restart a service', pause: 'pause a service', cut: 'cut a network link', delay: 'slow a network link', loss: 'lose packets',
-  clock: 'set the clock wrong',
+  clock: 'set the clock wrong', partition: 'split the services into two groups',
 };
 /** What a fault of this kind is meant to do; undefined for a kind this page does not know. */
 export const faultPlanned = (kind: string): string | undefined => PLANNED[kind];
 
-/** The service goes on under a network or clock fault, so its line is dashed; the others leave a gap. */
-export const isSlowed = (kind: string): boolean => kind === 'delay' || kind === 'loss' || kind === 'clock';
+/** The service goes on under a slowed, lossy or split network and a wrong clock, so its line is dashed; the others leave a gap. */
+export const isSlowed = (kind: string): boolean => kind === 'delay' || kind === 'loss' || kind === 'clock' || kind === 'partition';
 
 const EVENTS: Readonly<Record<string, string>> = {
   start: 'Started', stop: 'Stopped', end: 'Ended by itself', healthy: 'Ready again', unhealthy: 'Did not get ready again', cut: 'Cut off', heal: 'Connected again',
   pause: 'Paused', resume: 'Goes on', delay: 'Network slowed', loss: 'Network loses packets', quiet: 'The test asked for no faults', go: 'Faults may begin',
   over: 'No more faults', branch: 'Another seed from here', helper: 'A helper ran', clock: 'Clock set wrong',
+  partition: 'Services split into two groups',
 };
 
 /** The event in words; undefined for a kind this page does not know, whose own word is then shown. */
@@ -40,6 +42,7 @@ export function eventName(e: TrialEvent): string | undefined {
   if (e.kind === 'delay' && stepOf(e) === 'ends') return 'Network no longer slowed';
   if (e.kind === 'loss' && stepOf(e) === 'ends') return 'Network loses nothing again';
   if (e.kind === 'clock' && stepOf(e) === 'ends') return 'Clock set right again';
+  if (e.kind === 'partition' && stepOf(e) === 'ends') return 'Services together again';
   if (stepOf(e) === 'skipped') return 'Left out: the service had already ended';
   return EVENTS[e.kind];
 }

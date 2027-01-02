@@ -196,7 +196,7 @@ the host's part against a stand-in for the VM.
 ```text
 [target.shop.faults]
 level = "medium"        # off (the default), low, medium or high
-kinds = ["restart", "pause", "cut"]   # the default on dhyve; "kill", "delay", "loss" and "clock" only when asked for
+kinds = ["restart", "pause", "cut"]   # the default on dhyve; "kill", "delay", "loss", "clock" and "partition" only when asked for
 window_ms = 5000        # time in which faults may be active, 100 to 600000; a backend may allow less
 quiet_ms = 2000         # time that must be left after it
 start = "test"          # as the test starts; "asked": when the test asks for faults
@@ -208,11 +208,14 @@ db = "off"              # a level for one service; the test service is left alon
 - **The draw.** The same seed, settings, services and links give the same schedule for ever. Services and networks count by their number and order in
   the pack, not by name: adding one, or moving one, changes what every seed draws. Its random numbers are a stream of their own, so
   drawing faults never moves the numbers that pick threads. A level sets how many faults are drawn (1 to 2, 2 to 5, 5 to 12) and how
-  often a service is picked. Two faults are never on one target at once, and there is at most one kill.
+  often a service is picked. Two faults are never on one target at once, and there is at most one kill. Kinds
+  are counted in a fixed order with new ones last, so a new kind leaves the seeds of every target that does not ask for it as they were. For a partition the draw picks two
+  services that may be touched and share a network, and one bit of another draw puts each other such service on a side. Two partitions count as one target.
 - **Limits.** A fault lasts 1 ms to 1.024 s and ends inside the window; a kill does not end. A delay is 1 to 256 ms, a loss 1% to 50% of
   the packets, a jump of the clock 100 ms to an hour. At most 32 faults, 32 services and 16 networks.
 - **The text.** One line for each fault: number, kind, service, network (or `-`), start and length in nanoseconds, amount, and the
-  seed of a packet loss. A jump of the clock has `-` for its service too, and its amount, in milliseconds, is below 0 for backwards. It is filled up with spaces to 4,096 bytes, so its length does not depend on the schedule. There is one way to
+  seed of a packet loss. A jump of the clock has `-` for its service too, and its amount, in milliseconds, is below 0 for backwards. A partition has its two groups in place of service and
+  network: each is a number with one bit for each service, and the first holds the lowest service. It is filled up with spaces to 4,096 bytes, so its length does not depend on the schedule. There is one way to
   write a schedule; both readers refuse anything else.
 - **Backends.** The module belongs to none of them. A backend states which kinds it can carry out and how long a trial has room for (`Carries`);
   settings that ask for more are refused as a whole, with what it can't do and what it can.
@@ -220,8 +223,12 @@ db = "off"              # a level for one service; the test service is left alon
   faults, and every active fault but a kill ends at that moment.
 - **A new seed from a later moment.** `Schedule::branched` and `hs_faults_branch` keep the faults that have begun and take the rest from the new seed's
   schedule, numbered on from the highest that stays.
-- **Fewer faults.** `reduce` takes faults out for as long as a yes-or-no function says the rest still fails. It first tries none at all, to
-  tell a finding that needs a fault from one that does not. A fault keeps its number and its moment.
+- **Fewer faults.** `reduce` takes faults out for as long as a run says the rest still fails. It first tries all and none, to
+  tell a finding that needs a fault from one that does not. A fault keeps its number and its moment, and goes only when a run failed without it. A run without an answer takes none out.
+  The result is whole when a run passed with none, and one with each single fault of the rest taken out. `hairspring confirm --needed-faults` uses it
+  (`confirm/needed.rs`): every step starts from one save, which was made before any fault and so serves for all of them.
+- **Crash texts** are found by the host in the lines of the console (`crash_text` in hairspring-engine), so the guest is the same with and without these checks. What a service
+  printed right before its `stop` event, with no line of anybody else in between, may have been printed while it was being killed.
 - **In the guest.** A target with faults has the word `schedule` in its archive's `hs/faults`. The supervisor then reads the schedule from the
   fw_cfg file `opt/hs/faults` after the restore; if it is not there, the run stops, and is never taken for a run without faults. A restart kills
   every process of the service (at once; with `init: true` the program first, see below) and starts it later with the files it had changed. A pause freezes them. A cut drops
@@ -238,6 +245,11 @@ db = "off"              # a level for one service; the test service is left alon
   thread switches and the times of events stay where they are. The step comes from the seed and the moment from the guest's clock, so nothing of the
   host takes part. The kernel may mix a new wall-clock time into its random numbers; that should be the same after each restore of one save. **That a seed
   with this fault repeats has not been shown on dhyve yet.**
+- **A partition** is made with the VLANs of the guest's bridges. Each end of a cable at a bridge gets a VLAN for what its service sends and is a member of those whose
+  senders it may hear, and one setting of the bridge (`vlan_filtering`) then turns the split on or off at once. Nothing of this is there while no partition is on, so other
+  runs are as before. A cable that comes back into its bridge during a partition, because its service was started again or its cut is over, passes nothing
+  until it has its side. Failures stop the run with `faults-partition`, and the host looks for that word in the guest image before it starts a target that may have this fault.
+  Whoever is in neither group hears both and is heard by both.
 - **A cut of a stopped service** takes effect when it is started again: its new link is cut before its program runs.
 - **During a pause** the service's health checks wait, since they could only fail: one that is running is thrown away, there is one at once after
   the pause, and the paused time does not count as time since the start. So `unhealthy` never comes from a pause of the service itself. It
@@ -272,7 +284,7 @@ db = "off"              # a level for one service; the test service is left alon
 - **A run without the faults.** `--without-faults` keeps the image, the save and the input id of the target and gives the guest a schedule without faults. Its trial
   counts in no rate, and the server refuses figures for one.
 - **Events.** `EventLog` reads the guest's `HS_EVENT <seq> <vtime_ns> <kind> <service or link> <detail>` lines. The time is the monotonic clock that programs in the guest
-  read. A restart is `stop` and `start`, a kill only `stop`, a pause `pause` and `resume`, a cut `cut` and `heal`, a delay or a loss `delay` or `loss` twice, a jump of the clock `clock` twice, with `-` for its service; the detail is `on:` or `off:` and the fault's number. A
+  read. A restart is `stop` and `start`, a kill only `stop`, a pause `pause` and `resume`, a cut `cut` and `heal`, a delay or a loss `delay` or `loss` twice, a jump of the clock `clock` twice and a partition `partition` twice, both with `-` for their service; the detail is `on:` or `off:` and the fault's number. A
   fault of a service that has ended by itself is left out and says `skip:`. After a restart the service's health checks begin again and end with `healthy` or `unhealthy`. `go` is the start of the window
   and `over` its end.
 - **An end by itself is never hidden.** Before each fault the supervisor collects what has ended. A service that is still ending when its

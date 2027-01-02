@@ -12,6 +12,7 @@ use crate::serial::{GuestExit, Serial};
 use crate::session::Ended;
 use crate::trial::TrialRun;
 use crate::user_judge::{end_agrees, shown_up_to, MANY_EXITS, STRAY_TEXT, UNREADABLE_TEXT};
+use hairspring_engine::crash_checks::{Check, CrashChecks};
 use hairspring_engine::kept_faults::{KeptEvents, KeptHappenings, Names};
 use hairspring_engine::kept_order::{stream_number, Came};
 use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
@@ -31,13 +32,19 @@ pub(crate) struct Project {
     pub has_check: Vec<bool>,
     /// Which services do one job: another service waits until they have ended with 0.
     pub is_job: Vec<bool>,
+    /// Which services have an init, whose program a planned stop ends before the rest of it.
+    pub has_init: Vec<bool>,
     pub pack_sha256: String,
     /// The guest image that the project's files were added to.
     pub base_sha256: String,
     /// Set for a target with faults.
     pub faults: Option<FaultPlan>,
+    /// Which crashes of a service count.
+    pub checks: CrashChecks,
 }
 
+/// What the supervisor reports for a service whose program was killed.
+const KILLED_CODE: i32 = 128 + 9;
 /// How much of a service's last line a finding shows, and how much of its output a bundle keeps.
 const LAST_LINE_CHARS: usize = 160;
 const KEPT_LINES: usize = 10;
@@ -82,9 +89,11 @@ impl Project {
             test: services.iter().position(is_test).unwrap_or_default(),
             has_check: services.iter().map(|s| s.health.is_some()).collect(),
             is_job: jobs(services),
+            has_init: services.iter().map(|s| s.init).collect(),
             pack_sha256: pack.sha256.clone(),
             base_sha256,
             faults: None,
+            checks: CrashChecks::default(),
         }
     }
 
@@ -166,24 +175,29 @@ impl Project {
 
     /// The services that did not last until the test was done.
     fn ends(&self, log: &ComposeLog) -> Vec<String> {
-        let end = |(n, service): (usize, &ServiceLog)| {
-            let name = &self.names[n];
-            let words = last_words(service);
-            if service.killed == Some(Killed::Limit) {
-                return Some(format!(
-                    "service {name} used all the memory it may have, and a process of it was killed{words}"
-                ));
-            }
-            let is_done = |code| self.is_job[n] && code == 0;
-            let code = service
-                .end
-                .filter(|code| n != self.test && !is_done(*code))?;
-            Some(format!(
-                "service {name} ended with {} while the test was running{words}",
-                code_text(code)
-            ))
-        };
-        log.services.iter().enumerate().filter_map(end).collect()
+        let services = log.services.iter().enumerate();
+        services.filter_map(|(n, s)| self.bad_end(n, s)).collect()
+    }
+
+    /// Why the way in which service `n` ended is a finding, when it is.
+    pub(crate) fn bad_end(&self, n: usize, service: &ServiceLog) -> Option<String> {
+        let name = &self.names[n];
+        let words = last_words(service);
+        let for_memory = service.killed == Some(Killed::Limit);
+        if for_memory && self.checks.has(Check::Memory) {
+            return Some(format!(
+                "service {name} used all the memory it may have, and a process of it was killed{words}"
+            ));
+        }
+        let code = service.end.filter(|_| n != self.test)?;
+        let is_done = self.is_job[n] && code == 0;
+        if is_done || (for_memory && code == KILLED_CODE) || self.is_end_left_out(code) {
+            return None;
+        }
+        Some(format!(
+            "service {name} ended with {} while the test was running{words}",
+            code_text(code)
+        ))
     }
 
     /// The test's own end, when it is not a clean one.
@@ -319,10 +333,11 @@ impl Project {
         if let Some(why) = faults.and_then(|f| f.why_not_done(seed, serial)) {
             return without_exit(Verdict::Infra(why), true);
         }
-        let (reports, ends) = (self.reports(&log), self.ends(&log));
+        let reports = self.reports(&log);
+        let ends = [self.ends(&log), self.told_crashes(&log)].concat();
         if is_over_time {
-            // As for a single program, what a trial reported that did not finish is no finding. A service that ended is: the
-            // supervisor saw it, and a test that waits for it for ever is what it looks like.
+            // As for a single program, what a trial reported that did not finish is no finding. A service that ended or crashed is:
+            // a test that waits for it for ever is what that looks like.
             if !ends.is_empty() {
                 return without_exit(Verdict::Violation(ends.join("; ")), true);
             }
@@ -392,6 +407,7 @@ impl Project {
         let log = ComposeLog::of_trial(&serial.lines, self.names.len());
         let faults = self.faults.as_ref();
         let mut params = faults.map_or_else(Vec::new, |f| f.bundle_params(seed, serial));
+        params.extend(self.crash_params(&log));
         for (n, service) in log.services.iter().enumerate() {
             let name = &self.names[n];
             let end = match (n == self.test, judged.signal, judged.exit_code) {

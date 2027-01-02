@@ -62,6 +62,7 @@ fn recorded_parts(bundle: &Bundle, now: &InputId) -> Vec<(String, String)> {
         "compose_image_sha256",
         "faults",
         MODULE_VERSION,
+        "checks_off",
     ];
     now.parts
         .iter()
