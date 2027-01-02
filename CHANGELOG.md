@@ -158,6 +158,11 @@
 
 ### Fixed
 
+- Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
+  program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
+  showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it
+  named. Branch counts were right, and runs that were started from one (`--at`) began at the right place, but the output line shown with
+  one may be wrong. Compose projects were not affected.
 - A worker that could not reach the server for longer than its lease, and whose run was given to another, stops that run at its next progress
   report. Before, it went on to the end, and a worker inside the server could overwrite the trial and step counts of the finished run with its
   own. What it sent after the run was taken over was otherwise refused, before this change too.
