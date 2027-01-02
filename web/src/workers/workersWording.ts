@@ -11,7 +11,7 @@ export const queueLine = (queued: number, running: number): string =>
   `Queue: ${plural(queued, 'job', 'jobs')} waiting for a worker. ${plural(running, 'job', 'jobs')} held by workers.`;
 
 export const STATE_NOTE =
-  'State is worked out when the page loads. Busy: the worker holds a job lease that has not ended. Idle: it holds none and the server heard from it within one lease length (two minutes by default). Not seen recently: it was last heard from longer ago than that.';
+  'State is worked out when the page loads. Busy: the worker holds a job lease that has not ended. Idle: it holds none and the server heard from it within one lease length (two minutes by default). Not seen recently: it was last heard from longer ago than that. A worker that is lost shows as Busy until its lease ends. That is two minutes for one of the server’s own. For one on another machine it is a tenth of the time its run has gone on, at least two minutes and at most 30.';
 export const CAPS_NOTE = 'Capabilities are what the worker said about itself when it registered. The server does not check them.';
 
 export const HEADER_NAME = 'Name';

@@ -10,6 +10,7 @@ use hairspring_server::{start, Auth, RunningServer, ServerConfig};
 use hairspring_service::Service;
 use hairspring_store::{RunState, SqliteStore, Store};
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -137,8 +138,18 @@ pub fn state(store: &Arc<dyn Store>, run: &str) -> RunState {
 
 /// A remote worker of `srv`; it stops when the returned flag is set.
 pub fn remote_worker(srv: &RunningServer, backend: &Endless) -> (Arc<AtomicBool>, JoinHandle<()>) {
+    remote_worker_at(srv.addr(), backend, Duration::from_secs(30))
+}
+
+/// The same for a server reached at `addr`, with its time between two renewals of a silent run.
+pub fn remote_worker_at(
+    addr: SocketAddr,
+    backend: &Endless,
+    heartbeat: Duration,
+) -> (Arc<AtomicBool>, JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
-    let mut cfg = hairspring_worker::WorkerConfig::new(format!("http://{}", srv.addr()), "remote");
+    let mut cfg = hairspring_worker::WorkerConfig::new(format!("http://{addr}"), "remote");
+    cfg.heartbeat = heartbeat;
     cfg.token = Some(RUN.to_string());
     cfg.poll = Duration::from_millis(20);
     let (engine, flag) = (engine(backend), stop.clone());

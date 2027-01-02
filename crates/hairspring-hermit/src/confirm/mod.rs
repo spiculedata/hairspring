@@ -26,6 +26,7 @@ use hairspring_engine::config::TargetSpec;
 use hairspring_engine::confirm::{forbidden_logging, CheckKind, CheckResult, ConfirmRequest};
 use hairspring_engine::EngineError;
 use pace::{Pace, Stop};
+pub(crate) use pace::{STOP_GRACE, STOP_POLL};
 use std::collections::BTreeMap;
 
 /// Refuses a target whose Hermit arguments or environment turn on logging. Every environment Hermit's process is given

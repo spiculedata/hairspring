@@ -342,6 +342,10 @@ ExecStart=/usr/local/bin/hairspring worker \
     --name %H
 Restart=on-failure
 RestartSec=5
+# Send SIGTERM to the worker only, so that the trial in progress can finish (see "Stopping a worker" below).
+KillMode=mixed
+# Longer than your longest trial, or systemd ends the worker before it has given its run back. The default is 90 seconds.
+TimeoutStopSec=300
 
 [Install]
 WantedBy=multi-user.target
@@ -511,9 +515,47 @@ Know this before you raise it:
 - A run keeps the time limit it was accepted with, also when the server is started again with a lower one.
 - A worker on another machine must be as new as the server: an older one stops a run after 600 seconds. It keeps the
   result of a run for a server it cannot reach for as long as the run took, at least two minutes and at most one hour.
-- **A finished result can still be refused.** When the server was away for more than two minutes, it gives the run to the next
-  free worker, also one of its own, and that one begins at the first seed. What the first worker then sends is refused, and
-  its hours of work are lost, except for failures stored before. The same happens when the server was away while the run went on.
+- **A finished result can still be refused** when the server could not be reached for longer than the time in the next section. The
+  run is then given to the next free worker, also one of the server's own, which begins at the first seed. What the first
+  worker sends after that is refused, and its work is lost, except for failures stored before.
+
+### How long a lost worker goes unnoticed
+
+The server gives a run to another worker when it has not heard from the run's worker for a while. How long depends on the worker:
+
+| Worker | The server waits |
+|---|---|
+| On another machine (`hairspring worker`) | a tenth of the time the run has gone on, at least two minutes and at most 30 |
+| One of the server's own (`--workers`), or `hairspring test` | two minutes |
+
+- So the server can be away for 6 minutes when a run on another machine has gone on for an hour, and for 30 after five hours, and the run
+  goes on and keeps its result. The time counts from the worker's last sign of life, which it gives at least every 30 seconds.
+- The price is that a worker on another machine that is really gone is noticed as late as that. Until then its run
+  does not go on, and the Workers page shows the worker as Busy. A worker that you stop in the ordinary way is not lost: see the next section.
+- A server's own workers end with the server, so after a crash their runs go to another worker after two minutes. They also lose a run
+  when it is the PostgreSQL database that is away for more than two minutes.
+
+### Stopping a worker
+
+Stop `hairspring worker` with Ctrl-C (SIGINT) or with SIGTERM, which is what a service manager sends:
+
+- **The first signal** lets the trial in progress finish. The worker then gives its run back to the queue and ends with exit status 0,
+  and another worker can take the run straight away (the run's page says running meanwhile). The worker prints one line that says so. A worker without a run stops at once.
+- **A second signal**, either of the two, ends the worker immediately. So does SIGKILL. Its run then waits as for a lost worker.
+  The trial in progress is not ended with it: outside a service manager that cleans up, it can go on with no time limit, so look for it and end it yourself.
+- The run begins again at its first seed, and being given back counts as one of its three times: a run that is given
+  back the third time ends as an error. A run that stops at its
+  first failure, and finds it in the trial in progress, is finished instead. One that would have passed is given back, even when that was its last trial.
+- **A long trial delays the stop**, by up to the target's `trial_timeout_secs`; with `parallelism` the trials that run together all finish.
+  A run that stops at its first failure reruns it and stores it first. A sweep is given back: its failed trials stay listed until the next attempt
+  replaces them, and that attempt makes their failure records again. If the server cannot be reached, the worker tries for two more minutes to
+  give the run back, and for longer to deliver the result of a run that was finished.
+- **A service manager's own time limit may cut it short.** systemd sends SIGKILL after `TimeoutStopSec`, 90 seconds by default, and a container runtime
+  often after 10. Set that limit above your longest trial, or the worker counts as lost.
+- Ctrl-C in a terminal does not reach the trial, which runs in a process group of its own. systemd's default
+  `KillMode=control-group` does signal it, so the unit above sets `KillMode=mixed`. Without that, a Hermit trial that dies of the signal
+  is not recorded as a failure and the run is given back, if the worker hears the stop within half a second of the trial's end. A program that
+  handles the signal and exits with an error is still recorded as a failure, and other kinds of process target have no such check.
 
 ## A message when a run ends
 

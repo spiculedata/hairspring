@@ -20,6 +20,7 @@ mod history;
 mod ingest;
 mod jobs;
 mod keeping;
+mod lease;
 mod list_pages;
 pub mod ndjson;
 mod output_reader;
@@ -170,6 +171,7 @@ pub struct Service {
     store: Arc<dyn Store>,
     cfg: Arc<ServiceConfig>,
     progress_seen: Arc<Mutex<HashMap<String, jobs::ProgressSeen>>>,
+    attempt_starts: Arc<Mutex<lease::AttemptStarts>>,
     coverage_cache: Arc<coverage_cache::CoverageCache>,
     run_facts: Arc<run_facts::RunFactsCache>,
     turns: Arc<turns::Turns>,
@@ -235,6 +237,7 @@ impl Service {
             store,
             cfg: Arc::new(ServiceConfig::default()),
             progress_seen: Arc::new(Mutex::new(HashMap::new())),
+            attempt_starts: Arc::default(),
             coverage_cache: Arc::default(),
             run_facts: Arc::new(run_facts::new_cache()),
             turns: Arc::default(),

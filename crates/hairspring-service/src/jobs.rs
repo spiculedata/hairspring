@@ -181,7 +181,13 @@ impl Service {
     /// A worker's sign of life for the job it holds. A worker that runs one job for hours is heard from only here, so it
     /// also counts as having been seen (a worker not seen for a day may be removed from the list).
     pub fn heartbeat(&self, job_id: &str, worker_id: &str) -> Result<bool> {
-        let alive = self.renew_lease(job_id, worker_id)?;
+        let held = self.store.get_job(job_id)?.filter(|job| {
+            job.status == JobStatus::Running && job.lease_owner.as_deref() == Some(worker_id)
+        });
+        let Some(job) = held else {
+            return Ok(false);
+        };
+        let alive = self.renew_lease(job_id, worker_id, self.lease_secs_for(&job, worker_id)?)?;
         if alive {
             // A foreground command holds a job without being in the worker list, which is not an error.
             let _ = self.store.touch_worker(worker_id, now_ms());
@@ -189,10 +195,10 @@ impl Service {
         Ok(alive)
     }
 
-    fn renew_lease(&self, job_id: &str, worker_id: &str) -> Result<bool> {
+    fn renew_lease(&self, job_id: &str, worker_id: &str, lease_secs: u64) -> Result<bool> {
         Ok(self
             .store
-            .heartbeat_job(job_id, worker_id, self.cfg.lease_secs, now_ms())?)
+            .heartbeat_job(job_id, worker_id, lease_secs, now_ms())?)
     }
 
     /// Lets the first input id of a new attempt be stored at once, as another worker may run another input. Nothing else of
@@ -263,7 +269,7 @@ impl Service {
     pub fn report_job_progress(&self, job_id: &str, worker_id: &str, p: &Progress) -> Result<bool> {
         let job = self.owned_running_job(job_id, worker_id)?;
         self.report_progress(&job.run_id, p)?;
-        self.renew_lease(job_id, worker_id)?;
+        self.renew_lease(job_id, worker_id, self.lease_secs_for(&job, worker_id)?)?;
         let cancelled = self
             .store
             .get_run(&job.run_id)?
@@ -587,6 +593,10 @@ impl Service {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(run_id);
+        self.attempt_starts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
     }
 
     pub(crate) fn finalise_run_as_error(&self, run_id: &str, reason: &str) -> Result<()> {
@@ -752,7 +762,11 @@ impl Service {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 engine.run(&req, &mut |p| {
                     // A store that does not answer says nothing about the lease, and the run goes on.
-                    if matches!(self.renew_lease(&job.job_id, worker_id), Ok(false)) {
+                    let lease_secs = self.cfg.lease_secs;
+                    if matches!(
+                        self.renew_lease(&job.job_id, worker_id, lease_secs),
+                        Ok(false)
+                    ) {
                         abort.set(Abort::Lost);
                         return false;
                     }

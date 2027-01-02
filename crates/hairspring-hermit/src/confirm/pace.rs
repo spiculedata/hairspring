@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 /// How long a run that may have been cut short is given for the caller's stop to be heard, and how often it is asked.
 /// A service manager signals the server and its Hermit processes together, so the run can end a moment before the
 /// stop reaches the caller.
-const STOP_GRACE: Duration = Duration::from_millis(500);
-const STOP_POLL: Duration = Duration::from_millis(50);
+pub(crate) const STOP_GRACE: Duration = Duration::from_millis(500);
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// The text a run cut short by the caller's stop is recorded with.
 pub(super) const CUT_BY_STOP: &str =

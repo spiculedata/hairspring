@@ -500,7 +500,8 @@ worker and how many are held by workers. Each row of the table is one worker:
 
 - **State**: Busy when the worker holds a job lease that has not ended, Idle when it holds none and the server heard
   from it within one lease length (two minutes by default), Not seen recently when it was last heard from longer ago.
-  The state is worked out each time the page loads.
+  The state is worked out each time the page loads. A worker that is lost shows as Busy until its lease ends: after two minutes
+  for one of the server's own, and after up to 30 for one on another machine ([how long exactly](deploy.md#how-long-a-lost-worker-goes-unnoticed)).
 - **Trust**: Trusted or Untrusted, as set by an administrator. Claims need trusted workers; data from an untrusted
   worker is shown, labelled as unverified. With the `admin` role each row has a button, **Trust** or **Stop trusting** with the worker's name, which says what changes and
   asks before it does anything. A change counts for what the worker reports afterwards: trials that are stored keep the label they have. A remote worker that

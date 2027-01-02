@@ -44,6 +44,12 @@
   its properties over its newest finished runs. Also as `GET /api/runs/{id}/bugs/earlier` and `GET /api/targets/{name}/history`, and each group of `/bugs` has an id, `way`. The results database gets
   two small tables for it when it is opened, outside the schema version: an older version still opens it. On PostgreSQL a role that does not own the tables needs `SELECT`, `INSERT` and `DELETE` on `run_ways` and `run_way_signs`; without, it works more slowly and says what it did not look at. See `docs/experimental-bugs.md`.
 - The server sends the web UI compressed to a browser that takes gzip, and lets it keep the files whose names change with their contents. `npm run build` writes the compressed copies.
+- A run on a worker on another machine survives a longer time without the server: a tenth of the time it has gone on, at least two minutes as before and
+  at most 30. The worker also keeps its run until the server has taken the result. In return, a worker that is really gone is noticed as late as
+  that. The server's own workers keep two minutes. See "How long a lost worker goes unnoticed" in `docs/deploy.md`.
+- `hairspring worker` gives its run back when it is stopped: the first Ctrl-C or SIGTERM lets the trial in progress finish and returns the run to the queue at
+  once, where until now it waited for two minutes as if the worker were lost. A second signal ends the worker immediately. It now ends with exit status
+  0 after the first one. Under systemd set `KillMode=mixed` and a long enough `TimeoutStopSec`. See "Stopping a worker" in `docs/deploy.md`.
 - `hairspring serve --webhook-url URL` sends one signed message when a run fails, or when any run ends (`--webhook-on all`), with the run's id, target,
   status and counts and a link, and no program output. Off by default, and only whoever starts the server can set it. What did not arrive is
   shown to an admin on the Workers page and in `GET /api/webhook`. See "A message when a run ends" in `docs/deploy.md`.
