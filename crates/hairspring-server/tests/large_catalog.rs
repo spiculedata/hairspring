@@ -1,4 +1,5 @@
 //! A real remote worker against a real server: a trial whose catalog alone is over the limit of one request.
+mod client;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
@@ -163,10 +164,7 @@ fn a_trial_whose_catalog_is_over_the_request_limit_is_stored_whole() {
 
 /// Posts `body` to the trials endpoint of `job` and gives the status and the answer.
 fn post(srv: &RunningServer, job: &str, body: &Value) -> (u16, String) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let mut resp = agent
         .post(format!(
             "http://{}/api/worker/jobs/{job}/trials",

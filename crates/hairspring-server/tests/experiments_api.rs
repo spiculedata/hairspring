@@ -1,5 +1,6 @@
 //! `/api/runs/ID/experiments` and `/api/experiments/ID`: who may use them, what is recorded, and what is refused. The backend here
 //! only answers; the machine side has its own tests, and `dhyve_exec.rs` of the command line runs the whole way.
+mod client;
 use hairspring_engine::ask::{Answer, AnswerLine, End, What};
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::backend_info::TargetService;
@@ -231,11 +232,7 @@ impl Reply {
 
 impl Rig {
     fn call(&self, token: Option<&str>, path: &str, body: Option<&str>) -> Reply {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = client::agent(Duration::from_secs(30));
         let url = format!("http://{}{path}", self.server.addr());
         let bearer = token.map(|t| format!("Bearer {t}"));
         let mut resp = match body {

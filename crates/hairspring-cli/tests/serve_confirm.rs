@@ -1,6 +1,8 @@
 //! `hairspring serve --max-confirmations`: confirming a stored failure from the API, with the real binary. A process
 //! target runs under a fake Hermit (the real one needs Linux on x86-64); a simulation target is refused.
 #![cfg(unix)]
+#[path = "../../hairspring-server/tests/client/mod.rs"]
+mod client;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -101,11 +103,7 @@ fn serve(
 }
 
 fn http(method: &str, url: &str, token: &str) -> (u16, String) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(20));
     let auth = format!("Bearer {token}");
     let mut resp = if method == "GET" {
         agent.get(url).header("Authorization", auth).call()

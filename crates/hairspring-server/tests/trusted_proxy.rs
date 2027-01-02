@@ -1,6 +1,7 @@
 //! Trusted proxies, over real HTTP. The tests connect from 127.0.0.1, which stands in for a reverse proxy: when it is
 //! trusted, `X-Forwarded-For` names the client a request is counted under; when it is not, the header is ignored and
 //! everything is counted under 127.0.0.1, as before (see also `rate_limit.rs`).
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -243,10 +244,7 @@ fn health_with_a_token_counts_the_forwarded_client() {
 }
 
 fn create_run(addr: SocketAddr) -> String {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let text = agent
         .post(format!("http://{addr}/api/runs"))
         .header("Content-Type", "application/json")

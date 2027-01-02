@@ -1,5 +1,6 @@
 //! A real remote worker against a real server: the worker reports the inputs of the job it runs, and the server keeps
 //! them, and what the backend says before its first trial reaches the run's events. Removing either report fails a test.
+mod client;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
@@ -44,11 +45,7 @@ fn ask_remotely(engine: Engine, body: &Value) -> (Arc<dyn Store>, String, String
     cfg.rate_limit_per_min = 0;
     let srv = start(cfg, Service::new(store.clone()), (*engine).clone()).expect("server starts");
     let addr = srv.addr();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let mut created = agent
         .post(format!("http://{addr}/api/runs"))
         .header("Authorization", format!("Bearer {RUN}"))

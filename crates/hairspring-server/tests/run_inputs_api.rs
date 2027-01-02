@@ -1,6 +1,7 @@
 //! `POST /api/worker/jobs/{job}/inputs`: a remote worker reports the hashes of the inputs of the run it holds. The
 //! worker proves itself with its secret, a caller below the `run` role is refused, and a refusal never repeats what
 //! was sent.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::engine::Engine;
 use hairspring_server::{start, Auth, RunningServer, ServerConfig};
@@ -40,11 +41,7 @@ impl Resp {
 }
 
 fn post(addr: SocketAddr, token: &str, path: &str, body: &Value) -> Resp {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let mut resp = agent
         .post(format!("http://{addr}{path}"))
         .header("Content-Type", "application/json")

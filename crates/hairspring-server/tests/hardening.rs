@@ -1,5 +1,6 @@
 //! Connection-level limits: slow or idle connections are closed, the number of connections is capped, and long
 //! responses (event streams) are not cut off by the read timeouts.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -164,10 +165,7 @@ fn limits_that_would_refuse_everything_are_refused_at_start() {
 }
 
 fn post_json(addr: SocketAddr, path: &str, body: &Value) -> Value {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let text = agent
         .post(format!("http://{addr}{path}"))
         .header("Content-Type", "application/json")
@@ -180,10 +178,7 @@ fn post_json(addr: SocketAddr, path: &str, body: &Value) -> Value {
 }
 
 fn run_state(addr: SocketAddr, id: &str) -> String {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let text = agent
         .get(format!("http://{addr}/api/runs/{id}"))
         .call()

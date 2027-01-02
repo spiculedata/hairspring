@@ -1,6 +1,8 @@
 //! `hairspring exec` and `hairspring copy` through the real command line against the stand-in VM programs, with the local store. Build
 //! the stand-ins first (see dhyve_ready.rs).
 #![cfg(all(unix, feature = "dhyve-fake"))]
+#[path = "../../hairspring-server/tests/client/mod.rs"]
+mod client;
 mod common;
 use common::dhyve::{text, Rig};
 use std::os::unix::fs::PermissionsExt;
@@ -254,11 +256,7 @@ impl Server {
     }
 
     fn call(&self, path: &str, body: Option<&str>) -> (u16, String) {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = client::agent(std::time::Duration::from_secs(30));
         let (url, auth) = (format!("{}{path}", self.base), format!("Bearer {ADMIN}"));
         let resp = match body {
             None => agent.get(url).header("Authorization", auth).call(),

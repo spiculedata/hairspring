@@ -1,4 +1,6 @@
 //! End-to-end tests: run the real `hairspring` binary in a scratch directory.
+#[path = "../../hairspring-server/tests/client/mod.rs"]
+mod client;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -450,11 +452,7 @@ fn wait_for_line(g: &mut Guard, needle: &str) -> String {
 }
 
 fn http(method: &str, url: &str, token: Option<&str>, body: Option<&str>) -> (u16, String) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(20));
     let mut resp = match method {
         "GET" => {
             let mut r = agent.get(url);

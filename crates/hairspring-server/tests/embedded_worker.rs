@@ -1,5 +1,6 @@
 //! The server's own embedded worker, end to end: a process target that produces per-trial records is run by the
 //! default `embedded_workers = 1` worker, and the records reach the store as trusted rows.
+mod client;
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::erased::Registry;
@@ -141,11 +142,7 @@ struct Client {
 }
 
 fn client(addr: SocketAddr, token: &str) -> Client {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     Client {
         agent,
         base: format!("http://{addr}"),
