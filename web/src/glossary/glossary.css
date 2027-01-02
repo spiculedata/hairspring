@@ -3,7 +3,9 @@
 .term-block h2 { margin-bottom: .3rem; }
 button.term-button {
   display: inline;
-  padding: 0;
+  /* 24px high to press, without moving the lines apart. */
+  padding: 2px 0;
+  margin: -2px 0;
   border: 0;
   border-radius: 2px;
   background: none;

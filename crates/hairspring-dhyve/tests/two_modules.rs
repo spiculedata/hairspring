@@ -2,7 +2,7 @@
 //! save goes only to the version that made it, and a version that cannot be told is refused. The stand-in writes the sizes of real
 //! saves (`fixtures/real_saves.json`).
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::ckptmeta::{save_form, SaveForm};
 use hairspring_dhyve::error::InfraKind;
@@ -130,7 +130,7 @@ fn a_run_works_with_either_version_and_its_saves_are_of_that_version() {
         (NEXT, SaveForm::Bytes1171),
     ] {
         let rig = rig("tm-either", module, &["user"; 4]);
-        let (out, _) = run(&rig, &user_spec(&rig, 2));
+        let (out, _) = run(&rig, &user_spec(&rig, AMPLE_SECS));
         assert_eq!(out.status, RunStatus::Passed, "{module}: {:?}", out.error);
         assert_eq!(out.trials, 1);
         assert_eq!(form_in(&kept(&rig)[0]), form);
@@ -141,7 +141,7 @@ fn a_run_works_with_either_version_and_its_saves_are_of_that_version() {
 #[test]
 fn a_kept_save_of_the_other_version_is_never_used_and_serves_again_after_going_back() {
     let rig = rig("tm-back", INSTALLED, &["user"; 12]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     for (module, prepared, saves) in [
         (INSTALLED, 1, 1),
         (NEXT, 2, 2),
@@ -163,7 +163,7 @@ fn a_kept_save_of_the_other_version_is_never_used_and_serves_again_after_going_b
 #[test]
 fn a_save_of_the_other_version_under_this_inputs_name_is_prepared_again() {
     let rig = rig("tm-moved", INSTALLED, &["user"; 12]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     run(&rig, &spec);
     let ours = kept(&rig)[0].clone();
     load(&rig, &[NEXT]);
@@ -189,7 +189,7 @@ fn a_save_of_the_other_version_under_this_inputs_name_is_prepared_again() {
 fn a_finding_of_the_other_version_is_a_changed_environment() {
     for (then, now) in [(INSTALLED, NEXT), (NEXT, INSTALLED)] {
         let rig = rig("tm-finding", then, &["user", "user exit=3"]);
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         let bundle = found(&rig, &spec);
         // Only the newer version is named, so that the ids and the findings of earlier builds stay what they were.
         let named = bundle.params.get(PART).map(String::as_str);
@@ -237,7 +237,7 @@ fn a_finding_of_the_other_version_is_a_changed_environment() {
 fn a_version_that_cannot_be_told_is_refused_with_the_reason_before_anything_starts() {
     for module in ["module=mixed", "module=stock", "module=silent"] {
         let rig = rig("tm-untold", INSTALLED, &["user", "user exit=3"]);
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         let bundle = found(&rig, &spec);
         load(&rig, &[module]);
         let why = "which version of the vmm module is loaded cannot be told";
@@ -265,7 +265,7 @@ fn a_save_that_is_not_what_the_loaded_version_writes_is_refused_and_not_kept() {
     ] {
         let rig = rig("tm-size", INSTALLED, &["user"; 4]);
         load(&rig, lines);
-        let (out, _) = run(&rig, &user_spec(&rig, 2));
+        let (out, _) = run(&rig, &user_spec(&rig, AMPLE_SECS));
         assert_eq!(out.status, RunStatus::Error, "{lines:?}");
         let said = out.error.unwrap();
         assert!(said.contains(InfraKind::ModuleMismatch.text()), "{said}");

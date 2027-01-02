@@ -1,7 +1,7 @@
 //! A save kept for the next run of the same input, through the backend against the fake VM programs: when it is used again, when
 //! it is not, what is said, and how many are kept. Without the setting nothing is kept, as before.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS, HANG_SECS};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
@@ -72,7 +72,7 @@ fn kept(rig: &Rig) -> Vec<PathBuf> {
 #[test]
 fn without_the_setting_every_run_prepares_and_nothing_is_kept() {
     let rig = keeping("ks-off", 0);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     passed(&rig, &spec, 100);
     assert_eq!(prepares(&rig), 2);
@@ -83,7 +83,7 @@ fn without_the_setting_every_run_prepares_and_nothing_is_kept() {
 #[test]
 fn a_second_run_of_the_same_input_starts_from_the_kept_save_whatever_its_seeds() {
     let rig = keeping("ks-again", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     let notices = passed(&rig, &spec, 500);
     assert_eq!(prepares(&rig), 1, "{:?}", rig.starts());
@@ -106,7 +106,7 @@ fn a_second_run_of_the_same_input_starts_from_the_kept_save_whatever_its_seeds()
 #[test]
 fn a_changed_program_is_prepared_anew() {
     let rig = keeping("ks-changed", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     std::fs::write(rig.root.join("rootfs/bin/extra"), b"new").unwrap();
     passed(&rig, &spec, 100);
@@ -118,7 +118,7 @@ fn a_changed_program_is_prepared_anew() {
 fn a_damaged_save_is_never_used_and_is_replaced() {
     for name in ["boot", "boot.kern", "boot.meta", "record"] {
         let rig = keeping("ks-damaged", 2);
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         passed(&rig, &spec, 100);
         let path = kept(&rig)[0].join(name);
         let mut bytes = std::fs::read(&path).unwrap();
@@ -139,7 +139,7 @@ fn a_damaged_save_is_never_used_and_is_replaced() {
 #[test]
 fn a_save_from_before_starts_were_checked_is_made_anew_once_and_then_used() {
     let rig = keeping("ks-unchecked", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     // As the version before wrote it: whole, with a checksum that is right.
     let path = kept(&rig)[0].join("record");
@@ -161,7 +161,7 @@ fn a_save_from_before_starts_were_checked_is_made_anew_once_and_then_used() {
 #[test]
 fn no_more_than_the_number_asked_for_are_kept_and_the_one_used_longest_ago_goes() {
     let rig = keeping("ks-limit", 1);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     let first = kept(&rig);
     std::fs::write(rig.root.join("rootfs/bin/extra"), b"new").unwrap();
@@ -182,7 +182,7 @@ fn a_prepare_that_failed_leaves_no_save() {
     );
     let out = backend
         .run(
-            &user_spec(&rig, 2),
+            &user_spec(&rig, AMPLE_SECS),
             &RunRequest::new("demo", 100),
             Budget::default(),
             &mut |_| true,
@@ -195,7 +195,7 @@ fn a_prepare_that_failed_leaves_no_save() {
 #[test]
 fn a_failing_seed_found_from_a_kept_save_says_so_in_its_bundle() {
     let rig = keeping("ks-bundle", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
     let (out, _) = run(&rig, &spec, 100);
@@ -210,7 +210,7 @@ fn a_session_with_its_own_stamp_keeps_nothing() {
     let mut rig = keeping("ks-stamp", 2);
     rig.host.session_stamp =
         Some(hairspring_dhyve::vmname::Stamp::parse(common::DRIVER_STAMP).unwrap());
-    let notices = passed(&rig, &user_spec(&rig, 2), 100);
+    let notices = passed(&rig, &user_spec(&rig, AMPLE_SECS), 100);
     assert!(kept(&rig).is_empty());
     assert!(
         notices.iter().any(|l| l.contains("HAIRSPRING_DHYVE_STAMP")),
@@ -222,7 +222,7 @@ fn a_session_with_its_own_stamp_keeps_nothing() {
 fn an_input_with_an_unknown_part_is_neither_kept_nor_looked_up() {
     let rig = keeping("ks-unknown", 2);
     rig.ctl(&["x=1"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     let notices = passed(&rig, &spec, 100);
     assert_eq!(prepares(&rig), 2);
@@ -236,7 +236,7 @@ fn an_input_with_an_unknown_part_is_neither_kept_nor_looked_up() {
 #[test]
 fn a_module_that_was_loaded_again_is_another_host_and_the_save_is_not_used() {
     let rig = keeping("ks-module", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     host_says(&rig, &["kld_line= 9 1 0xffffffff83000000 4b000 vmm.ko"]);
     let notices = passed(&rig, &spec, 100);
@@ -250,7 +250,7 @@ fn a_module_that_was_loaded_again_is_another_host_and_the_save_is_not_used() {
 #[test]
 fn a_kept_save_outlives_a_run_that_was_cancelled() {
     let rig = keeping("ks-cancel", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
     let out = backend
         .run(
@@ -285,7 +285,7 @@ fn an_image_that_changed_while_the_run_prepared_is_not_kept_under_the_id_it_had(
 fn a_file_that_changes_during_the_prepare(name: &str, file: fn(&Rig) -> std::path::PathBuf) {
     let rig = keeping(name, 2);
     rig.events(&["O HAIRSPRING_VIOLATION: planted"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let backend = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
     let out = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
@@ -328,7 +328,7 @@ fn a_file_that_changes_during_the_prepare(name: &str, file: fn(&Rig) -> std::pat
 fn a_save_that_no_seed_could_be_restored_from_is_not_kept() {
     let rig = keeping("ks-unrestorable", 2);
     rig.modes(&["user", "user rip_mismatch", "user", "user", "user"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let (out, notices) = run(&rig, &spec, 100);
     assert_eq!(out.status, RunStatus::Error);
     assert!(kept(&rig).is_empty());
@@ -348,7 +348,7 @@ fn a_kept_save_that_stops_being_restorable_is_removed_but_one_that_gave_a_verdic
         "user rip_mismatch", // one verdict, then a host error
         "user rip_mismatch", // no verdict at all
     ]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     assert_eq!(run(&rig, &spec, 100).0.status, RunStatus::Error);
     assert_eq!(kept(&rig).len(), 1, "a seed was judged from it");
@@ -360,7 +360,7 @@ fn a_kept_save_that_stops_being_restorable_is_removed_but_one_that_gave_a_verdic
 #[test]
 fn a_save_made_on_another_host_core_is_not_used_and_is_replaced() {
     let mut rig = keeping("ks-core", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     rig.host.core = 3;
     let notices = passed(&rig, &spec, 100);
@@ -380,7 +380,7 @@ fn a_save_made_on_another_host_core_is_not_used_and_is_replaced() {
 fn a_host_that_differs_or_cannot_be_named_does_not_use_the_save() {
     for name in ["hw.model", "kern.osrelease", "kern.boottime"] {
         let rig = keeping("ks-host", 2);
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         passed(&rig, &spec, 100);
         sysctl_says(&rig, name, "another");
         passed(&rig, &spec, 100);
@@ -404,7 +404,7 @@ fn a_ready_program_is_kept_too_and_a_long_sweep_from_its_save_uses_no_name_twice
     )
     .unwrap();
     rig.modes(&["user"; 120]);
-    let mut spec = user_spec(&rig, 2);
+    let mut spec = user_spec(&rig, AMPLE_SECS);
     if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
         *checkpoint_at = Some(CheckpointAt::Ready);
     }
@@ -439,7 +439,7 @@ fn a_ready_program_is_kept_too_and_a_long_sweep_from_its_save_uses_no_name_twice
 #[test]
 fn a_host_error_before_a_restore_starts_does_not_cost_a_good_save() {
     let rig = keeping("ks-refused", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     let open_to_all = |yes: bool| {
         let mode = if yes { 0o777 } else { 0o700 };
@@ -469,7 +469,7 @@ fn a_host_error_before_a_restore_starts_does_not_cost_a_good_save() {
 fn a_run_that_got_no_result_from_a_kept_save_names_it_and_leaves_it() {
     let rig = keeping("ks-hang", 2);
     rig.modes(&["user", "user", "user", "user hang", "user hang"]);
-    let spec = user_spec(&rig, 1);
+    let spec = user_spec(&rig, HANG_SECS);
     passed(&rig, &spec, 100);
     let (out, notices) = run(&rig, &spec, 100);
     assert_eq!(out.status, RunStatus::Error);
@@ -480,7 +480,7 @@ fn a_run_that_got_no_result_from_a_kept_save_names_it_and_leaves_it() {
 #[test]
 fn a_run_whose_output_was_cut_says_so_and_does_not_speak_of_a_hang_or_of_deleting_the_save() {
     let rig = keeping("ks-cut", 2);
-    let spec = user_spec(&rig, 1);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     rig.events(&["HS_CUT"]);
     let (out, notices) = run(&rig, &spec, 100);
@@ -496,7 +496,7 @@ fn a_run_whose_output_was_cut_says_so_and_does_not_speak_of_a_hang_or_of_deletin
 fn a_run_whose_seeds_used_all_their_branches_still_gets_the_advice_about_a_hang() {
     let rig = keeping("ks-limit", 2);
     rig.modes(&["user", "user", "user", "user limit_log", "user limit_log"]);
-    let spec = user_spec(&rig, 1);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     let (out, notices) = run(&rig, &spec, 100);
     let error = out.error.unwrap();
@@ -508,7 +508,7 @@ fn a_run_whose_seeds_used_all_their_branches_still_gets_the_advice_about_a_hang(
 fn a_save_is_left_when_the_output_of_one_seed_was_cut_and_another_met_a_host_error() {
     let rig = keeping("ks-cut-mixed", 2);
     rig.modes(&["user", "user", "user", "user", "user rip_mismatch"]);
-    let spec = user_spec(&rig, 1);
+    let spec = user_spec(&rig, AMPLE_SECS);
     passed(&rig, &spec, 100);
     rig.events(&["HS_CUT"]);
     let (out, notices) = run(&rig, &spec, 100);
@@ -521,7 +521,7 @@ fn a_save_is_left_when_the_output_of_one_seed_was_cut_and_another_met_a_host_err
 fn a_save_is_left_when_one_seed_hung_and_another_met_a_host_error() {
     let rig = keeping("ks-mixed", 2);
     rig.modes(&["user", "user hang", "user rip_mismatch"]);
-    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    let (out, notices) = run(&rig, &user_spec(&rig, HANG_SECS), 100);
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!(rig.starts().len(), 3, "both seeds were started");
     let dir = kept(&rig)[0].display().to_string();
@@ -531,7 +531,7 @@ fn a_save_is_left_when_one_seed_hung_and_another_met_a_host_error() {
 #[test]
 fn a_run_whose_every_machine_stopped_at_a_wrong_count_leaves_the_save() {
     let rig = keeping("ks-wrong", 2);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     // The save is made, and both goes of the only seed judged from it stop at a wrong count.
     rig.modes(&[
         "user",
@@ -562,7 +562,7 @@ fn a_run_whose_every_machine_stopped_at_a_wrong_count_leaves_the_save() {
 fn a_wrong_count_does_not_save_a_save_that_a_host_error_speaks_against() {
     let rig = keeping("ks-wrong-mixed", 2);
     rig.modes(&["user", "user wrong_stop", "user rip_mismatch"]);
-    let (out, notices) = run(&rig, &user_spec(&rig, 2), 100);
+    let (out, notices) = run(&rig, &user_spec(&rig, AMPLE_SECS), 100);
     assert_eq!(out.status, RunStatus::Error);
     assert!(kept(&rig).is_empty(), "{notices:?}");
 }
@@ -572,7 +572,7 @@ fn a_program_that_lacks_a_library_does_not_cost_the_save_it_ran_from() {
     let rig = keeping("ks-library", 2);
     rig.modes(&["user", "user exit=127"]);
     rig.events(&["E /bin/app: error while loading shared libraries: libx.so.1: cannot open shared object file: No such file or directory"]);
-    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    let (out, notices) = run(&rig, &user_spec(&rig, AMPLE_SECS), 100);
     assert_eq!(out.status, RunStatus::Error);
     let text = out.error.unwrap();
     assert!(text.contains("shared library"), "{text}");
@@ -584,7 +584,7 @@ fn a_save_that_could_not_start_the_program_is_not_kept() {
     let rig = keeping("ks-launch", 2);
     rig.modes(&["user", "user no_exit"]);
     rig.events(&["HS_LAUNCH_FAIL fwcfg 0"]);
-    let (out, notices) = run(&rig, &user_spec(&rig, 1), 100);
+    let (out, notices) = run(&rig, &user_spec(&rig, AMPLE_SECS), 100);
     assert_eq!(out.status, RunStatus::Error);
     let text = out.error.unwrap();
     assert!(text.contains("could not be started"), "{text}");

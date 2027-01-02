@@ -1,6 +1,6 @@
 //! What a run on the dhyve backend stores of each trial, against the fake VM programs.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::Budget;
@@ -29,7 +29,7 @@ fn sweep(rig: &Rig, trials: u64) -> RunOutcome {
         ..Budget::default()
     };
     DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
-        .run(&user_spec(rig, 2), &request, budget, &mut |_| true)
+        .run(&user_spec(rig, AMPLE_SECS), &request, budget, &mut |_| true)
         .unwrap()
 }
 

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api } from '../api';
 import { ActivityLog } from '../components/ActivityLog';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { GuestText } from '../components/GuestText';
+import { RerunsMark } from '../components/RerunsMark';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { Tabs } from '../components/Tabs';
@@ -10,7 +12,8 @@ import { FirstFailingSeed } from '../explorer/FirstFailingSeed';
 import { PropertyOverviewPanel } from '../explorer/PropertyOverviewPanel';
 import { usePropertyOverview } from '../explorer/usePropertyOverview';
 import { OutputSearchPanel } from '../output/OutputSearchPanel';
-import { useReportMissing } from '../PageStatus';
+import { failureText } from '../failureText';
+import { useReportMissing, useReportSubject } from '../PageStatus';
 import { navigate, useSearch } from '../router';
 import { RunPanel } from '../runPanel/RunPanel';
 import { RunPointsPanel } from '../savedPoint/RunPointsPanel';
@@ -27,6 +30,7 @@ import { useRunActivity } from './useRunActivity';
 
 const TERMINAL = new Set(['passed', 'inconclusive', 'failed', 'error', 'cancelled']);
 const FAILED_CODE = 'v';
+const MESSAGE_CHARS = 300;
 
 /**
  * One run. What it is, how it stands and what to do next stay above the tabs; the tabs are the ways to look into it.
@@ -42,6 +46,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
   const strip = useStrip(id, live);
   const search = useSearch();
   useReportMissing(detail.notFound);
+  useReportSubject(run?.target);
 
   if (detail.notFound) return <NotFound what="run" />;
   if (detail.error && !run) return <LoadFailed what="this run" message={detail.error} network={detail.networkError} />;
@@ -132,7 +137,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
             <ul className="stored-failures">
               {failures.map((f) => (
                 <li key={f.id}>
-                  <Link to={`/failures/${f.id}`}>{f.message}</Link> <code className="record-id">{f.id}</code>
+                  <Link to={`/failures/${f.id}`}><GuestText text={failureText(f.message).what} max={MESSAGE_CHARS} expandable={false} /></Link><RerunsMark message={f.message} /> <code className="record-id">{f.id}</code>
                   {f.shrunk_len > 0 && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
                 </li>
               ))}

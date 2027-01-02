@@ -1,35 +1,15 @@
 import type { ReactNode } from 'react';
 import { GuestText } from '../components/GuestText';
-import { Link } from '../components/Layout';
-import { trialPath } from '../router';
 import { INSTRUCTIONS_LABEL } from '../startRunWording';
 import type { Run } from '../types';
 import { formatCount, plural } from '../wording';
-import { readRequest, seedsText, type Moment, type RunRequest } from './request';
+import { MomentText } from './MomentText';
+import { readRequest, seedsText, type RunRequest } from './request';
 import * as w from './requestWording';
 import './runRequest.css';
 
 /** What the limit of steps bounds, by backend (docs/architecture.md); the others never read it. */
 const STEPS_NAME: Readonly<Record<string, string>> = { sim: 'Steps', wasm: INSTRUCTIONS_LABEL };
-
-function MomentText({ moment }: { moment: Moment }) {
-  const to = trialPath(moment.runId, moment.trial);
-  const name = `Trial ${moment.trial} of run ${moment.runId}`;
-  return (
-    <>
-      {to === undefined ? name : <Link to={to}>{name}</Link>}
-      {', '}
-      {'after_line' in moment.at ? (
-        <>
-          right after the line <code><GuestText text={moment.at.after_line.text} /></code>
-          {moment.at.after_line.occurrence > 1 && ` (match ${formatCount(moment.at.after_line.occurrence)})`}
-        </>
-      ) : (
-        `${formatCount(moment.at.branches)} processor branches after the save`
-      )}
-    </>
-  );
-}
 
 function rowsOf(run: Run, r: RunRequest): readonly (readonly [string, ReactNode])[] {
   const stepsName = STEPS_NAME[run.backend];

@@ -213,6 +213,9 @@ pub struct RunTrust {
 #[derive(Debug, Clone, Serialize)]
 pub struct FailureDetail {
     pub record: FailureSummary,
+    /// The seed the bundle runs, as a decimal string; absent when the bundle cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
     pub steps: Vec<Step>,
     pub bundle: String,
 }

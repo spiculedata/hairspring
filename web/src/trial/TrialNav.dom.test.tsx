@@ -3,7 +3,10 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TrialNav } from './TrialNav';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState({}, '', '/');
+});
 
 const items = [
   { id: 'schedule-title', label: 'Schedule' },
@@ -24,11 +27,59 @@ function mountWithHeadings() {
 }
 
 describe('TrialNav', () => {
-  it('scrolls to the section and moves focus to its heading when a button is pressed', () => {
+  it('scrolls to the section and moves focus to its heading when its link is followed, and the address names it', () => {
     const target = mountWithHeadings();
-    fireEvent.click(screen.getByRole('button', { name: 'Output' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Output' }));
     expect(target.scrollIntoView).toHaveBeenCalled();
     expect(document.activeElement).toBe(target);
+    expect(window.location.hash).toBe('#output-title');
+  });
+
+  it('goes to the section that the address names when the page opens', () => {
+    window.history.replaceState({}, '', '/runs/run_1/trials/2?stream=stdout#output-title');
+    const target = mountWithHeadings();
+    expect(document.activeElement).toBe(target);
+  });
+
+  it('goes to a section that comes later than the page, once', () => {
+    window.history.replaceState({}, '', '/runs/run_1/trials/2#output-title');
+    const heading = <h2 id="output-title" tabIndex={-1}>Output</h2>;
+    const { rerender } = render(<><TrialNav items={items.slice(0, 1)} />{heading}</>);
+    expect(document.activeElement).toBe(document.body);
+    rerender(<><TrialNav items={items} />{heading}</>);
+    const target = document.getElementById('output-title') as HTMLElement;
+    expect(document.activeElement).toBe(target);
+    target.blur();
+    rerender(<><TrialNav items={[...items]} />{heading}</>);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('does not go back to a section when another comes later', () => {
+    const headings = <><h2 id="schedule-title" tabIndex={-1}>Schedule</h2><h2 id="output-title" tabIndex={-1}>Output</h2></>;
+    const { rerender } = render(<><TrialNav items={items.slice(0, 1)} />{headings}</>);
+    fireEvent.click(screen.getByRole('link', { name: 'Schedule' }));
+    (document.activeElement as HTMLElement).blur();
+    rerender(<><TrialNav items={items} />{headings}</>);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('leaves the place to the line that the address names', () => {
+    window.history.replaceState({}, '', '/runs/run_1/trials/2?line=3#output-title');
+    mountWithHeadings();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('makes one place in the history of a section, however often it is pressed', () => {
+    mountWithHeadings();
+    const before = window.history.length;
+    for (let i = 0; i < 3; i += 1) fireEvent.click(screen.getByRole('link', { name: 'Output' }));
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  it('goes nowhere for a fragment that is no section', () => {
+    window.history.replaceState({}, '', '/runs/run_1/trials/2#main');
+    mountWithHeadings();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('moves focus to the heading when the select is used', () => {

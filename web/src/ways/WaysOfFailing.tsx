@@ -18,12 +18,6 @@ function NewLine({ runId, line, of }: { runId: string; line: WayLine; of: number
   return (
     <li>
       <code>
-        {line.service !== null && (
-          <>
-            <Text text={line.service} />
-            {': '}
-          </>
-        )}
         <Text text={line.text} />
       </code>{' '}
       <span className="muted">{w.inTrials(line.trials, of)}</span> {to !== undefined && <Link to={to}>{`See it in trial ${line.first_seq}`}</Link>}

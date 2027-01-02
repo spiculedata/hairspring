@@ -487,6 +487,7 @@ mod tests {
                     "target": "demo", "message": "m", "original_len": 1, "shrunk_len": 1,
                     "bundle_hash": "0", "created_at": 1}))
                 .unwrap(),
+                seed: None,
                 steps: Vec::new(),
                 bundle,
             }

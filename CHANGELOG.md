@@ -8,6 +8,11 @@
 
 ### Added
 
+- The web UI says and does several things more exactly. A failed trial leads to its own stored failure, and a failure to its own trial; before, both could open another trial's. A
+  cancelled run with a failure no longer says that it is not known whether the target fails. The steps of the confirmation ladder say what each takes. A branch (experimental) says under its title that it is one. A run that is going
+  says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer
+  runs off a narrow screen, and the property table no longer cuts words. `GET /api/runs/{id}/trials/{seq}` has the new key `failure_id`, and `GET /api/failures/{id}` has `seed`. See `docs/web-ui.md` and `docs/api.md`.
+- The server sends the web UI compressed to a browser that takes gzip, and lets it keep the files whose names change with their contents. `npm run build` writes the compressed copies.
 - The web UI has controls for what so far needed the HTTP API or the command line. A run's page shows what was asked for, and **Run again with these settings** opens the start
   form filled in from it. The output search takes a seed and the number of lines around a match. The seed explorer filters degraded and perturbing trials. A replay
   that was refused because the machine or its software changed can be run all the same, and is labelled so. An administrator can trust a worker, or stop trusting it, on the Workers page. See `docs/web-ui.md`.
@@ -158,6 +163,8 @@
 
 ### Fixed
 
+- On macOS, two trials of a `process` target that started at the same moment could hold each other's output open. If one of them then ran for more than two seconds longer,
+  the other was reported with an incomplete capture. Trials are now started one at a time there. Linux was not affected.
 - Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
   program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
   showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it

@@ -1,6 +1,6 @@
 //! With several seeds at once each seed keeps its own output, and a finding's bundle holds the end of the trial that counts.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, trial_secs, user_spec, Rig};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, FindingSink, RunRequest};
@@ -52,7 +52,12 @@ fn go(
         ..Budget::default()
     };
     let mut out = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
-        .run(&user_spec(rig, 2), &request, budget, &mut |_| true)
+        .run(
+            &user_spec(rig, trial_secs(rig)),
+            &request,
+            budget,
+            &mut |_| true,
+        )
         .unwrap();
     out.elapsed_ms = 0;
     out.trial_log.iter_mut().for_each(|r| r.elapsed_ms = 0);

@@ -24,7 +24,7 @@ export const FLEXIBLE_MIN_PX = 200;
 /** Fixed widths; the flexible column has none. */
 export const COLUMN_WIDTHS_PX: Readonly<Partial<Record<ColumnKey, number>>> = {
   status: 160,
-  kind: 92,
+  kind: 112,
   rate: 272,
   seed: 112,
   evals: 112,

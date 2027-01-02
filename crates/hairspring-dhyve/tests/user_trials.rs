@@ -1,7 +1,7 @@
 //! How one trial of a user's program is judged, against the fake VM programs: the exit report, the framed output, and the
 //! launcher's own marks.
 mod common;
-use common::{quick, Rig};
+use common::{quick, Rig, HANG_CAP};
 use hairspring_dhyve::error::InfraKind;
 use hairspring_dhyve::fwcfg::Inputs;
 use hairspring_dhyve::host::Timings;
@@ -28,7 +28,7 @@ fn judged(
     // machine must not turn a slow start into a time-out.
     let trial_cap = if words.contains("hang") || words.contains("no_exit") || words.contains("stop")
     {
-        Duration::from_millis(900)
+        HANG_CAP
     } else {
         quick().trial_cap
     };
@@ -413,7 +413,7 @@ fn a_trial_is_not_stopped_at_the_launch_failure_line() {
     rig.modes(&["user", "no_exit events_hang"]);
     rig.events(&["HS_LAUNCH_FAIL exec 8"]);
     let session = rig.session_with(Timings {
-        trial_cap: Duration::from_millis(900),
+        trial_cap: HANG_CAP,
         ..quick()
     });
     let prepared = session.prepare(INPUTS).unwrap();

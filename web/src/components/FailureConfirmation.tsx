@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { api } from '../api';
 import {
   LADDER_HEADING, NO_ANSWER_KEEPS_TEXT, NO_ANSWER_TEXT, NO_CHECKS_HINT, NO_CHECKS_HINT_SLOW, NO_CHECKS_TEXT, noChecksCommand,
@@ -17,11 +18,16 @@ const POLL_MS = 30_000;
  * `GET /api/failures/{id}/checks` only. It reads and shows; it starts nothing itself (`ConfirmRun` does, for a caller the
  * server allows). A failed load names what was loading and
  * why, and is never shown as "no checks". `refusal` says why this failure's backend has no checks to run; the command and
- * the button are then left out. `wallSecs` is the backend's own time limit, when it states one.
+ * the button are then left out. `wallSecs` is the backend's own time limit, when it states one. `onFinding` is told where the
+ * failure stands, each time that changes.
  */
-export function FailureConfirmation({ failureId, refusal, wallSecs }: { failureId: string; refusal?: string; wallSecs?: number }) {
+export function FailureConfirmation({ failureId, refusal, wallSecs, onFinding }: { failureId: string; refusal?: string; wallSecs?: number; onFinding?: (finding: string) => void }) {
   const checks = usePolling(() => api.failureChecks(failureId), POLL_MS);
   const data = checks.data;
+  const finding = data?.finding;
+  useEffect(() => {
+    if (finding !== undefined) onFinding?.(finding);
+  }, [finding, onFinding]);
   if (data === undefined) {
     return checks.error === undefined ? (
       <Loading what="confirmation checks" />

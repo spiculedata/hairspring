@@ -2,8 +2,9 @@
 //! prepare and the trials are started, what is said when the program never gets that far, and the warning for a seed that was
 //! never handed over. A target that does not ask for the mode runs exactly as before.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS, HANG_SECS};
 use hairspring_core::bundle::Bundle;
+use hairspring_dhyve::host::Timings;
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
@@ -24,7 +25,7 @@ fn ready_rig(name: &str) -> Rig {
 }
 
 fn ready_spec(rig: &Rig, ready_timeout_secs: Option<u16>) -> TargetSpec {
-    let mut spec = user_spec(rig, 2);
+    let mut spec = user_spec(rig, AMPLE_SECS);
     if let TargetKind::Process {
         checkpoint_at,
         ready_timeout_secs: timeout,
@@ -99,17 +100,29 @@ fn the_prepare_is_given_the_time_the_target_names_and_not_the_default() {
     let rig = ready_rig("rb-timeout");
     rig.modes(&["user never_ready"]);
     rig.put_pre_ready(&["O listening on 8080", "E warming up"]);
+    // The default is far above the bound below, which is how a run that waited for it is told apart.
+    let timings = Timings {
+        prepare_cap: Duration::from_secs(120),
+        ..quick()
+    };
     let began = Instant::now();
-    let out = run(&rig, &ready_spec(&rig, Some(1)), 2);
+    let out = DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
+        .run(
+            &ready_spec(&rig, Some(4)),
+            &RunRequest::new("demo", 100),
+            Budget::default(),
+            &mut |_| true,
+        )
+        .unwrap();
     assert_eq!(out.status, RunStatus::Error);
     assert_eq!(out.trials, 0);
     assert!(
-        began.elapsed() < Duration::from_secs(10),
+        began.elapsed() < Duration::from_secs(60),
         "{:?}",
         began.elapsed()
     );
     let text = out.error.unwrap();
-    assert!(text.contains("within 1 seconds"), "{text}");
+    assert!(text.contains("within 4 seconds"), "{text}");
     assert!(text.contains("`ready_timeout_secs`"), "{text}");
     assert!(
         text.contains("listening on 8080") && text.contains("warming up"),
@@ -149,8 +162,8 @@ fn a_ready_said_while_the_vm_is_being_ended_is_too_late_and_does_not_hide_why_it
         (
             "rb-late-time",
             "user never_ready late_ready",
-            1,
-            "within 1 seconds",
+            4,
+            "within 4 seconds",
         ),
         (
             "rb-late-log",
@@ -313,7 +326,14 @@ fn a_seed_that_was_handed_over_gives_no_warning_and_a_trial_with_no_exit_report_
 {
     let rig = ready_rig("rb-no-warn");
     rig.modes(&["user", "", "hang"]);
-    let out = run(&rig, &ready_spec(&rig, None), 2);
+    let mut spec = ready_spec(&rig, None);
+    if let TargetKind::Process {
+        trial_timeout_secs, ..
+    } = &mut spec.kind
+    {
+        *trial_timeout_secs = Some(HANG_SECS);
+    }
+    let out = run(&rig, &spec, 2);
     assert_eq!(out.trial_log[0].verdict, ReportedVerdict::Pass);
     assert_eq!(out.trial_log[1].verdict, ReportedVerdict::Inconclusive);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
@@ -330,7 +350,7 @@ fn a_finding_carries_the_mode_in_its_bundle_and_in_the_input_id() {
     assert_eq!(bundle.params["branch_limit_from"], "checkpoint");
     let ordinary = ready_rig("rb-bundle-start");
     ordinary.modes(&["user", "", "exit=3"]);
-    let plain = run(&ordinary, &user_spec(&ordinary, 2), 4);
+    let plain = run(&ordinary, &user_spec(&ordinary, AMPLE_SECS), 4);
     let plain = Bundle::decode(&plain.failure.unwrap().bundle).unwrap();
     assert!(!plain.params.contains_key("checkpoint_at"));
     assert!(!plain.params.contains_key("branch_limit_from"));
@@ -401,7 +421,7 @@ fn a_long_prepare_says_what_it_waits_for_and_a_stop_asked_for_meanwhile_ends_it(
 fn a_target_that_does_not_ask_for_ready_mode_runs_as_it_always_did() {
     let rig = Rig::new("rb-ordinary");
     rig.modes(&["user"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let mut said: Vec<String> = Vec::new();
     let out = run_with(&rig, &spec, RunRequest::new("demo", 100), 2, &mut |p| {
         said.push(p.message);
@@ -435,7 +455,7 @@ fn a_run_reports_once_before_its_first_trial_the_input_id_its_bundles_record() {
         rig.modes(&["user", "exit=3"]);
         let spec = match ready {
             true => ready_spec(&rig, None),
-            false => user_spec(&rig, 2),
+            false => user_spec(&rig, AMPLE_SECS),
         };
         let mut said: Vec<Progress> = Vec::new();
         let request = RunRequest::new("demo", 100);

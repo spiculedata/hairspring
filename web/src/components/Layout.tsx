@@ -3,6 +3,7 @@ import { Mark } from '../brand/Mark';
 import { START_PATH, navigate } from '../router';
 import { SearchBox } from '../search/SearchBox';
 import { ThemeSwitch } from '../shell/ThemeSwitch';
+import { WikiLink } from './WikiLink';
 
 /** The sections, in two groups: what runs have produced, then what can be run and where. The gap between them is drawn, not read. */
 const GROUPS: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
@@ -146,6 +147,7 @@ export function Layout({
                       </Link>
                     </li>
                   ))}
+                  {links === GROUPS[GROUPS.length - 1] && <li><WikiLink>Help</WikiLink></li>}
                 </ul>
               ))}
             </nav>

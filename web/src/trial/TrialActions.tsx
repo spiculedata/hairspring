@@ -1,46 +1,22 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { api } from '../api';
+import type { ReactNode } from 'react';
 import { useBranchPoints } from '../abilities';
 import { Link } from '../components/Layout';
 import { branchFormPath, failurePath, trialPath } from '../router';
 import { CopyButtons } from '../share/CopyButton';
 import { trialSummary } from '../share/summary';
 import { type RerunWithoutFaults, useRunWithoutFaults, WithoutFaultsButton, WithoutFaultsNote } from '../timeline/RunWithoutFaults';
-import type { FailureSummary } from '../types';
 import type { RunContext } from './TrialHeader';
 import type { TrialRow } from './types';
 
 const FROM_A_MOMENT = 'Run other seeds from a moment of it';
-const LINK_TEXT = 'Shortest failing steps for this run';
-/** For a run whose failures are single seeds, with no steps to shorten. */
-const STORED_TEXT = 'Open the first stored failure of this run';
-
-/**
- * The run's first bundle failure, from the run's own detail. A failed lookup shows no link and no error: the
- * trial page is complete without it.
- */
-function useRunFailure(runId: string): FailureSummary | undefined {
-  const [failure, setFailure] = useState<FailureSummary>();
-  useEffect(() => {
-    setFailure(undefined);
-    let current = true;
-    api
-      .run(runId)
-      .then((d) => {
-        const first = Array.isArray(d.failures) ? d.failures[0] : undefined;
-        if (current && first !== undefined) setFailure(first);
-      })
-      .catch(() => undefined);
-    return () => {
-      current = false;
-    };
-  }, [runId]);
-  return failure;
-}
+const FAILURE_TEXT = 'Open its stored failure';
+const NOT_STORED = 'The server names no stored failure for this trial, so there is nothing to replay or confirm here. A run stores only some of its failures.';
 
 interface Props {
   runId: string;
   trial: TrialRow;
+  /** The failure stored for this very trial; null when there is none, undefined when the server does not say. */
+  failureId?: string | null;
   context: RunContext | undefined;
   /** The run's target, once it is known. */
   target?: string;
@@ -56,15 +32,15 @@ function FromAMoment({ runId, seq, target }: { runId: string; seq: number; targe
 
 /**
  * The row itself. For a failed trial that had faults, the first question is whether it fails without them, so that is the
- * main button when it can be pressed; otherwise the main one is the way to the shortest steps.
+ * main button when it can be pressed; otherwise the main one is the way to its stored failure.
  */
-function Row({ failureHref, failureText, rerun, failed, children }: { failureHref: string | undefined; failureText: string; rerun?: RerunWithoutFaults; failed: boolean; children: ReactNode }) {
+function Row({ failureHref, rerun, failed, children }: { failureHref: string | undefined; rerun?: RerunWithoutFaults; failed: boolean; children: ReactNode }) {
   const rerunLeads = failed && rerun?.canStart === true;
   return (
     <>
       <div className="row trial-actions">
         {rerun !== undefined && <WithoutFaultsButton rerun={rerun} main={rerunLeads} />}
-        {failureHref !== undefined && <Link className={rerunLeads ? 'button secondary' : 'button'} to={failureHref}>{failureText}</Link>}
+        {failureHref !== undefined && <Link className={rerunLeads ? 'button secondary' : 'button'} to={failureHref}>{FAILURE_TEXT}</Link>}
         {children}
       </div>
       {rerun !== undefined && <WithoutFaultsNote rerun={rerun} />}
@@ -73,17 +49,16 @@ function Row({ failureHref, failureText, rerun, failed, children }: { failureHre
 }
 
 /** Only for a trial that had faults, so that another trial asks the server nothing more. */
-function RowAfterFaults({ target, seed, ...rest }: { target: string | undefined; seed: string; failureHref: string | undefined; failureText: string; failed: boolean; children: ReactNode }) {
+function RowAfterFaults({ target, seed, ...rest }: { target: string | undefined; seed: string; failureHref: string | undefined; failed: boolean; children: ReactNode }) {
   return <Row {...rest} rerun={useRunWithoutFaults(target, seed)} />;
 }
 
-/** What a reader can do from a trial: run it without its faults, go to the run's bundle failure, copy the link or a summary with no program output. */
-export function TrialActions({ runId, trial, context, target, hadFaults = false }: Props) {
-  const failure = useRunFailure(runId);
-  const failureHref = failure === undefined ? undefined : failurePath(failure.id);
-  const failureText = failure?.shrunk_len === 0 ? STORED_TEXT : LINK_TEXT;
+/** What a reader can do from a trial: run it without its faults, go to its stored failure, copy the link or a summary. */
+export function TrialActions({ runId, trial, failureId, context, target, hadFaults = false }: Props) {
+  const failed = trial.verdict === 'violation';
+  const failureHref = failureId == null ? undefined : failurePath(failureId);
   const link = (): string => new URL(trialPath(runId, trial.seq) ?? window.location.pathname, window.location.href).href;
-  const row = { failureHref, failureText, failed: trial.verdict === 'violation' };
+  const row = { failureHref, failed };
   const others = (
     <>
       {target !== undefined && <FromAMoment runId={runId} seq={trial.seq} target={target} />}
@@ -95,6 +70,7 @@ export function TrialActions({ runId, trial, context, target, hadFaults = false 
             text: () =>
               trialSummary({
                 runId,
+                target,
                 trial,
                 link: link(),
                 completionLabel: context?.completionLabel,
@@ -105,5 +81,10 @@ export function TrialActions({ runId, trial, context, target, hadFaults = false 
       />
     </>
   );
-  return hadFaults ? <RowAfterFaults {...row} target={target} seed={trial.seed}>{others}</RowAfterFaults> : <Row {...row}>{others}</Row>;
+  return (
+    <>
+      {hadFaults ? <RowAfterFaults {...row} target={target} seed={trial.seed}>{others}</RowAfterFaults> : <Row {...row}>{others}</Row>}
+      {failed && failureId === null && <p className="muted">{NOT_STORED}</p>}
+    </>
+  );
 }

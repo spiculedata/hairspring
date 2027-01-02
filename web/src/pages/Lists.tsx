@@ -3,6 +3,7 @@ import { api } from '../api';
 import { Link } from '../components/Layout';
 import { LoadFailed } from '../components/Notices';
 import { ScrollRegion } from '../components/ScrollRegion';
+import { WikiLink } from '../components/WikiLink';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { startPath, targetPath } from '../router';
 import { usePolling } from '../usePolling';
@@ -10,14 +11,14 @@ import { usePolling } from '../usePolling';
 const TABLE_MAX_HEIGHT = 640;
 const SCROLL_HINT = 'Scroll to see more of the table.';
 
-const TARGETS_INTRO = 'A target is something Hairspring can test: a program of yours, a built-in example or, as an experiment, several services together. Your own are written in the server’s hairspring.toml; to add one, edit that file and start the server again. docs/guides/testing-a-service.md in the repository shows how.';
+const TARGETS_INTRO = 'A target is something Hairspring can test: a program of yours, a built-in example or, as an experiment, several services together. Your own are written in the server’s hairspring.toml; to add one, edit that file and start the server again.';
 
 export function Targets() {
   const t = usePolling(api.targets, 60_000);
   return (
     <>
       <h1>Targets</h1>
-      <p>{TARGETS_INTRO}</p>
+      <p>{TARGETS_INTRO} The wiki shows how: <WikiLink page="Running-Your-Own-Software">Running your own software</WikiLink>.</p>
       {t.error && <LoadFailed what="targets" message={t.error} network={t.networkError} />}
       <UpdatedAt at={t.updatedAt} />
       <ScrollRegion label="Targets" hint={SCROLL_HINT} maxHeight={TABLE_MAX_HEIGHT}>

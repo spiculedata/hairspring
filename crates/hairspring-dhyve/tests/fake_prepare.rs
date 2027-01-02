@@ -162,7 +162,7 @@ fn a_vm_that_connects_and_drops_before_its_first_stop_is_a_lost_connection() {
 fn a_vm_that_connects_and_never_reaches_a_stop_is_no_ready() {
     let rig = Rig::new("prep-noready");
     let session = rig.session_with(Timings {
-        prepare_cap: Duration::from_millis(900),
+        prepare_cap: common::HANG_CAP,
         ..quick()
     });
     rig.modes(&["no_ready"]);

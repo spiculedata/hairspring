@@ -2,7 +2,7 @@
 //! `timeline` guest writes a line at a branch count and holds its seed in the memory that a save copies, so a run that went on
 //! from a save can be told from one that did not.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS, HANG_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::ask::{Ask, What};
@@ -34,7 +34,7 @@ fn rig(name: &str) -> Rig {
 }
 
 fn spec(rig: &Rig) -> TargetSpec {
-    let mut spec = user_spec(rig, 5);
+    let mut spec = user_spec(rig, AMPLE_SECS);
     if let TargetKind::Process {
         checkpoint_at,
         branch_points,
@@ -1136,7 +1136,7 @@ fn an_answer_is_not_used_when_the_save_changed_or_the_console_is_cut() {
 fn an_answer_of_a_machine_that_did_not_end_as_it_should_is_not_used() {
     let rig = rig("bp-ask-hang");
     std::fs::write(rig.root.join("img/initrd"), ASK_IMAGE).unwrap();
-    let spec = spec(&rig);
+    let mut spec = spec(&rig);
     let (_, mut request) = parent(&rig, &spec);
     request.ask = asked(What::Run(vec!["ls".into()]));
     std::fs::write(rig.fake.join("ask_answer"), "HS_ASK_END 0 0 0 0 0\n").unwrap();
@@ -1152,6 +1152,13 @@ fn an_answer_of_a_machine_that_did_not_end_as_it_should_is_not_used() {
         ),
     ] {
         rig.modes(&[&format!("user timeline {word}")]);
+        if let TargetKind::Process {
+            trial_timeout_secs, ..
+        } = &mut spec.kind
+        {
+            let waits = word == "ask_hang";
+            *trial_timeout_secs = Some(if waits { HANG_SECS } else { AMPLE_SECS });
+        }
         let ask = RunRequest::new("demo", 0).with_branch(request.clone());
         let out = run(&rig, &spec, ask, 1);
         let answered = out.saved_point.as_ref().is_some_and(|p| p.answer.is_some());

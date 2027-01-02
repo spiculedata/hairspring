@@ -4,7 +4,7 @@
 //! reports equal those in the driver's record; and the driver's code, parsed with its comments and strings removed, names
 //! none of what belongs to the backend.
 mod common;
-use common::{tiny_bounds, Rig};
+use common::{tiny_bounds, Rig, HANG_CAP, HANG_SECS};
 use hairspring_core::point::encoding::sha256_hex;
 use hairspring_dhyve::driver::{records_dir, run_session, steps_log, Plan};
 use hairspring_dhyve::host::Timings;
@@ -35,7 +35,7 @@ fn timings(rig: &Rig) -> Timings {
         || modes.contains("hang");
     Timings {
         trial_cap: if modes.contains("hang") || !good {
-            Duration::from_secs(1)
+            HANG_CAP
         } else {
             base.trial_cap
         },
@@ -74,7 +74,7 @@ fn spec() -> TargetSpec {
             env: BTreeMap::new(),
             cwd: None,
             hermit_args: vec![],
-            trial_timeout_secs: Some(1),
+            trial_timeout_secs: Some(HANG_SECS),
             scheduler: SchedulerSpec::default(),
             hang_is_violation: false,
             parallelism: 1,

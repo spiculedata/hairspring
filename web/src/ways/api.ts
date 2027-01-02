@@ -9,6 +9,7 @@ export interface OutputsRead {
 }
 
 export interface WayLine {
+  /** With `NAME: ` before it for a line of another service than the test. */
   readonly text: string;
   /** Trials of the group that printed it, whatever its numbers. */
   readonly trials: number;

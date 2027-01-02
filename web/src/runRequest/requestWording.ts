@@ -23,7 +23,7 @@ export function storedFaultsText(f: StoredFaults): string {
 }
 
 export const AGAIN = 'Run again with these settings';
-export const AGAIN_TARGET_ONLY = 'Run this target again';
+export const AGAIN_TARGET_ONLY = 'Start a run of this target';
 
 export const SAME_SEEDS = 'The same seeds run again, on the target as it is configured now. Clear the seed to use new ones.';
 export const ONLY_TARGET = ' was stored without its settings, so only the target is filled in.';

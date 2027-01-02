@@ -17,14 +17,14 @@ function stubTrials(trials: unknown[], status = 200) {
   vi.stubGlobal('fetch', vi.fn(async () => (status === 200 ? json({ run_id: record.run_id, trials, next_cursor: null }) : json({ error: 'x' }, status))));
 }
 
-const mount = () => render(<FailureActions record={record} />);
+const mount = () => render(<FailureActions record={record} seed="205" />);
 
 describe('FailureActions', () => {
-  it('asks for the first failing trial of the run, by verdict, and nothing else', async () => {
+  it('asks for the trial that ran the seed of this failure, and nothing else', async () => {
     stubTrials([]);
     mount();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/runs/run_0123456789abcdef/trials?verdict=violation&limit=1');
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/runs/run_0123456789abcdef/trials?seed=205&limit=1');
   });
 
   it('links to the trial page for that trial', async () => {
@@ -34,7 +34,7 @@ describe('FailureActions', () => {
     expect(container.querySelector('a')?.textContent).toBe('Open trial 16');
   });
 
-  it('shows no link when the run kept no failing trial, and no error when the lookup fails', async () => {
+  it('shows no link when the run kept no trial of the seed, and no error when the lookup fails', async () => {
     stubTrials([]);
     const first = mount();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
@@ -45,6 +45,13 @@ describe('FailureActions', () => {
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
     expect(second.container.querySelector('a')).toBeNull();
     expect(second.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('looks for no trial when the seed is not known', () => {
+    stubTrials([detail().trial]);
+    const { container } = render(<FailureActions record={record} />);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(container.querySelector('a')).toBeNull();
   });
 
   it('offers copy link and copy summary', () => {
@@ -71,10 +78,10 @@ describe('FailureActions', () => {
 
     it('drops the previous run link at once and shows none if the new run has no failing trial', async () => {
       const waiting = deferredFetch();
-      const view = render(<FailureActions record={record} />);
+      const view = render(<FailureActions record={record} seed="3" />);
       waiting[0](trialsBody(record.run_id, [detail().trial]));
       await waitFor(() => expect(view.container.querySelector('a')).not.toBeNull());
-      view.rerender(<FailureActions record={other} />);
+      view.rerender(<FailureActions record={other} seed="3" />);
       expect(view.container.querySelector('a')).toBeNull();
       waiting[1](trialsBody(other.run_id, []));
       await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
@@ -83,8 +90,8 @@ describe('FailureActions', () => {
 
     it('ignores a lookup for the earlier run that answers after the run changed or the page went away', async () => {
       const waiting = deferredFetch();
-      const view = render(<FailureActions record={record} />);
-      view.rerender(<FailureActions record={other} />);
+      const view = render(<FailureActions record={record} seed="3" />);
+      view.rerender(<FailureActions record={other} seed="3" />);
       waiting[0](trialsBody(record.run_id, [detail().trial]));
       await new Promise((r) => setTimeout(r, 20));
       expect(view.container.querySelector('a')).toBeNull();

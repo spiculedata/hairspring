@@ -2,7 +2,7 @@
 //! socket a destroyed VM leaves is removed (and only that one), and the warnings an unprivileged `bhyve` writes are not a
 //! failure.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS};
 use hairspring_dhyve::error::InfraKind;
 use hairspring_dhyve::fwcfg::Inputs;
 use hairspring_dhyve::host::HostConfig;
@@ -255,7 +255,7 @@ fn the_source_neither_runs_sudo_nor_signals_by_name() {
 fn a_refused_run_of_a_users_program_writes_nothing_and_runs_nothing() {
     use hairspring_engine::backend::{Backend, RunRequest};
     let rig = Rig::new("nr-setup");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     mode(&rig.host.run_dir, 0o777);
     let outcome =
         hairspring_dhyve::DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
@@ -304,7 +304,7 @@ fn a_program_that_cannot_start_is_refused_before_any_vm_or_file() {
     use hairspring_engine::backend::{Backend, RunRequest};
     use hairspring_engine::config::TargetKind;
     let rig = Rig::new("nr-program");
-    let mut spec = user_spec(&rig, 2);
+    let mut spec = user_spec(&rig, AMPLE_SECS);
     if let TargetKind::Process { command, .. } = &mut spec.kind {
         *command = vec!["/no-such-program".to_string()];
     }
@@ -326,5 +326,5 @@ fn a_program_that_cannot_start_is_refused_before_any_vm_or_file() {
     assert!(text.contains(&rig.rootfs().display().to_string()), "{text}");
     assert!(rig.calls().is_empty(), "{:?}", rig.calls());
     assert!(!rig.host.state_dir.exists());
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
 }

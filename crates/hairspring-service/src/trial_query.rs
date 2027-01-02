@@ -13,7 +13,7 @@ use crate::{Result, Service, ServiceError};
 use hairspring_engine::output_record::{parts, STREAMS};
 use hairspring_props::record::TrialRecord as KeptRecord;
 use hairspring_props::TrialDigest;
-use hairspring_store::{KeptState, RunRecord, TrialRecord};
+use hairspring_store::{KeptState, RunRecord, TrialRecord, TrialVerdict};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties that failed in one trial, named for a row.
@@ -257,9 +257,14 @@ impl Service {
             Ok(d) => CatalogNames::new(self, run_id).failing(&d)?,
             Err(_) => Failing::unreadable(),
         };
+        let failure_id = match t.verdict {
+            TrialVerdict::Violation => self.failure_at(run_id, t.seed)?,
+            _ => None,
+        };
         Ok(Some(TrialDetail {
             run_id: run_id.to_owned(),
             trial: trial_row(&t, failing),
+            failure_id,
             guest: GuestDetail {
                 detail,
                 schedule: meta.schedule,

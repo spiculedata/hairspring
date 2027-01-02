@@ -1,5 +1,5 @@
 import { request, requestText, unreadableAnswer } from '../api';
-import { isTrialDetail, isTrialPage, type StreamName, type TrialDetailResponse, type TrialRow } from './types';
+import { isTrialDetail, isTrialPage, type StreamName, type TrialDetailResponse } from './types';
 
 const runBase = (runId: string): string => `/api/runs/${encodeURIComponent(runId)}`;
 
@@ -8,10 +8,6 @@ export const outputUrl = (runId: string, seq: number, stream: StreamName, servic
   `${trialUrl(runId, seq)}/output/${stream}${service === 0 ? '' : `?service=${service}`}`;
 /** One trial by its exact seed. The seed is a decimal string the route has already checked. */
 export const trialBySeedUrl = (runId: string, seed: string): string => `${runBase(runId)}/trials?seed=${encodeURIComponent(seed)}&limit=1`;
-
-/** The first trial of a run that the server judged a violation. */
-export const firstViolationUrl = (runId: string): string => `${runBase(runId)}/trials?verdict=violation&limit=1`;
-
 
 export const trialApi = {
   detail: async (runId: string, seq: number, signal?: AbortSignal): Promise<TrialDetailResponse> => {
@@ -25,13 +21,6 @@ export const trialApi = {
     const body = await request<unknown>(trialBySeedUrl(runId, seed), { signal });
     if (!isTrialPage(body)) throw unreadableAnswer('the trial');
     return body.trials[0]?.seq;
-  },
-
-  /** The first violating trial of a run, or undefined if the run kept none. */
-  firstViolation: async (runId: string, signal?: AbortSignal): Promise<TrialRow | undefined> => {
-    const body = await request<unknown>(firstViolationUrl(runId), { signal });
-    if (!isTrialPage(body)) throw unreadableAnswer('the trial');
-    return body.trials[0];
   },
 
   output: (runId: string, seq: number, stream: StreamName, service = 0, signal?: AbortSignal): Promise<string> =>

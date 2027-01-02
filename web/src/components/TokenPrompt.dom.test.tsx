@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setToken } from '../api';
+import { getToken, setToken } from '../api';
 import { App } from '../App';
 import { resetMeForTests } from '../meStore';
 
@@ -24,7 +24,8 @@ describe('signing in', () => {
     const { container } = render(<App />);
     await screen.findByRole('heading', { level: 1, name: 'Sign in' });
     expect(container.textContent).toContain('whoever runs this server');
-    expect(document.title).toBe('Sign in · Hairspring');
+    // The title follows the page a moment later.
+    await waitFor(() => expect(document.title).toBe('Sign in · Hairspring'));
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Menu' })).toBeNull();
     // A narrow window hides this column behind Menu, which is not there yet.
@@ -39,5 +40,16 @@ describe('signing in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('does not accept'));
     expect(screen.getByLabelText(/API token/).getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('does not send a text that no request can carry, and says so instead of blaming the network', async () => {
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/API token/), { target: { value: 'abc…' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('alert').textContent).toContain('a character that cannot be sent');
+    expect(getToken()).toBeNull();
+    fireEvent.change(screen.getByLabelText(/API token/), { target: { value: ' abc ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(getToken()).toBe('abc');
   });
 });

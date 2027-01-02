@@ -143,6 +143,37 @@ fn every_reported_failure_is_stored_in_seed_order() {
 }
 
 #[test]
+fn a_failed_trial_names_the_failure_of_its_own_seed_and_a_failure_its_seed() {
+    let rig = rig();
+    complete(&rig, &outcome(vec![report_at(5)])).unwrap();
+    let ids = failure_ids(&rig);
+    let named = |seq| {
+        let trial = rig.svc.trial_detail(&rig.run_id, seq).unwrap().unwrap();
+        (trial.trial.seed, trial.failure_id)
+    };
+    assert_eq!(named(2), ("3".into(), Some(ids[0].clone())));
+    assert_eq!(named(4), ("5".into(), Some(ids[1].clone())));
+    assert_eq!(named(3), ("4".into(), None), "it did not fail");
+    let seeds = ids
+        .iter()
+        .map(|id| rig.svc.get_failure(id).unwrap().unwrap().seed);
+    assert_eq!(
+        seeds.collect::<Vec<_>>(),
+        [Some("3".into()), Some("5".into())]
+    );
+}
+
+#[test]
+fn a_failed_trial_whose_failure_was_not_stored_names_no_other_trials() {
+    let rig = rig();
+    complete(&rig, &outcome(vec![])).unwrap();
+    assert_eq!(failure_ids(&rig).len(), 1);
+    let trial = rig.svc.trial_detail(&rig.run_id, 4).unwrap().unwrap();
+    assert_eq!(trial.failure_id, None);
+    assert!(serde_json::to_value(&trial).unwrap()["failure_id"].is_null());
+}
+
+#[test]
 fn a_further_failure_for_another_target_is_refused() {
     let rig = rig();
     let stray = FailureReport {

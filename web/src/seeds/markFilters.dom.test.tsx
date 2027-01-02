@@ -26,7 +26,7 @@ describe('the filters for degraded and perturbing trials', () => {
       <SeedFilterBar filters={filters} onChange={onChange} propertyLabel={undefined} search={{ text: '', matches: [], state: 'idle' }} onSearch={vi.fn()} fpText="" onFpText={vi.fn()} />
     );
     const { rerender } = render(bar({ verdict: 'pass' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Degraded: part of the property report is missing or does not fit' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Degraded: the property report is missing, in part or whole, or does not fit' }));
     expect(onChange).toHaveBeenLastCalledWith({ verdict: 'pass', degraded: true });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Perturbing: its eval lines change the schedule' }));
     expect(onChange).toHaveBeenLastCalledWith({ verdict: 'pass', perturbing: true });

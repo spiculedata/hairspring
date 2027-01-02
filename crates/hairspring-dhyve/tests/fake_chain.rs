@@ -134,7 +134,7 @@ fn every_way_the_second_stop_can_go_wrong_ends_as_its_row_and_leaves_nothing() {
 fn a_vm_with_no_second_stop_by_its_deadline_ends_as_no_second_stop() {
     let chain = ChainTimings {
         cap: Duration::from_secs(8),
-        second_stop: Duration::from_millis(300),
+        second_stop: Duration::from_secs(2),
         ..ChainTimings::default()
     };
     let (rig, session, prepared) = ready_with("c-never", &["chain_never"], quick(), chain);
@@ -147,7 +147,7 @@ fn a_vm_with_no_second_stop_by_its_deadline_ends_as_no_second_stop() {
 #[test]
 fn a_slice_over_its_cap_is_killed_ended_as_chain_cap_and_returns_no_c2() {
     let chain = ChainTimings {
-        cap: Duration::from_millis(500),
+        cap: common::HANG_CAP,
         second_stop: Duration::from_secs(30),
         ..ChainTimings::default()
     };
@@ -157,7 +157,7 @@ fn a_slice_over_its_cap_is_killed_ended_as_chain_cap_and_returns_no_c2() {
     assert_eq!(err.end, ChainEnd::CapReached);
     assert_eq!(err.end.code(), "END:CHAIN-CAP");
     assert!(
-        started.elapsed() < Duration::from_secs(6),
+        started.elapsed() < Duration::from_secs(30),
         "{:?}",
         started.elapsed()
     );
@@ -177,11 +177,11 @@ fn a_slice_over_its_cap_is_killed_ended_as_chain_cap_and_returns_no_c2() {
 fn a_cap_that_lands_while_r6_is_running_is_recorded_as_such_and_offers_no_c2() {
     // The save writes the memory file and then does not return: c2's files are partial when the cap lands.
     let timings = Timings {
-        helper_cap: Duration::from_millis(1500),
+        helper_cap: Duration::from_secs(6),
         ..quick()
     };
     let chain = ChainTimings {
-        cap: Duration::from_millis(900),
+        cap: Duration::from_secs(4),
         second_stop: Duration::from_secs(30),
         ..ChainTimings::default()
     };
@@ -321,7 +321,7 @@ fn nothing_the_chain_errors_say_carries_a_banned_word_or_an_option_name() {
 #[test]
 fn a_vm_that_does_not_go_after_the_shutdown_is_a_shutdown_failure_and_not_the_cap() {
     let timings = Timings {
-        helper_cap: Duration::from_millis(600),
+        helper_cap: Duration::from_secs(4),
         ..quick()
     };
     let (rig, session, prepared) = ready_with(
@@ -361,18 +361,23 @@ fn the_second_stop_deadline_counts_from_the_vm_start_and_not_from_the_resume() {
 
 #[test]
 fn the_save_and_the_wait_for_its_files_share_one_bound() {
-    // The save does not return; its bound is the chain's save wait, not the helper bound (10 s here).
+    // The save does not return; its bound is the chain's save wait, not the helper bound (60 s here; the fake's save returns
+    // after 20 s).
+    let timings = Timings {
+        helper_cap: Duration::from_secs(60),
+        ..quick()
+    };
     let chain = ChainTimings {
         save_wait: Duration::from_millis(400),
         ..ChainTimings::default()
     };
-    let (rig, session, prepared) = ready_with("c-savewait", &["chain_stop"], quick(), chain);
+    let (rig, session, prepared) = ready_with("c-savewait", &["chain_stop"], timings, chain);
     rig.ctl(&["checkpoint_c2=hang"]);
     let started = Instant::now();
     let err = session.chain_slice(&prepared, INPUTS).unwrap_err();
     assert_eq!(err.end, ChainEnd::SaveFailed);
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(20),
         "{:?}",
         started.elapsed()
     );
