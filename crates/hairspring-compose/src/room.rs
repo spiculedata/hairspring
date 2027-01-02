@@ -23,6 +23,8 @@ pub(crate) fn pages(size: u64) -> u64 {
 pub(crate) struct Room {
     count: Count,
     names: u64,
+    /// An entry had no room.
+    is_full: bool,
 }
 
 impl Room {
@@ -37,12 +39,14 @@ impl Room {
         self.count.entries += 1;
         self.names += name.len() as u64;
         if self.count.bytes > most.bytes {
+            self.is_full = true;
             return Err(format!(
                 "the services' files take more than {} MiB, which is the most that the largest `memory_mib` ({DHYVE_MAX_MEMORY_MIB}) holds",
                 most.bytes / MIB
             ));
         }
         if self.count.entries > most.entries as u64 || self.names > MAX_NAMES {
+            self.is_full = true;
             return Err(format!(
                 "the services have too many files: {} names, or {} MiB of names, is the most that the largest `memory_mib` ({DHYVE_MAX_MEMORY_MIB}) holds",
                 most.entries,
@@ -67,6 +71,33 @@ pub(crate) fn memory(files: &Room, volumes: Count) -> Option<u32> {
     })
 }
 
+/// A name for the user, and the bytes that it takes.
+pub(crate) type Part = (String, u64);
+const SHOWN_PARTS: usize = 3;
+
+fn listed<'a>(parts: impl Iterator<Item = &'a Part>) -> String {
+    let parts: Vec<String> = parts
+        .map(|(name, bytes)| format!("{name} ({} MiB)", bytes.div_ceil(MIB)))
+        .collect();
+    parts.join(", ")
+}
+
+/// The parts that take the most, for a user who has to make them smaller.
+pub(crate) fn largest(parts: &[Part]) -> String {
+    let mut parts: Vec<_> = parts.iter().filter(|(_, bytes)| *bytes > 0).collect();
+    parts.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    listed(parts.into_iter().take(SHOWN_PARTS))
+}
+
+/// An error that came while an image was read. When there was no more room, the user also sees what had taken it: the image that is
+/// named in the error was not read to its end, so its size is not known.
+pub(crate) fn explained(why: String, room: &Room, before: &[Part]) -> String {
+    match listed(before.iter().filter(|(_, bytes)| *bytes > 0)) {
+        names if room.is_full && !names.is_empty() => format!("{why}. Read before it: {names}"),
+        _ => why,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +118,34 @@ mod tests {
         assert!(room.take(b"e", u64::MAX).is_err());
     }
 
+    fn part(name: &str, mib: u64) -> Part {
+        (name.to_string(), mib * MIB)
+    }
+
+    #[test]
+    fn the_largest_parts_are_named_with_what_they_take() {
+        let parts = [part("a", 1), part("b", 300), part("c", 20), part("d", 290)];
+        assert_eq!(largest(&parts), "b (300 MiB), d (290 MiB), c (20 MiB)");
+        assert_eq!(largest(&[part("a", 1), part("none", 0)]), "a (1 MiB)");
+        assert_eq!(largest(&[]), "");
+    }
+
+    #[test]
+    fn only_an_error_for_want_of_room_says_what_was_read_before() {
+        let before = [part("mounted folders", 0), part("a", 5), part("b", 1400)];
+        let mut room = Room::default();
+        room.take(b"x", 1405 * MIB).unwrap();
+        let said = explained("interrupted".into(), &room, &before);
+        assert_eq!(said, "interrupted");
+        let full = room.take(b"y", 200 * MIB).unwrap_err();
+        let said = explained(full.clone(), &room, &before);
+        assert_eq!(
+            said,
+            format!("{full}. Read before it: a (5 MiB), b (1400 MiB)")
+        );
+        assert_eq!(explained(full.clone(), &room, &before[..1]), full);
+    }
+
     #[test]
     fn a_great_many_names_are_too_many() {
         let mut room = Room::default();
@@ -105,6 +164,7 @@ mod tests {
                 entries: 10,
             },
             names: 100,
+            is_full: false,
         };
         let none = Count::default();
         assert_eq!(memory(&room(60), none), Some(256));

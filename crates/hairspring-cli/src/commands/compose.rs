@@ -221,10 +221,15 @@ fn write_packed(packed: &Packed, out: &mut dyn Write) -> CmdResult<i32> {
     }
     writeln!(
         out,
-        "packed {}, {}, {} MiB of files. The files need a `memory_mib` of at least {}; what the services use comes on top.",
+        "packed {}, {}, {} MiB of files. The largest: {}.",
         counted(packed.services, "service"),
         counted(packed.images, "image"),
         packed.bytes.div_ceil(MIB),
+        packed.largest,
+    )?;
+    writeln!(
+        out,
+        "The files need a `memory_mib` of at least {}, much of it only while the guest unpacks them. Your services may need more.",
         packed.memory,
     )?;
     writeln!(

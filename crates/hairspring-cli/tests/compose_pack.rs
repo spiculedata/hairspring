@@ -200,7 +200,7 @@ fn a_project_is_packed_and_its_container_is_removed() {
     assert_eq!(output.status.code(), Some(0), "{all}");
     assert!(!all.contains("hunter2"), "{all}");
     assert!(
-        all.contains("packed 1 service, 1 image, 1 MiB of files"),
+        all.contains("packed 1 service, 1 image, 1 MiB of files. The largest: "),
         "{all}"
     );
     assert!(all.contains("`memory_mib` of at least 256"), "{all}");
@@ -530,8 +530,8 @@ fn the_number_of_files_that_a_volume_starts_with_is_in_the_figure_for_the_memory
         made.packs()
     };
     let (copied, empty) = (with("names", "/data"), with("no-names", "/other"));
-    assert!(empty.contains("of at least 256;"), "{empty}");
-    assert!(!copied.contains("of at least 256;"), "{copied}");
+    assert!(empty.contains("of at least 256,"), "{empty}");
+    assert!(!copied.contains("of at least 256,"), "{copied}");
 }
 
 #[test]

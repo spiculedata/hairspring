@@ -8,6 +8,12 @@
 
 ### Added
 
+- Experimental, off by default: `hairspring compose pack` names the largest parts of what it packed, and when the files don't fit, what
+  was read before there was no more room. A Compose file that reserves memory or cores (`deploy.resources.reservations`) is no longer
+  refused: they have no effect, and `compose check` says so. A reserved device is still refused. `docs/experimental-compose.md` says at its
+  start what needs the FreeBSD machine, and how to bring a project without changing its files. The last line of `hs-run` now
+  says which command failed, because a verdict quotes the test's last line. The quoted line is part of how failures are
+  grouped, so the same failure found before and after this change can be listed as two groups.
 - The web UI says and does several things more exactly. A failed trial leads to its own stored failure, and a failure to its own trial; before, both could open another trial's. A
   cancelled run with a failure no longer says that it is not known whether the target fails. The steps of the confirmation ladder say what each takes. A branch (experimental) says under its title that it is one. A run that is going
   says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer

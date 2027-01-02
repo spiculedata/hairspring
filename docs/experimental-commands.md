@@ -56,7 +56,7 @@ Two settings are for suites that exist already, so that their files need no chan
 - `--number-in STEP`: each start's number is also put into this variable. Without it the number is in `HAIRSPRING_START`. Use it for names that must differ
   from one start to the next.
 
-`hs-run` prints each start and end with its number, and which command failed.
+`hs-run` prints each start and end with its number, and which command failed; when one did, the last line says which.
 
 ## Choosing inputs
 

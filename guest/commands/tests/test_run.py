@@ -69,6 +69,18 @@ class Endings(unittest.TestCase):
             self.assertIn(f"failed: {kind} `exit 3` ended with exit code 3", out)
             self.assertLess(time.monotonic() - began, 20)
 
+    def test_the_last_line_says_what_failed_and_not_what_was_stopped_for_it(self):
+        code, out, _ = run("--for", "3s", "--parallel", "sleep 30", "--anytime", "exit 3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("`sleep 30` #0: stopped by hs-run", out)
+        self.assertRegex(out.splitlines()[-1], r"^hs-run: \d+ ms: the test failed with exit code 3: anytime `exit 3`$")
+
+    def test_the_last_line_has_the_ending_early_and_is_one_line(self):
+        _, out, _ = run("--first", "true " + "x" * 300 + "; kill -9 $$")
+        self.assertRegex(out.splitlines()[-1][:160], r"^hs-run: \d+ ms: the test failed with signal 9: first `true x")
+        _, out, _ = run("--first", "true\nexit 3")
+        self.assertTrue(out.splitlines()[-1].endswith(r"the test failed with exit code 3: first `true\nexit 3`"), out)
+
     def test_a_signal_is_named(self):
         self.assertIn("ended with signal 11", run("--first", "kill -11 $$")[1])
 

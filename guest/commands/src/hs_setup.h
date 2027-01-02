@@ -16,6 +16,8 @@ typedef struct {
 	int every_check;       /* ask all checks of the kind that the seed chose, not one */
 	int no_answer;         /* the exit code of a command that could not do its work; 0 for none */
 	uint64_t unanswered;   /* how many ended with it */
+	const hs_command *culprit; /* the first command whose failure counted, or NULL */
+	int culprit_status;
 	int with_faults; /* the machine makes faults: a script that ends because its connection was cut is right to end */
 	hs_mix mix;
 	hs_jobs jobs;

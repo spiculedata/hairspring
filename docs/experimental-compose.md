@@ -11,6 +11,19 @@ in one small virtual machine, and one of them is the test. There are three steps
 3. `hairspring test` runs that file on a FreeBSD machine that is set up for the
    [dhyve backend](experimental-dhyve-backend.md). No other backend can run it.
 
+**What you can do where.** Only the third step needs the FreeBSD machine, but it is the step that looks for bugs.
+
+| | A Mac or Linux computer with Docker | A FreeBSD machine with dhyve: what it is made to do, not yet tested in this version |
+|---|---|---|
+| Check the file, write the test, try it once in Docker | yes | no: it has no Docker |
+| Pack the project | yes | no |
+| See whether the packed project starts and its test ends | only with a tool for our own tests, see below | yes |
+| Run many seeds from one saved start, run a seed again and get the same run | no | yes |
+
+The tool is `guest/dhyve/tests/qemu_pack.py`. It boots a packed file in QEMU and judges it with the host's own code. It is slow, and it
+needs QEMU, a Linux kernel, a guest image and another tool of ours, which you build yourself: the first lines of the script name them. Each seed is a boot of its own and doesn't repeat: it can show you a
+failure, but can't bring you back to it.
+
 **State of it:** an early version. This version has not been tested on a real machine. The keys, the messages and the format of the
 file may change.
 
@@ -63,6 +76,56 @@ memory_mib = 1024
 ```bash
 hairspring test shop --sweep --seeds 1..101
 ```
+
+## A project whose files you do not want to change
+
+Put the test and every change into a second Compose file, and name both, the project's own first. Docker merges them, and reads paths in
+the second file as relative to the first one's folder. A file that a service mounts has to be inside that folder, so give your files one new
+folder there, here `hairspring`:
+
+```yaml
+# hairspring/compose.yaml
+services:
+  db:
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"] }
+  web:
+    pid: !reset null             # takes away a key that is refused
+    volumes: !reset []           # takes away all mounts, named volumes too: the files in the image are used
+    healthcheck: { test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/health"] }
+  check:
+    build: ./hairspring/check
+    profiles: [test]
+    depends_on: { web: { condition: service_healthy } }
+```
+
+```bash
+hairspring compose check docker-compose.yml hairspring/compose.yaml --profile test
+docker compose -f docker-compose.yml -f hairspring/compose.yaml --profile test build
+docker compose -f docker-compose.yml -f hairspring/compose.yaml --profile test run --rm check
+hairspring compose pack docker-compose.yml hairspring/compose.yaml --profile test --test check -o web.hspack
+```
+
+The third line tries the test once in Docker, with the services that it waits for; `docker compose down` with the same files stops them
+again.
+
+Things to look for in such a project:
+
+- **An image with nothing but the program** (`FROM scratch`) has no shell or `curl` for a health check. Mount a small static program that
+  can ask, such as busybox for `linux/amd64`, and call it by its path:
+  `volumes: ["./hairspring/busybox:/busybox:ro"]` and `healthcheck: { test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"] }`.
+- **A health check runs as the service's user, often root, from the start on.** One that uses the server's own command-line tool can get
+  there before the server and make a file that the server then can't read. A look at the port does no harm.
+- **A worker that serves no port** needs a health check too, or the seeds start before it has done anything, and faults that come then
+  show nothing about it. Ask for the last thing that it gets at its start, such as its connection to the queue:
+  `healthcheck: { test: ["CMD-SHELL", "grep -q ':18EB 01 ' /proc/net/tcp /proc/net/tcp6"] }` (18EB is port 6379 in hexadecimal, and 01 is an
+  open connection). A connection is open before the program has logged in, so its first one may be too early. An image without `grep` needs
+  the mounted program from above. Then look in the output of a run whether the worker was at work when the faults came.
+- **Tests that call the internet** fail here. Leave them out, or add a service that answers in place of the outside one.
+- **Tests that compile when they start** need their tools, memory and time in the virtual machine. Build them into the image instead.
+- **Tests that wait a fixed time** and then look may look too early, because faults and a busy core slow things down. Ask again until the
+  answer is right or a limit is reached.
+- **Programs for development** in the file, such as one that restarts a service when its source changes, hide a crash. Start the
+  service as it is started in production.
 
 ## Checking a file
 
@@ -135,13 +198,17 @@ stand-in and a test, it printed this (notices left out):
 ```text
 reading image 1 of 2: busybox:1.36.1
 reading image 2 of 2: caddy:2.8.4-alpine
-packed 3 services, 2 images, 55 MiB of files. The files need a `memory_mib` of at least 256; what the services use comes on top.
+packed 3 services, 2 images, 54 MiB of files. The largest: caddy:2.8.4-alpine (50 MiB), busybox:1.36.1 (5 MiB).
+The files need a `memory_mib` of at least 256, much of it only while the guest unpacks them. Your services may need more.
 The file holds the values of your services' variables and secrets. Use test passwords only.
 ```
 
-The machine has no disk, so all files have to fit in its memory. `memory_mib` is the setting for that memory in
-the target. The figure counts the files only: what your services allocate and write needs more. While the guest unpacks
-the files, the archive they come from is in memory too, so the figure is more than twice their size.
+The machine has no disk, so all files have to fit in its memory. `memory_mib` is the setting for that memory in the target. While the guest
+unpacks the files, the archive they come from is in memory too, so the figure is more than twice their size. The archive's part is free
+again afterwards, and your services can use it. What they allocate and write may still need more than the figure.
+
+If the files take too much, look at the largest parts that the command names. A common cause is a test image that is built on the
+database's image only to have its client: files that two images share are packed twice, so start from a small image.
 
 | Exit status | Meaning |
 |---|---|
@@ -441,10 +508,10 @@ These are errors, not findings, and no seed has run:
 
 | Message | What to do |
 |---|---|
-| `Service web never became healthy. ... The last output of web: ...` | Read the output. A service that needs the internet for its start (a licence, a download) can't get ready here |
+| `Service web never became healthy. ... The last output of web: ...` | Read the output. A service that needs the internet for its start (a licence, a download) can't get ready here. A first start, such as a database's, can take longer here than in Docker: give the health check a `start_period`, in a second file if the project isn't yours |
 | `Service db ended with code 1 before all services were ready.` | Read the output. A service that ends with 0 also stops the start, unless another service waits for it with `service_completed_successfully`: add that to the `depends_on` of the one that needs it. Start the project with Docker Compose from the same file and see whether it does the same |
 | `The services were not ready within 900 seconds from power-on.` | It names what it waited for. Raise `ready_timeout_secs` if they are only slow |
-| `` `memory_mib` = 1024 is too small: ... `` | It names a memory that holds the files. Your services need some on top |
+| `` `memory_mib` = 1024 is too small: ... `` | It names a memory that holds the files. Your services may need more |
 | A service never becomes healthy, and its output says that it could not write a file | The machine's files may be full. The run's line `dhyve room:` says about how much is left to write. Raise `memory_mib` if your services write more |
 | `Service web could not be started: its program is not in its image, ...` | Look at `command` and `entrypoint` |
 | `The pack of this target cannot be used: ...` | The file is damaged, or of another version. Copy it or pack it again |
@@ -472,7 +539,7 @@ Every key gets one of three answers: **taken**, **no effect** (the command print
 | `container_name`, `profiles` | taken | |
 | `extra_hosts` | taken | with a plain address. The name `host-gateway` leads nowhere, with a notice |
 | `secrets`, `configs` | taken | from an ordinary file or a variable with a value. **The file may be outside the project folder**, unlike a mount: you get a notice with its path. A missing file, a socket or a variable without a value is refused. `uid` and `gid` must be numbers |
-| `scale`, `deploy` | 1 copy is taken, more are refused | `deploy.resources.limits.memory` is taken as `mem_limit` is, and the other limits have no effect; anything else in `deploy` is refused |
+| `scale`, `deploy` | 1 copy is taken, more are refused | `deploy.resources.limits.memory` is taken as `mem_limit` is, and the other limits have no effect; `deploy.resources.reservations` for memory and cores has no effect; anything else in `deploy`, such as a reserved device, is refused |
 | `ports`, `expose` | no effect | nothing outside can connect |
 | `restart` | no effect | |
 | `tty`, `stdin_open` | no effect | services run without a terminal, and nothing can be typed to them |

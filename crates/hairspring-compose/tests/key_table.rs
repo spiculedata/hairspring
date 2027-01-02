@@ -181,10 +181,17 @@ fn keys_inside_a_key_are_answered_too() {
     );
     assert_refused("deploy", json!({"replicas": 2}), "deploy.replicas");
     assert_refused("mem_limit", json!("half"), "mem_limit");
+    for (key, value) in [("memory", json!("5")), ("cpus", json!("0.5"))] {
+        assert_notice(
+            "deploy",
+            json!({"resources": {"reservations": {key: value}}}),
+            &format!("deploy.resources.reservations.{key}"),
+        );
+    }
     assert_refused(
         "deploy",
-        json!({"resources": {"reservations": {"memory": "5"}}}),
-        "deploy.resources.reservations",
+        json!({"resources": {"reservations": {"devices": [{"capabilities": ["gpu"]}]}}}),
+        "deploy.resources.reservations.devices",
     );
     assert_refused(
         "networks",
