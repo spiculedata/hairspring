@@ -3,8 +3,8 @@
 //! It reads the rows and the output a run has stored so far, so it works for every backend and while the run goes on, as far
 //! as rows are stored by then. It changes nothing: no verdict, no stored failure.
 //!
-//! What it can tell depends on what was kept. Most passing trials keep no output, and some backends keep none at all, so the
-//! answer always says how many outputs were read. A line called new is one that no passing trial **that was read** printed.
+//! What it can tell depends on what was kept. Most passing trials keep no output, and a passing trial of a `sim` target never
+//! does, so the answer always says how many outputs were read. A line called new is one that no passing trial **that was read** printed.
 mod again;
 mod alike;
 mod earlier;

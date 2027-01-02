@@ -21,7 +21,7 @@ export function fromMomentText(t: Target): string | undefined {
   if (t.dhyve !== undefined) return NOT_SWITCHED_ON;
   if (t.capabilities === null) return ABILITIES_NOT_KNOWN;
   if (t.backend === undefined || t.capabilities === undefined) return undefined;
-  return t.capabilities.snapshot_branch ? YES_FROM_A_MOMENT : cannot(t.backend);
+  return t.capabilities.snapshot_branch ? NOT_SWITCHED_ON : cannot(t.backend);
 }
 
 /** The level a target's faults have, when it says one. "off" still leaves the services that have a level of their own. */

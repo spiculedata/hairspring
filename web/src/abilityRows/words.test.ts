@@ -17,6 +17,10 @@ describe('whether other seeds can start from a moment', () => {
   it('goes by what the target says itself, whatever engine runs it', () => {
     expect(fromMomentText(target({ backend: 'another', branch_points: true }))).toBe('yes: other seeds can be run from a moment of a trial (experimental)');
   });
+  it('does not say yes for an engine that could, when the target has it switched off', () => {
+    const capabilities = { ...none, snapshot_branch: true };
+    expect(fromMomentText(target({ backend: 'another', capabilities }))).toBe('not switched on for this target: its entry in hairspring.toml has no branch_points = true');
+  });
   it('names the backend that cannot, and says when it is not known', () => {
     expect(fromMomentText(target({}))).toBe('no: the hermit backend cannot');
     expect(fromMomentText(target({ capabilities: null }))).toBe('not known: this server does not have the backend');

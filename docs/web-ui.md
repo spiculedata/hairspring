@@ -413,8 +413,8 @@ is not a pattern. The search is part of the address, so a link to it can be shar
   failed, passed and other, and lists the seeds of each. "Other" holds trials without an answer and those left out of the rates.
 - **Lines** shows each matching line with one line before and after it, or as many as **Lines around** says (0 to 5). Its link opens the trial's page at that line.
 
-Only kept output can be searched: most passing trials keep none, a long stream loses part of it, and
-[some backends keep no output](api.md#searching-a-runs-output). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
+Only kept output can be searched: most passing trials keep none, a passing trial of a `sim` target never has any, and a long stream
+loses part of it ([what was not read](api.md#searching-a-runs-output)). Lines that start with `hermit:` are dropped from what a `process` target prints before anything is kept, and leave no
 trace. What a program of the experimental dhyve backend printed before it said `ready` is in no trial's output. A long search is read in steps; when it stops before the end, the page says so
 and **Search the rest** goes on.
 

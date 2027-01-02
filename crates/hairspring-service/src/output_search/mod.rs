@@ -1,7 +1,7 @@
 //! Searching what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
 //!
-//! What is searched is the output the store kept, which is often not all of it: most passing trials keep none, a long
-//! stream loses its middle or its beginning, and some backends keep nothing. So an answer always says how many trials
+//! What is searched is the output the store kept, which is often not all of it: most passing trials keep none (of a
+//! `sim` target never any), and a long stream loses its middle or its beginning. So an answer always says how many trials
 //! were read whole, in part and not at all, and a trial is only said to lack the text when all of its output was read.
 //!
 //! Every request is bounded: in trials, in bytes of output read, in time, and in the size of its answer. One that stops
