@@ -10,6 +10,7 @@ use super::{
     command,
     pace::{Pace, CUT_BY_STOP},
 };
+use crate::backend::cut_by_stop::died_of_stop_signal;
 use crate::backend::{failure_kind_matches, output_matches, property_matches};
 use crate::exec::{SpawnError, Trial};
 use crate::trace::{behaviour_hash, Verdict};
@@ -29,11 +30,6 @@ enum Rerun {
 struct First {
     hash: String,
     fingerprint: Option<String>,
-}
-
-/// Whether the run ended by SIGHUP, SIGINT or SIGTERM: the signals a stop sends, which a program rarely dies of on its own.
-fn died_of_stop_signal(t: &Trial) -> bool {
-    t.exit_code.is_none() && matches!(t.signal, Some(1 | 2 | 15))
 }
 
 fn skid_text(a: &Attempt) -> Option<&'static str> {

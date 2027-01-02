@@ -347,7 +347,8 @@ and the shape of a worker that holds a job (a trimmed example, not a captured re
 
 - `state` is `busy` when the worker holds a lease that has not ended, `idle` when it holds none and the server heard
   from it within one lease length (`lease_secs`, 120 seconds by default), and `not_seen_recently` otherwise. It is
-  worked out when you ask; nothing is stored.
+  worked out when you ask; nothing is stored. A lost worker is `busy` until `lease_until`, which is up to 30 minutes ahead for a
+  worker on another machine ([why](deploy.md#how-long-a-lost-worker-goes-unnoticed)).
 - `trusted` is the flag an administrator sets ([`POST /api/workers/{id}/trust`](#post-apiworkersidtrust)). Remote workers
   start untrusted; the server's own workers are trusted.
 - `capabilities` is what the worker sent when it registered, when that was valid JSON, and `null` otherwise. The

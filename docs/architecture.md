@@ -129,7 +129,18 @@ queued --lease--> running --finish_job--> done            (run: passed | inconcl
    \--cancel--> failed (run: cancelled)                    a running job is told to stop at its next progress report
 ```
 
-- A lease lasts `lease_secs`; workers renew it with a heartbeat thread even when a run is silent. A heartbeat also counts as
+- A lease lasts `lease_secs` (120). For a worker on another machine, which is one with a stored secret, each renewal is worth a tenth of the
+  time the attempt has gone on, when that is more, and at most 30 minutes (`lease.rs`), so that a server that is away does not cost hours of
+  work. The server's own workers and foreground commands keep `lease_secs`: they end with their process, and nothing stored says
+  which server a worker belonged to, so a server that starts cannot give up the leases of its earlier self. A worker on another machine renews
+  until its result is taken.
+- `hairspring worker` catches SIGINT and SIGTERM with a flag of its own (`commands/worker/stop.rs`), not the Hermit backend's interrupt, which
+  kills the running trial. The engine hears it at the next progress report, after the trials in progress, and the worker answers `fail`, which
+  requeues the job or, at the third attempt, ends the run. The handler puts both signals back to their default action, so a second one
+  ends the process. A Hermit trial that ends by SIGHUP, SIGINT or SIGTERM is judged only after the caller was asked for half a second
+  whether to stop (`backend/cut_by_stop.rs`): a service manager may signal the trial too, and
+  that is no finding. A guest that handles the signal and exits with an error has an exit code and is judged.
+- Workers renew the lease with a heartbeat thread even when a run is silent. A heartbeat also counts as
   having seen the worker, which for a run of hours is the only sign of it.
 - `finish_job` is one transaction: failure rows, run state, the `finished` event and closing the job. A stale
   worker cannot overwrite a finished or cancelled run.

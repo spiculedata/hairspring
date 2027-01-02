@@ -11,7 +11,8 @@ use completion::completion_body;
 use hairspring_engine::backend::Progress;
 use hairspring_engine::engine::{Engine, RunRequest};
 use hairspring_engine::judged::{JudgedBuffer, JudgedSink};
-use hairspring_engine::report::RunOutcome;
+use hairspring_engine::report::{RunOutcome, RunStatus};
+use hairspring_engine::EngineError;
 use hairspring_service::LeasedJob;
 use reregister::ReregisterBackoff;
 use serde_json::{json, Value};
@@ -245,13 +246,13 @@ fn sleep_unless_stopped(stop: &AtomicBool, total: Duration) {
 }
 
 /// Registers, saying which `backends` can run on this machine, and returns the worker id with the secret the server issued for it. The secret proves later requests
-/// that carry trial records come from this worker and not from someone who read its id.
+/// that carry trial records come from this worker and not from someone who read its id. `None` when it was stopped first.
 fn register(
     api: &Api,
     cfg: &WorkerConfig,
     backends: &[&str],
     stop: &AtomicBool,
-) -> Result<(String, String), WorkerError> {
+) -> Result<Option<(String, String)>, WorkerError> {
     let mut backoff = Duration::from_millis(200);
     loop {
         match api.post(
@@ -267,7 +268,7 @@ fn register(
                 };
                 if let Some(id) = text("worker_id") {
                     // A server that predates worker secrets issues none; its workers send no trial records.
-                    return Ok((id, text("worker_secret").unwrap_or_default()));
+                    return Ok(Some((id, text("worker_secret").unwrap_or_default())));
                 }
             }
             Err(e) => {
@@ -276,9 +277,7 @@ fn register(
             }
         }
         if stop.load(Ordering::SeqCst) {
-            return Err(WorkerError::Config(
-                "stopped before the worker could register".to_string(),
-            ));
+            return Ok(None);
         }
         sleep_unless_stopped(stop, backoff);
         backoff = (backoff * 2).min(MAX_BACKOFF);
@@ -313,7 +312,9 @@ fn execute(
     let lost = Cell::new(false);
     let done = AtomicBool::new(false);
     let trials_path = job_path("trials");
-    let (result, sent) = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
+        // Set however this ends, a panic included: the scope waits for the heartbeat.
+        let _done = SetOnDrop(&done);
         let sender =
             scope.spawn(|| keeping::send_judged(api, &trials_path, (worker_id, secret), &judged));
         scope.spawn(|| {
@@ -330,6 +331,11 @@ fn execute(
             }
         });
         let outcome = catch_unwind(AssertUnwindSafe(|| {
+            // Leased while the stop arrived: nothing of it is started.
+            if stop.load(Ordering::SeqCst) {
+                interrupted.set(true);
+                return Ok(RunOutcome::error(STOPPED));
+            }
             engine.run(&req, &mut |p: Progress| {
                 if stop.load(Ordering::SeqCst) {
                     interrupted.set(true);
@@ -354,21 +360,64 @@ fn execute(
         }));
         judged.close();
         let sent = sender.join().unwrap_or(0);
-        done.store(true, Ordering::SeqCst);
-        (outcome, sent)
-    });
-    if lost.get() {
-        eprintln!(
-            "hairspring-worker: stopped job {}: its lease ran out and the server gave the run up or to another worker",
-            job.job_id
-        );
-        return Ok(());
+        if lost.get() {
+            eprintln!(
+                "hairspring-worker: stopped job {}: its lease ran out and the server gave the run up or to another worker",
+                job.job_id
+            );
+            return Ok(());
+        }
+        // An error that came with the stop may be its work (what the run needed was stopped too), so it ends no run.
+        let errored = match &outcome {
+            Ok(Ok(o)) => o.status == RunStatus::Error,
+            Ok(Err(_)) => true,
+            Err(_) => false,
+        };
+        let give_back = interrupted.get() || (errored && stop.load(Ordering::SeqCst));
+        // A run that is given back is worth less patience than a result: the worker was asked to stop.
+        let until = match give_back {
+            true => Instant::now(),
+            false => Instant::now() + result_retry_window(began.elapsed()),
+        };
+        // The heartbeat goes on meanwhile, so that a server that was away does not give the run to another worker between two tries.
+        report_result(
+            api,
+            (worker_id, secret),
+            job,
+            outcome,
+            give_back,
+            sent,
+            until,
+        )
+    })
+}
+
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
-    let until = Instant::now() + result_retry_window(began.elapsed());
+}
+
+/// What a run that is given back is reported with.
+const STOPPED: &str = "interrupted by worker shutdown";
+
+/// Sends what the engine came back with, and asks again until `until` while the server cannot be reached.
+fn report_result(
+    api: &Api,
+    (worker_id, secret): (&str, &str),
+    job: &LeasedJob,
+    result: std::thread::Result<Result<RunOutcome, EngineError>>,
+    give_back: bool,
+    sent: usize,
+    until: Instant,
+) -> Result<(), WorkerError> {
+    let job_path = |action: &str| format!("/api/worker/jobs/{}/{action}", job.job_id);
     let (path, body) = match result {
-        Ok(Ok(_)) if interrupted.get() => (
+        Ok(_) if give_back => (
             job_path("fail"),
-            json!({ "worker_id": worker_id, "worker_secret": secret, "error": "interrupted by worker shutdown" }),
+            json!({ "worker_id": worker_id, "worker_secret": secret, "error": STOPPED }),
         ),
         Ok(Ok(outcome)) => {
             let outcome = deliver_trials(api, (worker_id, secret), job, outcome, sent, until);
@@ -449,7 +498,9 @@ pub fn run_loop_notify(
     let api = Api::new(cfg)?;
     // What this machine can run, asked once: the checks may start programs.
     let backends = engine.ready_backend_ids();
-    let (mut worker_id, mut secret) = register(&api, cfg, &backends, stop)?;
+    let Some((mut worker_id, mut secret)) = register(&api, cfg, &backends, stop)? else {
+        return Ok(());
+    };
     on_registered(&worker_id);
     let mut backoff = Duration::from_millis(200);
     let mut reregister = ReregisterBackoff::default();
@@ -480,7 +531,10 @@ pub fn run_loop_notify(
                 );
                 sleep_unless_stopped(stop, reregister.delay());
                 reregister = reregister.after_attempt();
-                (worker_id, secret) = register(&api, cfg, &backends, stop)?;
+                match register(&api, cfg, &backends, stop)? {
+                    Some(new) => (worker_id, secret) = new,
+                    None => return Ok(()),
+                }
             }
             Err(e) => {
                 check_auth(&e)?;

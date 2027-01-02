@@ -11,6 +11,7 @@
 //! - a trial that failed in the host is stored as an `infra` row and the sweep goes on, unless
 //!   [`MAX_CONSECUTIVE_INFRA`] of them follow one another, which means the host is broken;
 //! - nothing but a pass or a violation is ever rated.
+use super::cut_by_stop::cut_by_stop;
 use super::{Confirmation, FailureKind, Found, HermitBackend, Judged, CANCELLED};
 use crate::exec::Trial;
 use crate::property_verdict;
@@ -145,6 +146,9 @@ impl HermitBackend {
             let timeout = self.trial_timeout(&p).min(allowed);
             let batch = next..trials.min(next + width);
             let results = self.run_batch(&p, req.seed, batch.clone(), timeout);
+            if cut_by_stop(&results, next, progress) {
+                return Ok(tally.sweep_error(started, CANCELLED));
+            }
             // Judged in seed order, so rows, confirmations and the reported failure follow the seeds.
             for (i, result) in batch.clone().zip(results) {
                 let trial = match result {

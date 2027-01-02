@@ -1,4 +1,5 @@
 //! The confirmation rerun of a violating seed: what a rerun showed and how the reruns are counted.
+use super::cut_by_stop::died_of_stop_signal;
 use super::{FailureKind, HermitBackend};
 use crate::exec::{ProcessSpec, Trial};
 use crate::property_verdict;
@@ -60,6 +61,10 @@ impl HermitBackend {
                             && property_verdict::reproduces(&hash, &failing, &t) =>
                     {
                         Rerun::Reproduced
+                    }
+                    // Killed from outside, as the first trial was not: it says nothing about the program.
+                    _ if died_of_stop_signal(&t) && !died_of_stop_signal(reference) => {
+                        Rerun::Inconclusive
                     }
                     Verdict::Violation(_) | Verdict::Deadlock(_) | Verdict::Pass => {
                         Rerun::Different

@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod confirm;
+pub(crate) mod cut_by_stop;
 mod sweep;
 
 use confirm::{inconclusive_text, Confirmation};
@@ -757,6 +758,9 @@ impl Backend for HermitBackend {
             let timeout = self.trial_timeout(&p).min(allowed);
             let batch = next..trials.min(next + width);
             let results = self.run_batch(&p, req.seed, batch.clone(), timeout);
+            if cut_by_stop::cut_by_stop(&results, next, progress) {
+                return Ok(RunOutcome::error(CANCELLED));
+            }
             // Judge in seed order so the reported failure is the lowest failing seed, as in a sequential run.
             for (i, result) in batch.clone().zip(results) {
                 let seed = req.seed.wrapping_add(i);

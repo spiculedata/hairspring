@@ -1,9 +1,10 @@
+mod stop;
+
 use crate::ctx::{CmdResult, Ctx};
 use clap::Args;
 use hairspring_worker::{run_loop_notify, WorkerConfig};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 #[derive(Args)]
@@ -106,13 +107,16 @@ pub fn run(ctx: &Ctx, args: &WorkerArgs, out: &mut dyn Write) -> CmdResult<i32> 
     let mut cfg = WorkerConfig::new(args.server.clone(), name.clone());
     cfg.token = token_from(args)?;
     cfg.poll = Duration::from_millis(args.poll_ms.max(10));
-    // Runs until the process is terminated; an interrupted job's lease expires and it is retried elsewhere. It says it
-    // is serving only once the server has accepted its registration.
+    // Runs until it is asked to stop, and then gives its run back. It says it is serving only once the server has accepted
+    // its registration.
     let mut written = Ok(());
-    run_loop_notify(&ctx.engine, &cfg, &AtomicBool::new(false), &mut |_| {
-        written = writeln!(out, "hairspring: worker `{name}` serving {}", cfg.server)
-            .and_then(|()| out.flush());
-    })?;
+    stop::until_asked(|stop| {
+        run_loop_notify(&ctx.engine, &cfg, stop, &mut |_| {
+            written = writeln!(out, "hairspring: worker `{name}` serving {}", cfg.server)
+                .and_then(|()| out.flush());
+        })
+    })
+    .map_err(|e| format!("cannot listen for Ctrl-C: {e}"))??;
     written?;
     Ok(crate::EXIT_OK)
 }
