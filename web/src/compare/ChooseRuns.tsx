@@ -1,11 +1,12 @@
 import { useId, useState, type FormEvent } from 'react';
+import { Link } from '../components/Layout';
 import { LoadFailed, Loading } from '../components/Notices';
 import { RecordLink } from '../components/RecordLink';
 import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
 import { runsPage } from '../lists/listApi';
 import '../lists/lists.css';
-import { comparePath, isRunId, navigate } from '../router';
+import { comparePath, isRunId, navigate, START_PATH } from '../router';
 import type { Run } from '../types';
 import { usePolling } from '../usePolling';
 import * as w from './compareWording';
@@ -57,7 +58,7 @@ export function NewestRuns() {
   return (
     <section>
       <h2>{w.CHOOSE_FIRST_TITLE}</h2>
-      <p className="muted">{runs.length === 0 ? w.NO_RUNS : w.CHOOSE_FIRST_NOTE}</p>
+      <p className="muted">{runs.length === 0 ? <>{w.NO_RUNS} <Link to={START_PATH}>Start a run</Link></> : w.CHOOSE_FIRST_NOTE}</p>
       {runs.length > 0 && <RunChoices label={w.CHOOSE_FIRST_TITLE} runs={runs} to={(r) => comparePath(r.id)} />}
     </section>
   );

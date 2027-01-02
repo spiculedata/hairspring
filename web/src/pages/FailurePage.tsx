@@ -7,10 +7,13 @@ import { FailureConfirmation } from '../components/FailureConfirmation';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { ReplayVerdict } from '../components/ReplayVerdict';
 import type { ReplayResult } from '../types';
+import { Term } from '../glossary/Term';
 import { runPath } from '../router';
 import { usePolling } from '../usePolling';
 import { FailureActions } from './FailureActions';
 import { FailureSteps } from './FailureSteps';
+
+const BUNDLE_NOTE = 'What is needed to run this failing trial again, and what it was made from. You do not have to read it: Download bundle saves it, to keep or to give to somebody else.';
 
 function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
@@ -68,7 +71,8 @@ export function FailurePage({ id }: { id: string }) {
       {replay && !ranNothing && <ReplayVerdict replay={replay} />}
       {hasSteps && <FailureSteps steps={stepsToShow} />}
       <FailureConfirmation failureId={id} refusal={refusals.confirm} wallSecs={refusals.confirmWallSecs} />
-      <h2>Bundle</h2>
+      <Term term="bundle" heading={{ id: 'bundle-heading' }}>Bundle</Term>
+      <p className="muted">{BUNDLE_NOTE}</p>
       <pre className="log log-wrap" tabIndex={0} role="group" aria-label="Bundle text">{bundle}</pre>
     </>
   );

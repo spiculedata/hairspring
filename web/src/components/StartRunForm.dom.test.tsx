@@ -68,6 +68,26 @@ describe('StartRunForm', () => {
     expect(JSON.stringify(start.mock.calls[0][0])).toBe('{"target":"old","mode":"sweep"}');
   });
 
+  it('says what the chosen target is, and what a seed is for', () => {
+    const { container, q } = setup();
+    expect(q('#target-note').textContent).toBe('Simulation. d');
+    fireEvent.change(q('select'), { target: { value: 'lock-lease' } });
+    expect(q('#target-note').textContent).toBe('One program. d');
+    expect(q('select').getAttribute('aria-describedby')).toBe('target-note');
+    expect(container.textContent).toContain('The same seed makes the same choices again');
+  });
+
+  it('shows the limit of instructions of a WebAssembly target: a trial that passes it fails', () => {
+    const { container } = render(<StartRunForm targets={[{ ...targets[0], kind: 'wasm' }]} start={vi.fn()} onStarted={vi.fn()} />);
+    expect(container.querySelector('.start-budget')?.textContent).toContain('Instructions in a trial200,000');
+    expect(container.querySelector('.start-budget')?.textContent).not.toContain('Step budget');
+  });
+
+  it('says first what a search does', () => {
+    const { q } = setup();
+    expect(q('.start-explain').textContent).toMatch(/^Runs trials with different seeds until one fails/);
+  });
+
   it('explains a search from the docs, and shows no trials field', () => {
     const { container, q } = setup();
     expect(q('.start-explain').textContent).toContain('ends at its first confirmed failure');

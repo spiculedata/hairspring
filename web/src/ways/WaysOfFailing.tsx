@@ -46,6 +46,7 @@ function WayItem({ runId, way, open }: { runId: string; way: Way; open: boolean 
           For example: <Text text={way.guest.example} />
         </p>
       )}
+      {/#/.test(title) && !/#/.test(way.guest.example) && <p className="muted">{w.NUMBER_NOTE}</p>}
       {others.map((o) => (
         <p key={o}>
           In the same trials: <Text text={o} />

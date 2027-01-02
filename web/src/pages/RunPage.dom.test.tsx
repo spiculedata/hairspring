@@ -263,7 +263,7 @@ describe('RunPage before the first trial', () => {
   const event = (id: number, data: object) => `id: ${id}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`;
   const untried: Run = { ...run, steps: 0, trials: 0 };
   const starting = { message: 'starting', steps: 0, trials: 0, input_id: 'ab8ad84e25a2' };
-  const valueOf = (term: string) => screen.queryByText(term, { selector: 'dt' })?.nextElementSibling?.textContent;
+  const valueOf = (term: string) => screen.queryByText(term, { selector: 'dt, dt button' })?.closest('dt')?.nextElementSibling?.textContent;
 
   it('says what the run is doing and the id of its input, whichever tab is open', async () => {
     await mount('', { run: untried, failures: [] }, event(1, starting) + event(2, waiting));

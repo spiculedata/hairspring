@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onUnauthorized } from './api';
+import { getToken, onUnauthorized } from './api';
 import { Layout } from './components/Layout';
 import { NotFound } from './components/Notices';
 import { TokenPrompt } from './components/TokenPrompt';
@@ -14,7 +14,7 @@ import { RunPage } from './pages/RunPage';
 import { Runs } from './pages/Runs';
 import { StartPage } from './pages/StartPage';
 import { MissingPageContext } from './PageStatus';
-import { pageTitle } from './pageTitle';
+import { pageTitle, SIGN_IN_TITLE } from './pageTitle';
 import { matchRoute, usePath } from './router';
 import { useOrganisation } from './shell/useOrganisation';
 import { TargetPage } from './pages/TargetPage';
@@ -34,13 +34,14 @@ export function App() {
   const [missingPath, setMissingPath] = useState<string>();
   const reportMissing = useCallback((missing: boolean) => setMissingPath(missing ? window.location.pathname : undefined), []);
   const missing = missingPath === path;
-  const title = pageTitle(validTrial && !missing ? route : { name: 'notfound' });
+  const title = needsToken ? SIGN_IN_TITLE : pageTitle(validTrial && !missing ? route : { name: 'notfound' });
   useDocumentTitle(title);
 
   if (needsToken) {
     return (
-      <Layout path={path} announcement={title} organisation={organisation}>
+      <Layout path={path} announcement={title} organisation={organisation} signedOut>
         <TokenPrompt
+          refused={getToken() !== null}
           onDone={() => {
             setNeedsToken(false);
             setEpoch((e) => e + 1);

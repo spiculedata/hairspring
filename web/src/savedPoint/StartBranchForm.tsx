@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { Access } from '../me';
 import { startErrorText } from '../startRun';
 import { buildStartBranch, type BranchErrors, type BranchField, type BranchFormInput, type StartBranchBody } from './branches';
 import * as w from './branchWording';
+import { holdInView } from './holdInView';
 
 const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1', count: '', seeds: '10' };
 
@@ -11,10 +12,12 @@ interface Props {
   readonly access: Access;
   /** The trial to start with, when the reader came from its page. */
   readonly trial?: string;
+  /** The trial for which the reader was already brought to the form. Kept by the caller, because this form is made anew when a run ends. */
+  readonly broughtFor: RefObject<string | undefined>;
 }
 
 /** Starts a branch. What it starts is shown in the list above it, so the page does not change. */
-export function StartBranchForm({ start, access, trial = '' }: Props) {
+export function StartBranchForm({ start, access, trial = '', broughtFor }: Props) {
   const id = useId();
   const [input, setInput] = useState({ ...EMPTY, trial });
   const [errors, setErrors] = useState<BranchErrors>({});
@@ -49,7 +52,18 @@ export function StartBranchForm({ start, access, trial = '' }: Props) {
     }
   }
 
-  const field = (name: BranchField, label: string, numeric = true) => (
+  // The reader pressed a button for this form, which is far down the page. One who has gone on to something else is left there.
+  useEffect(() => {
+    const at = document.activeElement;
+    const field = form.current?.querySelector<HTMLInputElement>('input[name="text"]');
+    if (trial === '' || !field || broughtFor.current === trial) return;
+    broughtFor.current = trial;
+    if (at !== null && at !== document.body && at.id !== 'main') return;
+    field.focus({ preventScroll: true });
+    return holdInView(field);
+  }, [trial, broughtFor]);
+
+  const field = (name: BranchField, label: string, numeric = true, hint?: string) => (
     <div className="field">
       <label>
         {label}
@@ -58,7 +72,7 @@ export function StartBranchForm({ start, access, trial = '' }: Props) {
           inputMode={numeric ? 'numeric' : undefined}
           value={input[name]}
           aria-invalid={errors[name] !== undefined}
-          aria-describedby={errors[name] === undefined ? undefined : `${id}-${name}`}
+          aria-describedby={[...(errors[name] === undefined ? [] : [`${id}-${name}`]), ...(hint === undefined ? [] : [`${id}-${name}-hint`])].join(' ') || undefined}
           onChange={(e) => set({ [name]: e.target.value })}
         />
       </label>
@@ -67,6 +81,7 @@ export function StartBranchForm({ start, access, trial = '' }: Props) {
           {errors[name]}
         </span>
       )}
+      {hint !== undefined && <span id={`${id}-${name}-hint`} className="muted">{hint}</span>}
     </div>
   );
   const choice = (by: BranchFormInput['by'], label: string) => (
@@ -85,11 +100,11 @@ export function StartBranchForm({ start, access, trial = '' }: Props) {
       </fieldset>
       {input.by === 'line' ? (
         <>
-          {field('text', w.TEXT_LABEL, false)}
+          {field('text', w.TEXT_LABEL, false, w.TEXT_HINT)}
           {field('occurrence', w.OCCURRENCE_LABEL)}
         </>
       ) : (
-        field('count', w.COUNT_LABEL)
+        field('count', w.COUNT_LABEL, true, w.COUNT_HINT)
       )}
       {field('seeds', w.SEEDS_LABEL)}
       <p className="start-explain muted">{w.PROGRAM_SEED_NOTE}</p>

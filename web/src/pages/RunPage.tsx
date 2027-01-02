@@ -19,7 +19,7 @@ import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
 import { usePolling } from '../usePolling';
 import { WaysOfFailing } from '../ways/WaysOfFailing';
-import { STORED_FAILURES } from '../ways/waysWording';
+import { SOME_STORED, STORED_FAILURES } from '../ways/waysWording';
 import { noFailuresText, plural } from '../wording';
 import { RunHeader, RunNextSteps } from './RunHeader';
 import { firstRunTab, namedRunTab, runTabFromSearch, runTabPath, runTabsFrom, type RunTabId } from './runTabs';
@@ -53,6 +53,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
   // Which tab comes first is known once the properties have loaded. Until then nothing is shown that would jump away.
   const undecided = run.state === 'failed' && !seeds && namedRunTab(search) === undefined && properties.page === undefined && properties.error === undefined;
   const firstFailingSeed = detail.data?.properties?.first_failing_seed;
+  const failedTrials = [...strip.strip.codes].filter((c) => c === FAILED_CODE).length;
   const firstFailing = strip.strip.codes.indexOf(FAILED_CODE);
   const cancel = async () => {
     try {
@@ -127,10 +128,11 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
               </ErrorBoundary>
             )}
             {failures.length > 0 && <h2>{STORED_FAILURES}</h2>}
+            {failures.length > 0 && failedTrials > failures.length && <p className="muted">{SOME_STORED}</p>}
             <ul className="stored-failures">
               {failures.map((f) => (
                 <li key={f.id}>
-                  <Link to={`/failures/${f.id}`}>{f.message}</Link>
+                  <Link to={`/failures/${f.id}`}>{f.message}</Link> <code className="record-id">{f.id}</code>
                   {f.shrunk_len > 0 && <span className="muted"> ({plural(f.shrunk_len, 'step', 'steps')})</span>}
                 </li>
               ))}

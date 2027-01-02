@@ -51,6 +51,14 @@ describe('WaysOfFailing', () => {
     expect(screen.getByRole('link', { name: 'See it in trial 3' }).getAttribute('href')).toContain('service=2');
   });
 
+  it('says what a # stands for, only where there is one', () => {
+    const named = (title: string) => runWays({ groups: [way({ guest: { failed: [title], example: 'took 64 ms' } })] });
+    const { rerender } = render(<WaysView runId="run_1" ways={named('took # ms')} />);
+    expect(text()).toContain('# stands for a number');
+    rerender(<WaysView runId="run_1" ways={named('took long')} />);
+    expect(text()).not.toContain('# stands for');
+  });
+
   it('says once for the page why no line can be called new, with no empty list under a group', () => {
     const none = way({ guest: { new_lines: [] } });
     render(<WaysView runId="run_1" ways={runWays({ can_compare: false, passing: { trials: 9, outputs_read: 0, outputs_incomplete: 0 }, groups: [none, { ...none, first_seq: 9 }] })} />);

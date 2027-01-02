@@ -21,7 +21,7 @@ hairspring serve                          # then open http://127.0.0.1:7878
 ```
 
 With no tokens the server listens on loopback only and the UI opens at once. With tokens (`--tokens-file` or
-`HAIRSPRING_TOKENS`) the UI asks for one, keeps it for that browser tab only, and uses the token's role: a `read` token
+`HAIRSPRING_TOKENS`) the UI asks for one before it shows anything else, says so when the server does not accept it, keeps it for that browser tab only, and uses the token's role: a `read` token
 can look at everything, and starting a run needs the `run` role.
 
 ### 1. Start from Overview
@@ -56,7 +56,7 @@ to the search box.
 
 **Start a run** opens this page from anywhere. A target on the Targets page and a run's own page link to it with the target
 chosen. "Find a failure" is a search that ends at its first failure, so it has no rate. "Measure how often" is a sweep that
-runs the whole budget and stores every trial. The form shows the budget the server will enforce before you press the button,
+runs the whole budget and stores every trial. Under the menu stands what sort of thing the target is, and its description. The form shows the budget the server will enforce before you press the button,
 and the run's page opens once the server accepts it.
 
 ![The Start a run page with a read token: the Start run button is greyed out and a line beside it says the read role cannot start runs or sweeps.](images/ui/start-run-read-only-light.png)
@@ -160,9 +160,9 @@ trial has no properties, threads or processes on record, and the page says so.*
 
 ### 7. Targets, workers, search and the glossary
 
-![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, backend, what the backend can do, budget and description.](images/ui/targets-light.png)
+![The Targets page listing lock-lease, pubsub-atomic and pubsub-buggy with their kind, backend, what the backend can do, the limits of one run and description.](images/ui/targets-light.png)
 
-*Targets, as the server lists them: name, kind, backend, what the backend can do, budget and description. A name leads to the target's own page, and the link under it starts a run.*
+*Targets, as the server lists them: name, kind, backend, what the backend can do, the limits of one run and description. A simulation also has a limit of steps, and a WebAssembly module one of instructions in each trial. A name leads to the target's own page, and the link under it starts a run.*
 
 ![The Workers page with a read token: a queue line, then a table with embedded-0 (Idle, Trusted) and remote-1 (Idle, Untrusted), their capabilities, what they hold and when they were last seen.](images/ui/workers-light.png)
 
@@ -175,7 +175,7 @@ is a credential for the worker endpoints.*
 *The search box finds ids and names from the start of the text (at least 2 characters). Down, Up and Enter move through
 and open a match; Escape closes the list.*
 
-![The Glossary page with the first entries: Bundle, Confirmation, Control, Deterministic, Finding.](images/ui/glossary-light.png)
+![The Glossary page with the first entries, from Backend on.](images/ui/glossary-light.png)
 
 *The Glossary page at `/glossary`.*
 
@@ -210,7 +210,8 @@ With `hairspring serve` running, the web UI opens on the Overview page (the addr
   **Recent runs**.
 - **Workers**: how many workers the server lists and when one was last heard from. It does not say what they are doing;
   the Workers page (see "The Workers page" below) does.
-- **No runs yet**: when the server has no stored runs, the page lists the next steps from this guide
+- **No runs yet**: when the server has no stored runs, the page says what a run is, with a button that
+  starts one, and behind **Or work from the command line** the same steps as commands
   (`hairspring targets`, `hairspring init`, `hairspring test <target> --seed 1`, `hairspring replay`). A list or a count
   that could not be loaded is reported by name and is never shown as empty.
 
@@ -254,9 +255,9 @@ The copy buttons on a page (Copy link, Copy summary and, on the failure page, Co
 says **Copied**, or says the copy did not work and to select the text and copy it yourself. Text too wide for the
 window scrolls inside its own box; click or tab into the box to scroll it from the keyboard.
 
-A Glossary page at `/glossary` defines the words the pages use (seed, trial, sweep, bundle and so on). On the failure
-page, a word with a dotted underline, such as Confirmation, opens its definition when pressed or activated from the
-keyboard, with a link to the glossary entry. The definitions are shortened from the wiki Glossary.
+A Glossary page at `/glossary` defines the words the pages use (seed, trial, sweep, bundle and so on). A word with
+a dotted underline, such as Confirmation on the failure page or Seed on a run's page, opens its definition when pressed or activated from the
+keyboard, with a link to the glossary entry. Most definitions are shortened from the wiki Glossary.
 
 ## Tabs on the run page
 
@@ -308,7 +309,7 @@ are counted in words and are not in the list. It is the answer of [`GET /api/run
 also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed.
 
 **Points inside a trial**, under "Where the seeds start" on the Seeds and trials tab, lists the moments from which other seeds were run, by trial, each named by the
-output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. A branch
+output line before it. "Processor branches after the save" is the exact place. **Run other seeds from another moment** starts more; it needs the `run` role. **Run other seeds from a moment of it**, on a trial's page, leads to the same form, with the trial filled in. A branch
 whose trial was not repeated and checked has no result from its point: the page says so and gives no count of failures. A run that is itself a branch says where it starts, and
 says that its seeds start there only once that check is stored.
 
@@ -540,7 +541,7 @@ a target and a run type. A search (`Find a failure`) ends at its first confirmed
 be stated for the trials it ran; a sweep with no failure says only that those trials did not fail.
 
 - The form shows the budget the server will enforce before you start: the target's trial and wall-clock budgets, and,
-  for a simulation (`sim`) target only, its step budget. A sweep can take a long time. It is bounded by those budgets,
+  for a simulation (`sim`) target, its step budget, or for a WebAssembly (`wasm`) target the instructions that one trial may run. A sweep can take a long time. It is bounded by those budgets,
   and a cancel, or three host failures in a row, ends it early.
 - A sweep takes an optional number of trials, from 1 to 10,000 (the server clamps larger values to 10,000). The form
   sends it inside the target's whole budget, so the target's steps and seconds are unchanged. It cannot change the

@@ -48,8 +48,20 @@ describe('Targets', () => {
       dhyve: { memory_mib: 3072, branch_limit: 4_000_000_000, checkpoint_at: 'ready', ready_timeout_secs: 900 },
     });
     expect(row.textContent).toContain('3,072 MiB of memory');
-    expect(row.textContent).toContain('4,000,000,000 branches at most');
+    expect(row.textContent).toContain('4,000,000,000 processor branches in a trial at most');
     expect(row.textContent).toContain('saved when the program says it is ready (within 900 seconds)');
+  });
+
+  it('says what a target is and where one is added, the kind in words, and steps or instructions only where they are a limit', async () => {
+    const row = await rowOf({ ...base, name: 'checkout', kind: 'compose' });
+    expect(document.body.textContent).toContain('hairspring.toml');
+    expect(within(row).getByText('Several services (Compose)')).toBeTruthy();
+    expect(row.textContent).toContain('200 trials, 60 seconds');
+    expect(row.textContent).not.toContain('steps');
+    cleanup();
+    expect((await rowOf({ ...base, name: 'module', kind: 'wasm' })).textContent).toContain('200 trials, 200,000 instructions in a trial, 60 seconds');
+    cleanup();
+    expect((await rowOf({ ...base, name: 'demo', kind: 'sim' })).textContent).toContain('200 trials, 200,000 steps, 60 seconds');
   });
 
   it('gives no ready time for a target that is saved at its start', async () => {

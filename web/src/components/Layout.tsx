@@ -47,12 +47,15 @@ export function Layout({
   children,
   announcement,
   organisation,
+  signedOut = false,
 }: {
   path: string;
   children: ReactNode;
   announcement?: string;
   /** The organisation's name from the server's configuration. Shown in the top bar when there is one, and nowhere otherwise. */
   organisation?: string;
+  /** Nothing can be read yet, so there is no search and no way to other pages; the theme can still be chosen. */
+  signedOut?: boolean;
 }) {
   // Narrow windows only: the stylesheet always shows the navigation on a wide one. Following a link closes it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -108,39 +111,45 @@ export function Layout({
           </a>
           {organisation !== undefined && organisation !== '' && <span className="org-name">{organisation}</span>}
         </div>
-        <SearchBox />
-        <button
-          type="button"
-          ref={menuButton}
-          className="secondary menu-button"
-          aria-expanded={menuOpen}
-          aria-controls="main-nav"
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          Menu
-        </button>
+        {!signedOut && (
+          <>
+            <SearchBox />
+            <button
+              type="button"
+              ref={menuButton}
+              className="secondary menu-button"
+              aria-expanded={menuOpen}
+              aria-controls="main-nav"
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              Menu
+            </button>
+          </>
+        )}
       </header>
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
       <div className="frame">
-        <div className={menuOpen ? 'rail rail-open' : 'rail'} id="main-nav" ref={rail} onClick={closeHere}>
-          <nav className="sidenav" aria-label="Main">
-            <Link to={START_PATH} className="button nav-start" current={path === START_PATH}>
-              Start a run
-            </Link>
-            {GROUPS.map((links) => (
-              <ul key={links[0][0]}>
-                {links.map(([to, label]) => (
-                  <li key={to}>
-                    <Link to={to} current={isNavActive(to, path)}>
-                      {label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ))}
-          </nav>
+        <div className={menuOpen || signedOut ? 'rail rail-open' : 'rail'} id="main-nav" ref={rail} onClick={closeHere}>
+          {signedOut ? <div /> : (
+            <nav className="sidenav" aria-label="Main">
+              <Link to={START_PATH} className="button nav-start" current={path === START_PATH}>
+                Start a run
+              </Link>
+              {GROUPS.map((links) => (
+                <ul key={links[0][0]}>
+                  {links.map(([to, label]) => (
+                    <li key={to}>
+                      <Link to={to} current={isNavActive(to, path)}>
+                        {label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+            </nav>
+          )}
           <ThemeSwitch />
         </div>
         <main id="main" tabIndex={-1} ref={main}>

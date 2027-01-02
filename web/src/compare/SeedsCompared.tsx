@@ -83,6 +83,8 @@ export function SeedsCompared({ runA, runB, a, b }: Props) {
   const empty = (['A', 'B'] as const).filter((_, i) => [a, b][i].rows.length === 0);
   if (empty.length > 0) return <>{empty.map((side) => <p key={side}>{w.noStoredTrials(side)}</p>)}</>;
 
+  if (a.complete && b.complete && pairs.every((p) => p.a === undefined || p.b === undefined)) return <p>{w.NO_COMMON_SEEDS}</p>;
+
   const shown: Shown = chosen ?? (of('different').length > 0 ? 'different' : 'all');
   const rows = shown === 'all' ? pairs : of(shown);
   return (
@@ -90,7 +92,6 @@ export function SeedsCompared({ runA, runB, a, b }: Props) {
       <p className="muted">{w.SEEDS_NOTE}</p>
       {!a.complete && <p>{w.capped('A', a.rows.length)}</p>}
       {!b.complete && <p>{w.capped('B', b.rows.length)}</p>}
-      {a.complete && b.complete && pairs.every((p) => p.a === undefined || p.b === undefined) && <p>{w.NO_COMMON_SEEDS}</p>}
       <label className="compare-show">
         {w.SHOW_LABEL}
         <select

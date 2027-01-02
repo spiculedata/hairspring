@@ -125,6 +125,71 @@ export const GLOSSARY = {
     definition: 'Up to four integers the program recorded with an evaluation of a property, kept from the first true and the first false evaluation.',
     wiki: 'Guest-SDKs-by-Language: witness values',
   },
+  backend: {
+    term: 'Backend',
+    definition: 'The part of Hairspring that runs the trials of a target. The kind of the target decides it, or the target names one.',
+    wiki: 'Glossary: Backend',
+  },
+  fault: {
+    term: 'Fault',
+    definition: 'Something done to a service on purpose while the test runs, such as stopping it or cutting its network, to see whether the rest copes. The seed decides when and what.',
+    wiki: 'docs/experimental-compose.md',
+  },
+  guest: {
+    term: 'Guest',
+    definition: 'The program under test, and the machine it runs in. Hairspring is the host.',
+    wiki: 'Glossary: Guest',
+  },
+  'guest-time': {
+    term: 'Guest time',
+    definition: 'Time as it passes inside the machine of the program under test. It is not the time that passes for you.',
+    wiki: 'docs/web-ui.md',
+  },
+  'input-id': {
+    term: 'Input id',
+    definition: 'A short name for what a run was given: the program, its settings and the software of the machine. Two runs with different ones were not given the same things. An equal one does not promise an equal run: the seeds, and whether faults were left out, are not in it.',
+    wiki: 'docs/experimental-dhyve-backend.md',
+  },
+  kind: {
+    term: 'Kind',
+    definition: 'What sort of thing a target is: a simulation, a WebAssembly module, one program, or several services.',
+    wiki: 'docs/architecture.md: Backends',
+  },
+  moment: {
+    term: 'Moment',
+    definition: 'A place inside a trial, such as right after a line it printed. Other seeds can be run from there. Also called a point.',
+    wiki: 'docs/web-ui.md',
+  },
+  'processor-branch': {
+    term: 'Processor branch',
+    definition: 'One choice of the processor between two paths, as at an if. Counting them gives a place in a trial that is the same each time.',
+    wiki: 'Glossary: Conditional branch',
+  },
+  'saved-point': {
+    term: 'Saved point',
+    definition: 'The state of a machine, kept so that several seeds can start from the same place.',
+    wiki: 'docs/web-ui.md',
+  },
+  shrinking: {
+    term: 'Shrinking',
+    definition: 'Making a failing list of steps shorter while it still fails in the same way.',
+    wiki: 'Glossary: Shrinking',
+  },
+  step: {
+    term: 'Step',
+    definition: 'One action of a simulation, such as the delivery of one message. Other targets have no steps of this sort.',
+    wiki: 'docs/architecture.md',
+  },
+  'trusted-worker': {
+    term: 'Trusted worker',
+    definition: 'A worker whose data an administrator has marked as good enough to support a claim. Data of any other is shown, and labelled as unverified. The worker inside the server is trusted from the start.',
+    wiki: 'Glossary: Trusted / Untrusted',
+  },
+  worker: {
+    term: 'Worker',
+    definition: 'A process that takes waiting runs and carries them out. The server usually has one inside it, and others can run on other machines.',
+    wiki: 'Glossary: Worker',
+  },
 } as const satisfies Readonly<Record<string, Entry>>;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

@@ -133,6 +133,22 @@ describe('RunPointsPanel', () => {
     mount();
     expect((await screen.findByLabelText<HTMLInputElement>(/Trial number/)).value).toBe('41');
     expect(screen.getByText('Run other seeds from another moment').closest('details')?.open).toBe(true);
+    // The form is far down the page: without this the reader lands at the top and sees nothing of it.
+    expect(document.activeElement).toBe(screen.getByLabelText('Text in the line'));
+    expect(document.body.textContent).toContain('as its Output section shows it');
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('does not pull the reader back to the form when the run ends', async () => {
+    window.history.replaceState({}, '', branchFormPath('run_1', 41));
+    answer(points([]));
+    const { rerender } = render(<RunPointsPanel runId="run_1" backend="dhyve" live />);
+    const first = await screen.findByLabelText('Text in the line');
+    expect(document.activeElement).toBe(first);
+    first.blur();
+    rerender(<RunPointsPanel runId="run_1" backend="dhyve" live={false} />);
+    await waitFor(() => expect(screen.getByLabelText('Text in the line')).not.toBe(first));
+    expect(document.activeElement).toBe(document.body);
     window.history.replaceState({}, '', '/');
   });
 

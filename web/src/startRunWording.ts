@@ -9,7 +9,7 @@ export const SEARCH_LABEL = 'Find a failure (search)';
 export const SWEEP_LABEL = 'Measure how often (sweep)';
 
 export const SEARCH_EXPLAINED =
-  'A search ends at its first confirmed failure, so its trial count was decided by its outcome and it has no rate.';
+  'Runs trials with different seeds until one fails, or until a limit below is reached. It ends at its first confirmed failure, so it gives no rate: it cannot say how often the target fails.';
 
 export const SWEEP_EXPLAINED = [
   'A sweep runs the same target many times and can take a long time.',
@@ -18,8 +18,12 @@ export const SWEEP_EXPLAINED = [
   'A sweep with no failure says only that those trials did not fail.',
 ] as const;
 
-/** The `kind` the server gives a simulation target; only such targets are bounded by the step budget (docs/architecture.md). */
+/** The `kind` the server gives a simulation target. Its trials share the step budget of the run (docs/architecture.md). */
 export const SIMULATION_KIND = 'sim';
+/** A trial of such a target has the step budget as its limit of instructions, and one that passes it fails (docs/guides/test-logic-with-wasm.md). */
+export const WASM_KIND = 'wasm';
+export const INSTRUCTIONS_LABEL = 'Instructions in a trial';
+export const SEED_HINT = 'A seed is a number that decides what varies in a trial. The same seed makes the same choices again. Leave it empty for a random one.';
 export const BUDGET_HEADING = 'Budget the server will enforce';
 export const TRIALS_LABEL = 'Trials (1 to 10,000)';
 export const SECONDS_LABEL = 'Time limit in seconds (1 to 600)';
