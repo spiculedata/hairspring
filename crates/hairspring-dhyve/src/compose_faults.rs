@@ -6,6 +6,7 @@ use crate::error::{InfraError, InfraKind};
 use crate::fwcfg::FaultField;
 use crate::judge::Judged;
 use crate::serial::Serial;
+use hairspring_core::bundle::Bundle;
 use hairspring_core::faults::{
     Event, EventKind, EventLog, EventTarget, Fault, FaultKind, FaultStep, Level, Link, Schedule,
     Service, Settings, Start, TakenAt, Target,
@@ -14,6 +15,7 @@ use hairspring_engine::fault_config::Faults;
 use hairspring_engine::kept_faults::{KeptPlan, Names, PlannedSeeds, TakenSeed};
 use hairspring_engine::verdict::Verdict;
 use hairspring_pack::plan::{Plan, Role};
+use std::collections::BTreeMap;
 
 /// A word that only a guest image holds whose supervisor can carry out faults and lets the test ask for none.
 pub(crate) const FAULTS_MARK: &[u8] = b"faults-ask";
@@ -38,7 +40,12 @@ pub(crate) struct FaultPlan {
     networks: Vec<String>,
     /// This run leaves the faults out: the guest gets a schedule without any. All else, the save too, stays as it is with them.
     is_left_out: bool,
+    /// The faults of these seeds, as a finding's bundle holds them: they are given and not drawn.
+    given: BTreeMap<u64, Schedule>,
 }
+
+/// A bundle has this with a seed after it for every seed whose faults its trial met: the seed's whole schedule, as the guest reads it.
+const FAULT_PLAN: &str = "fault_plan.";
 
 const NOTHING_TO_BREAK: &str =
     "there is nothing they could be done to. The service with the test in it is left alone unless it is named, `off` leaves a service \
@@ -399,6 +406,7 @@ impl FaultPlan {
                 .collect(),
             networks: plan.networks.clone(),
             is_left_out: false,
+            given: BTreeMap::new(),
         };
         // What can be wrong does not depend on the seed.
         made.draw(0).map_err(unusable)?;
@@ -427,7 +435,67 @@ impl FaultPlan {
         }
     }
 
+    /// The plan with the faults that `bundle` holds for `seeds`, the seeds of its trial. An older bundle of a seed that started where
+    /// every seed does holds none, and then they are drawn, unless it `must` hold them. The error says what is wrong in the bundle.
+    pub(crate) fn given_by(
+        self,
+        bundle: &Bundle,
+        seeds: &[u64],
+        must: bool,
+    ) -> Result<FaultPlan, String> {
+        let mut given = BTreeMap::new();
+        for (name, text) in &bundle.params {
+            let Some(seed) = name.strip_prefix(FAULT_PLAN) else {
+                continue;
+            };
+            let of_trial = seeds.iter().find(|s| s.to_string() == seed);
+            let of_trial = of_trial.filter(|_| !self.is_left_out);
+            let of_trial = of_trial.ok_or(format!("`{name}` is not of a seed of its trial"))?;
+            let schedule = Schedule::parse(text.as_bytes())
+                .map_err(|e| format!("`{name}` cannot be read: {e}"))?;
+            if !self.fits(&schedule) {
+                return Err(format!("`{name}` is not for this target"));
+            }
+            given.insert(*of_trial, schedule);
+        }
+        let missing = seeds.iter().find(|s| !given.contains_key(s));
+        match missing.filter(|_| !self.is_left_out && (must || !given.is_empty())) {
+            Some(seed) => Err(format!("`{FAULT_PLAN}{seed}` is not there")),
+            None => Ok(FaultPlan { given, ..self }),
+        }
+    }
+
+    /// Whether a trial of this target can be given `schedule`.
+    fn fits(&self, schedule: &Schedule) -> bool {
+        let window = |s: &Schedule| (s.window_ns(), s.start());
+        let has = |target: Target| match target {
+            Target::Service(n) => self.services.iter().any(|s| s.number == n),
+            Target::Link(l) => self.links.contains(&l),
+            Target::Machine => true,
+        };
+        self.drawn(0)
+            .is_ok_and(|own| window(&own) == window(schedule))
+            && schedule
+                .faults()
+                .iter()
+                .all(|f| has(f.target) && self.settings.kinds.contains(&f.kind))
+    }
+
+    /// Whether this build would draw other faults for a seed than it was given for it.
+    pub(crate) fn would_draw_others(&self) -> bool {
+        let is_same = |(seed, given): (&u64, &Schedule)| self.drawn(*seed).as_ref() == Ok(given);
+        !self.given.iter().all(is_same)
+    }
+
     fn draw(&self, seed: u64) -> Result<Schedule, String> {
+        match self.given.get(&seed) {
+            Some(given) => Ok(given.clone()),
+            None => self.drawn(seed),
+        }
+    }
+
+    /// What this build draws for `seed`, whatever was given for it.
+    pub(crate) fn drawn(&self, seed: u64) -> Result<Schedule, String> {
         let drawn = Schedule::plan(seed, &self.settings, &self.services, &self.links);
         let drawn = drawn.map_err(|e| e.to_string())?;
         Ok(if self.is_left_out {
@@ -623,6 +691,12 @@ impl FaultPlan {
         }
         params.extend(seeds.map(|s| ("faults_seeds".to_string(), words_of_seeds(&s))));
         params.extend(done.quiet_times().map(|t| ("faults_quiet".to_string(), t)));
+        // For a replay, which must not depend on how a build draws them.
+        let all = serial.seeds_before.iter().chain([&seed]);
+        params.extend(all.filter_map(|s| {
+            let schedule = self.draw(*s).ok()?;
+            Some((format!("{FAULT_PLAN}{s}"), schedule.to_text()))
+        }));
         params
     }
 }

@@ -50,12 +50,22 @@ describe('FailurePage and what the backend can do', () => {
     expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy();
   });
 
-  it('offers neither for a finding of a branch, whatever the backend can do', async () => {
+  it('offers both for a finding of a branch whose bundle holds the way to its moment', async () => {
+    const bundle = 'hairspring-bundle v2\nparam.branch_of=run_a/1\nparam.branch_way=[]\nseed=5\n';
+    vi.spyOn(api, 'failure').mockResolvedValue({ ...failure, bundle });
+    vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true, confirm: true }))]);
+    render(<FailurePage id="f_abc" />);
+    expect(await screen.findByRole('button', { name: 'Replay' })).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain('hairspring confirm'));
+    expect(document.body.textContent).not.toContain('older version');
+  });
+
+  it('offers neither for an older finding of a branch, whatever the backend can do, and says what to do', async () => {
     vi.spyOn(api, 'failure').mockResolvedValue({ ...failure, bundle: 'hairspring-bundle v2\nparam.branch_of=run_a/1\nseed=5\n' });
     vi.spyOn(api, 'targets').mockResolvedValue([target(can({ replay: true, confirm: true }))]);
     render(<FailurePage id="f_abc" />);
-    expect(await screen.findByText(/its bundle cannot be replayed/)).toBeTruthy();
-    expect(await screen.findByText(/its bundle cannot be confirmed/)).toBeTruthy();
+    expect(await screen.findByText(/Run the branch again and use the new finding: this one cannot be replayed/)).toBeTruthy();
+    expect(await screen.findByText(/this one cannot be confirmed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
     expect(document.body.textContent).not.toContain('hairspring confirm');
   });

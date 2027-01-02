@@ -88,6 +88,7 @@ mod vm_end;
 pub mod vmargs;
 pub mod vmm_version;
 pub mod vmname;
+mod way;
 pub mod wire;
 
 pub use assess::assess;

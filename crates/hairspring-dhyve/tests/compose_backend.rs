@@ -877,7 +877,9 @@ fn branching_of(mut shop: Shop, program: &str, image: &[u8], at: PointAt) -> (Sh
     let base = shop.rig.host.compose_initrd.clone().unwrap();
     std::fs::write(base, image).unwrap();
     std::fs::write(shop.rig.fake.join("timeline"), program).unwrap();
-    shop.rig.ctl(&["module=next"]);
+    known_host(&shop.rig);
+    let module = format!("kld_path={}", shop.rig.root.join("vmm.ko").display());
+    shop.rig.ctl(&["module=next", &module]);
     shop.rig.modes(&["user timeline"]);
     let sweep = RunRequest::new("shop", 101).with_mode(RunMode::Sweep);
     let out = shop.run_as(&shop.backend(), sweep, 3);
@@ -1237,26 +1239,194 @@ fn an_image_whose_supervisor_knows_no_commands_is_refused_before_any_machine_sta
     assert_eq!(shop.rig.start_words().len(), starts);
 }
 
-#[test]
-fn a_finding_of_a_branch_of_a_project_is_not_replayed_or_confirmed() {
-    let (shop, request) = branching("cb-branch-confirm", PointAt::Branches(5000));
-    from_now(&shop, &["user timeline", "timeline exit_odd"]);
-    let out = branch(&shop, &request, 2);
-    let bundle = Bundle::decode(&out.failure.unwrap().bundle).unwrap();
-    let starts = shop.rig.start_words().len();
-    let said = shop
+/// The finding of seed 201 of a branch of two seeds, as the run hands it over.
+fn found_by_a_branch(shop: &Shop, request: &BranchRequest) -> Bundle {
+    from_now(shop, &["user timeline", "timeline exit_odd"]);
+    let out = branch(shop, request, 2);
+    let failure = out.failure.unwrap_or_else(|| panic!("{:?}", out.error));
+    let bundle = Bundle::decode(&failure.bundle).unwrap();
+    assert_eq!(bundle.seed, 201);
+    from_now(shop, &["user timeline", "timeline exit_odd"]);
+    bundle
+}
+
+/// Runs the finding again in both ways: it must be the same failure, with the same end.
+fn is_found_again(shop: &Shop, bundle: &Bundle) {
+    let replay = shop.backend().replay(&shop.spec, bundle).unwrap();
+    assert!(replay.reproduced, "{replay:?}");
+    assert!(replay.warnings.is_empty(), "{replay:?}");
+    from_now(shop, &["user timeline", "timeline exit_odd"]);
+    let req = ConfirmRequest {
+        strict_verify: true,
+        ..ConfirmRequest::default()
+    };
+    let checks = shop
         .backend()
-        .confirm(
-            &shop.spec,
-            None,
-            &bundle,
-            &ConfirmRequest::default(),
-            &mut |_| true,
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("moment of an earlier trial"), "{said}");
-    assert_eq!(shop.rig.start_words().len(), starts, "nothing was run");
+        .confirm(&shop.spec, None, bundle, &req, &mut |_| true)
+        .unwrap();
+    let states: Vec<_> = checks.iter().map(|c| c.status).collect();
+    assert_eq!(states, [CheckStatus::Pass; 3], "{checks:#?}");
+    assert!(shop.rig.left("kern").is_empty() && shop.rig.left("cpio").is_empty());
+}
+
+#[test]
+fn a_finding_of_a_branch_of_a_project_is_replayed_and_confirmed_from_the_point() {
+    let line = PointAt::AfterLine {
+        text: "check: paid".into(),
+        occurrence: 1,
+    };
+    for (name, at) in [
+        ("cb-again-count", PointAt::Branches(5000)),
+        ("cb-again-line", line),
+    ] {
+        let (shop, request) = branching(name, at);
+        let bundle = found_by_a_branch(&shop, &request);
+        let before = shop.rig.trials().len();
+        is_found_again(&shop, &bundle);
+        let ran = &shop.rig.trials()[before..];
+        let of_seed = ran.iter().filter(|l| l.starts_with("seed=201 "));
+        let of_seed: Vec<_> = of_seed.collect();
+        assert_eq!(of_seed.len(), 1 + 4);
+        assert!(of_seed.iter().all(|l| l.contains(" look=1 ")), "{ran:?}");
+        assert_eq!(ran.len(), 3 + 1 + 3 + 4, "{ran:?}");
+    }
+}
+
+#[test]
+fn a_finding_of_a_branch_with_faults_is_run_again_with_the_faults_of_every_seed_on_the_way() {
+    let (shop, mut request) = branching_with_faults("cb-again-faults", 1800);
+    let bundle = found_by_a_branch(&shop, &request);
+    let held = |bundle: &Bundle, seed: u64| {
+        let text = bundle.params[&format!("fault_plan.{seed}")].clone();
+        Schedule::parse(text.as_bytes()).unwrap()
+    };
+    let own = |seed: u64| {
+        let text = std::fs::read(shop.rig.fake.join(format!("schedule.{seed}"))).unwrap();
+        Schedule::parse(&text).unwrap()
+    };
+    for seed in [102, 201] {
+        assert_eq!(held(&bundle, seed), own(seed));
+    }
+    is_found_again(&shop, &bundle);
+
+    // The fixed project goes the same way with the same faults.
+    let fixed_pack = TestPack::shop().change_service(1, |web| web.env.push("FIXED=1".into()));
+    let fixed = control_with(&shop, &fixed_pack);
+    let odd = "timeline exit_odd";
+    let mut starts = vec!["user timeline"];
+    starts.extend([odd; 7]);
+    starts.extend(["user timeline", "timeline"]);
+    from_now(&shop, &starts);
+    let req = ConfirmRequest {
+        control: Some("fixed".into()),
+        ..ConfirmRequest::default()
+    };
+    let checks = shop
+        .backend()
+        .confirm(&shop.spec, Some(&fixed), &bundle, &req, &mut |_| true)
+        .unwrap();
+    let states: Vec<_> = checks.iter().map(|c| c.status).collect();
+    assert_eq!(states, [CheckStatus::Pass; 3], "{checks:#?}");
+
+    // Two moments deep: the plan comes from three seeds.
+    from_now(&shop, &["user timeline", "timeline exit_odd"]);
+    let out = branch(&shop, &request, 3);
+    let trial = out.trial_log.iter().find(|t| t.seed == 202).unwrap();
+    request.steps.push(BranchStep {
+        seed: 202,
+        at: PointAt::Branches(1200),
+        verdict: trial.verdict,
+        reason: trial.reason.clone(),
+        behaviour: trial.behaviour_hash.clone(),
+    });
+    let deep = found_by_a_branch(&shop, &request);
+    for seed in [102, 202, 201] {
+        assert_eq!(held(&deep, seed), own(seed));
+    }
+    is_found_again(&shop, &deep);
+}
+
+#[test]
+fn the_faults_of_a_finding_come_from_its_bundle_and_not_from_what_this_build_would_draw() {
+    let (shop, request) = branching_with_faults("cb-held-faults", 1800);
+    let bundle = found_by_a_branch(&shop, &request);
+    let key = "fault_plan.201";
+    let drawn = Schedule::parse(bundle.params[key].as_bytes()).unwrap();
+    let last = drawn.faults().last().unwrap().number;
+    let fewer = drawn.keeping(|f| f.number != last);
+    let mut changed = bundle.clone();
+    changed.params.insert(key.into(), fewer.to_text());
+    let replay = shop.backend().replay(&shop.spec, &changed).unwrap();
+    let given = std::fs::read(shop.rig.fake.join("schedule.201")).unwrap();
+    assert_eq!(Schedule::parse(&given).unwrap(), fewer);
+    assert!(replay.reproduced, "{replay:?}");
+    let said = replay.warnings.join("\n");
+    assert!(said.contains("would draw other faults"), "{said}");
+
+    // What cannot be read, is not whole or is not about this project is refused before anything starts.
+    let text = |from: &str, to: &str| {
+        let was = &bundle.params[key];
+        let now = was.replacen(from, to, 1);
+        assert_ne!(was, &now, "{was}");
+        now
+    };
+    // Service 9 is not one of the three.
+    let long = drawn.faults().iter().find(|f| f.length_ns > 0).unwrap();
+    let nowhere = format!("fault 1 pause 9 - 0 {} 0 0", long.length_ns);
+    let nowhere = format!("hs-faults 1\nrun 5000000000 test\n{nowhere}\nend 1\n");
+    Schedule::parse(nowhere.as_bytes()).unwrap();
+    let starts = shop.rig.start_words().len();
+    for (name, value) in [
+        (key, Some("hs-faults 1".to_string())),
+        (key, Some(text("run 5000000000", "run 6000000000"))),
+        (key, Some(nowhere)),
+        (key, None),
+        ("fault_plan.102", None),
+        ("fault_plan.7", Some(bundle.params[key].clone())),
+        ("fault_plan.x", Some(bundle.params[key].clone())),
+    ] {
+        let mut changed = bundle.clone();
+        match &value {
+            Some(value) => changed.params.insert(name.into(), value.clone()),
+            None => changed.params.remove(name),
+        };
+        let refused = shop.backend().replay(&shop.spec, &changed);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("damaged"), "{name} {value:?}: {refused}");
+        assert!(refused.contains("nothing was run"), "{refused}");
+    }
+    assert_eq!(shop.rig.start_words().len(), starts);
+}
+
+#[test]
+fn a_finding_of_a_usual_run_has_its_faults_in_the_bundle_too_and_an_older_one_has_them_drawn() {
+    let (shop, backend, bundle, given) = found_with_faults("cb-held-usual", false);
+    let drawn = Schedule::parse(bundle.params["fault_plan.100"].as_bytes()).unwrap();
+    let mut older = bundle.clone();
+    older.params.remove("fault_plan.100").unwrap();
+    let again = || {
+        shop.rig.forget_calls();
+        std::fs::remove_file(shop.rig.fake.join("faults.log")).unwrap();
+    };
+    for bundle in [&bundle, &older] {
+        again();
+        let replay = backend.replay(&shop.spec, bundle).unwrap();
+        assert!(
+            replay.reproduced && replay.warnings.is_empty(),
+            "{replay:?}"
+        );
+        assert_eq!(faults_given(&shop), std::slice::from_ref(&given));
+    }
+    let fewer = drawn.keeping(|f| f.number == 1);
+    let mut changed = bundle;
+    changed
+        .params
+        .insert("fault_plan.100".into(), fewer.to_text());
+    again();
+    let replay = backend.replay(&shop.spec, &changed).unwrap();
+    assert!(!replay.warnings.is_empty());
+    let given = &faults_given(&shop)[0];
+    assert!(given.ends_with("|end 1"), "{given}");
 }
 
 #[test]

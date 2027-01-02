@@ -134,7 +134,7 @@ fn a_seed_that_fails_from_the_point_gives_the_exit_code_of_a_violation() {
 }
 
 #[test]
-fn a_finding_of_a_run_with_branch_points_is_checked_again_and_one_of_a_branch_is_refused() {
+fn a_finding_of_a_run_with_branch_points_and_one_of_a_branch_are_checked_again() {
     let rig = rig("branch-replay", true);
     let modes = "user timeline\ntimeline exit_odd\n";
     std::fs::write(rig.root.join("fake/modes"), modes).unwrap();
@@ -177,11 +177,34 @@ fn a_finding_of_a_run_with_branch_points_is_checked_again_and_one_of_a_branch_is
     assert_eq!(code, Some(1), "{said}");
     let of_branch = bundles().into_iter().find(|b| !own.contains(b)).unwrap();
     for how in ["replay", "confirm"] {
+        again();
         let (code, said) = run(&[how, &of_branch]);
+        assert_eq!(code, Some(1), "{how}: {said}");
+    }
+    // The program goes another way now: that shows nothing, and the exit code says so.
+    let other = PROGRAM.replace("O late", "O  ate");
+    std::fs::write(rig.root.join("fake/timeline"), other).unwrap();
+    again();
+    let (code, said) = run(&["replay", &of_branch]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("inconclusive: the seed was not run")
+            && said.contains("is not the stored trial"),
+        "{said}"
+    );
+    // A bundle of an older version does not hold the way.
+    let text = std::fs::read_to_string(&of_branch).unwrap();
+    let old = text.lines().filter(|l| !l.starts_with("param.branch_way="));
+    let old: String = old.map(|l| format!("{l}\n")).collect();
+    assert_ne!(text, old);
+    let path = rig.root.join("old.hairspring");
+    std::fs::write(&path, old).unwrap();
+    let path = path.display().to_string();
+    for how in ["replay", "confirm"] {
+        let (code, said) = run(&[how, &path]);
         assert_eq!(code, Some(2), "{said}");
         assert!(
-            said.contains("ran from a chosen moment of an earlier trial")
-                && said.contains("nothing was run"),
+            said.contains("is from an older version") && said.contains("nothing was run"),
             "{said}"
         );
     }

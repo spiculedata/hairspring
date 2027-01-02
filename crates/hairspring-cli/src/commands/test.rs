@@ -112,10 +112,12 @@ pub(super) fn note_kept_bundles(
 
 /// What follows "bundle written": how to see the failure again. A backend that cannot replay a bundle says how to run the
 /// failing seed again instead of naming a command that would refuse.
-/// A finding of a branch gets neither: its seed means something only from the point.
+/// A finding of a branch has no such seed: it means something only from the point. Its bundle can be replayed when it holds the way there,
+/// which one of an older version does not.
 fn follow_up(replayable: bool, target: &str, path: &Path, bundle: &str, faults: &str) -> String {
     let decoded = hairspring_core::bundle::Bundle::decode(bundle);
-    if matches!(&decoded, Ok(b) if b.params.contains_key("branch_of")) {
+    let has = |name: &str| matches!(&decoded, Ok(b) if b.params.contains_key(name));
+    if has("branch_of") && !(replayable && has("branch_way")) {
         return format!("bundle written: {}", path.display());
     }
     if replayable {
@@ -550,7 +552,21 @@ mod tests {
     }
 
     #[test]
-    fn a_finding_of_a_branch_gets_no_command() {
+    fn a_finding_of_a_branch_gets_the_replay_command_when_it_holds_the_way() {
+        let bundle = Bundle::new(5, "t", vec![])
+            .with_param("branch_of", "run_a/1")
+            .with_param("branch_way", "[]")
+            .encode();
+        let note = |replayable| follow_up(replayable, "svc", Path::new("b"), &bundle, "");
+        assert_eq!(
+            note(true),
+            "bundle written: b  (replay with `hairspring replay b`)"
+        );
+        assert_eq!(note(false), "bundle written: b");
+    }
+
+    #[test]
+    fn an_older_finding_of_a_branch_gets_no_command() {
         let bundle = Bundle::new(5, "t", vec![])
             .with_param("branch_of", "run_a/1")
             .encode();

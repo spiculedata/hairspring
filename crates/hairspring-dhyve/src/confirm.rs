@@ -7,6 +7,9 @@
 //! | `fixed_control` | the control target from a start of its own, the seed as often as the reruns |
 //! | `strict_verify` | nothing more: the ends of the first two are compared with each other and with the bundle |
 //!
+//! A finding of a branch has a start that no prepare makes: from each start the way to its moment is gone again first and checked as
+//! in the branch itself (`branch`). When it is not the recorded way, the seed is not run, and nothing is said of it.
+//!
 //! What ran is compared with the bundle before the first VM starts (`compare`). When the same input gives a start whose memory is not
 //! the recorded one, a seed that still fails is the finding again and one that does not shows nothing: it is another run.
 mod checks;
@@ -15,11 +18,13 @@ mod pace;
 mod start;
 
 use crate::compose_faults::FAULTS_LEFT_OUT;
+use crate::compose_judge::Project;
 use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
-use crate::run::{input_now, set_up_target, Machine, NotSetUp, BRANCH_OF, MAX_TRIAL_SECS};
+use crate::run::{input_now, set_up_target, Machine, NotSetUp, MAX_TRIAL_SECS, OTHER_DEVICES};
 use crate::session::Session;
 use crate::vmname::Stamp;
+use crate::way::{self, WayBack};
 use checks::Checks;
 use compare::{host_of, Host};
 use hairspring_core::bundle::Bundle;
@@ -30,6 +35,7 @@ use hairspring_engine::report::ReplayOutcome;
 use hairspring_engine::EngineError;
 use pace::{Pace, Stop};
 use start::{Seen, Start};
+use std::sync::Arc;
 use std::time::Duration;
 
 const NEW_START_HIT: &str =
@@ -37,7 +43,10 @@ const NEW_START_HIT: &str =
 const NEW_START_MISS: &str = "The new start is not the recorded one, so this seed is another run. This does not show that the finding was wrong or is fixed.";
 const START_NOT_KNOWN: &str = "The bundle does not hold the hash of the saved start, so it is not known whether the new start is the recorded one.";
 const ONE_SESSION_NAME: &str = "HAIRSPRING_DHYVE_STAMP is set, and with a fixed session name only one start can be made, so the control could not have one of its own; nothing was run. Unset it to use a control";
-const OF_A_BRANCH: &str = "the finding is of a seed that ran from a chosen moment of an earlier trial, and a bundle of such a seed cannot be replayed or confirmed; nothing was run";
+const NOT_RUN: &str =
+    "the seed was not run, because the moment it starts from was not reached as recorded";
+const DEVICES_MISS: &str = "The machine's devices were not in the same state after the moment was reached, in this check or in that of the finding's own run, so that the seed does not fail shows nothing.";
+const OTHER_FAULTS_NOW: &str = "the faults of this finding are taken from its bundle; this build would draw other faults for its seed, so a new run of the seed is another trial";
 const OLDER_BUNDLE: &str = "the bundle is from an older build and does not hold how the failure ended, so any failure of the seed counts";
 
 /// How a start compares with the one the finding was found from.
@@ -78,6 +87,8 @@ pub(crate) struct Case<'a> {
     recorded: Recorded,
     seed: u64,
     prepare_seed: u64,
+    /// For a finding of a branch: how to get to the moment its seed started from.
+    way: Option<WayBack>,
 }
 
 enum NotOpened {
@@ -115,6 +126,38 @@ fn prepare_seed_of(bundle: &Bundle) -> u64 {
     })
 }
 
+/// The seeds of the finding's trial, first to last.
+fn seeds_of(bundle: &Bundle, way: Option<&WayBack>) -> Vec<u64> {
+    let before = way.into_iter().flat_map(WayBack::seeds);
+    before.chain([bundle.seed]).collect()
+}
+
+/// `machine` with the faults that `bundle` holds, if its target has faults.
+fn with_faults_of(
+    machine: Machine,
+    bundle: &Bundle,
+    way: Option<&WayBack>,
+) -> Result<Machine, String> {
+    let Some(project) = machine.session.project.clone() else {
+        return Ok(machine);
+    };
+    let Some(faults) = project.faults.clone() else {
+        return Ok(machine);
+    };
+    let faults = faults.given_by(bundle, &seeds_of(bundle, way), way.is_some())?;
+    let project = Project {
+        faults: Some(faults),
+        ..(*project).clone()
+    };
+    Ok(Machine {
+        session: Session {
+            project: Some(Arc::new(project)),
+            ..machine.session
+        },
+        ..machine
+    })
+}
+
 impl<'a> Case<'a> {
     fn open(
         session: &Session,
@@ -127,12 +170,8 @@ impl<'a> Case<'a> {
             let text = format!("{why}; nothing was run");
             return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
         }
-        // Its seed started from a save that no prepare makes, so a run from the usual start would say nothing of it.
-        if bundle.params.contains_key(BRANCH_OF) {
-            return Err(NotOpened::Refused(EngineError::InvalidRequest(
-                OF_A_BRANCH.to_string(),
-            )));
-        }
+        let way =
+            way::of(bundle).map_err(|why| NotOpened::Refused(EngineError::InvalidRequest(why)))?;
         let machine = machine_for(session, spec, bundle, pace)?;
         // A module that is not there or cannot be told has a reason of its own, and is no change to go on in spite of.
         machine
@@ -144,6 +183,10 @@ impl<'a> Case<'a> {
             })?;
         let input = input_now(&machine.session, machine.ready);
         let host = host_of(bundle, &input, allow_environment_change).map_err(NotOpened::Refused)?;
+        let machine = with_faults_of(machine, bundle, way.as_ref()).map_err(|what| {
+            let text = format!("the bundle is damaged: {what}; nothing was run");
+            NotOpened::Refused(EngineError::InvalidRequest(text))
+        })?;
         // The recorded limit, so that a seed is not cut sooner than it was.
         let recorded_secs = bundle
             .params
@@ -168,7 +211,14 @@ impl<'a> Case<'a> {
             recorded: Recorded::of(bundle),
             seed: bundle.seed,
             prepare_seed: prepare_seed_of(bundle),
+            way,
         })
+    }
+
+    /// Said when this build would draw other faults than the finding had.
+    fn faults_note(&self) -> Option<&'static str> {
+        let faults = self.machine.session.project.as_ref()?.faults.as_ref()?;
+        faults.would_draw_others().then_some(OTHER_FAULTS_NOW)
     }
 
     /// Compares the memory of `start` with that of the save the finding was found from.
@@ -181,8 +231,16 @@ impl<'a> Case<'a> {
         }
     }
 
+    /// What to say when the seed was not run from `start` for `why`.
+    fn not_run(&self, start: &Start, why: &str) -> String {
+        let more = self.open_miss(self.start_is(start), false);
+        let more = more.map_or(String::new(), |more| format!(". {more}"));
+        format!("{NOT_RUN}: {why}{more}")
+    }
+
     /// Why a seed that does not fail from a start shows nothing, if it shows nothing.
-    fn open_miss(&self, start: StartIs) -> Option<String> {
+    /// `other_devices`: the devices differed when the moment of a branch was reached.
+    fn open_miss(&self, start: StartIs, other_devices: bool) -> Option<String> {
         let start = match start {
             StartIs::Recorded => None,
             StartIs::Other => Some(NEW_START_MISS.to_string()),
@@ -190,10 +248,13 @@ impl<'a> Case<'a> {
                 "{START_NOT_KNOWN} A seed that does not fail shows nothing then."
             )),
         };
-        match (start, self.host.note()) {
-            (Some(start), Some(host)) => Some(format!("{start} {host}")),
-            (start, host) => start.or(host),
-        }
+        let had_others = self.way.as_ref().is_some_and(|w| w.had_other_devices);
+        let devices = (other_devices || had_others).then(|| DEVICES_MISS.to_string());
+        let all: Vec<String> = [start, devices, self.host.note()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!all.is_empty()).then(|| all.join(" "))
     }
 }
 
@@ -284,6 +345,16 @@ pub(crate) fn replay(
     if !case.recorded.says_how_it_ended() {
         warnings.push(OLDER_BUNDLE.to_string());
     }
+    warnings.extend(case.faults_note().map(String::from));
+    if let Err(why) = start.go_on(&case, &mut pace).map_err(cancelled)? {
+        return Ok(ReplayOutcome::new(false, Vec::new())
+            .with_inconclusive(why)
+            .with_environment_changed(matches!(case.host, Host::Changed(_)))
+            .with_warnings(warnings));
+    }
+    if start.has_other_devices() {
+        warnings.push(OTHER_DEVICES.to_string());
+    }
     let ran = start.run(case.seed, &mut pace);
     warnings.extend(ran.second_go);
     let outcome = match ran.seen {
@@ -296,7 +367,7 @@ pub(crate) fn replay(
             }
             Some(miss) => {
                 let missed = ReplayOutcome::new(false, Vec::new());
-                let missed = match case.open_miss(start_is) {
+                let missed = match case.open_miss(start_is, start.has_other_devices()) {
                     Some(open) => missed.with_inconclusive(open),
                     None => missed,
                 };
