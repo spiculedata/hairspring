@@ -13,7 +13,7 @@ use std::io::Write;
 #[derive(Args)]
 #[command(
     group = ArgGroup::new("which").required(true),
-    after_help = "Only output that was kept can be shown: most passing trials of a large run keep none, and some backends keep none at all. Lines are numbered within the kept text of their stream, as in `hairspring search-output`. The command does not show in which order lines of different streams or services came; for a Compose project's trial the web UI shows what is known of it (experimental). Control characters are shown as \\u{1B}; with --json the text is as it was kept.\n\nExit codes:\n  0 shown\n  2 error, including a trial that kept no output"
+    after_help = "Only output that was kept can be shown: most passing trials of a large run keep none, and a passing trial of a `sim` target never has any. Lines are numbered within the kept text of their stream, as in `hairspring search-output`. The command does not show in which order lines of different streams or services came; for a Compose project's trial the web UI shows what is known of it (experimental). Control characters are shown as \\u{1B}; with --json the text is as it was kept.\n\nExit codes:\n  0 shown\n  2 error, including a trial that kept no output"
 )]
 pub struct OutputArgs {
     /// A run id (run_...).
@@ -209,7 +209,7 @@ pub fn run(ctx: &Ctx, args: &OutputArgs, out: &mut dyn Write) -> CmdResult<i32> 
     if !detail.trial.has_output {
         let why = match detail.trial.kept {
             "dropped_cap" => "the run had used its allowance for kept output",
-            _ => "most passing trials keep none, and some backends keep none at all",
+            _ => "most passing trials keep none, a passing trial of a `sim` target never has any, and `sim` and `wasm` trials stored by an older version have none",
         };
         return Err(format!("no output was kept for trial {seq}: {why}").into());
     }
