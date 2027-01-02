@@ -142,6 +142,34 @@ fn a_compose_project_keeps_the_test_at_the_top_and_the_other_services_by_name() 
 }
 
 #[test]
+fn a_compose_project_keeps_in_which_order_output_and_events_came() {
+    let project = crate::compose_judge::tests::shop();
+    let order = |console: &str| {
+        let serial = parse(console.as_bytes(), false);
+        let evidence = Evidence {
+            judged: &judged(0),
+            serial: Some(&serial),
+            framed: false,
+            project: Some(&project),
+        };
+        let v = output(&Records::default().row(0, 7, PASS, "", 5, &evidence));
+        let of_record = hairspring_engine::kept_order::of_record(&v);
+        assert!(of_record.is_some(), "its own reader takes it: {v}");
+        v["order"].clone()
+    };
+    // The test is the record's 0, db its 1 and web its 2. A long line stands where it ends, and an SDK event is not output.
+    let console = "HS_SVC 0 db\nO0 before the save\nHS_READY\nO1 idle\nHS_JOB 1 rc=0\nHS_SVC 2 check\nHS_EVENT 1 50 start 2 -\n\
+        O0+ a long\nO2 paid\nO0  line\nE2 HAIRSPRING_EVENT {}\nE2 slow\nHS_EVENT 2 60 stop 0 on:1\nHS_EVENT 3 70 start 0 off:1\nO0 up\nO0 again\nHS_EXIT 0 0\n";
+    assert_eq!(
+        order(console),
+        serde_json::json!([4, 1, -1, 1, 0, 1, 2, 1, 1, 1, -1, 2, 2, 2])
+    );
+    // An event that is missing ends the list of events, here as in the record, and every line has its place still.
+    let gap = "HS_JOB 1 rc=0\nHS_EVENT 1 50 start 2 -\nO0 a\nHS_EVENT 3 60 stop 0 on:1\nO1 b\nHS_EVENT 2 70 start 0 off:1\nO0 x\\x0ay\nHS_EXIT 0 0\n";
+    assert_eq!(order(gap), serde_json::json!([-1, 1, 2, 1, 4, 1, 2, 2]));
+}
+
+#[test]
 fn the_ends_never_say_more_than_the_judge_believed() {
     let project = crate::compose_judge::tests::shop();
     let test_ended = serde_json::json!([{"name": "check", "code": 3}]);

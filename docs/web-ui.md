@@ -315,9 +315,16 @@ says that its seeds start there only once that check is stored.
 **What happened, in guest time**, on a trial's page, draws one line for each service. A gap is a service that was stopped, paused or cut off, a dashed line is one whose network was
 slowed or lost packets, or whose clock was wrong, and in the shaded time no fault begins. A fault of the whole machine, such as a wrong clock, has a line of its own. The sentence above the drawing says how many of the planned faults were
 carried out, and whether one was still going on at the last event. **Planned faults** under it lists what the seed planned: when, for how long, how strong, and what became of it. A planned fault that no event tells of
-is taken to have come after the end of the trial; when events were lost, or none were kept, the page says that it is not known. The last table has every event in order. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing.
+is taken to have come after the end of the trial; when events were lost, or none were kept, the page says that it is not known. The last table has every event in order. A kill has no end: its service stays away. All of it is what the guest reported, and no verdict rests on it. Output lines have no time of their own, so they are not in the drawing; they are in the list under **Output**.
 When the log of a service was longer than what is kept (experimental, Compose projects), the **Output** part says whose log was cut and at which time of the test; of what came after, only violations and
 properties of that service were kept, as far as they fitted.
+**Output**, for a trial of a Compose project, is one list of what all services wrote, with the events, the faults and the ends of services between the lines, and the moments
+from which other seeds were run. Choose one service or one stream, find a text, or show only the matching lines; the events stay. A link to a line opens the list there. The list rests on the order in which everything reached
+the machine's one console, and that order shows two things: the lines of one stream are in the order they were written, and each line was written before the machine noted any event below it. Nothing more is certain. The end of a service is noted a moment after it happened, so a line just above an end can be a result of it. The machine collects the
+output of its services when it can, so a line can be older than events above it, much older when its line end came late, and of lines from different services between the same two events (or from the two streams of one service) nobody can say
+which was written first. Each such part says so and has a dashed edge. A moment has its place only when the line before it is in the kept output exactly once, nothing of that service's output is missing, and no event comes right after the line (unless the moment was asked for by that line); the page counts the others. A record
+from an earlier version has no such order, nor has one that had no room left for it: then the services are shown one at a time, as before, and the page says why.
+
 **Run again without the faults**, the main button of a failed trial that had faults, starts the same seed with nothing done to the services. If it fails, the failure does not need a fault; if it does not, that is one seed. A trial that went on from a point of another trial does not have the button: its seed alone, from the start, is a different trial.
 That run's page says that the faults were left out, and so does **Compare** when one of its two runs is such a run.
 
@@ -370,7 +377,8 @@ Control characters are shown spelled out, for example a tab as `\u{9}`. You can 
 stands for the tab as well as for those five characters.
 
 A trial whose guest ran several services says for each line which one printed it, and the trial's page has a **Service** list to
-choose whose output is shown.
+choose whose output is shown. Where the record has the order of all of them (experimental), the page
+[shows them together](#ways-of-failing-points-faults-and-services).
 
 On a trial's page the line numbers count the kept lines of the stream from 1. An address with
 `?stream=stderr&line=120` opens that stream, marks the line and scrolls to it, and shows the lines around it when it is not

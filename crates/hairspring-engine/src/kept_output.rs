@@ -2,6 +2,7 @@
 //! much, and the JSON record the store takes (`{"stdout": ..., "stderr": ...}`).
 use crate::head_tail::HeadTail;
 use crate::kept_faults::{KeptHappenings, EVENTS_KEY, FAULTS_KEY};
+use crate::kept_order::{order_json, KeptLines, ORDER_KEY};
 use crate::trial_log::ReportedVerdict;
 
 /// The first trials of a run always keep their detail, so every run has a few examples to look at.
@@ -73,7 +74,7 @@ pub fn output_json(main: Printed, services: &[(&str, Printed)]) -> String {
 }
 
 /// As [`output_json`], with how the services ended, in their order, when that is known, and with the trial's events and faults. Those are
-/// never cut here, and the output has the room that they leave.
+/// never cut here, and the output has the room that they leave. The order in which the output came is left out when it has no room then.
 pub fn output_json_with(
     main: Printed,
     services: &[(&str, Printed)],
@@ -108,10 +109,32 @@ pub fn output_json_with(
         }
         let text = record.to_string();
         if text.len() <= MAX_OUTPUT_JSON_BYTES || limit == 0 {
-            return text;
+            return with_order(record, main, services, limit, happenings).unwrap_or(text);
         }
         limit /= 2;
     }
+}
+
+/// The record with its order, when there is one and it fits.
+fn with_order(
+    mut record: serde_json::Value,
+    main: Printed,
+    services: &[(&str, Printed)],
+    limit: usize,
+    happenings: &KeptHappenings,
+) -> Option<String> {
+    let came = happenings.order.as_ref()?;
+    let others = services.iter().map(|(_, printed)| (*printed, limit / 4));
+    let streams: Vec<KeptLines> = std::iter::once((main, limit))
+        .chain(others)
+        .flat_map(|(p, limit)| {
+            [p.stdout, p.stderr].map(|text| KeptLines::new(text, limit, p.incomplete))
+        })
+        .collect();
+    let events = happenings.events.as_ref().map_or(0, |e| e.list.len());
+    record[ORDER_KEY] = order_json(came, &streams, events)?;
+    let text = record.to_string();
+    (text.len() <= MAX_OUTPUT_JSON_BYTES).then_some(text)
 }
 
 fn end_json(name: &str, end: End) -> serde_json::Value {
@@ -278,6 +301,7 @@ mod tests {
                 lost: 3,
             }),
             faults: Some(KeptPlan::default()),
+            order: None,
         };
         let loud = vec![1u8; 400_000];
         let printed = Printed {

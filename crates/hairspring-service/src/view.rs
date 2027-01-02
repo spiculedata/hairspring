@@ -283,6 +283,10 @@ pub struct TrialDetail {
     /// The other services of a guest that runs several; the three fields above are then the test service's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub output_services: Vec<ServiceOutput>,
+    /// In which order the output of all services and the events in `guest` came, as `hairspring_engine::kept_order` has it. Left out when
+    /// the record does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_order: Option<Vec<i64>>,
     pub guest_note: &'static str,
 }
 

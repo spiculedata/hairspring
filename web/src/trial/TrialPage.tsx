@@ -13,11 +13,12 @@ import { usePolling } from '../usePolling';
 import { Trace } from '../seeds/Trace';
 import { useStrip } from '../seeds/useStrip';
 import { canLeaveOut } from '../timeline/model';
+import { useTogether } from '../together/useTogether';
 import { trialApi } from './api';
 import { FailingNeighbours } from './FailingNeighbours';
 import { TrialActions } from './TrialActions';
 import { outputPart } from './outputPart';
-import { TrialView } from './TrialView';
+import { isApart, TrialView } from './TrialView';
 import { downloadOutput, useOutputTails, useRunContext, useRunTarget, useTrialDetail } from './useTrial';
 import type { StreamName } from './types';
 
@@ -35,7 +36,8 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   // A link to a line of another service shows that service.
   useEffect(() => setService(outputLineFromSearch(search)?.service ?? 0), [search]);
   const part = detail.data === undefined ? undefined : outputPart(detail.data, service);
-  const tails = useOutputTails(runId, seq, part?.output_streams ?? [], service);
+  const together = useTogether(runId, seq, detail.data);
+  const tails = useOutputTails(runId, seq, isApart(together) ? (part?.output_streams ?? []) : [], service);
   const execLimits = execAccess(useMe());
   const earlier = useEarlierExperiments(runId, seq);
   const [downloadError, setDownloadError] = useState<string>();
@@ -44,9 +46,9 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
   if (detail.notFound) return <NotFound what="trial" />;
   if (detail.error && !detail.data) return <LoadFailed what="this trial" message={detail.error} network={detail.networkError} />;
   if (!detail.data) return <Loading what="trial" title="Trial" />;
-  const onDownload = (stream: StreamName) => {
+  const onDownload = (stream: StreamName, of = service) => {
     setDownloadError(undefined);
-    downloadOutput(runId, seq, stream, service).catch((e: unknown) => setDownloadError(e instanceof Error ? e.message : String(e)));
+    downloadOutput(runId, seq, stream, of).catch((e: unknown) => setDownloadError(e instanceof Error ? e.message : String(e)));
   };
   return (
     <>
@@ -59,6 +61,7 @@ function Loaded({ runId, seq }: { runId: string; seq: number }) {
         line={line}
         service={service}
         onService={setService}
+        together={together}
         experiments={(execLimits && <ExperimentsPanel key={`${runId}:${seq}`} runId={runId} trial={seq} limits={execLimits} target={targetLookup} hasServices={detail.data.output_services !== undefined} guest={detail.data.guest} />) ?? (earlier && <EarlierExperiments key={`${runId}:${seq}`} {...earlier} />)}
         actions={
           <>

@@ -5,7 +5,7 @@ import type { ServiceOutput } from './types';
 const NAME_CHARS = 128;
 
 /** An option holds text only, so the name is escaped here as GuestText would. */
-const nameOf = (s: ServiceOutput): string =>
+export const nameOf = (s: Pick<ServiceOutput, 'guest'>): string =>
   escapeGuest(s.guest.name, NAME_CHARS)
     .segments.map((part) => part.text)
     .join('');

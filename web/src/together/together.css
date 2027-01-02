@@ -1,0 +1,27 @@
+/* The output of all services in one list, with the events between the lines. Colour tokens only; every mark is also in words. */
+.tg-box { max-height: 36rem; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-m); font-size: var(--text-xs); }
+.together .output-tools { align-items: flex-end; }
+.together .inline-check, .together .output-tools [role='status'] { min-height: 2.25rem; display: inline-flex; align-items: center; }
+.tg-box:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tg-box ol { list-style: none; margin: 0; padding: 0; }
+.tg-event { display: flex; gap: var(--space-3); max-width: none; margin: 0; padding: var(--space-2) var(--space-3); border-left: var(--post) solid var(--border-strong); background: var(--surface-2); font-size: var(--text-s); }
+.tg-event.tg-fault { border-left-color: var(--gap); }
+.tg-event.tg-ended { border-left-color: var(--fail); }
+.tg-time { flex: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+.tg-stretch { padding: var(--space-2) var(--space-3); border-left: var(--post) solid transparent; }
+/* A dashed rail: within it the order of the services is not certain. */
+.tg-unordered { border-left: var(--post) dashed var(--border-strong); }
+.tg-by { margin: 0 0 var(--space-1); color: var(--muted); }
+.tg-line { display: grid; grid-template-columns: 9rem 4ch minmax(0, 1fr); gap: 0 1ch; font-family: var(--font-mono); line-height: 1.5; }
+.tg-who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-who .guest-text { white-space: pre; overflow-wrap: normal; word-break: normal; }
+.tg-line .ln { text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
+.tg-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.tg-line.out-hit { background: var(--accent-soft); }
+.tg-line.tg-note .tg-text { font-style: italic; color: var(--muted); }
+.tg-moment { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); margin: var(--space-1) 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-s); font-size: var(--text-s); }
+@media (max-width: 40rem) {
+  .tg-line { grid-template-columns: 4ch minmax(0, 1fr); }
+  .tg-who { grid-column: 1 / -1; }
+  .tg-same { display: none; }
+}

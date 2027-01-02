@@ -13,6 +13,9 @@
   its seed again without the faults; for an admin, where the server allows it, a command run or a file read in a copy of a trial's machine,
   in the service you choose when it is a Compose project; and
   a page for each target. A part is shown only where the server says that it is there. See `docs/web-ui.md`.
+- Experimental, off by default: the page of a Compose project's trial shows the output of all services in one list, with the events, faults and ends of services and
+  the moments from which other seeds were run between the lines. It says what is certain of that order and what is not. A trial's stored record has the new key `order`, and `GET /api/runs/{id}/trials/{seq}` has
+  `output_order`; older records are shown as before. **Upgrade the server before its workers:** an older server refuses a record with the new key. See `docs/web-ui.md` and `docs/api.md`.
 - A backend says whether every seed of a run starts from one state that is saved before the first of them: `shared_start` in the
   capabilities of `GET /api/targets` and of the MCP `list_targets` tool, `true` for the dhyve backend (experimental, off by default). The
   web UI's "Where the seeds start" goes by it, not by the backend's name, and is left out for a backend without it. See `docs/api.md`.

@@ -155,6 +155,8 @@ export interface TrialDetailResponse extends OutputPart {
   guest: { detail: KeptRecord | null; schedule: ScheduleData | null; events?: TrialEvents; faults?: FaultPlan; /** How services ended; checked where it is read. */ ends?: unknown };
   /** The other services; the output fields above are then the test service's. Absent when there is one program. */
   output_services?: readonly ServiceOutput[];
+  /** In which order the output of all services and the events came, as pairs: a stream and how many of its lines, or -1 and how many events. Absent when the record does not say. */
+  output_order?: readonly number[];
   guest_note: string;
 }
 
@@ -178,12 +180,16 @@ function isProc(v: unknown): boolean {
   return isObject(v) && typeof v.tag === 'string' && Array.isArray(v.threads) && v.threads.every((t) => isObject(t) && typeof t.thread === 'string');
 }
 
+const isOrder = (v: unknown): boolean =>
+  Array.isArray(v) && v.length % 2 === 0 && v.every((n, i) => Number.isSafeInteger(n) && n >= (i % 2 === 0 ? -1 : 1));
+
 /** Checks the parts of a trial response the page reads, so a wrong-shaped body is an error and not a crash. */
 export function isTrialDetail(v: unknown): v is TrialDetailResponse {
   if (!isObject(v) || !isObject(v.trial) || !isObject(v.guest) || !isObject(v.output_omitted_bytes)) return false;
   if (typeof v.trial.seed !== 'string' || typeof v.trial.verdict !== 'string' || !isObject(v.trial.guest)) return false;
   if (!Array.isArray(v.output_streams)) return false;
   if (v.output_services !== undefined && !(Array.isArray(v.output_services) && v.output_services.every(isServiceOutput))) return false;
+  if (v.output_order !== undefined && !isOrder(v.output_order)) return false;
   const { events, faults } = v.guest;
   if (events !== undefined && !isTrialEvents(events)) return false;
   if (faults !== undefined && !isFaultPlan(faults)) return false;

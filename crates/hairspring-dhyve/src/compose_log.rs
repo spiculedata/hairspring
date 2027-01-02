@@ -21,6 +21,7 @@
 use crate::frames::unescape;
 use crate::user_judge::launch_failure_parts;
 use hairspring_core::faults::{Event, EventError, EventKind, EventLog, EventTarget};
+use hairspring_props::limits::EVENT_PREFIX;
 use std::collections::BTreeMap;
 
 const READY: &[u8] = b"HS_READY";
@@ -87,6 +88,18 @@ impl ServiceLog {
     }
 }
 
+/// What stands at a place of the console.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// So many lines of a service's output, more than one only when a frame had a line end in it.
+    Line {
+        service: usize,
+        is_stderr: bool,
+        count: u64,
+    },
+    Event,
+}
+
 /// Which service the start failed on, and what failed: a word and a number of the supervisor's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServiceFailure {
@@ -111,6 +124,10 @@ pub(crate) struct ComposeLog {
     /// Reads the events in their order. One is missing, twice there or back in time, tells of an end that has no line of its own, or of the start
     /// of a service that had ended.
     events: EventLog,
+    /// What came on the console, in its order: lines of output without the SDK's event lines, each at its end, and the events up to the first that
+    /// cannot be read.
+    pub order: Vec<Place>,
+    lost_an_event: bool,
     /// When the first event was, which is the start of the test.
     pub began_ns: Option<u64>,
     pub has_event_gap: bool,
@@ -231,6 +248,13 @@ impl ComposeLog {
     }
 
     fn keep(&mut self, letter: u8, service: usize, line: Vec<u8>) {
+        if letter != b'H' && !line.starts_with(EVENT_PREFIX.as_bytes()) {
+            self.order.push(Place::Line {
+                service,
+                is_stderr: letter == b'E',
+                count: 1 + line.iter().filter(|b| **b == b'\n').count() as u64,
+            });
+        }
         let service = &mut self.services[service];
         let stream = match letter {
             b'H' => return service.check_output.push(line),
@@ -292,8 +316,15 @@ impl ComposeLog {
                 if !is_in_project(target, count) {
                     return None;
                 }
-                match self.events.read(line.as_bytes()) {
-                    Ok(Some(event)) => self.event(&event),
+                let read = self.events.read(line.as_bytes());
+                self.lost_an_event |= read.is_err();
+                match read {
+                    Ok(Some(event)) => {
+                        if !self.lost_an_event {
+                            self.order.push(Place::Event);
+                        }
+                        self.event(&event);
+                    }
                     Ok(None) | Err(EventError::Form) => return None,
                     Err(EventError::Sequence | EventError::Time) => self.has_event_gap = true,
                 }

@@ -5,6 +5,7 @@
 use crate::ingest::are_ends;
 use crate::view::{GuestService, OmittedBytes, ScheduleView, ServiceOutput};
 use hairspring_engine::kept_faults::{KeptEvents, KeptPlan, EVENTS_KEY, FAULTS_KEY};
+use hairspring_engine::kept_order;
 use hairspring_engine::kept_output::ENDS_KEY;
 use hairspring_engine::output_record::{parts, Part, STREAMS};
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub(crate) struct OutputMeta {
     pub ends: Option<Value>,
     pub events: Option<KeptEvents>,
     pub faults: Option<KeptPlan>,
+    pub order: Option<Vec<i64>>,
 }
 
 fn text_field(v: &Value, key: &str) -> Option<String> {
@@ -98,6 +100,7 @@ impl OutputMeta {
             ends: v.get(ENDS_KEY).filter(|e| are_ends(e)).cloned(),
             events: v.get(EVENTS_KEY).and_then(events),
             faults: v.get(FAULTS_KEY).and_then(faults),
+            order: kept_order::of_record(&v),
         }
     }
 }
@@ -105,6 +108,19 @@ impl OutputMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_is_served_when_it_is_of_these_lines_and_left_out_otherwise() {
+        let order = |list: &str| {
+            let record = format!(
+                r#"{{"stdout":"a\nb\n","services":[{{"name":"db","stdout":"x\n"}}],"order":{list}}}"#
+            );
+            OutputMeta::read(record.as_bytes()).order
+        };
+        assert_eq!(order("[0,1,2,1,0,1]"), Some(vec![0, 1, 2, 1, 0, 1]));
+        assert_eq!(order("[0,2]"), None);
+        assert_eq!(OutputMeta::read(br#"{"stdout":"a"}"#).order, None);
+    }
 
     #[test]
     fn how_services_ended_is_read_when_it_is_sound_and_left_out_otherwise() {
