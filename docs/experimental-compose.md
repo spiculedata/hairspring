@@ -278,7 +278,7 @@ export HAIRSPRING_DHYVE_COMPOSE_INITRD=/home/NAME/hs/guest/image/initrd-compose.
 | `pack` | required: the file that `compose pack` wrote |
 | `memory_mib` | the guest's memory, a multiple of 64 from 256 to 3072. The default of 256 is too small for most projects |
 | `branch_limit` | how much one seed may do, counted from the save. Default 4000000000 |
-| `trial_timeout_secs` | how long one seed may take, at most 100, which is also the default |
+| `trial_timeout_secs` | how long one seed may take: 100 by default, and at most 100 unless the machine's operator allows more (see "Trials of more than 100 seconds" in [experimental-dhyve-backend.md](experimental-dhyve-backend.md)) |
 | `ready_timeout_secs` | how long the services may take until all are ready, 1 to 3600. Default 900 |
 | `branch_points` | `true` to run other seeds from a moment of a trial, see below. Default `false` |
 | `faults` | a table: see [Faults between the services](#faults-between-the-services). Default off |

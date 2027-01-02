@@ -14,8 +14,8 @@ use crate::fwcfg::Inputs;
 use crate::image_info::{notice_lines, GuestImage};
 use crate::judge::{judge_trial, Judged};
 use crate::ready_seed::SeedTally;
-use crate::second_go::{once_more_after_wrong_stop, SeedStart};
-use crate::session::{Ended, Session};
+use crate::second_go::{once_more_after_wrong_stop, Asked, SeedStart};
+use crate::session::{so_far, Ended, Session};
 use crate::shape::{LimitFrom, VmShape};
 use crate::trial::TrialRun;
 use crate::trial_record::{with_properties, Evidence, Records};
@@ -25,7 +25,9 @@ use crate::BACKEND_ID;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Progress, RunRequest};
 use hairspring_engine::branch::{same_input, SavedPoint};
-use hairspring_engine::config::{Budget, CheckpointAt, TargetKind, TargetSpec};
+use hairspring_engine::config::{
+    Budget, CheckpointAt, TargetKind, TargetSpec, DHYVE_DEFAULT_TRIAL_SECS,
+};
 use hairspring_engine::no_answer::{with_first_reason, NoAnswer};
 use hairspring_engine::report::{FailureReport, RunOutcome, RunStatus};
 use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FIRST_FAILING_SEEDS};
@@ -34,10 +36,10 @@ use hairspring_engine::verdict::Verdict;
 use hairspring_engine::EngineError;
 use std::time::{Duration, Instant};
 
-/// The longest a trial may run until a log write rate has been measured on a host.
-pub const MAX_TRIAL_SECS: u64 = hairspring_engine::config::DHYVE_MAX_TRIAL_SECS;
 const BUILD: &str = concat!("dhyve-", env!("CARGO_PKG_VERSION"));
 const CANCELLED: &str = "cancelled";
+/// Why a seed has no answer whose trial was ended because the run was.
+const STOPPED: &str = "the run was asked to stop while this seed ran, so it has no answer";
 /// A sweep ends when this many trials in a row fail in the host.
 const MAX_INFRA_IN_A_ROW: u32 = 3;
 
@@ -400,9 +402,11 @@ pub(crate) fn set_up_target(
             spec.kind.name().to_string(),
         )));
     };
-    let timeout_secs = trial_timeout_secs
-        .unwrap_or(MAX_TRIAL_SECS)
-        .min(MAX_TRIAL_SECS);
+    let timeout_secs = trial_timeout_secs.unwrap_or(DHYVE_DEFAULT_TRIAL_SECS);
+    session
+        .host
+        .allows_trials_of(timeout_secs, "the target asks for")
+        .map_err(NotSetUp::Failed)?;
     // The shape is the target's, checked again here; every limit and wait that depends on the memory follows from it.
     let shape = VmShape::of_target(*memory_mib, *branch_limit).map_err(NotSetUp::Failed)?;
     let ready = spec.kind.checkpoint_at() == CheckpointAt::Ready;
@@ -890,11 +894,7 @@ fn run_loop(
                     saved.branch = Some(reached.receipt.clone());
                 }
                 if let Some(ask) = &request.ask {
-                    let going_on = say("running the command from the point");
-                    let answer = match going_on {
-                        true => crate::ask::answer(&reached, ask),
-                        false => Err(NoPoint::Cancelled),
-                    };
+                    let answer = crate::ask::answer(&reached, ask, &mut say);
                     drop(saves);
                     return match answer {
                         Ok(_) if !prepared.record.unchanged() => tally.errored(
@@ -996,16 +996,15 @@ fn run_loop(
                 Ok(inputs) => inputs,
                 Err(e) => return count.tally.errored(e.to_string(), started),
             };
-            let first = match &from_point {
+            let mut cancelled = false;
+            let mut ask = |what: Asked| count.asked(what, progress, &mut cancelled);
+            let first = session.heard(&mut |t| ask(Asked::StillWanted(t)), || match &from_point {
                 Some((p, _)) => p.restore(ordinal32, inputs),
                 None if at_once > 1 => session.restore_alone(&prepared, ordinal32, inputs),
                 None => session.restore_trial(&prepared, ordinal32, inputs),
-            };
-            let mut cancelled = false;
+            });
             let (trial, second_go) =
-                once_more_after_wrong_stop(session, &start, seed, first, || {
-                    count.may_go_again(progress, &mut cancelled)
-                });
+                once_more_after_wrong_stop(session, &start, seed, first, &mut ask);
             if let Some(second) = second_go {
                 began = second.began;
             }
@@ -1067,13 +1066,17 @@ fn count_group(
         Ok(all) => all,
         Err(e) => return count.errored(e.to_string()),
     };
+    let mut cancelled = false;
+    let runs = session.heard(
+        &mut |t| count.asked(Asked::StillWanted(t), progress, &mut cancelled),
+        || session.restore_group(start.prepared, first, &all),
+    );
     let mut left = Uncounted {
         session,
-        runs: session.restore_group(start.prepared, first, &all).into(),
+        runs: runs.into(),
     };
     let group_took = group_began.elapsed();
     let mut stop: Option<Stop> = None;
-    let mut cancelled = false;
     for (at, seed) in seeds.iter().enumerate() {
         let Some(mut run) = left.runs.pop_front() else {
             break;
@@ -1109,16 +1112,22 @@ fn count_group(
                     session.say(format!(
                         "seed {seed} ran out of time beside other seeds; it is run again alone, and only that counts"
                     ));
-                    run = start.again(*seed);
+                    run = session.heard(
+                        &mut |t| count.asked(Asked::StillWanted(t), progress, &mut cancelled),
+                        || start.again(*seed),
+                    );
                 }
             }
             Ok(trial) => began = before(trial.elapsed),
             // An error does not say how long its seed took. It is no more than the group did.
             Err(_) => began = before(group_took),
         }
-        let (run, second_go) = once_more_after_wrong_stop(count.session, start, *seed, run, || {
-            !cancelled && stop.is_none() && count.may_go_again(progress, &mut cancelled)
-        });
+        let mut ask = |what: Asked| match what {
+            Asked::OnceMore if stop.is_some() => false,
+            what => count.asked(what, progress, &mut cancelled),
+        };
+        let (run, second_go) =
+            once_more_after_wrong_stop(count.session, start, *seed, run, &mut ask);
         if let Some(second) = second_go {
             began = second.began;
         }
@@ -1197,18 +1206,22 @@ impl Count<'_> {
         })
     }
 
-    /// Whether a seed whose VM did not stop where it was told to gets its second trial now.
-    /// `cancelled` is set when the run was asked to stop.
-    fn may_go_again(
+    /// Whether a seed whose VM did not stop where it was told to gets its second trial now, or whether the trial that runs is to go
+    /// on. The run's time is no reason to end a trial. `cancelled` is set when the run was asked to stop.
+    fn asked(
         &self,
+        what: Asked,
         progress: &mut dyn FnMut(Progress) -> bool,
         cancelled: &mut bool,
     ) -> bool {
-        if self.time_is_used() {
-            return false;
-        }
-        *cancelled = !self.say_next(progress, ", once more");
-        !*cancelled
+        let how = match what {
+            Asked::OnceMore if *cancelled || self.time_is_used() => return false,
+            Asked::OnceMore => ", once more".to_string(),
+            Asked::StillWanted(elapsed) => so_far(elapsed),
+        };
+        let goes_on = self.say_next(progress, &how);
+        *cancelled |= !goes_on;
+        goes_on
     }
 
     /// The end of the run after its last trial, or for `why`.
@@ -1263,16 +1276,19 @@ impl Count<'_> {
             &trial,
             self.timeout_secs,
         );
-        let judged = match no_second_go {
+        let was_stopped = trial.ended == Ended::Stopped;
+        let judged = match no_second_go.or_else(|| was_stopped.then(|| STOPPED.to_string())) {
             Some(why) => Ok(ran_out_beside_others(why, judged)),
             None => judged,
         };
-        let judged = match self.branched {
+        let judged = match self.branched && !was_stopped {
             // What was printed before the point is the first trial's; a guest that did not take the seed only repeats it.
             true => judged.and_then(|j| took_seed(&trial, seed).map(|()| j)),
             false => judged,
         };
-        if let Some(held) = self.held.as_mut().filter(|_| !self.branched) {
+        // A trial that was stopped says nothing of the save.
+        let tells_of_save = !self.branched && !was_stopped;
+        if let Some(held) = self.held.as_mut().filter(|_| tells_of_save) {
             match &judged {
                 Ok(j) if !j.started => held.failed(),
                 Ok(j) => match j.verdict {

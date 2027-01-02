@@ -22,7 +22,7 @@ use crate::ready_errors::image_has;
 use crate::safe_open::open_regular;
 use crate::second_go::SeedStart;
 use crate::serial::{self, Serial};
-use crate::session::Session;
+use crate::session::{so_far, Session};
 use crate::timeline::{self, Timeline};
 use crate::trial::TrialRun;
 use crate::user_judge::safe_chars;
@@ -161,6 +161,10 @@ pub(crate) enum Way {
     Lines(Vec<PointLine>),
 }
 
+const REPEATING: &str = "repeating the trial";
+const STOPPING: &str = "stopping the trial at the point and saving the machine";
+const CHECKING: &str = "checking that the trial goes on from the save as it did before";
+
 struct RemoveDirs(Vec<PathBuf>);
 
 impl Drop for RemoveDirs {
@@ -206,6 +210,28 @@ impl Walk<'_> {
         }
     }
 
+    /// Does `work`, one run of `session`, and says now and then that `text` still goes on.
+    fn heard<T: Send>(
+        &mut self,
+        session: &Session,
+        text: &str,
+        work: impl FnOnce() -> T + Send,
+    ) -> Result<T, NoPoint> {
+        let mut is_wanted = true;
+        let done = session.heard(
+            &mut |t| {
+                is_wanted = (self.say)(&format!("{text}{}", so_far(t)));
+                is_wanted
+            },
+            work,
+        );
+        if is_wanted {
+            Ok(done)
+        } else {
+            Err(NoPoint::Cancelled)
+        }
+    }
+
     /// Goes to the point: every step's checks, then the save the seeds start from.
     pub(crate) fn reach(mut self) -> Result<(Way, Saves), NoPoint> {
         let first = self.prepared;
@@ -229,9 +255,11 @@ impl Walk<'_> {
             };
             // The repeat, the stop and the run on from it all have the number the trial itself had, so that they equal it.
             let inputs = self.session.inputs_of(step.seed)?.with_look(i as u64);
-            self.go("repeating the trial")?;
+            self.go(REPEATING)?;
             let files = RunFiles::before(&level, &base, run)?;
-            let trial = level.restore_stop_trial(&base, run, inputs, limit)?;
+            let trial = self.heard(&level, REPEATING, || {
+                level.restore_stop_trial(&base, run, inputs, limit)
+            })??;
             run += 1;
             files.drop_memory();
             let whole = self.repeat_of(&level, &trial, step, i > 0)?;
@@ -245,7 +273,7 @@ impl Walk<'_> {
             }
             let branches = console.point(&step.at, start, whole.timeline.end)?;
             line = console.line_before(start + branches);
-            self.go("stopping the trial at the point and saving the machine")?;
+            self.go(STOPPING)?;
             let slot = u8::try_from(i + 1).unwrap_or(u8::MAX);
             let at = StopAt {
                 slot,
@@ -256,7 +284,8 @@ impl Walk<'_> {
                 .extend(level.layout.stop_checkpoint_dir(&base.stamp, slot));
             let stop_files = RunFiles::before(&level, &base, run)?;
             run += 1;
-            let stop = level.stop_slice(&base, inputs, at).map_err(|e| {
+            let stop = self.heard(&level, STOPPING, || level.stop_slice(&base, inputs, at))?;
+            let stop = stop.map_err(|e| {
                 NoPoint::Because(format!("the machine could not be saved at the point: {e}"))
             })?;
             let part = console_of(&level, &stop_files.0)?;
@@ -265,9 +294,11 @@ impl Walk<'_> {
             if next.record.keys.branch_count != at.target {
                 return because("the machine did not stop at the count that was asked for");
             }
-            self.go("checking that the trial goes on from the save as it did before")?;
+            self.go(CHECKING)?;
             let control_files = RunFiles::before(&level, &next, run)?;
-            let control = level.restore_stop_trial(&next, run, inputs, limit)?;
+            let control = self.heard(&level, CHECKING, || {
+                level.restore_stop_trial(&next, run, inputs, limit)
+            })??;
             run += 1;
             control_files.drop_memory();
             // The run is not judged, only compared: a VM that did not stop where it was told to can have printed the same.

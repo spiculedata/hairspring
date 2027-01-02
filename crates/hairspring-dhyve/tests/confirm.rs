@@ -420,7 +420,8 @@ fn a_strict_verify_that_makes_a_start_of_its_own_has_the_second_go_too() {
 
 #[test]
 fn both_goes_have_the_same_branch_limit_and_count_in_the_time() {
-    let rig = known("cf-wrong-limits");
+    let mut rig = known("cf-wrong-limits");
+    rig.host.max_trial_secs = 2 * AMPLE_SECS;
     let spec = user_spec(&rig, 2 * AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, WRONG, FAILS]);

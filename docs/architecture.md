@@ -106,7 +106,7 @@ Each backend states, through the `Backend` trait, who it is and what it has:
   than with another says so for each kind (`capabilities_for`), and that is what a target's listing has. Whether it is switched on for the target is not part of it.
 - **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
   states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
-  experimental dhyve backend states them.
+  experimental dhyve backend states them. Its `max_trial_seconds` is what the machine that answers allows (100, or `HAIRSPRING_DHYVE_MAX_TRIAL_SECS`).
 
 | Backend | `replay` | `confirm` | `shrink` | `strict_verify` | `snapshot_branch` | `fault_injection` | `multi_process` | `shared_start` | `max_parallelism` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -557,7 +557,7 @@ and rows, so migrating rewrites no existing row). A failure with no row has neve
 The pipeline runs where the engine is: the CLI's own process, or the server's embedded engine. It is bounded (at most ten
 reruns, each limited by the target's trial timeout, and a wall budget of at most ten minutes) and cancellable: the engine
 stops between runs (the replay and each skid retry included) and records what did not run as skipped, for a caller that
-uses the progress callback. Ctrl-C on the CLI cancels it the same way and kills the processes still in the Hermit
+uses the progress callback. The experimental dhyve backend also ends the run in progress, and does not count it. Ctrl-C on the CLI cancels it the same way and kills the processes still in the Hermit
 process group of the run in progress (a child that calls `setsid` escapes; see the Ctrl-C item under Job lifecycle,
 above). The confirmation stored is the partial one: the check that was running and the ones after it are recorded as
 skipped, so it never changes an earlier finding. A remote worker does not run confirmations yet.
@@ -573,7 +573,7 @@ answers `202` and the work goes on on the blocking pool, holding its slot until 
 replay slots. Results go through `Service::confirm_failure`, the call the CLI makes, so they are recorded by this
 process as a trusted runner and read back by the same ladder and claim gate. The running flag is in memory
 (`GET /api/failures/{id}/confirm`); a restart loses it and nothing else. The server stopping ends a confirmation
-between checks through the progress callback, with the rest stored as skipped; Ctrl-C or SIGTERM on `hairspring serve` sets that
+between checks (with the experimental dhyve backend, also during a run) through the progress callback, with the rest stored as skipped; Ctrl-C or SIGTERM on `hairspring serve` sets that
 flag first, before the server waits for the work in progress. `Service::confirm_failure`, which every path calls (the server, `hairspring confirm` by failure id or run id, and `test --confirm`),
 decodes the stored bundle first and refuses a failure whose bundle names a different target than the failure (or cannot be read), because the engine
 reruns the bundle's target; `check_confirmable` shares the check so the server answers 400 before taking a slot, and

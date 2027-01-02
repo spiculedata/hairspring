@@ -1,6 +1,8 @@
 //! Where the pinned programs and the state directory are on this host, and the limits the run path works within.
+use crate::session::TICK_EVERY;
 use crate::shape::VmShape;
 use crate::vmname::Stamp;
+use hairspring_engine::config::{DHYVE_DEFAULT_TRIAL_SECS, DHYVE_MAX_TRIAL_SECS};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -36,6 +38,9 @@ pub const MAX_KEEP_SAVES: u32 = 16;
 pub const ENV_SEEDS_AT_ONCE: &str = "HAIRSPRING_DHYVE_SEEDS_AT_ONCE";
 /// One VM for each core that a VM may be given: two guests never share a core, and core 0 is left to the host.
 pub const MAX_SEEDS_AT_ONCE: u32 = ALLOWED_CORES.len() as u32;
+/// The longest trial a target may ask for on this machine, in seconds: [`DHYVE_DEFAULT_TRIAL_SECS`] to [`DHYVE_MAX_TRIAL_SECS`].
+/// Not set: the former. A hung program holds the machine for as long, so it is for the machine's operator to say, not for a target.
+pub const ENV_MAX_TRIAL_SECS: &str = "HAIRSPRING_DHYVE_MAX_TRIAL_SECS";
 pub const ENV_PIN_BHYVE: &str = "HAIRSPRING_DHYVE_PIN_BHYVE";
 pub const ENV_PIN_BHYVECTL: &str = "HAIRSPRING_DHYVE_PIN_BHYVECTL";
 pub const ENV_PIN_LIB: &str = "HAIRSPRING_DHYVE_PIN_LIB";
@@ -102,6 +107,8 @@ pub struct HostConfig {
     pub keep_saves: u32,
     /// How many seeds run at once; 1, the default, is one after another.
     pub seeds_at_once: u32,
+    /// The longest trial a target may ask for on this machine, in seconds.
+    pub max_trial_secs: u64,
 }
 
 /// A required setting that is missing.
@@ -173,6 +180,7 @@ impl HostConfig {
             shape: VmShape::default(),
             keep_saves: 0,
             seeds_at_once: 1,
+            max_trial_secs: DHYVE_DEFAULT_TRIAL_SECS,
         }
     }
 
@@ -186,6 +194,18 @@ impl HostConfig {
     /// The same settings for a VM of `shape`.
     pub fn with_shape(self, shape: VmShape) -> HostConfig {
         HostConfig { shape, ..self }
+    }
+
+    /// Refuses trials of `secs` seconds when this machine's operator has not allowed them. A longer limit is never cut short instead: a
+    /// trial that ends sooner than was asked for would be taken for one that hangs. `whose` says who wants them.
+    pub(crate) fn allows_trials_of(&self, secs: u64, whose: &str) -> Result<(), String> {
+        if secs <= self.max_trial_secs {
+            return Ok(());
+        }
+        Err(format!(
+            "{whose} trials of up to {secs} seconds (`trial_timeout_secs`), and this machine allows at most {}; nothing was run. The machine's operator can allow up to {DHYVE_MAX_TRIAL_SECS} with {ENV_MAX_TRIAL_SECS}",
+            self.max_trial_secs
+        ))
     }
 
     /// Reads the settings from the environment. The six paths have no default.
@@ -256,6 +276,7 @@ impl HostConfig {
                 .filter(|n| (1..=MAX_SEEDS_AT_ONCE).contains(n))
                 .ok_or(MissingSetting(ENV_SEEDS_AT_ONCE))?;
         }
+        host.max_trial_secs = max_trial_secs_of(text(ENV_MAX_TRIAL_SECS))?;
         host.pins = Pins {
             bhyve: text(ENV_PIN_BHYVE),
             bhyvectl: text(ENV_PIN_BHYVECTL),
@@ -263,6 +284,28 @@ impl HostConfig {
         };
         Ok(host)
     }
+}
+
+/// The setting as it was written, or the default when there is none.
+fn max_trial_secs_of(text: Option<String>) -> Result<u64, MissingSetting> {
+    let Some(text) = text else {
+        return Ok(DHYVE_DEFAULT_TRIAL_SECS);
+    };
+    text.parse()
+        .ok()
+        .filter(|secs| (DHYVE_DEFAULT_TRIAL_SECS..=DHYVE_MAX_TRIAL_SECS).contains(secs))
+        .ok_or(MissingSetting(ENV_MAX_TRIAL_SECS))
+}
+
+/// What this machine allows, for a listing: read without the other settings, which a machine that runs nothing does not have. A
+/// value that no run would accept allows nothing more than the default.
+pub(crate) fn max_trial_secs_from_env() -> u64 {
+    max_trial_secs_of(
+        std::env::var(ENV_MAX_TRIAL_SECS)
+            .ok()
+            .filter(|v| !v.is_empty()),
+    )
+    .unwrap_or(DHYVE_DEFAULT_TRIAL_SECS)
 }
 
 /// The waits and bounds of the run path. Tests use shorter ones; [`Timings::standard`] is what a host session uses.
@@ -287,6 +330,8 @@ pub struct Timings {
     pub kill_grace: Duration,
     /// How often the log sizes and the VM are looked at.
     pub watch_every: Duration,
+    /// How often whoever asked for the trial that is running is told that it still runs, and asked whether to go on.
+    pub listen_every: Duration,
     /// How long a second run waits for the host.
     pub lock_wait: Duration,
     /// The longest a helper command (destroy, free space) may take.
@@ -304,9 +349,10 @@ impl Timings {
             resume_limit: Duration::from_secs(10),
             resume_poll: Duration::from_millis(100),
             shutdown_delay: Duration::from_secs(2),
-            trial_cap: Duration::from_secs(100),
+            trial_cap: Duration::from_secs(DHYVE_DEFAULT_TRIAL_SECS),
             kill_grace: Duration::from_secs(5),
             watch_every: Duration::from_millis(500),
+            listen_every: TICK_EVERY,
             lock_wait: Duration::from_secs(60),
             helper_cap: Duration::from_secs(60),
         }
@@ -344,6 +390,7 @@ impl Timings {
             trial_cap: Duration::from_secs(10),
             kill_grace: Duration::from_millis(500),
             watch_every: Duration::from_millis(20),
+            listen_every: TICK_EVERY,
             lock_wait: Duration::from_millis(300),
             helper_cap: Duration::from_secs(10),
         }
@@ -390,6 +437,24 @@ mod tests {
             let err = HostConfig::from_lookup(lookup_of(&rest)).unwrap_err();
             assert_eq!(err, SettingError::Missing(MissingSetting(name)));
             assert!(err.to_string().contains(name));
+        }
+    }
+
+    #[test]
+    fn the_operator_may_allow_trials_of_100_to_600_seconds_and_nothing_else() {
+        let with = |value: &str| {
+            let mut pairs = ALL.to_vec();
+            pairs.push((ENV_MAX_TRIAL_SECS, value));
+            HostConfig::from_lookup(lookup_of(&pairs)).map(|h| h.max_trial_secs)
+        };
+        let unset = HostConfig::from_lookup(lookup_of(&ALL)).unwrap();
+        assert_eq!(unset.max_trial_secs, 100);
+        for secs in [100, 101, 600] {
+            assert_eq!(with(&secs.to_string()), Ok(secs));
+        }
+        for bad in ["99", "0", "601", "-1", "5m", "100.5"] {
+            let refused = SettingError::Missing(MissingSetting(ENV_MAX_TRIAL_SECS));
+            assert_eq!(with(bad), Err(refused), "{bad}");
         }
     }
 

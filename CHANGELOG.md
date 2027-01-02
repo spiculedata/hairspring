@@ -8,6 +8,11 @@
 
 ### Added
 
+- Experimental, off by default: the operator of a FreeBSD machine can allow trials of up to 600 seconds on the dhyve backend with
+  `HAIRSPRING_DHYVE_MAX_TRIAL_SECS`, and a target then asks for them with `trial_timeout_secs`. The default stays 100. More than the machine allows is
+  refused before anything starts, also by `replay` and `confirm` of a finding that had a longer limit, which was cut to 100 before. A cancel
+  or Ctrl-C now ends a dhyve trial that is running, within seconds, instead of waiting for its end; that seed counts as inconclusive. See
+  "Trials of more than 100 seconds" in `docs/experimental-dhyve-backend.md`.
 - Experimental, off by default: `hairspring compose pack` names the largest parts of what it packed, and when the files don't fit, what
   was read before there was no more room. A Compose file that reserves memory or cores (`deploy.resources.reservations`) is no longer
   refused: they have no effect, and `compose check` says so. A reserved device is still refused. `docs/experimental-compose.md` says at its

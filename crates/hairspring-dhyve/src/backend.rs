@@ -148,7 +148,13 @@ impl Backend for DhyveBackend {
     fn limits(&self) -> BackendLimits {
         BackendLimits {
             max_parallelism: Some(MAX_PARALLELISM),
-            max_trial_seconds: Some(crate::run::MAX_TRIAL_SECS),
+            max_trial_seconds: Some(
+                self.settings
+                    .as_ref()
+                    .map_or_else(crate::host::max_trial_secs_from_env, |settings| {
+                        settings.host.max_trial_secs
+                    }),
+            ),
             default_confirm_seconds: Some(DEFAULT_CONFIRM_SECS),
             max_confirm_seconds: Some(MAX_CONFIRM_SECS),
         }

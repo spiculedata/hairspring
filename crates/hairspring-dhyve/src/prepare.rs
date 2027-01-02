@@ -463,7 +463,7 @@ impl Session {
     ) -> Result<(), InfraError> {
         match ended {
             Ended::Breach(_) => return Err(InfraError::bare(InfraKind::LogBound)),
-            Ended::Cap => {
+            Ended::Cap | Ended::Stopped => {
                 if !report.connected {
                     return Err(connect_failure(exit));
                 }

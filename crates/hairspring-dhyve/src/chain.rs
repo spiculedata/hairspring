@@ -152,8 +152,8 @@ fn classify(
     match ended {
         Ended::Breach(_) => return Some(ChainEnd::OtherInfra),
         // The shutdown was sent and the VM did not go: that is the VM's own end, not the cap.
-        Ended::Cap if shut_down => return Some(ChainEnd::ShutdownFailed),
-        Ended::Cap => return Some(ChainEnd::of_cap(saving)),
+        Ended::Cap | Ended::Stopped if shut_down => return Some(ChainEnd::ShutdownFailed),
+        Ended::Cap | Ended::Stopped => return Some(ChainEnd::of_cap(saving)),
         Ended::Exited(_) | Ended::EndpointFailed | Ended::LaunchFailed | Ended::BeganEarly => {}
     }
     if refused {
@@ -367,8 +367,12 @@ impl Session {
         if !prepared.record.unchanged() {
             return Err(ChainError::of(ChainEnd::C1ChangedInSlice));
         }
-        self.check_space(spawner, &self.bounds, dir_bytes(&prepared.record.dir))
-            .map_err(ChainError::infra)?;
+        self.check_space(
+            spawner,
+            &self.trial_bounds(),
+            dir_bytes(&prepared.record.dir),
+        )
+        .map_err(ChainError::infra)?;
         let fwcfg = inputs
             .write(&run.fwcfg_dir)
             .map_err(|e| ChainError::infra(inputs_error(e)))?;
@@ -421,9 +425,10 @@ impl Session {
         let mut guard = self
             .start_guarded(spawner.clone(), name.clone(), &args, &run, director)
             .map_err(ChainError::infra)?;
+        let bounds = self.trial_bounds();
         let watch = Watch {
             cap: self.chain.cap,
-            bounds: &self.bounds,
+            bounds: &bounds,
             run_log: &run.run_log,
             uart_log: &run.uart_log,
             every: self.timings.watch_every,

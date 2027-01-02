@@ -45,6 +45,10 @@ impl Steps {
         }
         let end = match ran.seen {
             Seen::Ended(end) => end,
+            Seen::Stopped(stop) => {
+                self.stopped = Some(stop);
+                return Tried::Stop;
+            }
             Seen::NoAnswer(why) => {
                 self.without_answer += 1;
                 self.no_answer.get_or_insert(why);
@@ -139,7 +143,9 @@ impl<'c> Checks<'c> {
                 let ran = start.run_with(case.seed, Some(plan.with_only(fewer)), pace);
                 let recorded = |end: &Ending| case.recorded.mismatch(end).map(|m| m.text());
                 let tried = steps.take(ran, recorded);
-                pace.ran(&format!("needed faults {runs} of at most {most}"));
+                if steps.stopped.is_none() {
+                    pace.ran(&format!("needed faults {runs} of at most {most}"));
+                }
                 tried
             });
             (found, is)

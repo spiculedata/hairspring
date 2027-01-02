@@ -16,7 +16,8 @@ use crate::start_order::{start_order, StartOrder};
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -41,6 +42,24 @@ pub enum Ended {
     LaunchFailed,
     /// The guest of a start from power-on began before the machine was set up, so the start is of no use.
     BeganEarly,
+    /// Whoever asked for the run wants no more of it (see [`Session::heard`]), so nothing is known of how it would have ended.
+    Stopped,
+}
+
+/// What a wait for a trial adds to the name of what is waited for.
+pub(crate) fn so_far(elapsed: Duration) -> String {
+    format!(": {} s so far", elapsed.as_secs())
+}
+
+/// Sets `stop` when a panic goes past it, so that nobody waits for a trial that nobody will look at.
+struct StopOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 /// Whether the console log holds the launcher's failure line. The guest prints it and then does not always end the VM, so
@@ -131,6 +150,8 @@ pub struct Session {
     pub(crate) warnings: Arc<Mutex<Vec<String>>>,
     /// Plain lines the session has said (see `say`).
     pub(crate) notices: Arc<Mutex<Vec<String>>>,
+    /// Set once nothing more is wanted of this session: every wait for a VM ends then. Shared by every copy of the session.
+    pub(crate) stop: Arc<AtomicBool>,
     /// The build of Hairspring this session runs in, for the run's input id.
     pub(crate) build: String,
     #[cfg(feature = "fake-vmm")]
@@ -185,6 +206,7 @@ impl Session {
             chain: crate::chain::ChainTimings::default(),
             warnings: Arc::new(Mutex::new(Vec::new())),
             notices: Arc::new(Mutex::new(Vec::new())),
+            stop: Arc::new(AtomicBool::new(false)),
             build: concat!("dhyve-", env!("CARGO_PKG_VERSION")).to_string(),
             #[cfg(feature = "fake-vmm")]
             panic_in_wait: false,
@@ -433,6 +455,43 @@ impl Session {
             .map_or(self.bounds, |secs| self.bounds.for_ready(secs))
     }
 
+    /// The bounds of a trial: the log's room is for the time a trial may take, by the rule of a prepare that waits for `ready`.
+    pub(crate) fn trial_bounds(&self) -> Bounds {
+        let secs = self.timings.trial_cap.as_secs_f64().ceil() as u64;
+        self.bounds.for_ready(secs)
+    }
+
+    /// Does `work`, which waits for trials of this session, and asks `is_wanted` now and then whether to go on, with the time it has
+    /// taken so far. After a `false` it is not asked again: the trials that run are ended ([`Ended::Stopped`]), and so is any that is
+    /// started later. What `work` gives is given back all the same, because a trial may have ended by itself just before.
+    pub(crate) fn heard<T: Send>(
+        &self,
+        is_wanted: &mut dyn FnMut(Duration) -> bool,
+        work: impl FnOnce() -> T + Send,
+    ) -> T {
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            let _stop = StopOnPanic(&self.stop);
+            let (working, done) = channel::<()>();
+            let worker = scope.spawn(move || {
+                // Dropped at its end, however it ends.
+                let _working = working;
+                work()
+            });
+            let mut go_on = true;
+            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(self.timings.listen_every)
+            {
+                if go_on && !is_wanted(started.elapsed()) {
+                    go_on = false;
+                    self.stop.store(true, Ordering::SeqCst);
+                }
+            }
+            worker
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+
     /// Checks there is room for the logs that `bounds` allow and a restore.
     pub(crate) fn check_space(
         &self,
@@ -471,6 +530,9 @@ impl Session {
                 Ok(Some(status)) => return Ended::Exited(status.code()),
                 Ok(None) => {}
                 Err(_) => return Ended::Exited(None),
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                return Ended::Stopped;
             }
             if started.elapsed() >= w.cap {
                 return Ended::Cap;
@@ -709,6 +771,39 @@ mod shape_tests {
             "/w/initrd".into(),
         );
         Session::new(host, Timings::standard(), Bounds::interim())
+    }
+
+    #[test]
+    fn a_caller_that_panics_while_it_is_asked_ends_the_work_and_the_panic_goes_on() {
+        let mut session = session();
+        session.timings.listen_every = Duration::from_millis(5);
+        let stop = session.stop.clone();
+        let heard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            session.heard(&mut |_| panic!("asked"), || {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        }));
+        assert_eq!(heard.unwrap_err().downcast_ref::<&str>(), Some(&"asked"));
+    }
+
+    #[test]
+    fn what_the_work_gives_is_kept_also_when_it_is_no_longer_wanted() {
+        let mut session = session();
+        session.timings.listen_every = Duration::from_millis(5);
+        let mut asked = 0;
+        let given = session.heard(
+            &mut |_| {
+                asked += 1;
+                false
+            },
+            || {
+                std::thread::sleep(Duration::from_millis(100));
+                7
+            },
+        );
+        assert_eq!((given, asked), (7, 1), "it is asked once after a no");
     }
 
     #[test]

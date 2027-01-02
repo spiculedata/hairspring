@@ -238,7 +238,7 @@ it.
 - **At most one at a time per failure, and at most N at once.** A second request for a failure that already has
   one running is `409`; a request when all N are running is `429` with `Retry-After`. Nothing is queued. A
   confirmation keeps its slot until it ends, even if the client goes away. Stopping `hairspring serve` with Ctrl-C
-  or SIGTERM (what systemd sends) ends a confirmation between checks. The run in progress finishes. If it was a rerun
+  or SIGTERM (what systemd sends) ends a confirmation between checks. The run in progress finishes (one of the experimental dhyve backend is ended and not counted). If it was a rerun
   that matched, that check is stored inconclusive (stopped: cancelled) with the runs that did match; if it was a replay
   that reproduced, it is stored pass, and the confirmation counts as finished (that is correct evidence); if it did not
   match or reproduce (for example the stop also killed the Hermit process, as systemd's default

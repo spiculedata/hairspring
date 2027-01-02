@@ -27,8 +27,8 @@ pub enum Breach {
 }
 
 impl Bounds {
-    /// Until a write rate has been measured on a host: 256 MiB for `run.log` (with the trial cut at 100 seconds, which
-    /// keeps the two in step) and 16 MiB for the serial log, and at least 2 GiB free.
+    /// Until a write rate has been measured on a host: 256 MiB for `run.log` (for a trial of up to 150 seconds; a
+    /// longer one gets more, see [`Bounds::for_ready`]) and 16 MiB for the serial log, and at least 2 GiB free.
     pub fn interim() -> Bounds {
         Bounds {
             run_log_bytes: 256 * MIB,

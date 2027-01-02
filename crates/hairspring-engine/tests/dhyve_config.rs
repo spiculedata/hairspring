@@ -73,19 +73,21 @@ fn keys_only_hermit_reads_are_refused_for_a_dhyve_target() {
         "pass_env = true",
         "hang_is_violation = true",
         "hang_is_violation = false",
-        "trial_timeout_secs = 101",
+        "trial_timeout_secs = 601",
     ] {
         let text = format!("{DHYVE}{extra}\n");
         let message = refused(&text);
         assert!(message.contains("`p`"), "{extra}: {message}");
         assert!(
-            !message.contains("101"),
+            !message.contains("601"),
             "the value is not repeated: {message}"
         );
     }
     for fine in [
         "parallelism = 1",
         "trial_timeout_secs = 100",
+        "trial_timeout_secs = 101",
+        "trial_timeout_secs = 600",
         "trial_timeout_secs = 5",
     ] {
         parse(&format!("{DHYVE}{fine}\n")).unwrap_or_else(|e| panic!("{fine}: {e}"));

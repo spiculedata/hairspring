@@ -211,7 +211,11 @@ impl Session {
             self.room_for(1, &spawner, &prepared.record.dir)
                 .inspect_err(|_| self.clean_run(&run, false))?;
         } else {
-            self.check_space(&spawner, &self.bounds, dir_bytes(&prepared.record.dir))?;
+            self.check_space(
+                &spawner,
+                &self.trial_bounds(),
+                dir_bytes(&prepared.record.dir),
+            )?;
         }
         let running = self.start_restore(prepared, spawner, stamp, name, inputs, limit, started)?;
         // A VM that will not end is an error, and nobody removes its files later: its logs are left, the copy of its memory is not.
@@ -341,9 +345,10 @@ impl Session {
 
     /// Waits for a started restore to end, or ends it, and says what happened.
     pub(crate) fn see_out(&self, mut running: Running<'_>) -> Result<Collected, InfraError> {
+        let bounds = self.trial_bounds();
         let watch = Watch {
             cap: self.timings.trial_cap,
-            bounds: &self.bounds,
+            bounds: &bounds,
             run_log: &running.run.run_log,
             uart_log: &running.run.uart_log,
             every: self.timings.watch_every,

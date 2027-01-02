@@ -61,9 +61,12 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   then killed, and destroyed once more; a VM that will not go is an error, not a wait. If Hairspring returns, errors or panics, it
   ends the VM, its starting process and its control socket first. If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine
   loses power) nothing can clean up, and a VM may be left running: see "Running without root" on the user page for how to find and remove it.
+- **A stop is heard while a trial runs.** The thread that was asked for the run waits beside the one that waits for the VM, and asks every five
+  seconds whether the trial is still wanted (`Session::heard`). After a no, every VM of the session is ended as at its time limit, and one that is
+  started later ends at once.
 - **Bounded logs.** The size of the VM's log and of the serial log is looked at while a trial runs. A trial that passes a
   bound is ended. Until a write rate has been measured on a host the bounds are 256 MiB and 16 MiB, a trial is cut off
-  after 100 seconds at most, and at least 2 GiB must be free under the state directory. A prepare in ready mode may write 256 MiB of `run.log` for every 150 seconds of `ready_timeout_secs` started (`Bounds::for_ready`): on the one machine measured, a server that only waited wrote 256 MiB in 291 seconds. The last megabyte of a log is
+  after 100 seconds unless the operator allows more (`HAIRSPRING_DHYVE_MAX_TRIAL_SECS`, at most 600, experimental; the log may then have 256 MiB for every 150 seconds started, `Session::trial_bounds`), and at least 2 GiB must be free under the state directory. A prepare in ready mode may write 256 MiB of `run.log` for every 150 seconds of `ready_timeout_secs` started (`Bounds::for_ready`): on the one machine measured, a server that only waited wrote 256 MiB in 291 seconds. The last megabyte of a log is
   kept after an error or a finding; a session that keeps everything keeps every log and input file in full.
 - **A VM that stops again after it was resumed** is reported as that, and the kind of the stop is recorded. It is an error
   of the host and never taken for the branch limit.

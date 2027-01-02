@@ -5,7 +5,7 @@ use crate::fwcfg::Inputs;
 use crate::prepare::Prepared;
 use crate::session::Session;
 use crate::trial::TrialRun;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Where the seeds of a run start: the run's save, or the point of a branch.
 pub(crate) struct SeedStart<'a> {
@@ -31,6 +31,14 @@ impl SeedStart<'_> {
     }
 }
 
+/// What the caller is asked while a seed has its goes. `false` means that the run is to stop, or to the first also that no time is left.
+pub(crate) enum Asked {
+    /// Whether the seed may be run once more.
+    OnceMore,
+    /// Whether the trial that has run for so long is still wanted.
+    StillWanted(Duration),
+}
+
 /// That a seed had a second go.
 pub(crate) struct SecondGo {
     /// When it began.
@@ -39,15 +47,15 @@ pub(crate) struct SecondGo {
     pub said: String,
 }
 
-/// Gives back `first` when it may be used. When its VM did not stop where it was told to, the seed is run once more if `may_go`
+/// Gives back `first` when it may be used. When its VM did not stop where it was told to, the seed is run once more if `ask`
 /// says so, from the same `start`, and only that trial is given back: of the first, only its logs are kept. A session whose stamp is
-/// given has no name for a second go, so `may_go` is not asked.
+/// given has no name for a second go, so `ask` is not asked.
 pub(crate) fn once_more_after_wrong_stop(
     session: &Session,
     start: &SeedStart,
     seed: u64,
     first: Result<TrialRun, InfraError>,
-    may_go: impl FnOnce() -> bool,
+    ask: &mut dyn FnMut(Asked) -> bool,
 ) -> (Result<TrialRun, InfraError>, Option<SecondGo>) {
     let trial = match first {
         Ok(trial) => trial,
@@ -56,13 +64,13 @@ pub(crate) fn once_more_after_wrong_stop(
     let Some(why) = trial.wrong_stop.clone() else {
         return (Ok(trial), None);
     };
-    if session.host.session_stamp.is_some() || !may_go() {
+    if session.host.session_stamp.is_some() || !ask(Asked::OnceMore) {
         return (Ok(trial), None);
     }
     let began = Instant::now();
     session.clean_trial(&trial, true);
     let said = format!("seed {seed}: {why}. It is run once more, and only that counts");
     session.say(said.clone());
-    let second = start.again(seed);
+    let second = session.heard(&mut |t| ask(Asked::StillWanted(t)), || start.again(seed));
     (second, Some(SecondGo { began, said }))
 }
