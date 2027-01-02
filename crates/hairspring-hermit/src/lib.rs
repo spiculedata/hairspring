@@ -32,6 +32,8 @@ mod replay_environment;
 mod replay_environment_table_tests;
 mod safe_open;
 mod schedule_set;
+#[cfg(all(test, target_os = "macos"))]
+mod spawn_tests;
 #[cfg(test)]
 mod stream_fuzz_tests;
 mod summary;

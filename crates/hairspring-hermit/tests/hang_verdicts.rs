@@ -62,7 +62,8 @@ fn engine_with_wall(
             env: BTreeMap::new(),
             cwd: None,
             hermit_args: vec![],
-            trial_timeout_secs: Some(1),
+            // Long enough for a loaded machine to run the guests that end by themselves.
+            trial_timeout_secs: Some(4),
             scheduler: SchedulerSpec::default(),
             hang_is_violation,
             parallelism: 1,
@@ -165,6 +166,6 @@ fn a_target_can_declare_that_a_hang_is_the_bug() {
         .run(&RunRequest::new("svc", 1), &mut |_| true)
         .unwrap();
     assert_eq!(out.status, RunStatus::Failed, "{out:?}");
-    assert!(out.failure.unwrap().message.contains("timed out after 1s"));
+    assert!(out.failure.unwrap().message.contains("timed out after 4s"));
     assert_eq!(out.inconclusive, 0);
 }

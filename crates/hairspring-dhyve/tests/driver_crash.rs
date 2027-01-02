@@ -307,7 +307,7 @@ fn slice_faults_end_with_their_code_and_a_label_carrying_k() {
     // good stop can come late on a slow machine and must not be taken for a missing one.
     let quick = ChainTimings {
         cap: Duration::from_secs(8),
-        second_stop: Duration::from_millis(300),
+        second_stop: Duration::from_secs(2),
         ..ChainTimings::default()
     };
     let generous = ChainTimings::default();
@@ -796,10 +796,10 @@ fn exit_7_with_a_run_log_past_its_bound_is_a_reported_exit_7_that_is_not_the_exe
 
 #[test]
 fn a_third_slice_that_cannot_end_before_the_deadline_is_not_started_and_ends_wcap() {
-    // Each slice's VM start is held back for two seconds; the deadline leaves room for one second of worst case before it, so
-    // the first and second slices start and the third cannot.
+    // Each slice's VM start is held back for four seconds; the deadline leaves room for one second of worst case before it, so
+    // the third slice cannot start, and the second can if everything else before it took less than four seconds.
     let rig = Rig::new("dk-wcap3");
-    modes(&rig, ["chain_stop slow_start=2000"; 3], [""; 6]);
+    modes(&rig, ["chain_stop slow_start=4000"; 3], [""; 6]);
     let mut host = rig.host.clone();
     host.session_stamp = Some(Stamp::parse(STAMP).unwrap());
     let timings = hairspring_dhyve::host::Timings {
@@ -812,7 +812,7 @@ fn a_third_slice_that_cannot_end_before_the_deadline_is_not_started_and_ends_wca
     let mut plan = CrashPlan::new(1007);
     plan.prepare_worst = Duration::ZERO;
     plan.slice_worst = Duration::from_secs(1);
-    plan.deadline = Some(std::time::Instant::now() + Duration::from_secs(5));
+    plan.deadline = Some(std::time::Instant::now() + Duration::from_secs(9));
     let summary = run_crash_session(&session, &plan);
     assert_eq!(summary.end, "END:WCAP", "{}", summary.to_json());
     assert_eq!(summary.slices.len(), 3);

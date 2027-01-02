@@ -2,7 +2,7 @@
 //! the fake VM programs: the way to that moment is gone again and checked before the seed runs, and whatever is not as it was
 //! gives no answer, never "fixed".
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::backend::{Backend, ReplayOptions, RunRequest};
@@ -48,7 +48,7 @@ fn rig(name: &str) -> Rig {
 }
 
 fn spec(rig: &Rig) -> TargetSpec {
-    let mut spec = user_spec(rig, 5);
+    let mut spec = user_spec(rig, AMPLE_SECS);
     if let TargetKind::Process {
         checkpoint_at,
         branch_points,

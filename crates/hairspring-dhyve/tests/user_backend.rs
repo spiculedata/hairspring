@@ -1,7 +1,7 @@
 //! A run of a user's program through the backend, against the fake VM programs: the image it builds, what it refuses
 //! before any VM starts, and how it ends.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS, HANG_CAP, HANG_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::environment::sha256_file;
 use hairspring_dhyve::host::Timings;
@@ -11,7 +11,6 @@ use hairspring_engine::backend::{Backend, RunRequest};
 use hairspring_engine::config::{Budget, TargetKind};
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
-use std::time::Duration;
 
 const BANNED: [&str; 8] = [
     "deterministic",
@@ -44,7 +43,7 @@ fn run_with(
 }
 
 fn run(rig: &Rig, trials: u64) -> RunOutcome {
-    run_with(rig, trials, quick(), user_spec(rig, 2))
+    run_with(rig, trials, quick(), user_spec(rig, AMPLE_SECS))
 }
 
 fn plain(text: &str) {
@@ -184,7 +183,7 @@ fn using_up_the_branch_limit_ends_that_trial_as_inconclusive_and_the_next_trial_
     let rig = Rig::new("ub-limit");
     rig.modes(&["user", "limit_log", ""]);
     // Neither trial hangs, so the cap is only a backstop: the default, not a short one a loaded machine could pass.
-    let out = run_with(&rig, 2, quick(), user_spec(&rig, 1));
+    let out = run_with(&rig, 2, quick(), user_spec(&rig, AMPLE_SECS));
     assert_eq!(out.status, RunStatus::Inconclusive, "{:?}", out.error);
     assert_eq!(out.no_answer.map(|n| (n.ran, n.unusable)), Some((2, 1)));
     assert_eq!((out.trials, out.inconclusive), (2, 1));
@@ -215,7 +214,7 @@ fn a_cpu_that_cannot_trap_the_random_number_instruction_ends_the_run_before_any_
 fn a_root_filesystem_that_cannot_be_used_is_refused_before_any_vm_starts() {
     let rig = Rig::new("ub-badroot");
     rig.modes(&["user"]);
-    let mut spec = user_spec(&rig, 2);
+    let mut spec = user_spec(&rig, AMPLE_SECS);
     if let TargetKind::Process { rootfs, .. } = &mut spec.kind {
         *rootfs = Some(rig.root.join("missing").display().to_string());
     }
@@ -237,7 +236,7 @@ fn a_root_filesystem_that_cannot_be_used_is_refused_before_any_vm_starts() {
 #[test]
 fn a_command_with_a_nul_byte_is_refused_before_any_vm_starts() {
     let rig = Rig::new("ub-nul");
-    let mut spec = user_spec(&rig, 2);
+    let mut spec = user_spec(&rig, AMPLE_SECS);
     if let TargetKind::Process { command, .. } = &mut spec.kind {
         command.push("a\0b".into());
     }
@@ -274,7 +273,7 @@ fn a_run_with_a_slow_prepare_and_the_default_wall_budget_still_runs_its_trials()
     };
     let out = DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
         .run(
-            &user_spec(&rig, 2),
+            &user_spec(&rig, AMPLE_SECS),
             &RunRequest::new("demo", 100),
             Budget {
                 wall_secs: 1,
@@ -421,7 +420,7 @@ fn the_start_of_a_run_says_the_input_and_it_is_the_one_in_the_finding() {
     rig.modes(&["user", "", "exit=3"]);
     let backend =
         hairspring_dhyve::DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds());
-    let spec = user_spec(&rig, 3);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let out = hairspring_engine::backend::Backend::run(
         &backend,
         &spec,
@@ -471,7 +470,7 @@ fn sweep_with(
     progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
 ) -> RunOutcome {
     let timings = Timings {
-        trial_cap: Duration::from_millis(900),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     sweep_timed(rig, timings, first, trials, progress)
@@ -486,7 +485,7 @@ fn sweep_timed(
 ) -> RunOutcome {
     hairspring_engine::judged::checked(|sink| {
         DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds()).run(
-            &user_spec(rig, 1),
+            &user_spec(rig, HANG_SECS),
             &sweep_request(first).with_judged_sink(sink),
             Budget {
                 max_trials: trials,
@@ -611,13 +610,13 @@ fn a_seed_gives_the_same_result_alone_and_in_a_sweep() {
         let one = DhyveBackend::with_settings(
             alone_rig.host.clone(),
             Timings {
-                trial_cap: Duration::from_millis(900),
+                trial_cap: HANG_CAP,
                 ..quick()
             },
             tiny_bounds(),
         )
         .run(
-            &user_spec(&alone_rig, 1),
+            &user_spec(&alone_rig, HANG_SECS),
             &RunRequest::new("demo", t.seed),
             Budget {
                 max_trials: 1,
@@ -708,7 +707,7 @@ fn the_build_the_backend_is_given_is_the_one_in_the_finding() {
             }
             let out = Backend::run(
                 &backend,
-                &user_spec(&rig, 3),
+                &user_spec(&rig, AMPLE_SECS),
                 &RunRequest::new("demo", 4),
                 Default::default(),
                 &mut |_| true,
@@ -811,12 +810,12 @@ fn sweep_with_sink(
     progress: &mut dyn FnMut(hairspring_engine::backend::Progress) -> bool,
 ) -> RunOutcome {
     let timings = Timings {
-        trial_cap: Duration::from_millis(900),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     DhyveBackend::with_settings(rig.host.clone(), timings, tiny_bounds())
         .run(
-            &user_spec(rig, 1),
+            &user_spec(rig, HANG_SECS),
             &sweep_request(first).with_finding_sink(sink),
             Budget {
                 max_trials: trials,
@@ -927,7 +926,7 @@ fn with_vm_keys(
 fn a_target_with_a_memory_and_a_branch_limit_starts_every_vm_with_them_and_the_finding_says_so() {
     let rig = Rig::new("ub-shape");
     rig.modes(&["user", "", "exit=3"]);
-    let spec = with_vm_keys(user_spec(&rig, 2), Some(1024), Some(3_000_000_000));
+    let spec = with_vm_keys(user_spec(&rig, AMPLE_SECS), Some(1024), Some(3_000_000_000));
     let out = run_with(&rig, 4, quick(), spec);
     assert_eq!(out.status, RunStatus::Failed, "{:?}", out.error);
     let starts = rig.start_words();
@@ -968,7 +967,7 @@ fn a_tree_too_big_for_the_memory_is_refused_before_any_vm_starts_with_the_memory
     rig.modes(&["user"]);
     let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
     big.set_len(130 * 1024 * 1024).unwrap();
-    let out = run_with(&rig, 1, quick(), user_spec(&rig, 2));
+    let out = run_with(&rig, 1, quick(), user_spec(&rig, AMPLE_SECS));
     assert_eq!(out.status, RunStatus::Error, "{out:?}");
     let text = out.error.unwrap();
     assert!(text.contains("`memory_mib` = 256"), "{text}");
@@ -980,7 +979,7 @@ fn a_tree_too_big_for_the_memory_is_refused_before_any_vm_starts_with_the_memory
     rig.modes(&["user"]);
     let big = std::fs::File::create(rig.rootfs().join("big")).unwrap();
     big.set_len(130 * 1024 * 1024).unwrap();
-    let spec = with_vm_keys(user_spec(&rig, 2), Some(384), None);
+    let spec = with_vm_keys(user_spec(&rig, AMPLE_SECS), Some(384), None);
     let out = run_with(&rig, 1, quick(), spec);
     assert_eq!(out.status, RunStatus::Passed, "{:?}", out.error);
 }
@@ -1007,7 +1006,7 @@ fn files_that_fit_the_share_but_do_not_compress_are_refused_for_the_target_s_own
     let rig = Rig::new("ub-noise");
     rig.modes(&["user"]);
     std::fs::write(rig.rootfs().join("noise"), noise(90 * 1024 * 1024)).unwrap();
-    let out = run_with(&rig, 1, quick(), user_spec(&rig, 2));
+    let out = run_with(&rig, 1, quick(), user_spec(&rig, AMPLE_SECS));
     assert_eq!(out.status, RunStatus::Error, "{out:?}");
     let text = out.error.unwrap();
     assert!(text.contains("`memory_mib` = 256"), "{text}");
@@ -1061,7 +1060,7 @@ fn a_seed_whose_vm_did_not_stop_where_it_was_told_to_is_run_once_more_and_only_t
     };
     let out = backend
         .run(
-            &user_spec(&rig, 2),
+            &user_spec(&rig, AMPLE_SECS),
             &sweep_request(100),
             budget,
             &mut |_| true,

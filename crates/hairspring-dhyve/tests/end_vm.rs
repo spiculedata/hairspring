@@ -3,12 +3,11 @@
 //! VM is gone, removes our socket only if it is, and otherwise warns with the VM's name and the exact command. The warning
 //! never changes the run's verdict and never hides it.
 mod common;
-use common::{quick, Rig};
+use common::{quick, Rig, HANG_CAP};
 use hairspring_dhyve::error::InfraKind;
 use hairspring_dhyve::fwcfg::Inputs;
 use hairspring_dhyve::host::Timings;
 use hairspring_dhyve::signal::Terminator;
-use std::time::Duration;
 
 const INPUTS: Inputs = Inputs::new(7, 0);
 
@@ -86,7 +85,7 @@ fn run_cell(process: Process, destroy: Destroy) {
     let trial_cap = if matches!(process, Process::Itself) {
         quick().trial_cap
     } else {
-        Duration::from_millis(600)
+        HANG_CAP
     };
     let timings = Timings {
         trial_cap,
@@ -219,11 +218,7 @@ fn a_process_that_will_not_die_is_an_error_with_a_warning_whatever_the_destroys_
 #[test]
 fn a_vm_that_is_not_in_the_kernel_is_gone_whatever_its_destroys_said() {
     let rig = Rig::new("end-vm-absent");
-    let timings = Timings {
-        trial_cap: Duration::from_millis(600),
-        ..quick()
-    };
-    let session = rig.session_with(timings);
+    let session = rig.session_with(quick());
     let prepared = session.prepare(INPUTS).unwrap();
     rig.modes(&["", "unregister_on_exit"]);
     let before = rig

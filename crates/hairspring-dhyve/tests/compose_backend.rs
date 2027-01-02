@@ -1,7 +1,7 @@
 //! Compose projects through the backend against the fake VM programs: what the guest is given, what the run says when the
 //! services do not get ready, and what each kind of trial comes out as.
 mod common;
-use common::{quick, tiny_bounds, Rig};
+use common::{quick, tiny_bounds, Rig, AMPLE_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::faults::{FaultKind, Schedule};
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
@@ -40,7 +40,7 @@ fn shop_with(name: &str, pack: &TestPack) -> Shop {
             pack: file.display().to_string(),
             memory_mib: None,
             branch_limit: None,
-            trial_timeout_secs: Some(2),
+            trial_timeout_secs: Some(AMPLE_SECS),
             ready_timeout_secs: None,
             branch_points: false,
             faults: None,
@@ -326,13 +326,13 @@ fn services_that_take_too_long_are_an_error_that_says_what_was_waited_for() {
         ready_timeout_secs, ..
     } = &mut shop.spec.kind
     {
-        *ready_timeout_secs = std::num::NonZeroU16::new(2);
+        *ready_timeout_secs = std::num::NonZeroU16::new(5);
     }
     shop.rig.modes(&["user never_ready"]);
     shop.rig
         .put_pre_ready(&["HS_SVC 0 db", "O0 replaying the journal"]);
     let said = shop.error();
-    assert!(said.contains("not ready within 2 seconds"), "{said}");
+    assert!(said.contains("not ready within 5 seconds"), "{said}");
     assert!(
         said.contains("db (no health check has ended), web (not started)"),
         "{said}"

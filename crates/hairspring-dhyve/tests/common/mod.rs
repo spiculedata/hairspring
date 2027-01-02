@@ -89,9 +89,32 @@ pub fn tiny_bounds() -> Bounds {
 /// far more than a second to start the fake VM program. Tests of the limit set their own short one.
 pub const TEST_CONNECT_WAIT: Duration = Duration::from_secs(60);
 
-/// The connect limit of a test whose fake VM never connects: the limit is what is under test, so it is short and a loaded
-/// runner cannot change the outcome (nothing is waiting for a start that is slow).
-pub const SHORT_CONNECT_WAIT: Duration = Duration::from_millis(600);
+/// The connect limit of a test whose fake VM never connects: the limit is what is under test, so the test waits this long. The VM
+/// must be up by then, as must the one of a prepare that goes before.
+pub const SHORT_CONNECT_WAIT: Duration = HANG_CAP;
+
+/// The time limit in seconds of a trial whose guest ends by itself: a loaded machine can need seconds to start the fake VM, and no
+/// test waits for this limit.
+pub const AMPLE_SECS: u64 = 60;
+
+/// The time limit in seconds of a trial whose guest never ends, or that runs beside one. The test waits this long. It counts from
+/// the VM's start, so it must leave a loaded machine the time to start it.
+pub const HANG_SECS: u64 = 4;
+pub const HANG_CAP: Duration = Duration::from_secs(HANG_SECS);
+
+/// The limit for a run on `rig`, by the words its seeds were given: short only if one of them waits for it.
+pub fn trial_secs(rig: &Rig) -> u64 {
+    let waits = |path: PathBuf| {
+        let words = std::fs::read_to_string(path).unwrap_or_default();
+        words.contains("hang") || words.contains("no_connect")
+    };
+    let files = std::fs::read_dir(&rig.fake).unwrap().flatten();
+    let mut words = files.filter(|f| f.file_name().to_string_lossy().starts_with("words."));
+    match words.any(|f| waits(f.path())) {
+        true => HANG_SECS,
+        false => AMPLE_SECS,
+    }
+}
 
 /// `quick()`, with the short connect limit when a mode word is `no_connect`.
 pub fn quick_for(words: &[&str]) -> Timings {

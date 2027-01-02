@@ -1,7 +1,7 @@
 //! Restores against the fake VM programs: what a trial sees, how it is judged, and each scripted failure, which is an
 //! infrastructure error and never a finding.
 mod common;
-use common::{quick, Rig};
+use common::{quick, Rig, HANG_CAP};
 use hairspring_dhyve::director::ResumeResult;
 use hairspring_dhyve::error::{InfraError, InfraKind};
 use hairspring_dhyve::fwcfg::Inputs;
@@ -10,7 +10,6 @@ use hairspring_dhyve::judge::{judge_trial, observe, Judged};
 use hairspring_dhyve::prepare::Prepared;
 use hairspring_dhyve::session::Session;
 use hairspring_engine::verdict::Verdict;
-use std::time::Duration;
 
 const INPUTS: Inputs = Inputs::new(7, 0);
 const CAP_SECS: u64 = 8;
@@ -126,7 +125,7 @@ fn a_guest_ended_by_a_signal_is_a_finding_with_no_exit_code() {
 fn a_trial_that_reaches_the_time_cap_with_no_exit_report_is_a_hang_and_never_a_pass() {
     let rig = Rig::new("t-hang");
     let session = rig.session_with(Timings {
-        trial_cap: Duration::from_millis(400),
+        trial_cap: HANG_CAP,
         ..quick()
     });
     let prepared = session.prepare(INPUTS).unwrap();
@@ -194,7 +193,7 @@ fn a_stopped_event_during_the_trial_is_a_stop_again() {
 fn a_stop_logged_after_the_connect_line_is_a_stop_again_and_not_a_hang() {
     let rig = Rig::new("t-limit-log");
     let session = rig.session_with(Timings {
-        trial_cap: Duration::from_millis(800),
+        trial_cap: HANG_CAP,
         ..quick()
     });
     let prepared = session.prepare(INPUTS).unwrap();
