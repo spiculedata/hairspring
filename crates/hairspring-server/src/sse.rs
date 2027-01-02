@@ -1,9 +1,10 @@
 //! Server-sent events for a run: stored events are replayed, then new ones follow
 //! until the run is finished (or the server stops).
 use crate::api::{blocking, ApiQuery};
-use crate::auth::Caller;
+use crate::auth::{Caller, Via};
 use crate::error::ApiError;
 use crate::limits::CallerStreamSlot;
+use crate::sessions::{Live, Moment, SessionId};
 use crate::AppState;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -35,10 +36,25 @@ struct Cursor {
     done: bool,
     /// Whether the caller may see worker ids (`run` and above).
     reveal_workers: bool,
+    /// The web UI's session the stream was opened with: the stream ends with it.
+    session: Option<Live>,
     /// Held for the life of the stream; released when it ends.
     _slot: OwnedSemaphorePermit,
     /// This caller's share of the slots, held and released the same way.
     _caller_slot: CallerStreamSlot,
+}
+
+impl Cursor {
+    fn signed_out(&self) -> bool {
+        self.session
+            .is_some_and(|live| !is_live(&self.state, live.id))
+    }
+}
+
+/// Whether a session has not ended and its token is still configured.
+pub(crate) fn is_live(s: &AppState, id: SessionId) -> bool {
+    let token = s.sessions.token_of(id, Moment::now());
+    token.is_some_and(|t| s.auth.by_digest(&t).is_some())
 }
 
 pub async fn events(
@@ -79,6 +95,10 @@ pub async fn events(
         started: Instant::now(),
         done: false,
         reveal_workers: caller.role.allows(Role::Run),
+        session: match caller.via {
+            Via::Session(live) => Some(live),
+            Via::Open | Via::Bearer(_) => None,
+        },
         _slot: slot,
         _caller_slot: caller_slot,
     };
@@ -97,6 +117,10 @@ pub async fn events(
             let step = tokio::task::spawn_blocking(move || poll_once(&feed, after))
                 .await
                 .unwrap_or(Poll::Idle { finished: true });
+            // Before anything of this look is sent, busy run or not.
+            if c.signed_out() {
+                return None;
+            }
             let batch = match step {
                 Poll::Events(batch) => batch,
                 Poll::Idle { finished } => {

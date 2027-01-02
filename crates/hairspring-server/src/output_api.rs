@@ -196,6 +196,7 @@ mod tests {
                     role: Role::Read,
                     key: "open".into(),
                     label: None,
+                    via: crate::auth::Via::Open,
                 };
                 let mut headers = HeaderMap::new();
                 headers.insert("content-type", "application/json".parse().unwrap());
@@ -240,6 +241,7 @@ mod tests {
                     role: Role::Read,
                     key: "open".into(),
                     label: None,
+                    via: crate::auth::Via::Open,
                 };
                 let id = Path("run_0123456789abcdef".to_owned());
                 let q = ApiQuery(Params::from([("q".to_owned(), "a".to_owned())]));

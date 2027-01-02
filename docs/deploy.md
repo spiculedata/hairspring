@@ -150,11 +150,27 @@ hairspring serve --addr 0.0.0.0:7878 --tokens-file /etc/hairspring/tokens --work
 - `--db` is the SQLite results database (default `.hairspring/hairspring.db`, in the directory you start the server
   from).
 - Not in v0.1-RC1: `--organisation NAME` (shown in the web UI's top bar), `--max-connections`, `--max-replays` and
-  `--trusted-proxy`; see [`hairspring serve --help`](#reference-serve-options) and [the reverse proxy](#9-reverse-proxy-and-tls)
+  `--trusted-proxy`, `--sign-in-hours` and `--sign-in-idle-hours`; see [`hairspring serve --help`](#reference-serve-options) and [the reverse proxy](#9-reverse-proxy-and-tls)
   below. `--max-confirmations` is also not in v0.1-RC1.
 
 At start the server prints where it is listening. Open the address in a browser for the web UI and sign in with a token.
 Everything the server speaks is plain HTTP: put TLS in front of it before the address is reachable beyond one machine.
+
+### Sign-ins to the web UI
+
+Somebody who signs in to the web UI with a token stays signed in, in all tabs of that browser, for 12 hours, or until 4 hours have passed without use.
+Not in v0.1-RC1, where each tab asked for the token and kept it.
+
+- `--sign-in-hours N` (or `HAIRSPRING_SIGN_IN_HOURS`), 0 to 168, sets the first time. **0 switches sign-ins off**: each tab then asks for the token and keeps it until it is closed.
+- `--sign-in-idle-hours N` (or `HAIRSPRING_SIGN_IN_IDLE_HOURS`), 1 to 168, sets the second.
+- A sign-in has its token's role. It is held in the server's memory, so **restarting the server signs everybody out**. Since a token is removed or changed
+  only with a restart, no sign-in outlives its token.
+- **Several servers behind one address** do not know each other's sign-ins. Send each browser to the same server every time (sticky sessions), or use `--sign-in-hours 0`. Otherwise people
+  are asked for the token once or twice more, after which the UI keeps it in the tab for 12 hours. "Sign out everywhere" reaches one server only.
+- API clients, agents and workers go on using bearer tokens. A sign-in is not accepted on `/mcp` or `/api/worker/`.
+- The cookie is marked `Secure` when the page was opened over `https://`. Over plain `http://` whoever can read the network can take a sign-in over, as they can read the token itself.
+- Browsers send cookies to every port of a host name, so give the server a host name of its own. Another service on the same name receives the cookie; it
+  is worth nothing without a second value that only the server's own pages have. Do not serve another application under the same name **and** port: it can read that value.
 
 ## 5. Remote workers
 
@@ -443,6 +459,10 @@ caller behind a proxy shares one rate-limit allowance. With `--trusted-proxy ADD
 but only on connections that come from a listed proxy. Configure the proxy to **overwrite** `X-Forwarded-For` with the
 address it saw, list only proxies you control, and keep the server's port unreachable except through them.
 
+Signing in to the web UI needs to know that the request comes from the server's own page. Over `https://` the browser says so. Over plain `http://` the server compares the `Origin` and `Host`
+headers, so a proxy must pass on `Host` with its port: in nginx, `proxy_set_header Host $http_host;` when the port is not 80, since `$host` has no port. If the two
+differ no sign-in is made, and the UI keeps the token in the tab instead. The UI cannot be served under a path prefix.
+
 ## 10. Root or not, for process-target workers
 
 The documentation says two things that do not fit together, and this page does not choose between them:
@@ -638,3 +658,5 @@ From `hairspring serve --help` on a build of `main`:
 | `--public-url URL` | Address under which people open this server, for the link in that message. In no release yet |
 | `--organisation NAME` | Name shown in the web UI's top bar (also `HAIRSPRING_ORGANISATION`). Not in v0.1-RC1 |
 | `--trusted-proxy ADDR[,ADDR...]` | Proxies whose `X-Forwarded-For` is read (also `HAIRSPRING_TRUSTED_PROXY`). Not in v0.1-RC1 |
+| `--sign-in-hours HOURS` | Hours until a browser signed in to the web UI is asked for a token again, 0 to 168; 0 keeps no sign-ins (default 12; also `HAIRSPRING_SIGN_IN_HOURS`). Not in v0.1-RC1 |
+| `--sign-in-idle-hours HOURS` | Hours without use that end a sign-in earlier, 1 to 168 (default 4; also `HAIRSPRING_SIGN_IN_IDLE_HOURS`). Not in v0.1-RC1 |

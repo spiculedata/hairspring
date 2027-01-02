@@ -1,9 +1,11 @@
 import { isMe, type Me } from './me';
+import { credentialHeaders } from './signIn/credential';
+import { refused, type Sent } from './signIn/unauthorized';
 import { parseSse, type SseEvent } from './sse';
 import type { StartRunBody, StartWithoutFaults } from './startRun';
 import type { ConfirmStatus, Coverage, FailureChecks, FailureDetail, FailureSummary, PropertyPage, PropertyQuery, ReplayResult, Run, RunDetail, Target, WebhookStatus, Worker, WorkersOverview } from './types';
 
-const TOKEN_KEY = 'hairspring.token';
+export { getToken, getTokenVersion, onAdmitted, onTokenChange, onUnauthorized, setToken } from './signIn/credential';
 
 export class ApiError extends Error {
   constructor(
@@ -57,58 +59,14 @@ export function isCoverage(v: unknown): v is Coverage {
   return v.points.every((p) => isObject(p) && isCount(p.seq) && isCount(p.ids_hit) && isCount(p.ids_true) && isCount(p.schedules));
 }
 
-type Listener = () => void;
-const unauthorizedListeners = new Set<Listener>();
-
-/** Called whenever the server answers 401 so the UI can ask for a token. */
-export function onUnauthorized(fn: Listener): () => void {
-  unauthorizedListeners.add(fn);
-  return () => unauthorizedListeners.delete(fn);
+/** A request about to be sent: who is asking, and that the body is JSON. */
+function outgoing(json: boolean): Sent {
+  return { headers: { ...credentialHeaders(), ...(json ? { 'Content-Type': 'application/json' } : {}) }, at: Date.now() };
 }
 
-export function getToken(): string | null {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-let tokenVersion = 0;
-const tokenListeners = new Set<Listener>();
-
-/** Counts the tokens entered so far. A loader that stopped on a 401 depends on it to load again once a token is entered. */
-export function getTokenVersion(): number {
-  return tokenVersion;
-}
-
-/** Called whenever the token is set or cleared. Returns the unsubscribe function. */
-export function onTokenChange(fn: Listener): () => void {
-  tokenListeners.add(fn);
-  return () => tokenListeners.delete(fn);
-}
-
-export function setToken(token: string | null): void {
-  try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else sessionStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Storage can be unavailable (private mode); the token then lives only until reload.
-  }
-  tokenVersion += 1;
-  tokenListeners.forEach((fn) => fn());
-}
-
-function headers(json: boolean): Record<string, string> {
-  const h: Record<string, string> = {};
-  const token = getToken();
-  if (token) h.Authorization = `Bearer ${token}`;
-  if (json) h['Content-Type'] = 'application/json';
-  return h;
-}
-
-async function failure(res: Response): Promise<ApiError> {
-  if (res.status === 401) unauthorizedListeners.forEach((fn) => fn());
+/** The error of an answer to the request `sent`. */
+async function failure(res: Response, sent: Sent): Promise<ApiError> {
+  if (res.status === 401) refused(sent);
   let message = res.statusText || `HTTP ${res.status}`;
   let code: string | undefined;
   try {
@@ -136,22 +94,25 @@ async function send(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await send(path, { ...init, headers: { ...headers(init.body !== undefined), ...(init.headers as Record<string, string>) } });
-  if (!res.ok) throw await failure(res);
+  const sent = outgoing(init.body !== undefined);
+  const res = await send(path, { ...init, headers: { ...sent.headers, ...(init.headers as Record<string, string>) } });
+  if (!res.ok) throw await failure(res, sent);
   return (await res.json()) as T;
 }
 
 /** A plain-text response (kept output), with the same token and error handling as `request`. */
 export async function requestText(path: string, init: RequestInit = {}): Promise<string> {
-  const res = await send(path, { ...init, headers: { ...headers(false), ...(init.headers as Record<string, string>) } });
-  if (!res.ok) throw await failure(res);
+  const sent = outgoing(false);
+  const res = await send(path, { ...init, headers: { ...sent.headers, ...(init.headers as Record<string, string>) } });
+  if (!res.ok) throw await failure(res, sent);
   return res.text();
 }
 
 /** The bytes of a file, with the same token and error handling as `request`. */
 export async function requestBlob(path: string): Promise<Blob> {
-  const res = await send(path, { headers: headers(false) });
-  if (!res.ok) throw await failure(res);
+  const sent = outgoing(false);
+  const res = await send(path, { headers: sent.headers });
+  if (!res.ok) throw await failure(res, sent);
   return res.blob();
 }
 
@@ -225,11 +186,12 @@ export const api = {
   webhook: () => request<WebhookStatus>('/api/webhook'),
 };
 
-/** Streams run events with fetch (EventSource cannot send an Authorization header), those after the event `after` when it is given. */
+/** Streams run events with fetch (EventSource cannot send the headers that say who is asking), those after the event `after` when it is given. */
 export async function streamRunEvents(runId: string, onEvent: (e: SseEvent) => void, signal: AbortSignal, after = ''): Promise<void> {
   const query = after === '' ? '' : `?after=${encodeURIComponent(after)}`;
-  const res = await send(`/api/runs/${encodeURIComponent(runId)}/events${query}`, { headers: headers(false), signal });
-  if (!res.ok || !res.body) throw await failure(res);
+  const sent = outgoing(false);
+  const res = await send(`/api/runs/${encodeURIComponent(runId)}/events${query}`, { headers: sent.headers, signal });
+  if (!res.ok || !res.body) throw await failure(res, sent);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

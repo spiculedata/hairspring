@@ -28,6 +28,7 @@ agents.
 | Area | Control |
 |---|---|
 | Authentication | Bearer tokens (16+ chars) stored only as SHA-256 digests; compared across all tokens in constant time |
+| Web UI sign-in | A token is exchanged for a session of two random 256-bit halves: an `HttpOnly`, `SameSite=Strict` cookie (`Secure` and `__Host-` over https) and a page key in the browser's local storage. Both are needed, so a cookie that another port of the host receives or plants is worth nothing. Held in memory as SHA-256 digests; ends after 12 h, after 4 h without use, at sign-out and at a restart; the role is looked up from the token on every request. Not accepted on `/mcp` or the worker endpoints, or when the browser says that another site caused the request |
 | Authorization | Role checked first in every handler; worker endpoints and replay (which executes target code) require `run`, as does `POST /api/failures/{id}/confirm`, which is off unless `--max-confirmations` is set; worker ids hidden from `read` tokens (left out of the worker list and of event-stream payloads) |
 | No remote code execution | The API accepts **target names only**; commands come from the server-side `hairspring.toml`. MCP `start_run` cannot supply a command |
 | Network exposure | Refuses to bind a non-loopback address without tokens; default bind is `127.0.0.1` |
@@ -102,6 +103,10 @@ agents.
   remote workers, and the server logs who started each one as `label (t:<key>)`, never the token. Leave it at 0 on a
   server that anyone you do not trust can reach with a `run` token.
 - The rate limiter is in-memory and per process; with several server replicas each enforces its own limit.
+- **Web UI sign-ins are per process too.** Another replica does not know them, and "sign out everywhere" reaches one server only.
+- **A sign-in is as safe as the page and the network it is used on.** A script that runs in the UI's page can act while the page is open. Over plain HTTP a listener on
+  the network can copy both halves, as it can copy a token. An application served under the same host name and port can read the page key; a service on another port of the host
+  name receives the cookie, which alone is worth nothing, and can overwrite it, which signs the person out.
 - **Anonymous rate-limit buckets are keyed by the connecting address.** IPv4 callers get one bucket per address and
   IPv6 callers one per /64. A holder of a larger IPv6 allocation (a /56 or /48) therefore gets a separate bucket for
   every /64 it controls, and can also push older anonymous windows out of the bounded table by sending from many

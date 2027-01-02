@@ -16,6 +16,11 @@ mod output_api;
 mod ratelimit;
 mod read_api;
 mod report_api;
+mod running;
+#[cfg(test)]
+mod session_tests;
+mod sessions;
+mod sign_in_api;
 mod sse;
 mod token_label;
 mod ui;
@@ -26,13 +31,15 @@ pub use auth::Auth;
 pub use client_addr::TrustedProxies;
 pub use confirm_api::MAX_MAX_CONFIRMATIONS;
 pub use organisation::{parse_organisation, MAX_ORGANISATION_CHARS};
+pub use running::RunningServer;
+pub use sessions::{DEFAULT_SIGN_IN, DEFAULT_SIGN_IN_IDLE, MAX_SIGN_IN};
 pub use webhook::{PublicUrl, Webhook, WebhookOn, WebhookSecret, WebhookUrl, MIN_SECRET_CHARS};
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use confirm_api::Confirmations;
 use experiment_api::Experiments;
@@ -42,7 +49,7 @@ use hairspring_mcp::{McpServer, ReplaySlots, DEFAULT_MAX_REPLAYS};
 use hairspring_service::Service;
 use limits::CallerStreams;
 use ratelimit::RateLimiter;
-use sha2::{Digest, Sha256};
+use sessions::Sessions;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -131,6 +138,11 @@ pub struct ServerConfig {
     /// per-caller event-stream cap, are keyed by. Empty by default: forwarding headers are then ignored and the
     /// connection's peer address is used. Never consulted by the open-mode `Host` and `Origin` checks.
     pub trusted_proxies: TrustedProxies,
+    /// How long after signing in to the web UI a browser has to sign in again; zero keeps no sign-ins, and the UI then
+    /// keeps the token in the tab. At most [`MAX_SIGN_IN`]. Without tokens there is nothing to sign in to.
+    pub sign_in: Duration,
+    /// Time without use that ends a sign-in earlier; above zero, at most [`MAX_SIGN_IN`].
+    pub sign_in_idle: Duration,
 }
 
 impl ServerConfig {
@@ -155,6 +167,8 @@ impl ServerConfig {
             handle_ctrl_c: false,
             organisation: None,
             trusted_proxies: TrustedProxies::default(),
+            sign_in: DEFAULT_SIGN_IN,
+            sign_in_idle: DEFAULT_SIGN_IN_IDLE,
         }
     }
 
@@ -189,6 +203,14 @@ impl ServerConfig {
         }
         if self.allow_exec && self.auth.is_open() {
             return Err(invalid(experiment_api::NEEDS_TOKENS));
+        }
+        if self.sign_in > MAX_SIGN_IN || self.sign_in_idle > MAX_SIGN_IN {
+            return Err(invalid("a sign-in may last at most 168 hours"));
+        }
+        if self.sign_in_idle.is_zero() {
+            return Err(invalid(
+                "the time without use that ends a sign-in must be longer than zero",
+            ));
         }
         if self.header_read_timeout.is_zero() || self.body_read_timeout.is_zero() {
             return Err(invalid("read timeouts must be longer than zero"));
@@ -234,6 +256,8 @@ pub struct AppState {
     pub organisation: Option<Arc<str>>,
     /// Proxies whose forwarded client address is believed; see [`ServerConfig::trusted_proxies`].
     trusted_proxies: Arc<TrustedProxies>,
+    /// The browsers signed in to the web UI.
+    sessions: Arc<Sessions>,
 }
 
 /// The address a request is counted under: the connection's peer, or the client a trusted proxy forwarded for.
@@ -260,67 +284,13 @@ pub(crate) fn caller_key(
     }
 }
 
-/// Handle to a running server. Dropping it shuts the server down.
-pub struct RunningServer {
-    addr: SocketAddr,
-    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
-    stopping: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    workers: Vec<JoinHandle<()>>,
-    webhook: Option<webhook::Sending>,
+/// The start of a token's digest: what names the token in limits and log lines.
+fn hex_prefix(digest: &[u8]) -> String {
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-impl RunningServer {
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
-    }
-
-    /// Blocks until the server stops (Ctrl-C or `shutdown`).
-    pub fn wait(mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        self.stop();
-    }
-
-    pub fn shutdown(mut self) {
-        self.stop();
-    }
-
-    fn stop(&mut self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
-        }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
-        // After the workers, which may have ended a run just now.
-        if let Some(sending) = self.webhook.take() {
-            sending.stop();
-        }
-    }
-}
-
-impl Drop for RunningServer {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-fn digest_prefix(s: &str) -> String {
-    Sha256::digest(s.as_bytes())
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Whether a limited request may go ahead. Anything without a valid token (no token, a wrong token, a made-up
-/// token) counts against one bucket per client address (the address for IPv4, the /64 for IPv6, taken from the
+/// Whether a limited request may go ahead. Anything without a valid token or a live session of the web UI (no token, a
+/// wrong one, half a session) counts against one bucket per client address (the address for IPv4, the /64 for IPv6, taken from the
 /// connection, or from `X-Forwarded-For` only when the connection comes from a trusted proxy; see [`client_ip`]), so
 /// guessing cannot dodge the limit. A valid token counts against its own bucket, and is also refused, without
 /// spending either budget, while its client address's anonymous bucket is over the limit: otherwise the right guess
@@ -328,18 +298,13 @@ fn digest_prefix(s: &str) -> String {
 /// against the anonymous bucket's window, so valid tokens from that address are refused for as long as such
 /// traffic keeps the bucket over the limit, and for up to one window (a minute) after it stops. That is the
 /// trade-off of limiting guessing per address; behind a shared address (NAT, a proxy, an IPv6 /64) it affects
-/// every caller there. Any other code that counts a request against `limiter` should call this rather than
+/// every caller there. A session counts as its token. Any other code that counts a request against `limiter` should call this rather than
 /// `check`, so a valid token never spends its address's anonymous budget and locks other tokens on that address
 /// out.
-fn admit(state: &AppState, client: IpAddr, authorization: Option<&str>) -> bool {
+fn admit(state: &AppState, client: IpAddr, caller: Option<&auth::Caller>) -> bool {
     let anonymous = ratelimit::anonymous_key(client);
-    let token = if state.auth.is_open() {
-        None
-    } else {
-        state.auth.identify(authorization)
-    };
-    match token {
-        Some((_, key)) => !state.limiter.is_over(&anonymous) && state.limiter.check(&key),
+    match caller.filter(|_| !state.auth.is_open()) {
+        Some(caller) => !state.limiter.is_over(&anonymous) && state.limiter.check(&caller.key),
         None => state.limiter.check(&anonymous),
     }
 }
@@ -353,11 +318,11 @@ async fn limit_requests(
     let path = req.uri().path();
     let limited = (path.starts_with("/api/") && path != "/api/health") || path == "/mcp";
     if limited {
-        let authorization = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
-        if !admit(&s, client_ip(&s, peer, req.headers()), authorization) {
+        let (method, headers) = (req.method(), req.headers());
+        let caller = auth::identify(&s, method, path, headers);
+        if !sign_in_api::is_signing_out(&s, method, path, headers)
+            && !admit(&s, client_ip(&s, peer, headers), caller.as_ref())
+        {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 [(header::RETRY_AFTER, "60")],
@@ -448,6 +413,14 @@ fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(api::health))
         .route("/api/me", get(api::me))
+        .route(
+            sign_in_api::SESSION_PATH,
+            post(sign_in_api::sign_in).delete(sign_in_api::sign_out),
+        )
+        .route(
+            sign_in_api::ALL_SESSIONS_PATH,
+            delete(sign_in_api::sign_out_everywhere),
+        )
         .route("/api/targets", get(api::targets))
         .route("/api/runs", get(api::list_runs).post(api::create_run))
         .route("/api/runs/{id}", get(api::get_run))
@@ -617,6 +590,7 @@ pub fn start(config: ServerConfig, svc: Service, engine: Engine) -> io::Result<R
         body_read_timeout: config.body_read_timeout,
         organisation: config.organisation_name()?,
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
+        sessions: Arc::new(Sessions::new(config.sign_in, config.sign_in_idle)),
     };
     let limits = conn::ConnLimits {
         header_read_timeout: config.header_read_timeout,
@@ -718,7 +692,17 @@ mod tests {
             body_read_timeout: Duration::from_secs(5),
             organisation: None,
             trusted_proxies: Arc::new(TrustedProxies::default()),
+            sessions: Arc::new(Sessions::new(DEFAULT_SIGN_IN, DEFAULT_SIGN_IN_IDLE)),
         }
+    }
+
+    /// [`super::admit`] for a request with this `Authorization` header.
+    fn admit(state: &AppState, client: IpAddr, authorization: Option<&str>) -> bool {
+        let mut headers = axum::http::HeaderMap::new();
+        if let Some(value) = authorization {
+            headers.insert(header::AUTHORIZATION, HeaderValue::from_str(value).unwrap());
+        }
+        super::admit(state, client, state.auth.bearer(&headers).as_ref())
     }
 
     #[test]
