@@ -8,10 +8,6 @@
 
 ### Added
 
-- Experimental: a run's **Failures** tab marks each way of failing as new, not seen before (with the number of complete earlier runs that rests on), seen before (with the first stored run that shows it) or not known (with the reason), and lists the ways of an earlier run that were not seen in this one. It
-  compares with the newest earlier run of the target that came to a result, or with one you choose, gives the seeds of both, and says where the two are not alike or nobody knows. "Not seen" is not "fixed". A target's page shows
-  its properties over its newest finished runs. Also as `GET /api/runs/{id}/bugs/earlier` and `GET /api/targets/{name}/history`, and each group of `/bugs` has an id, `way`. The results database gets
-  two small tables for it when it is opened, outside the schema version: an older version still opens it. On PostgreSQL a role that does not own the tables needs `SELECT`, `INSERT` and `DELETE` on `run_ways` and `run_way_signs`; without, it works more slowly and says what it did not look at. See `docs/experimental-bugs.md`.
 - Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
   are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
   target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.
@@ -27,6 +23,10 @@
   cancelled run with a failure no longer says that it is not known whether the target fails. The steps of the confirmation ladder say what each takes. A branch (experimental) says under its title that it is one. A run that is going
   says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer
   runs off a narrow screen, and the property table no longer cuts words. `GET /api/runs/{id}/trials/{seq}` has the new key `failure_id`, and `GET /api/failures/{id}` has `seed`. See `docs/web-ui.md` and `docs/api.md`.
+- Experimental: a run's **Failures** tab marks each way of failing as new, not seen before (with the number of complete earlier runs that rests on), seen before (with the first stored run that shows it) or not known (with the reason), and lists the ways of an earlier run that were not seen in this one. It
+  compares with the newest earlier run of the target that came to a result, or with one you choose, gives the seeds of both, and says where the two are not alike or nobody knows. "Not seen" is not "fixed". A target's page shows
+  its properties over its newest finished runs. Also as `GET /api/runs/{id}/bugs/earlier` and `GET /api/targets/{name}/history`, and each group of `/bugs` has an id, `way`. The results database gets
+  two small tables for it when it is opened, outside the schema version: an older version still opens it. On PostgreSQL a role that does not own the tables needs `SELECT`, `INSERT` and `DELETE` on `run_ways` and `run_way_signs`; without, it works more slowly and says what it did not look at. See `docs/experimental-bugs.md`.
 - The server sends the web UI compressed to a browser that takes gzip, and lets it keep the files whose names change with their contents. `npm run build` writes the compressed copies.
 - The web UI has controls for what so far needed the HTTP API or the command line. A run's page shows what was asked for, and **Run again with these settings** opens the start
   form filled in from it. The output search takes a seed and the number of lines around a match. The seed explorer filters degraded and perturbing trials. A replay
