@@ -283,6 +283,11 @@ export function outputOmitted(bytes: number): string {
   return `${formatCount(bytes)} ${bytes === 1 ? 'byte' : 'bytes'} cut from the middle of the stream; its start and end were kept`;
 }
 
+export function matchText(count: number): string {
+  if (count === 0) return 'No matching lines';
+  return `${count} matching ${count === 1 ? 'line' : 'lines'}`;
+}
+
 export const TEST_SERVICE = 'Test service';
 export const OUTPUT_LOST = 'Some of this output was or may have been lost before it was recorded. How much is not known.';
 export const LOG_CUT_AFTER = 'It was longer than what is kept. Of what came after, only violations and properties were kept, as far as they fitted.';

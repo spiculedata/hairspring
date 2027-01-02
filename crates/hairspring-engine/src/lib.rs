@@ -22,6 +22,7 @@ pub mod head_tail;
 pub mod hermit_args;
 pub mod judged;
 pub mod kept_faults;
+pub mod kept_order;
 pub mod kept_output;
 pub mod mode;
 pub mod no_answer;

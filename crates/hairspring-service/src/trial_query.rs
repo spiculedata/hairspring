@@ -272,6 +272,7 @@ impl Service {
             output_incomplete: meta.incomplete,
             output_cut_at_ns: meta.cut_at_ns,
             output_services: meta.services,
+            output_order: meta.order,
             guest_note: GUEST_NOTE,
         }))
     }

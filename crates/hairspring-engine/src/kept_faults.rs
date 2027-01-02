@@ -3,6 +3,7 @@
 //!
 //! Every time is guest time in nanoseconds since the test started, which follows the read of the seed at once.
 use crate::branch::MAX_BRANCH_LEVELS;
+use crate::kept_order::Came;
 use crate::kept_output::MAX_SERVICE_NAME_BYTES;
 use crate::trial_log::decimal;
 use hairspring_core::faults::{
@@ -319,11 +320,13 @@ impl KeptPlan {
     }
 }
 
-/// Both, as a backend has them for a trial. A trial without them has neither key.
+/// What a backend has of these for a trial, and in which order output and events came. A trial without them has none of the keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeptHappenings {
     pub events: Option<KeptEvents>,
     pub faults: Option<KeptPlan>,
+    /// Every line of every stream, and the events.
+    pub order: Option<Vec<Came>>,
 }
 
 #[cfg(test)]

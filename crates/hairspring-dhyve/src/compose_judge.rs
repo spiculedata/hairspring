@@ -4,7 +4,7 @@
 use crate::compose_errors::trial_failure;
 use crate::compose_faults::{events_of_trial, seconds, FaultPlan};
 use crate::compose_image::Pack;
-use crate::compose_log::{ComposeLog, Cut, Killed, ServiceLog};
+use crate::compose_log::{ComposeLog, Cut, Killed, Place, ServiceLog};
 use crate::error::{InfraError, InfraKind};
 use crate::judge::{first_marker, infra_of, props_of_lines, Judged};
 use crate::runlog::LogEnd;
@@ -13,8 +13,10 @@ use crate::session::Ended;
 use crate::trial::TrialRun;
 use crate::user_judge::{end_agrees, shown_up_to, MANY_EXITS, STRAY_TEXT, UNREADABLE_TEXT};
 use hairspring_engine::kept_faults::{KeptEvents, KeptHappenings, Names};
+use hairspring_engine::kept_order::{stream_number, Came};
 use hairspring_engine::verdict::{judge, TrialFacts, Verdict};
 use hairspring_pack::plan::{Role, Service, Until};
+use std::cmp::Ordering;
 
 /// What of the pack the judge and the messages need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +101,30 @@ impl Project {
                 .faults
                 .as_ref()
                 .and_then(|f| f.kept(seed, serial, names)),
+            order: Some(self.order_of(serial)),
         }
+    }
+
+    /// In which order output and events came, with the services numbered as in a record: the test, then the others as in the plan.
+    fn order_of(&self, serial: &Serial) -> Vec<Came> {
+        let number = |n: usize| match n.cmp(&self.test) {
+            Ordering::Less => n + 1,
+            Ordering::Equal => 0,
+            Ordering::Greater => n,
+        };
+        let log = ComposeLog::of_trial(&serial.lines, self.names.len());
+        let came = log.order.iter().map(|place| match *place {
+            Place::Event => Came::Event,
+            Place::Line {
+                service,
+                is_stderr,
+                count,
+            } => Came::Lines {
+                stream: stream_number(number(service), is_stderr),
+                count,
+            },
+        });
+        came.collect()
     }
 
     /// What the services themselves reported: failed properties, and lines that say a rule was broken.

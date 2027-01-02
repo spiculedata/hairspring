@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { OutputLine } from '../router';
 import { findLines } from './output';
 import { OutputPanel, shownPart, type TailState } from './OutputTail';
+import { matchText } from '../wording';
 import type { StreamName } from './types';
 
 interface Props {
@@ -23,11 +24,6 @@ function targetIndex(key: string, from: number, count: number): number | undefin
   if (key === 'Home') return 0;
   if (key === 'End') return count - 1;
   return undefined;
-}
-
-function matchText(count: number): string {
-  if (count === 0) return 'No matching lines';
-  return `${count} matching ${count === 1 ? 'line' : 'lines'}`;
 }
 
 function hitsFor(state: TailState | undefined, query: string, line: number | undefined): ReadonlySet<number> {

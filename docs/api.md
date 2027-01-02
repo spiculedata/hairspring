@@ -456,6 +456,12 @@ only program. Only a Compose project on the `dhyve` backend (experimental) store
 **Order.** By trial (`seq`), then the test service before the others, then `stdout` before `stderr`, then line number. Each stream is in the order it was recorded.
 No time order between the two streams, or between threads or processes that share one, is recorded, so none is given.
 
+**The order of all services (experimental, not covered by the support matrix, no results published).** `GET /api/runs/{id}/trials/{seq}` has `output_order` for a trial of a Compose project whose record says in which order output and
+events reached the machine's console. It is a flat list of pairs of whole numbers, `[what, how many, ...]`. `what` is a stream: twice the service's number (0 is the test service), plus 1 for `stderr`; that many lines of its kept
+text come next. Or it is `-1`: that many of `guest.events.list` come next. Every line of every kept text is counted once, the recorder's notes about missing output too, and no stream without lines is named. Two things follow from it: the lines of one
+stream are in the order they were written, and a line was written before the machine noted any event after it. The end of a service is noted a moment after it happened, so a line before an end can be a result of it. Of two lines of different streams the later one in the list may have been written first, and a line can be older than events before it, much older when its line end came late.
+It is left out when the record does not have it (an older one, or one with no room left: output is never cut for it) or when it does not fit the lines. Upgrade the server before its workers: an older server refuses a record with it.
+
 A 400 names the parameter and never repeats the text. Both endpoints answer as [NDJSON](ndjson.md) too.
 `hairspring search-output` does the same search on the command line.
 

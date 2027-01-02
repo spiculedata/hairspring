@@ -14,6 +14,7 @@ use hairspring_engine::config::MAX_TRIALS_CAP;
 use hairspring_engine::kept_faults::{
     KeptEvents, KeptPlan, EVENTS_KEY, FAULTS_KEY, MAX_EVENTS_JSON_BYTES,
 };
+use hairspring_engine::kept_order::{self, ORDER_KEY};
 use hairspring_engine::kept_output::{
     CUT_AT_KEY, ENDS_KEY, END_CODE_KEY, END_SIGNAL_KEY, INCOMPLETE_KEY, MAX_ENDS, MAX_SERVICES,
     MAX_SERVICE_NAME_BYTES, SERVICES_KEY, SERVICE_NAME_KEY,
@@ -89,7 +90,7 @@ fn fingerprint_field(value: &Option<String>) -> Result<()> {
 /// bytes it left out (`stdout_omitted_bytes`, `stderr_omitted_bytes`: non-negative integers), `incomplete` (only ever
 /// `true`) when more was lost than those say, `cut_at_ns` (from when on, as for the byte counts), `services` (the same fields and a `name` for each other service), `ends` (a
 /// name, and a `code` or a `signal`, for each service that ended), `events` and `faults` (a sound [`KeptEvents`] and
-/// [`KeptPlan`]), and an optional `schedule` object. Nothing else.
+/// [`KeptPlan`]), `order` (see [`kept_order`]), and an optional `schedule` object. Nothing else.
 fn check_output(text: &str) -> Result<()> {
     if text.len() > MAX_KEPT_OUTPUT_BYTES {
         return Err(invalid("kept output is too large"));
@@ -109,6 +110,7 @@ fn check_output(text: &str) -> Result<()> {
             serde_json::from_value::<KeptEvents>(v.clone()).is_ok_and(|e| e.is_sound())
                 && v.to_string().len() <= MAX_EVENTS_JSON_BYTES + 64
         }
+        ORDER_KEY => kept_order::is_sound(v),
         FAULTS_KEY => serde_json::from_value::<KeptPlan>(v.clone()).is_ok_and(|f| f.is_sound()),
         _ => is_stream_field(k, v),
     });
@@ -116,7 +118,7 @@ fn check_output(text: &str) -> Result<()> {
         Ok(())
     } else {
         Err(invalid(
-            "kept output may hold only stdout and stderr text, their omitted byte counts, the same for other services, how services ended, and sound records of events and faults",
+            "kept output may hold only stdout and stderr text, their omitted byte counts, the same for other services, how services ended, sound records of events and faults, and the order in which output came",
         ))
     }
 }
