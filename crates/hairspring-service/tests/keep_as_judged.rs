@@ -11,7 +11,7 @@ use hairspring_engine::sweep::{assemble, assemble_error, SweepEnd, MAX_FAILURE_R
 use hairspring_engine::trial_log::{ReportedVerdict, TrialReport};
 use hairspring_engine::EngineError;
 use hairspring_service::{BugLimits, Service, StartRun};
-use hairspring_store::{RunState, Store};
+use hairspring_store::{Job, RunState, Store};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -194,18 +194,25 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// A gate that holds the backend before trial `at` until it is opened.
-#[derive(Clone)]
-struct Gate(Arc<AtomicBool>);
+#[derive(Clone, Default)]
+struct Gate {
+    reached: Arc<AtomicBool>,
+    opened: Arc<AtomicBool>,
+}
 
 impl Gate {
     fn new() -> Gate {
-        Gate(Arc::new(AtomicBool::new(false)))
+        Gate::default()
     }
     fn open(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.opened.store(true, Ordering::SeqCst);
     }
     fn hold(&self) {
-        wait_until("the gate is opened", || self.0.load(Ordering::SeqCst));
+        self.reached.store(true, Ordering::SeqCst);
+        wait_until("the gate is opened", || self.opened.load(Ordering::SeqCst));
+    }
+    fn is_reached(&self) -> bool {
+        self.reached.load(Ordering::SeqCst)
     }
 }
 
@@ -560,6 +567,25 @@ fn stored(r: &Rig) -> (RunState, [u64; 3], Vec<u64>, Vec<String>, usize) {
     )
 }
 
+/// Gives the run to a second worker, as after a lease that ran out, once the first is held at `gate` with its four rows and
+/// its finding stored: it has made its last report then, so what the run holds changes no more. It may still be renewing
+/// its lease. PostgreSQL passes over a job whose row is being written, so this asks until it has the job, as workers do.
+fn take_over(r: &Rig, gate: &Gate) -> Job {
+    wait_until("the first worker is held and has stored all", || {
+        gate.is_reached() && r.rows().len() == 4 && r.findings().len() == 1
+    });
+    let mut taken = None;
+    wait_until("the job is taken over", || {
+        let later = hairspring_store::now_ms() + AN_HOUR_MS;
+        taken = r
+            .store
+            .lease_run_job(&r.run, "second", 7200, later)
+            .unwrap();
+        taken.is_some()
+    });
+    taken.unwrap()
+}
+
 /// The first worker is out of touch for longer than its lease, a second one takes the run and finishes it, and then the
 /// first goes on where it was.
 #[test]
@@ -578,12 +604,7 @@ fn a_run_taken_over_by_a_second_worker_is_stored_once_and_the_first_stops() {
     });
     std::thread::scope(|s| {
         let lost = s.spawn(|| r.try_execute());
-        wait_until("four rows and a finding", || {
-            r.rows().len() == 4 && r.findings().len() == 1
-        });
-        let later = hairspring_store::now_ms() + AN_HOUR_MS;
-        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
-        let job = taken.unwrap().expect("the lease had run out");
+        let job = take_over(&r, &gate);
         let req = RunRequest::new("t", 1)
             .with_mode(RunMode::Sweep)
             .with_budget(Budget {
@@ -617,10 +638,7 @@ fn a_worker_that_lost_its_run_stores_nothing_more_while_the_second_still_runs_it
     let r = rig(8, true, held_at(4, &gate));
     std::thread::scope(|s| {
         let lost = s.spawn(|| r.try_execute());
-        wait_until("four rows", || r.rows().len() == 4);
-        let later = hairspring_store::now_ms() + AN_HOUR_MS;
-        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
-        let job = taken.unwrap().expect("the lease had run out");
+        let job = take_over(&r, &gate);
         let before = stored(&r);
         gate.open();
         let ended = lost.join().unwrap();
@@ -638,10 +656,7 @@ fn a_run_lost_after_its_last_report_is_no_error_of_its_worker() {
     let r = rig(4, true, held_at(4, &gate));
     std::thread::scope(|s| {
         let lost = s.spawn(|| r.try_execute());
-        wait_until("all rows", || r.rows().len() == 4);
-        let later = hairspring_store::now_ms() + AN_HOUR_MS;
-        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
-        taken.unwrap().expect("the lease had run out");
+        take_over(&r, &gate);
         gate.open();
         lost.join().unwrap().expect("losing a run is no error");
     });
