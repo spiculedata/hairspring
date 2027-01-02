@@ -25,7 +25,7 @@ macro_rules! wire_enum {
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($variant),+ }
         impl $name {
-            pub fn as_str(self) -> &'static str { match self { $($name::$variant => $text),+ } }
+            pub const fn as_str(self) -> &'static str { match self { $($name::$variant => $text),+ } }
             pub fn parse(text: &str) -> Option<$name> { match text { $($text => Some($name::$variant)),+, _ => None } }
         }
     };
@@ -36,6 +36,7 @@ wire_enum!(CheckKind {
     BundleReplay => "bundle_replay",
     FixedControl => "fixed_control",
     StrictVerify => "strict_verify",
+    NeededFaults => "needed_faults",
 });
 
 wire_enum!(CheckStatus {

@@ -2,6 +2,7 @@
 use super::pace::{Pace, Stop};
 use super::Case;
 use crate::branch::{took_seed, NoPoint, Reached, Saves, Walk, Way};
+use crate::compose_faults::FaultPlan;
 use crate::ending::Ending;
 use crate::error::{InfraError, InfraKind};
 use crate::kept::{InUse, Store};
@@ -198,10 +199,22 @@ impl<'m> Start<'m> {
     /// Runs `seed` once from this start, and removes what the trial left. A seed whose machine did not stop where it was told to has
     /// one second go, as in a sweep, unless `pace` says that nothing more is to start.
     pub(super) fn run(&mut self, seed: u64, pace: &mut Pace) -> Ran {
+        self.run_with(seed, None, pace)
+    }
+
+    /// The same with another plan of faults, when there is one. The save was made before any fault, so it serves for both.
+    pub(super) fn run_with(
+        &mut self,
+        seed: u64,
+        faults: Option<FaultPlan>,
+        pace: &mut Pace,
+    ) -> Ran {
         let machine = self.machine;
         let ordinal = self.next;
         self.next += 1;
-        let session = &machine.session;
+        // A finding of a branch is never given fewer faults, so the save at its point serves only the machine as it is.
+        let changed = faults.map(|faults| machine.session.with_faults(faults));
+        let session = changed.as_ref().unwrap_or(&machine.session);
         let point = self.point.as_ref().map(|p| &p.reached);
         let from = match point {
             Some(reached) => reached.start(),
@@ -228,7 +241,7 @@ impl<'m> Start<'m> {
             }
         };
         let framed = machine.user.is_some();
-        let project = machine.session.project.as_deref();
+        let project = session.project.as_deref();
         let judged = judge_for(project, framed, machine.ready, &trial, machine.timeout_secs);
         let judged = match point {
             // What was printed before the point is the first trial's; a guest that did not take the seed only repeats it.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::serial::parse;
+use hairspring_engine::crash_checks::CrashChecks;
 
 /// The project of `TestPack::shop`.
 pub(crate) fn shop() -> Project {
@@ -11,6 +12,8 @@ pub(crate) fn shop() -> Project {
         pack_sha256: "ab".into(),
         base_sha256: "cd".into(),
         faults: None,
+        has_init: vec![false; 3],
+        checks: CrashChecks::default(),
         networks: vec!["back".into()],
     }
 }

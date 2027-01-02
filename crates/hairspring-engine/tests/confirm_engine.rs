@@ -171,6 +171,18 @@ fn a_request_over_the_limits_is_refused_before_anything_runs() {
 }
 
 #[test]
+fn the_needed_faults_of_a_target_without_faults_are_refused_before_anything_runs() {
+    let (engine, recording) = engine(true);
+    let req = ConfirmRequest {
+        needed_faults: Some(10),
+        ..ConfirmRequest::default()
+    };
+    let err = go(&engine, &bundle("svc"), req).unwrap_err();
+    assert!(err.to_string().contains("has no `faults`"), "{err}");
+    assert!(recording.asked.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_backend_that_cannot_confirm_says_so() {
     let (engine, _) = engine(false);
     let err = go(&engine, &bundle("svc"), ConfirmRequest::default()).unwrap_err();

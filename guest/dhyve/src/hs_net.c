@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <linux/ethtool.h>
+#include <linux/if_bridge.h>
 #include <linux/if_link.h>
 #include <linux/netlink.h>
 #include <linux/pkt_sched.h>
@@ -289,6 +290,83 @@ int hs_net_address(int network, int service, int index)
 	ifi.ifi_change = IFF_UP;
 	begin(&r, RTM_NEWLINK, 0, &ifi, sizeof(ifi));
 	return talk(&r);
+}
+
+/* The bridge's own VLANs, which never leave it, with a VLAN of its own for what each side sends. A port gets what is sent in the VLANs
+ * that it is a member of, without a tag: the first side is in those of itself and of `both`, and so on. */
+enum { VLAN_BOTH = 10, VLAN_FIRST = 20, VLAN_SECOND = 30 };
+
+static int vlan(unsigned cable, int type, int id, int flags)
+{
+	struct ifinfomsg ifi;
+	struct bridge_vlan_info v;
+	struct rtattr *spec;
+	request r;
+
+	memset(&ifi, 0, sizeof(ifi));
+	ifi.ifi_family = AF_BRIDGE;
+	ifi.ifi_index = (int)cable;
+	memset(&v, 0, sizeof(v));
+	v.vid = (uint16_t)id;
+	v.flags = (uint16_t)flags;
+	begin(&r, type, 0, &ifi, sizeof(ifi));
+	spec = put(&r, IFLA_AF_SPEC, NULL, 0);
+	put(&r, IFLA_BRIDGE_VLAN_INFO, &v, sizeof(v));
+	end_nest(&r, spec);
+	return talk(&r);
+}
+
+int hs_net_side(int network, int service, hs_side side)
+{
+	static const int SENDS[] = {VLAN_BOTH, VLAN_FIRST, VLAN_SECOND};
+	char name[IFNAMSIZ];
+	unsigned cable;
+	size_t i;
+
+	cable_name(name, network, service);
+	cable = if_nametoindex(name);
+	if (cable == 0)
+		return -1;
+	for (i = 0; i < sizeof(SENDS) / sizeof(SENDS[0]); i++) {
+		int gets = side == HS_SIDE_BOTH || i == HS_SIDE_BOTH || i == (size_t)side;
+		int own = i == (size_t)side ? BRIDGE_VLAN_INFO_PVID : 0;
+
+		if (vlan(cable, gets ? RTM_SETLINK : RTM_DELLINK, SENDS[i], gets ? BRIDGE_VLAN_INFO_UNTAGGED | own : 0) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int set_bridge(int network, int what, uint16_t to, size_t size)
+{
+	struct ifinfomsg ifi;
+	struct rtattr *info;
+	struct rtattr *data;
+	uint8_t to8 = (uint8_t)to;
+	char name[IFNAMSIZ];
+	request r;
+
+	bridge_name(name, network);
+	memset(&ifi, 0, sizeof(ifi));
+	ifi.ifi_index = (int)if_nametoindex(name);
+	if (ifi.ifi_index == 0)
+		return -1;
+	begin(&r, RTM_NEWLINK, 0, &ifi, sizeof(ifi));
+	info = put(&r, IFLA_LINKINFO, NULL, 0);
+	put(&r, IFLA_INFO_KIND, "bridge", 6);
+	data = put(&r, IFLA_INFO_DATA, NULL, 0);
+	put(&r, what, size == 1 ? (const void *)&to8 : &to, size);
+	end_nest(&r, data);
+	end_nest(&r, info);
+	return talk(&r);
+}
+
+int hs_net_split(int network, int on)
+{
+	/* without a VLAN for new ports: one without a side is shut, and the sides that are there keep theirs */
+	if (on && set_bridge(network, IFLA_BR_VLAN_DEFAULT_PVID, 0, 2) != 0)
+		return -1;
+	return set_bridge(network, IFLA_BR_VLAN_FILTERING, on != 0, 1);
 }
 
 /* TCA_NETEM_PRNG_SEED. The build's headers can be older than the guest's kernel. */

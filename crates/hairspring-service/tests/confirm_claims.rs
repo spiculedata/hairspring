@@ -397,6 +397,38 @@ fn a_newer_stored_confirmation_moves_each_state_as_the_table_says() {
     assert_eq!(seen, 43 * 6);
 }
 
+/// It neither hides that the other checks gave no answer, nor is its own missing answer taken for one of theirs.
+#[test]
+fn the_needed_faults_do_not_say_whether_a_confirmation_changed_anything() {
+    use CheckStatus::{Inconclusive, Pass};
+    for (others, needed, is_named) in [
+        (Inconclusive, Pass, true),
+        (Inconclusive, Inconclusive, true),
+        (Pass, Inconclusive, false),
+        (Pass, Pass, false),
+    ] {
+        let rig = rig();
+        let check = |kind, status| match status {
+            Pass => pass(kind),
+            other => CheckResult::new(kind, other).with_times(1, 2),
+        };
+        let checks = [
+            check(CheckKind::SameSeedRerun, others),
+            check(CheckKind::BundleReplay, others),
+            check(CheckKind::NeededFaults, needed),
+        ];
+        record(&rig, true, &checks);
+        let now = rig.svc.failure_checks(&rig.failure_id).unwrap().unwrap();
+        let said = now.latest_without_answer.is_some();
+        assert_eq!(said, is_named, "{others:?}, {needed:?}");
+    }
+    let rig = rig();
+    let alone = CheckResult::new(CheckKind::NeededFaults, Inconclusive).with_times(5, 5);
+    record(&rig, true, &[alone]);
+    let now = rig.svc.failure_checks(&rig.failure_id).unwrap().unwrap();
+    assert!(now.latest_without_answer.is_none());
+}
+
 /// Tries that change nothing fill a failure's room for checks many times over, and the finding still stands on its own.
 #[test]
 fn tries_that_change_nothing_never_push_out_the_confirmation_that_decides() {

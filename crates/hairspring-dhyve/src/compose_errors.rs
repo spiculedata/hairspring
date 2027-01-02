@@ -50,6 +50,13 @@ pub(crate) fn base_image_without_new_faults() -> InfraError {
     )
 }
 
+pub(crate) fn base_image_without_partitions() -> InfraError {
+    InfraError::new(
+        InfraKind::Compose,
+        format!("The guest image that {ENV_COMPOSE_INITRD} names cannot split the services into two groups. Build initrd-compose.cpio again from this version of Hairspring, or take `partition` out of the `kinds` of this target's faults. No service was started."),
+    )
+}
+
 /// `text`, and the end of what the service printed, in the length that a message may have.
 fn with_output(text: String, log: &ComposeLog, project: &Project, service: usize) -> InfraError {
     let heading = format!(" The last output of {}: ", project.names[service]);

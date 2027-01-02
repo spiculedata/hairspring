@@ -1,3 +1,4 @@
+use super::confirm_text::{answers_text, NEEDED_FAULTS};
 use super::json_out;
 use crate::cli::{BundleCommand, ResultsArgs, ShowArgs};
 use crate::ctx::{CmdResult, Ctx};
@@ -73,6 +74,17 @@ fn write_property_labels(detail: &RunDetail, out: &mut dyn Write) -> CmdResult<(
     Ok(())
 }
 
+const NEEDED_FAULTS_KEYS: [&str; 8] = [
+    "faults_left",
+    "faults",
+    "shows",
+    "failed_otherwise",
+    "inconclusive",
+    "stopped",
+    "no_answer",
+    "faults_of_bundle",
+];
+
 /// Where each failure of the run stands, from its stored confirmation checks. A failure never confirmed says nothing.
 fn write_findings(svc: &Service, detail: &RunDetail, out: &mut dyn Write) -> CmdResult<()> {
     for failure in &detail.failures {
@@ -101,15 +113,20 @@ fn write_findings(svc: &Service, detail: &RunDetail, out: &mut dyn Write) -> Cmd
             )?;
         }
         for check in &checks.checks {
-            writeln!(
-                out,
-                "    {} {} {}/{}/{}",
-                check.kind,
-                check.status,
-                check.counts.passed,
-                check.counts.failed,
-                check.counts.inconclusive
-            )?;
+            let c = &check.counts;
+            let counts = if check.kind == NEEDED_FAULTS {
+                answers_text(c.passed, c.inconclusive)
+            } else {
+                format!("{}/{}/{}", c.passed, c.failed, c.inconclusive)
+            };
+            writeln!(out, "    {} {} {counts}", check.kind, check.status)?;
+            // The counts of this check do not say what it came to.
+            for key in NEEDED_FAULTS_KEYS {
+                let value = check.guest.detail.get(key);
+                if let Some(value) = value.filter(|_| check.kind == NEEDED_FAULTS) {
+                    writeln!(out, "      {key}: {value}")?;
+                }
+            }
         }
     }
     Ok(())

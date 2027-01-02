@@ -68,6 +68,9 @@ describe('status map for findings and checks', () => {
     ['strict_verify', 'pass', 'Agrees with the recording', 'confirm'],
     ['strict_verify', 'fail', 'Does not agree', 'idle'],
     ['same_seed_rerun', 'inconclusive', 'Inconclusive', 'idle'],
+    ['needed_faults', 'pass', 'Answered', 'idle'],
+    ['needed_faults', 'inconclusive', 'No full answer', 'idle'],
+    ['needed_faults', 'skipped', 'Skipped', 'idle'],
     ['a_new_kind', 'pass', 'Pass', 'good'],
   ])('says of a %s with %s what happened to the failure: "%s", in the %s tone', (kind, status, label, tone) => {
     expect(checkStatusEntry(status, kind)).toEqual({ label, tone });
@@ -181,8 +184,14 @@ describe('CheckTable', () => {
     ['bundle_replay', 'Bundle replay'],
     ['fixed_control', 'Fixed control'],
     ['strict_verify', 'Strict verify'],
+    ['needed_faults', 'Needed faults'],
   ])('labels the kind %s as "%s"', (kind, label) => {
     expect(text(renderToString(<CheckTable checks={[check({ kind: kind as CheckView['kind'] })]} confirmationId="conf_a" />))).toContain(label);
+  });
+  it('shows what the needed faults came to without a click, and no other details', () => {
+    const open = (kind: CheckView['kind']) => renderToString(<CheckTable checks={[check({ kind })]} confirmationId="conf_a" />).includes('<details open=""');
+    expect(open('needed_faults')).toBe(true);
+    expect(open('bundle_replay')).toBe(false);
   });
   it.each([
     ['pass', 'Failed again', 'badge-confirm'],
@@ -231,6 +240,13 @@ describe('CheckTable', () => {
     expect(columnValues(html, 'Counts towards the finding')).toEqual(['Yes', 'No', 'Yes', 'No']);
     expect(text(html)).toContain('Checks from other confirmations are listed but do not count towards it.');
   });
+  it('never counts the needed faults towards the finding, nor its runner', () => {
+    const checks = [check({ id: 'a', ordinal: 1 }), check({ id: 'b', ordinal: 2, kind: 'needed_faults', runner_trusted: false })];
+    const html = renderToString(<CheckTable checks={checks} confirmationId="conf_a" />);
+    expect(columnValues(html, 'Counts towards the finding')).toEqual(['Yes', 'No']);
+    expect(text(html)).not.toContain('other confirmations');
+    expect(text(html)).not.toContain('Some checks counted here came from runners that are not trusted.');
+  });
   it('shows no other-confirmations note when every check is in the finding confirmation', () => {
     const html = renderToString(<CheckTable checks={[check()]} confirmationId="conf_a" />);
     expect(columnValues(html, 'Counts towards the finding')).toEqual(['Yes']);
@@ -273,7 +289,8 @@ describe('CheckTable', () => {
       'The same-seed rerun and the bundle replay say whether the failure came back in the same way.',
       'The strict verify agrees when the result file says verified with bitwise parity and a matched verdict, and the verify run failed the way the recording did',
       'The fixed control runs the fixed build at the same seed.',
-      'Inconclusive and Skipped show nothing either way.',
+      'The needed faults are answered when the runs show which faults this trial did not fail in the same way without, or that it failed in the same way with none. That is not a cause, and it does not change the finding.',
+      'Inconclusive and Skipped show nothing either way. No full answer means that the runs did not settle it; the details can still name faults with which the seed failed in the same way.',
     ]) {
       expect(t).toContain(line);
     }

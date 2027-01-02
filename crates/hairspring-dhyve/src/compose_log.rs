@@ -23,6 +23,7 @@ use crate::user_judge::launch_failure_parts;
 use hairspring_core::faults::{Event, EventError, EventKind, EventLog, EventTarget};
 use hairspring_props::limits::EVENT_PREFIX;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 const READY: &[u8] = b"HS_READY";
 const JOB: &[u8] = b"HS_JOB ";
@@ -58,6 +59,13 @@ pub(crate) enum Cut {
     ExceptReports { vtime_ns: u64 },
 }
 
+/// Places in a service's two streams.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+    pub stdout: Vec<Range<usize>>,
+    pub stderr: Vec<Range<usize>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ServiceLog {
     pub started: bool,
@@ -76,6 +84,9 @@ pub(crate) struct ServiceLog {
     pub cut: Option<Cut>,
     /// A report was lost after the cut: a violation, or an event of the SDK.
     pub lost_report: bool,
+    /// The lines that came right before the supervisor said that it had stopped the service, with nothing of anybody else in between.
+    /// What the service printed while it was being killed is among them.
+    pub before_stops: Places,
 }
 
 impl ServiceLog {
@@ -133,6 +144,8 @@ pub(crate) struct ComposeLog {
     pub has_event_gap: bool,
     /// Frames that could not be read back, and lines that began and never ended.
     pub malformed: u32,
+    /// The service whose lines are the last ones so far, and how many of each stream it had before them.
+    talks: Option<(usize, usize, usize)>,
 }
 
 /// A frame: the letter, the service, whether the line goes on in the next one, and the text.
@@ -227,6 +240,7 @@ impl ComposeLog {
         for (place, line) in lines.iter().enumerate() {
             let Some((letter, service, goes_on, text)) = frame_of(line, services) else {
                 let is_known = line.is_empty() || log.own_line(line).is_some();
+                log.talks = None;
                 log.has_stray |= !is_known && job.is_some_and(|job| place > job);
                 continue;
             };
@@ -254,6 +268,10 @@ impl ComposeLog {
                 is_stderr: letter == b'E',
                 count: 1 + line.iter().filter(|b| **b == b'\n').count() as u64,
             });
+        }
+        if self.talks.is_none_or(|(n, ..)| n != service) {
+            let had = &self.services[service];
+            self.talks = Some((service, had.stdout.len(), had.stderr.len()));
         }
         let service = &mut self.services[service];
         let stream = match letter {
@@ -345,6 +363,9 @@ impl ComposeLog {
     /// The guest writes the end of a service in a line of its own before the event.
     fn event(&mut self, event: &Event) {
         self.began_ns.get_or_insert(event.vtime_ns);
+        if let (EventKind::Stop, EventTarget::Service(n)) = (event.kind, event.target) {
+            self.mark_last_words(usize::from(n));
+        }
         if let (EventKind::End, EventTarget::Service(n)) = (event.kind, event.target) {
             let service = self.services.get_mut(usize::from(n));
             let told = service.and_then(|s| s.untold_end.take());
@@ -356,6 +377,17 @@ impl ComposeLog {
             let service = self.services.get(usize::from(n));
             self.has_event_gap |= service.is_some_and(|s| s.end.is_some());
         }
+    }
+
+    /// Service `n` was stopped.
+    fn mark_last_words(&mut self, n: usize) {
+        let Some((_, out, err)) = self.talks.filter(|(talks, ..)| *talks == n) else {
+            return;
+        };
+        let service = &mut self.services[n];
+        let places = &mut service.before_stops;
+        places.stdout.push(out..service.stdout.len());
+        places.stderr.push(err..service.stderr.len());
     }
 
     /// How long after the start of the test the output of service `n` was cut; `None` when it was not, or an older guest does not say when.

@@ -43,12 +43,14 @@ describe('check wording', () => {
       bundle_replay: 'Bundle replay',
       fixed_control: 'Fixed control',
       strict_verify: 'Strict verify',
+      needed_faults: 'Needed faults',
     });
     expect(CHECK_STATUS_LABELS).toEqual({ pass: 'Pass', fail: 'Fail', inconclusive: 'Inconclusive', skipped: 'Skipped' });
   });
   it('writes counts as given, with grouped thousands', () => {
     expect(countsText({ passed: 3, failed: 0, inconclusive: 0 })).toBe('3 passed, 0 failed, 0 inconclusive');
     expect(countsText({ passed: 1200, failed: 1, inconclusive: 2 })).toBe('1,200 passed, 1 failed, 2 inconclusive');
+    expect(countsText({ passed: 12, failed: 0, inconclusive: 3 }, 'needed_faults')).toBe('12 gave an answer, 3 gave none');
   });
   it('says an environment difference does not show the bug is fixed', () => {
     expect(ENVIRONMENT_DIFFERS_NOTE).toBe('inconclusive: environment differs from the recording; this does not show the bug is fixed');

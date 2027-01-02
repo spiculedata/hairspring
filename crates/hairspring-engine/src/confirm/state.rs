@@ -225,7 +225,15 @@ fn rung(status: FindingStatus) -> u8 {
 ///
 /// A confirmation that ran nothing (a bundle from another backend: its checks say `ran` is `false`) is not read at all:
 /// it cannot replace an earlier confirmation, lift it or withdraw it. When it is all there is, the finding is a candidate and no confirmation counts towards it.
+///
+/// Which faults the failure needs says nothing of whether it repeats, so that check is not read here, with or without an answer.
 pub fn standing(confirmations: &[Vec<CheckResult>]) -> Standing {
+    let repeats = |c: &&CheckResult| c.kind != CheckKind::NeededFaults;
+    let read: Vec<Vec<CheckResult>> = confirmations
+        .iter()
+        .map(|checks| checks.iter().filter(repeats).cloned().collect())
+        .collect();
+    let confirmations = read.as_slice();
     let ran = |i: &usize| !ran_nothing(&confirmations[*i]);
     let mut decides: Option<usize> = None;
     // Whether one that counts was seen. Until then the finding is only that of a cut one, read because there was no other.

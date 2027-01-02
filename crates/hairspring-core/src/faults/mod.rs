@@ -7,6 +7,7 @@
 //! out elsewhere; the C reader is `guest/dhyve/src/hs_faults.c`, and both are tested against
 //! `guest/dhyve/tests/fault_fixtures.txt`.
 mod events;
+mod groups;
 mod plan;
 mod reduce;
 mod text;
@@ -14,8 +15,9 @@ mod text;
 pub use events::{
     Event, EventError, EventKind, EventLog, EventTarget, FaultStep, Taken, TakenAt, MAX_EVENT_LINE,
 };
+pub use groups::Groups;
 pub use plan::PlanError;
-pub use reduce::{reduce, Reduction};
+pub use reduce::{reduce, Reduction, Tried};
 pub use text::{TextError, FIELD_BYTES};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,11 +59,13 @@ pub enum FaultKind {
     Loss,
     /// The wall clock of the whole machine is wrong. The monotonic clock is not touched.
     Clock,
+    /// The services are in two groups, and nothing passes from one to the other on any network.
+    Partition,
 }
 
 impl FaultKind {
-    /// In the order the plan counts them, which is part of what a seed means.
-    pub const ALL: [FaultKind; 7] = [
+    /// In the order the plan counts them, which is part of what a seed means: a new one goes last.
+    pub const ALL: [FaultKind; 8] = [
         FaultKind::Kill,
         FaultKind::Restart,
         FaultKind::Pause,
@@ -69,6 +73,7 @@ impl FaultKind {
         FaultKind::Delay,
         FaultKind::Loss,
         FaultKind::Clock,
+        FaultKind::Partition,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -80,6 +85,7 @@ impl FaultKind {
             FaultKind::Delay => "delay",
             FaultKind::Loss => "loss",
             FaultKind::Clock => "clock",
+            FaultKind::Partition => "partition",
         }
     }
 
@@ -160,13 +166,13 @@ pub struct Settings {
 
 impl Default for Settings {
     /// Off. The kinds leave out `kill`, because a system with one database can't live without it, and `clock`, which every service sees
-    /// at once.
+    /// at once. `partition` came later and would change what every seed means, so it has to be asked for.
     fn default() -> Self {
         Settings {
             level: Level::Off,
             kinds: FaultKind::ALL
                 .into_iter()
-                .filter(|k| !matches!(k, FaultKind::Kill | FaultKind::Clock))
+                .filter(|k| !matches!(k, FaultKind::Kill | FaultKind::Clock | FaultKind::Partition))
                 .collect(),
             window_ms: 5000,
             quiet_ms: 2000,
@@ -205,6 +211,8 @@ pub enum Target {
     Link(Link),
     /// All of it at once.
     Machine,
+    /// The services of two groups, whose ways to each other are all closed.
+    Groups(Groups),
 }
 
 impl Target {
@@ -213,7 +221,7 @@ impl Target {
         match self {
             Target::Service(n) => Some(n),
             Target::Link(l) => Some(l.service),
-            Target::Machine => None,
+            Target::Machine | Target::Groups(_) => None,
         }
     }
 }
@@ -235,13 +243,16 @@ pub struct Fault {
 }
 
 impl Fault {
-    /// Whether both cannot be in one schedule: they would touch the same target at the same time, or both are kills.
+    /// Whether both cannot be in one schedule: they would touch the same target at the same time, or both are kills. Two
+    /// partitions are on the same target whatever their groups are.
     fn clashes(&self, other: &Fault) -> bool {
         let kill = |f: &Fault| f.kind == FaultKind::Kill;
         if kill(self) && kill(other) {
             return true;
         }
+        let partition = |f: &Fault| f.kind == FaultKind::Partition;
         let same = self.target == other.target
+            || (partition(self) && partition(other))
             || (self.target.service() == other.target.service() && (kill(self) || kill(other)));
         let starts_in =
             |a: &Fault, b: &Fault| kill(b) || a.start_ns <= b.start_ns.saturating_add(b.length_ns);

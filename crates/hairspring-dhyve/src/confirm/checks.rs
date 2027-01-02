@@ -1,4 +1,4 @@
-//! The four checks of one confirmation, each run once and in their order.
+//! The checks of one confirmation, each run once and in their order. The needed faults are in `needed`.
 use super::pace::{Pace, Stop};
 use super::start::{Ran, Seen, Start};
 use super::{
@@ -53,11 +53,13 @@ enum Fresh<'c> {
 }
 
 pub(super) struct Checks<'c> {
-    case: &'c Case<'c>,
+    pub(super) case: &'c Case<'c>,
     /// The session before the target's shape and image, for the control's own.
     base: &'c Session,
     reruns: u32,
     fresh: Fresh<'c>,
+    /// The fresh start may be needed once more after the replay: the finding's own save can be gone by then.
+    keeps_fresh: bool,
     /// The end of every run of the seed that gave the recorded failure.
     ends: Vec<Ending>,
     /// The devices differed when the moment of a branch was reached from a start of the target.
@@ -81,7 +83,11 @@ struct Tally {
 }
 
 /// States in the record of a check that runs of the seed had a second go, and why the first of them had.
-fn with_second_goes(result: CheckResult, why: Option<String>, number: u32) -> CheckResult {
+pub(super) fn with_second_goes(
+    result: CheckResult,
+    why: Option<String>,
+    number: u32,
+) -> CheckResult {
     match why {
         Some(why) => result
             .with_detail(SECOND_GO, why)
@@ -90,7 +96,7 @@ fn with_second_goes(result: CheckResult, why: Option<String>, number: u32) -> Ch
     }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
@@ -183,12 +189,18 @@ fn run_seed(
 }
 
 impl<'c> Checks<'c> {
-    pub(super) fn new(case: &'c Case<'c>, base: &'c Session, reruns: u32) -> Checks<'c> {
+    pub(super) fn new(
+        case: &'c Case<'c>,
+        base: &'c Session,
+        reruns: u32,
+        keeps_fresh: bool,
+    ) -> Checks<'c> {
         Checks {
             case,
             base,
             reruns,
             fresh: Fresh::NotYet,
+            keeps_fresh,
             ends: Vec::new(),
             has_other_devices: false,
         }
@@ -212,7 +224,7 @@ impl<'c> Checks<'c> {
         }
     }
 
-    fn result(&self, kind: CheckKind, status: CheckStatus, started: i64) -> CheckResult {
+    pub(super) fn result(&self, kind: CheckKind, status: CheckStatus, started: i64) -> CheckResult {
         self.result_with(&self.case.input, kind, status, started)
             .with_command(command_of(self.case.spec, self.case.seed))
     }
@@ -222,13 +234,18 @@ impl<'c> Checks<'c> {
             .with_detail("skipped", stop.text())
     }
 
-    fn inconclusive(&self, kind: CheckKind, started: i64, why: impl Into<String>) -> CheckResult {
+    pub(super) fn inconclusive(
+        &self,
+        kind: CheckKind,
+        started: i64,
+        why: impl Into<String>,
+    ) -> CheckResult {
         self.result(kind, CheckStatus::Inconclusive, started)
             .with_detail("inconclusive", why)
     }
 
     /// Makes the fresh start if there is none yet. `Ok(Err(..))`: it could not be made, which is not tried again.
-    fn fresh(
+    pub(super) fn fresh(
         &mut self,
         pace: &mut Pace,
     ) -> Result<Result<(&mut Start<'c>, StartIs), String>, Stop> {
@@ -370,11 +387,17 @@ impl<'c> Checks<'c> {
 
     pub(super) fn replay(&mut self, pace: &mut Pace) -> Result<CheckResult, Stop> {
         let result = self.finding_again(CheckKind::BundleReplay, 1, None, pace);
-        // Its files are as large as the guest's memory, and nothing needs them any more.
+        if !self.keeps_fresh {
+            self.drop_fresh();
+        }
+        result
+    }
+
+    /// Removes the files of the fresh start, which are as large as the guest's memory, when nothing needs them any more.
+    pub(super) fn drop_fresh(&mut self) {
         if let Fresh::Made { is, .. } = self.fresh {
             self.fresh = Fresh::Used { is };
         }
-        result
     }
 
     pub(super) fn control(
@@ -723,11 +746,13 @@ fn shared_settings(kind: &TargetKind) -> Option<Vec<(&'static str, String)>> {
             trial_timeout_secs: _,
             ready_timeout_secs: _,
             faults,
+            checks,
         } => Some(vec![
             ("memory", format!("{memory_mib:?}")),
             ("branch limit", format!("{branch_limit:?}")),
             ("`branch_points` setting", branch_points.to_string()),
             ("set of faults", format!("{faults:?}")),
+            ("set of checks", format!("{checks:?}")),
         ]),
         TargetKind::Sim { .. } | TargetKind::Wasm { .. } => None,
     }

@@ -1,5 +1,5 @@
 import type { PropertyStatus } from './types';
-import { CHECK_RESULTS, CHECK_STATUS_LABELS, FINDING_LABELS } from './confirmationWording';
+import { CHECK_RESULTS, CHECK_STATUS_LABELS, FINDING_LABELS, NEEDED_FAULTS } from './confirmationWording';
 import { REPLAY_DID_NOT_FAIL, REPLAY_FAILED_AGAIN, REPLAY_FAILED_OTHERWISE, REPLAY_NO_ANSWER, UNKNOWN_LABEL, statusLabel } from './wording';
 
 /**
@@ -77,11 +77,15 @@ export const CHECK_STATUSES: Readonly<Record<string, StatusEntry>> = Object.free
 });
 
 export const findingEntry = (status: string): StatusEntry => lookup(FINDING_STATES, status);
-/** A check that made the failure come back is no good news, and one that did not is no bad news: both are said in words, without a pass or fail colour. */
+/**
+ * A check that made the failure come back is no good news, and one that did not is no bad news: both are said in words, without a pass or fail colour.
+ * Which faults the failure needs says nothing of whether it comes back, so its answer is neutral.
+ */
 export function checkStatusEntry(status: string, kind = ''): StatusEntry {
   const words = Object.hasOwn(CHECK_RESULTS, kind) ? CHECK_RESULTS[kind] : undefined;
-  if (words === undefined || (status !== 'pass' && status !== 'fail')) return lookup(CHECK_STATUSES, status);
-  return { label: words[status], tone: status === 'pass' && kind !== 'fixed_control' ? 'confirm' : 'idle' };
+  const label = words !== undefined && Object.hasOwn(words, status) ? words[status] : undefined;
+  if (label === undefined) return lookup(CHECK_STATUSES, status);
+  return { label, tone: status === 'pass' && kind !== 'fixed_control' && kind !== NEEDED_FAULTS ? 'confirm' : 'idle' };
 }
 
 /**

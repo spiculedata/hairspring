@@ -8,6 +8,11 @@ use std::time::Duration;
 pub const DEFAULT_RERUNS: u32 = 3;
 /// Most same-seed reruns one confirmation may ask for.
 pub const MAX_RERUNS: u32 = 10;
+/// Runs that looking for the needed faults may take when the caller does not say, and the most it may ask for.
+pub const DEFAULT_NEEDED_FAULTS_RUNS: u32 = 40;
+pub const MAX_NEEDED_FAULTS_RUNS: u32 = 200;
+/// The whole set of faults and none: fewer runs than these say nothing.
+const MIN_NEEDED_FAULTS_RUNS: u32 = 2;
 /// Wall-clock budget for a whole confirmation when the caller does not say, and the most it may ask for, on every backend that
 /// does not state its own (see [`ConfirmLimits`]).
 pub const DEFAULT_WALL_SECS: u64 = 120;
@@ -54,6 +59,9 @@ pub struct ConfirmRequest {
     pub control: Option<String>,
     /// Also run Hermit's strict determinism verify (check 4). It costs two runs.
     pub strict_verify: bool,
+    /// Also look for the smallest set of the seed's faults with which it still fails, in at most so many runs (experimental). Only for a
+    /// target with faults.
+    pub needed_faults: Option<u32>,
     /// Replay even when the host's loader differs from the recording; the differences are still recorded.
     pub allow_environment_change: bool,
     /// Wall-clock budget for the whole confirmation in seconds, from 1 to the backend's limit; `None` is the backend's
@@ -67,6 +75,7 @@ impl Default for ConfirmRequest {
             reruns: DEFAULT_RERUNS,
             control: None,
             strict_verify: false,
+            needed_faults: None,
             allow_environment_change: false,
             wall_secs: None,
         }
@@ -79,6 +88,12 @@ impl ConfirmRequest {
     pub fn validated(self, limits: ConfirmLimits) -> Result<ConfirmRequest, EngineError> {
         if !(1..=MAX_RERUNS).contains(&self.reruns) {
             return Err(invalid(format!("`reruns` must be 1-{MAX_RERUNS}")));
+        }
+        let runs = MIN_NEEDED_FAULTS_RUNS..=MAX_NEEDED_FAULTS_RUNS;
+        if self.needed_faults.is_some_and(|n| !runs.contains(&n)) {
+            return Err(invalid(format!(
+                "the runs to find the needed faults must be {MIN_NEEDED_FAULTS_RUNS}-{MAX_NEEDED_FAULTS_RUNS}"
+            )));
         }
         let wall_secs = self.wall_secs.unwrap_or(limits.default_secs);
         if !(1..=limits.max_secs).contains(&wall_secs) {

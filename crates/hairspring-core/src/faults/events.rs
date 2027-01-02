@@ -12,9 +12,10 @@
 //! | delay   | `delay` `on:`     | `delay` `off:`   |
 //! | loss    | `loss` `on:`      | `loss` `off:`    |
 //! | clock   | `clock` `on:`     | `clock` `off:`   |
+//! | partition | `partition` `on:` | `partition` `off:` |
 //!
-//! `skip:` comes with the word of the beginning: the fault was left out, because its service had ended by itself. A clock's
-//! fault is about no service, so it is never left out.
+//! `skip:` comes with the word of the beginning: the fault was left out, because its service had ended by itself. The faults of a clock
+//! and a partition are about no service, so they are never left out. Which groups a partition has is in the schedule.
 //! The guest is not trusted: a line that is not exactly right is an error, and no error repeats what the line held.
 use super::text::{fault_number, index, number};
 use super::{Link, MAX_NETWORKS, MAX_SERVICES};
@@ -44,6 +45,8 @@ pub enum EventKind {
     Loss,
     /// The machine's wall clock was set wrong, or right again.
     Clock,
+    /// Nothing passes between two groups of services, or it does again.
+    Partition,
     /// The test asked for no faults, or for faults. `Go` is also the start of a window that begins with the test.
     Quiet,
     Go,
@@ -103,7 +106,7 @@ impl std::fmt::Display for TakenAt {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 17] = [
+    pub const ALL: [EventKind; 18] = [
         EventKind::Start,
         EventKind::Stop,
         EventKind::End,
@@ -116,6 +119,7 @@ impl EventKind {
         EventKind::Delay,
         EventKind::Loss,
         EventKind::Clock,
+        EventKind::Partition,
         EventKind::Quiet,
         EventKind::Go,
         EventKind::Over,
@@ -137,6 +141,7 @@ impl EventKind {
             EventKind::Delay => "delay",
             EventKind::Loss => "loss",
             EventKind::Clock => "clock",
+            EventKind::Partition => "partition",
             EventKind::Quiet => "quiet",
             EventKind::Go => "go",
             EventKind::Over => "over",
@@ -164,6 +169,7 @@ impl EventKind {
             | EventKind::Resume
             | EventKind::Helper => matches!(target, EventTarget::Service(_)),
             EventKind::Clock
+            | EventKind::Partition
             | EventKind::Quiet
             | EventKind::Go
             | EventKind::Over
@@ -174,7 +180,7 @@ impl EventKind {
     /// Whether this kind of event may say `step`.
     const fn may_say(self, step: FaultStep) -> bool {
         match step {
-            FaultStep::Began(_) if matches!(self, EventKind::Clock) => true,
+            FaultStep::Began(_) if matches!(self, EventKind::Clock | EventKind::Partition) => true,
             FaultStep::Began(_) | FaultStep::Skipped(_) => matches!(
                 self,
                 EventKind::Stop
@@ -191,6 +197,7 @@ impl EventKind {
                     | EventKind::Delay
                     | EventKind::Loss
                     | EventKind::Clock
+                    | EventKind::Partition
             ),
         }
     }

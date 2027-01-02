@@ -1,6 +1,6 @@
 //! Setting a run of a user's program up: the files that say what to run, the tree, the image they make with the base, and
 //! a session whose guest image is that image. Nothing here starts a VM.
-use crate::compose_faults::{FaultPlan, FAULTS_MARK, NEW_FAULTS_MARK};
+use crate::compose_faults::{FaultPlan, FAULTS_MARK, NEW_FAULTS_MARK, PARTITION_MARK};
 use crate::compose_judge::Project;
 use crate::error::{InfraError, InfraKind};
 use crate::host::HostConfig;
@@ -12,6 +12,8 @@ use crate::userdata::user_files;
 use crate::vmname::Stamp;
 use crate::{compose_errors, compose_image, ready_errors};
 use hairspring_core::environment::sha256_file;
+use hairspring_core::faults::FaultKind;
+use hairspring_engine::crash_checks::CrashChecks;
 use hairspring_engine::fault_config::Faults;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -145,6 +147,7 @@ pub(crate) fn set_up_compose(
     pack: &str,
     branch_points: bool,
     faults: Option<&Faults>,
+    checks: CrashChecks,
     without_faults: bool,
 ) -> Result<UserRun, InfraError> {
     session.check_access()?;
@@ -163,6 +166,10 @@ pub(crate) fn set_up_compose(
     if faults.is_some() && branch_points && !ready_errors::image_has(&base, &[NEW_FAULTS_MARK])? {
         return Err(compose_errors::base_image_without_new_faults());
     }
+    let may_split = |f: &Faults| f.settings().kinds.contains(&FaultKind::Partition);
+    if faults.is_some_and(may_split) && !ready_errors::image_has(&base, &[PARTITION_MARK])? {
+        return Err(compose_errors::base_image_without_partitions());
+    }
     let mut pack = compose_image::check(Path::new(pack))?;
     pack.branch_points = branch_points;
     let fault_plan = faults.map(|f| FaultPlan::new(f, &pack.plan)).transpose()?;
@@ -174,6 +181,7 @@ pub(crate) fn set_up_compose(
     let image = ImageFile(target.clone());
     let project = Project {
         faults: fault_plan,
+        checks,
         ..Project::new(&pack, hashed("read the guest image", &base)?)
     };
     let kernel = hashed("read the kernel", &session.host.kernel)?;

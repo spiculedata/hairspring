@@ -10,6 +10,8 @@
  *   delay     `delay` on:<nr>, `delay` off:<nr>      packets on their way to the service come later
  *   loss      `loss` on:<nr>, `loss` off:<nr>        some of them do not come
  *   clock     `clock` on:<nr>, `clock` off:<nr>      the machine's wall clock is set wrong, and right again
+ *   partition `partition` on:<nr>, `partition` off:<nr>   nothing passes between two groups of services, also when one of them is
+ *                                                      started again meanwhile
  * These are the kinds and details of the HS_EVENT lines. A fault of a service that has ended by itself is left out: skip:<nr>, with the
  * word of its beginning. One that was still ending when its restart came counts as ended by itself. `go` is the start of the window, `over` its
  * end; in between, `quiet` and `go` are what the test asked for. `branch`: a new seed's schedule was taken. A fault that cannot be carried out stops the run: that is
@@ -34,6 +36,7 @@ typedef struct {
 	int (*shape)(int service, int network, uint32_t delay_us, uint32_t permille, uint64_t seed); /* so does this; 0 and 0 ends it */
 	int (*clock)(int step_ms);  /* the wall clock is this far from the right time from now on; 0: right again */
 	int (*may_clock)(int step_ms); /* 1 when it can be set that far: the kernel allows no time before the machine's start */
+	int (*split)(uint32_t first, uint32_t second); /* nothing passes between these two groups, one bit for each service; 0 and 0 ends it */
 	uint64_t (*given)(void); /* the number of the seed that the machine is given now (hs_branch_given); always the same without branch points */
 	int (*hold)(int service, int on); /* no health checks while it is on */
 	int (*settled)(void); /* 1 when no service that was started again is still waited for: each is healthy, given up on or ended */

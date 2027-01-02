@@ -23,6 +23,9 @@ pub(crate) const FAULTS_MARK: &[u8] = b"faults-ask";
 /// A word that only a guest image holds whose supervisor can take a new seed's faults in the middle of a trial.
 pub(crate) const NEW_FAULTS_MARK: &[u8] = b"faults-next";
 
+/// A word that only a guest image holds whose supervisor can keep two groups of services apart.
+pub(crate) const PARTITION_MARK: &[u8] = b"faults-partition";
+
 /// The bundle's mark of a run that left the target's faults out.
 pub(crate) const FAULTS_LEFT_OUT: &str = "faults_left_out";
 
@@ -42,6 +45,8 @@ pub(crate) struct FaultPlan {
     is_left_out: bool,
     /// The faults of these seeds, as a finding's bundle holds them: they are given and not drawn.
     given: BTreeMap<u64, Schedule>,
+    /// The numbers of the faults that are kept when only some of each seed's are carried out.
+    only: Option<Vec<u8>>,
 }
 
 /// A bundle has this with a seed after it for every seed whose faults its trial met: the seed's whole schedule, as the guest reads it.
@@ -49,24 +54,28 @@ const FAULT_PLAN: &str = "fault_plan.";
 
 const NOTHING_TO_BREAK: &str =
     "there is nothing they could be done to. The service with the test in it is left alone unless it is named, `off` leaves a service \
-     alone, one that did its one job before the test has ended, and `cut`, `delay` and `loss` need a service on a network";
+     alone, one that did its one job before the test has ended, and `cut`, `delay` and `loss` need a service on a network, and `partition` two services that share one";
 
 /// "`cut`, `delay` need a service on a network, and ...", for kinds that nothing can use.
 fn what_they_need(idle: &[FaultKind]) -> String {
-    let of = |on_link: bool, need: &str| {
-        let kinds = idle.iter().filter(|k| k.on_link() == on_link);
+    let of = |is_it: fn(&FaultKind) -> bool, need: &str| {
+        let kinds = idle.iter().filter(|k| is_it(k));
         let kinds: Vec<String> = kinds.map(|k| format!("`{}`", k.as_str())).collect();
         let verb = if kinds.len() == 1 { "needs" } else { "need" };
         (!kinds.is_empty()).then(|| format!("{} {verb} {need}", kinds.join(", ")))
     };
     let needs = [
         of(
-            true,
+            |k| k.on_link(),
             "a service on a network, and none that faults may touch is on one",
         ),
         of(
-            false,
+            |k| !k.on_link() && *k != FaultKind::Partition,
             "a service other than the one with the test, and faults may touch none",
+        ),
+        of(
+            |k| *k == FaultKind::Partition,
+            "two services that share a network, and no two that faults may touch do",
         ),
     ];
     needs.into_iter().flatten().collect::<Vec<_>>().join("; ")
@@ -332,7 +341,7 @@ fn is_about(fault: &Fault, event: &Event) -> bool {
     match (fault.target, event.target) {
         (Target::Service(n), EventTarget::Service(m)) => n == m,
         (Target::Link(l), EventTarget::Link(m)) => l == m,
-        (Target::Machine, EventTarget::None) => true,
+        (Target::Machine | Target::Groups(_), EventTarget::None) => true,
         _ => false,
     }
 }
@@ -345,6 +354,7 @@ fn begins_with(fault: &Fault, event: &Event) -> bool {
         FaultKind::Delay => EventKind::Delay,
         FaultKind::Loss => EventKind::Loss,
         FaultKind::Clock => EventKind::Clock,
+        FaultKind::Partition => EventKind::Partition,
     };
     event.kind == kind && is_about(fault, event)
 }
@@ -358,6 +368,7 @@ fn ends_with(fault: &Fault, event: &Event) -> bool {
         FaultKind::Delay => EventKind::Delay,
         FaultKind::Loss => EventKind::Loss,
         FaultKind::Clock => EventKind::Clock,
+        FaultKind::Partition => EventKind::Partition,
     };
     event.kind == kind && is_about(fault, event)
 }
@@ -407,6 +418,7 @@ impl FaultPlan {
             networks: plan.networks.clone(),
             is_left_out: false,
             given: BTreeMap::new(),
+            only: None,
         };
         // What can be wrong does not depend on the seed.
         made.draw(0).map_err(unusable)?;
@@ -472,6 +484,10 @@ impl FaultPlan {
             Target::Service(n) => self.services.iter().any(|s| s.number == n),
             Target::Link(l) => self.links.contains(&l),
             Target::Machine => true,
+            Target::Groups(g) => g.first().chain(g.second()).all(|n| {
+                self.services.iter().any(|s| s.number == n)
+                    && self.links.iter().any(|l| l.service == n)
+            }),
         };
         self.drawn(0)
             .is_ok_and(|own| window(&own) == window(schedule))
@@ -487,11 +503,23 @@ impl FaultPlan {
         !self.given.iter().all(is_same)
     }
 
-    fn draw(&self, seed: u64) -> Result<Schedule, String> {
-        match self.given.get(&seed) {
-            Some(given) => Ok(given.clone()),
-            None => self.drawn(seed),
+    /// The same plan for a run that carries out only the faults in `fewer`.
+    pub(crate) fn with_only(&self, fewer: &Schedule) -> FaultPlan {
+        FaultPlan {
+            only: Some(fewer.faults().iter().map(|f| f.number).collect()),
+            ..self.clone()
         }
+    }
+
+    fn draw(&self, seed: u64) -> Result<Schedule, String> {
+        let all = match self.given.get(&seed) {
+            Some(given) => given.clone(),
+            None => self.drawn(seed)?,
+        };
+        Ok(match &self.only {
+            Some(only) => all.keeping(|f| only.contains(&f.number)),
+            None => all,
+        })
     }
 
     /// What this build draws for `seed`, whatever was given for it.
@@ -627,6 +655,15 @@ impl FaultPlan {
         }
     }
 
+    /// A fault in words, with its time: `cut web from network back at 1.200 s for 0.300 s`.
+    pub(crate) fn line_of(&self, fault: &Fault) -> String {
+        let what = format!("{} at {}", self.words_of(fault), seconds(fault.start_ns));
+        match fault.kind {
+            FaultKind::Kill => what,
+            _ => format!("{what} for {}", seconds(fault.length_ns)),
+        }
+    }
+
     fn name_of(&self, target: Target) -> String {
         let service = |n: u8| {
             let mut found = self.services.iter().filter(|s| s.number == n);
@@ -640,6 +677,11 @@ impl FaultPlan {
                 format!("{} from network {network}", service(l.service))
             }
             Target::Machine => "the whole machine".to_string(),
+            Target::Groups(g) => {
+                let first: Vec<&str> = g.first().map(service).collect();
+                let second: Vec<&str> = g.second().map(service).collect();
+                format!("{} from {}", first.join(", "), second.join(", "))
+            }
         }
     }
 
@@ -658,12 +700,7 @@ impl FaultPlan {
         let from_start = |ns: u64| seconds(ns.saturating_sub(done.window_start_ns.unwrap_or(ns)));
         let line = |fault: &Fault| {
             let is_kill = fault.kind == FaultKind::Kill;
-            let what = format!("{} at {}", self.words_of(fault), seconds(fault.start_ns));
-            let what = if is_kill {
-                what
-            } else {
-                format!("{what} for {}", seconds(fault.length_ns))
-            };
+            let what = self.line_of(fault);
             let became = match done.step_of(fault) {
                 (None, _) if never_asked => {
                     "never came, the test did not ask for faults".to_string()

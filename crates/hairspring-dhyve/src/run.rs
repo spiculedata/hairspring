@@ -309,6 +309,7 @@ fn build_image(
                 pack,
                 branch_points,
                 faults.as_ref(),
+                kind.checks(),
                 without_faults,
             )
             .map(Some)
@@ -661,6 +662,8 @@ fn input_with(
         .into_iter()
         // Only with faults, so that they change no other id.
         .chain(faults.map(|f| ("faults", f.settings_text())))
+        // And only with one that is switched off: a seed that fails then need not fail for a run that has it on.
+        .chain(project.checks.off().map(|off| ("checks_off", off)))
         .collect()
     });
     crate::input_id::compute_all(&session.host, &context, ready, more)
@@ -741,6 +744,9 @@ fn run_loop(
     }
     if let Some(faults) = session.project.as_ref().and_then(|p| p.faults.as_ref()) {
         session.say(faults.note());
+    }
+    if let Some(note) = session.project.as_ref().and_then(|p| p.checks_note()) {
+        session.say(note);
     }
     let store = crate::kept::Store::for_run(session, &input);
     let found = match store.as_ref().map(|s| s.find(session, inputs)).transpose() {

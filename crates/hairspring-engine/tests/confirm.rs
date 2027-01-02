@@ -168,6 +168,7 @@ fn kinds_and_statuses_have_stable_wire_names() {
         (CheckKind::BundleReplay, "bundle_replay"),
         (CheckKind::FixedControl, "fixed_control"),
         (CheckKind::StrictVerify, "strict_verify"),
+        (CheckKind::NeededFaults, "needed_faults"),
     ] {
         assert_eq!(kind.as_str(), name);
         assert_eq!(CheckKind::parse(name), Some(kind));
@@ -237,6 +238,7 @@ fn the_default_request_runs_three_reruns_and_nothing_optional() {
     assert_eq!(r.reruns, DEFAULT_RERUNS);
     assert_eq!(DEFAULT_RERUNS, 3);
     assert!(r.control.is_none() && !r.strict_verify && !r.allow_environment_change);
+    assert_eq!(r.needed_faults, None);
 }
 
 #[test]
@@ -254,6 +256,42 @@ fn a_request_outside_the_limits_is_refused() {
     assert!(with(|r| r.control = Some(String::new())).is_err());
     assert!(with(|r| r.control = Some("x".repeat(65))).is_err());
     assert!(with(|r| r.control = Some("fixed-build".into())).is_ok());
+    for (runs, is_taken) in [(0, false), (1, false), (2, true), (200, true), (201, false)] {
+        let req = ConfirmRequest {
+            needed_faults: Some(runs),
+            ..ConfirmRequest::default()
+        };
+        let taken = req.validated(ConfirmLimits::default());
+        assert_eq!(taken.is_ok(), is_taken, "{runs}");
+    }
+}
+
+/// Which faults a failure needs says nothing of whether it repeats, whatever came of it.
+#[test]
+fn the_needed_faults_change_nothing_in_where_a_finding_stands() {
+    use CheckKind::{BundleReplay, NeededFaults, SameSeedRerun};
+    use CheckStatus::{Fail, Inconclusive, Pass, Skipped};
+    for (rerun, replay) in [
+        (Pass, Pass),
+        (Pass, Fail),
+        (Fail, Fail),
+        (Inconclusive, Inconclusive),
+    ] {
+        let without = vec![check(SameSeedRerun, rerun), check(BundleReplay, replay)];
+        for needed in [Pass, Inconclusive, Skipped] {
+            let with = [without.clone(), vec![check(NeededFaults, needed)]].concat();
+            let earlier = complete();
+            let before = standing(&[earlier.clone(), without.clone()]);
+            assert_eq!(standing(&[earlier, with.clone()]), before);
+            assert_eq!(standing(&[with]), standing(std::slice::from_ref(&without)));
+        }
+    }
+    // It was asked for, so a confirmation in which it gave no answer is not a whole one.
+    let confirmed = vec![check(SameSeedRerun, Pass), check(BundleReplay, Pass)];
+    let with = |status| [confirmed.clone(), vec![check(NeededFaults, status)]].concat();
+    assert_eq!(answer_of(&with(Pass)), Some(FindingStatus::Confirmed));
+    assert_eq!(answer_of(&with(Inconclusive)), None);
+    assert_eq!(answer_of(&with(Skipped)), None);
 }
 
 #[test]

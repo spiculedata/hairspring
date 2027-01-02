@@ -1,9 +1,9 @@
 //! The fault plan: known answers, limits, the text both sides read, event lines and reduction. The known answers and the texts
 //! that must be refused are in guest/dhyve/tests/fault_fixtures.txt, which the guest's C test reads too.
 use hairspring_core::faults::{
-    reduce, Carries, Event, EventKind, EventLog, EventTarget, Fault, FaultKind, FaultStep, Level,
-    Link, PlanError, Reduction, Schedule, Service, Settings, Start, Taken, TakenAt, Target,
-    FIELD_BYTES, MAX_FAULTS,
+    reduce, Carries, Event, EventKind, EventLog, EventTarget, Fault, FaultKind, FaultStep, Groups,
+    Level, Link, PlanError, Reduction, Schedule, Service, Settings, Start, Taken, TakenAt, Target,
+    Tried, FIELD_BYTES, MAX_FAULTS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,9 +34,12 @@ fn settings(level: Level) -> Settings {
     }
 }
 
+/// Every kind there was before the clock.
 fn all_but_the_clock() -> BTreeSet<FaultKind> {
     let kinds = FaultKind::ALL.into_iter();
-    kinds.filter(|k| *k != FaultKind::Clock).collect()
+    kinds
+        .filter(|k| !matches!(k, FaultKind::Clock | FaultKind::Partition))
+        .collect()
 }
 
 fn links_only() -> BTreeSet<FaultKind> {
@@ -94,6 +97,25 @@ fn plan_of(setup: &str, seed: u64) -> Schedule {
             services,
             links,
         ),
+        "shop-partition" => (
+            Settings {
+                kinds: [FaultKind::Cut, FaultKind::Partition].into(),
+                services: named("client", Level::High),
+                ..settings(Level::Medium)
+            },
+            services,
+            links,
+        ),
+        "shop-partition-not-the-test" => (
+            Settings {
+                kinds: [FaultKind::Partition].into(),
+                window_ms: 1000,
+                start: Start::WhenAsked,
+                ..settings(Level::Low)
+            },
+            services,
+            links,
+        ),
         other => panic!("no setup {other}"),
     };
     Schedule::plan(seed, &settings, &services, &links).unwrap()
@@ -125,7 +147,7 @@ fn a_seed_gives_the_known_schedule_and_its_text_reads_back() {
         assert_eq!(Schedule::parse(text.as_bytes()), Ok(plan), "{words}");
         seen += 1;
     }
-    assert_eq!(seen, 20);
+    assert_eq!(seen, 26);
 }
 
 #[test]
@@ -190,7 +212,7 @@ fn a_text_that_is_not_exactly_right_is_refused() {
         assert!(Schedule::parse(text.as_bytes()).is_err(), "{why}");
         seen += 1;
     }
-    assert_eq!(seen, 54);
+    assert_eq!(seen, 63);
     let good = plan_of("shop-medium", 1).to_text();
     for bad in [
         good.replace('\n', "\r\n"),
@@ -308,6 +330,70 @@ fn the_clock_needs_no_service_and_is_picked_only_when_it_is_asked_for() {
     }
     assert!(back > 100 && longest == 3_600_000, "{back} {longest}");
     assert!(!Settings::default().kinds.contains(&FaultKind::Clock));
+}
+
+#[test]
+fn a_partition_splits_services_that_share_a_network_and_comes_only_when_it_is_asked_for() {
+    let (services, links) = shop();
+    let partition = |services| Settings {
+        kinds: [FaultKind::Partition].into(),
+        services,
+        ..settings(Level::High)
+    };
+    assert!(!Settings::default().kinds.contains(&FaultKind::Partition));
+    let joined = |a: u8, b: u8| {
+        let on = |s: u8| links.iter().filter(move |l| l.service == s);
+        on(a).any(|x| on(b).any(|y| x.network == y.network))
+    };
+    let mut seen = BTreeSet::new();
+    for seed in 0..500 {
+        // The test service is not named, so it reaches both groups.
+        let plan = Schedule::plan(seed, &partition(BTreeMap::new()), &services, &links).unwrap();
+        assert!(!plan.faults().is_empty());
+        for f in plan.faults() {
+            let Target::Groups(g) = f.target else {
+                panic!("{f}");
+            };
+            let (first, second): (Vec<u8>, Vec<u8>) = (g.first().collect(), g.second().collect());
+            assert_eq!(first[0], 0, "the first group holds the first service");
+            assert_eq!(first.len() + second.len(), 3, "{f}");
+            assert!(first.iter().all(|a| !second.contains(a)));
+            assert!(first.iter().any(|a| second.iter().any(|b| joined(*a, *b))));
+            assert_eq!((f.target.service(), f.amount, f.seed), (None, 0, 0));
+            seen.insert((first, second));
+        }
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    // A service that is off reaches both groups too. What is left has no network together, so there is nothing to split.
+    let without_web = partition(named("web", Level::Off));
+    assert_eq!(
+        without_web.idle_kinds(&services, &links),
+        [FaultKind::Partition]
+    );
+    let none = Schedule::plan(1, &without_web, &services, &links).unwrap();
+    assert!(none.faults().is_empty());
+    assert!(partition(named("client", Level::Low))
+        .idle_kinds(&services, &links)
+        .is_empty());
+    // Naming the test service means something to this kind, as to those on links.
+    assert!(Schedule::plan(
+        1,
+        &partition(named("client", Level::Low)),
+        &services,
+        &links
+    )
+    .is_ok());
+}
+
+#[test]
+fn groups_are_told_apart_and_named_in_one_way() {
+    assert_eq!(Groups::new(0b10, 0b101), Groups::new(0b101, 0b10));
+    let g = Groups::new(0b10, 1 << 31 | 1).unwrap();
+    assert_eq!(g.first().collect::<Vec<_>>(), [0, 31]);
+    assert_eq!(g.second().collect::<Vec<_>>(), [1]);
+    for (a, b) in [(0, 1), (1, 0), (3, 2), (0, 0)] {
+        assert_eq!(Groups::new(a, b), None);
+    }
 }
 
 #[test]
@@ -526,7 +612,19 @@ fn a_fault_says_when_it_began_and_ended_in_the_words_of_its_kind() {
     let both = ["delay 1/0", "loss 1/0"];
     // The clock is no service's, so nothing can leave its fault out.
     assert!(log(&["HS_EVENT 1 5 clock - on:1", "HS_EVENT 2 6 clock - off:1"]).is_ok());
-    for wrong in ["clock - skip:1", "clock 1 on:1", "clock 1/0 on:1"] {
+    assert!(log(&[
+        "HS_EVENT 1 5 partition - on:1",
+        "HS_EVENT 2 6 partition - off:1"
+    ])
+    .is_ok());
+    for wrong in [
+        "clock - skip:1",
+        "clock 1 on:1",
+        "clock 1/0 on:1",
+        "partition - skip:1",
+        "partition 1 on:1",
+        "partition 1/0 on:1",
+    ] {
         assert!(log(&[&format!("HS_EVENT 1 5 {wrong}")]).is_err(), "{wrong}");
     }
     let begins = ["stop 1", "pause 1", "cut 1/0"];
@@ -636,10 +734,33 @@ fn events_must_count_on_and_not_go_back_in_time() {
 // ---- reduction ----
 
 /// A run that fails when all of `needed` are in the schedule.
-fn needs(needed: &[u8]) -> impl FnMut(&Schedule) -> Result<bool, String> + '_ {
+fn needs(needed: &[u8]) -> impl FnMut(&Schedule) -> Tried + '_ {
     move |s| {
-        let have: Vec<u8> = s.faults().iter().map(|f| f.number).collect();
-        Ok(needed.iter().all(|n| have.contains(n)))
+        let have = numbers(s);
+        match needed.iter().all(|n| have.contains(n)) {
+            true => Tried::Fails,
+            false => Tried::Passes,
+        }
+    }
+}
+
+fn numbers(s: &Schedule) -> Vec<u8> {
+    s.faults().iter().map(|f| f.number).collect()
+}
+
+/// What is left of `plan`, how often it was asked about, and whether that is the whole answer.
+fn needed_of(
+    plan: &Schedule,
+    max: usize,
+    run: impl FnMut(&Schedule) -> Tried,
+) -> (Schedule, usize, bool) {
+    match reduce(plan, max, run) {
+        Reduction::Needs {
+            schedule,
+            tries,
+            complete,
+        } => (schedule, tries, complete),
+        other => panic!("it does need faults: {other:?}"),
     }
 }
 
@@ -648,16 +769,8 @@ fn a_schedule_is_cut_down_to_the_faults_that_matter() {
     let plan = plan_of("shop-high-kill", 1);
     assert_eq!(plan.faults().len(), 11);
     for needed in [vec![4], vec![1, 11], vec![2, 5, 9]] {
-        let Reduction::Needs {
-            schedule,
-            tries,
-            complete,
-        } = reduce(&plan, 200, needs(&needed)).unwrap()
-        else {
-            panic!("it does need faults");
-        };
-        let left: Vec<u8> = schedule.faults().iter().map(|f| f.number).collect();
-        assert_eq!(left, needed, "a fault keeps its number");
+        let (schedule, tries, complete) = needed_of(&plan, 200, needs(&needed));
+        assert_eq!(numbers(&schedule), needed, "a fault keeps its number");
         assert!(complete && tries < 60, "{tries}");
         // What is left is a schedule like any other: the guest takes it.
         assert_eq!(Schedule::parse(schedule.to_text().as_bytes()), Ok(schedule));
@@ -669,50 +782,112 @@ fn a_finding_without_any_fault_is_told_apart() {
     let plan = plan_of("shop-high-kill", 1);
     assert_eq!(
         reduce(&plan, 200, needs(&[])),
-        Ok(Reduction::FailsWithout { tries: 2 })
+        Reduction::FailsWithout { tries: 2 }
     );
-    assert_eq!(
-        reduce(&plan, 200, |_| Ok::<_, String>(false)),
-        Ok(Reduction::DidNotFail)
-    );
+    assert_eq!(reduce(&plan, 200, |_| Tried::Passes), Reduction::DidNotFail);
 }
 
 #[test]
 fn reduction_never_runs_the_same_schedule_twice_and_keeps_to_its_limit() {
     let plan = plan_of("shop-high-kill", 1);
     let mut seen = BTreeSet::new();
-    let mut runs = 0;
     let mut fails = needs(&[2, 5, 9]);
-    reduce(&plan, 200, |s| {
-        runs += 1;
+    let (_, tries, _) = needed_of(&plan, 200, |s| {
         assert!(seen.insert(s.to_text()), "run twice");
         fails(s)
-    })
-    .unwrap();
-    assert!(runs > 3);
-    let cut = reduce(&plan, 4, needs(&[2, 5, 9])).unwrap();
-    let Reduction::Needs {
-        schedule,
-        tries,
-        complete,
-    } = cut
-    else {
-        panic!("it does need faults");
-    };
+    });
+    assert!(seen.len() > 3 && seen.len() == tries);
+    let (schedule, tries, complete) = needed_of(&plan, 4, needs(&[2, 5, 9]));
     assert!(tries == 4 && !complete);
-    assert_eq!(needs(&[2, 5, 9])(&schedule), Ok(true), "it still fails");
+    assert_eq!(needs(&[2, 5, 9])(&schedule), Tried::Fails, "it still fails");
 }
 
 #[test]
-fn a_run_that_could_not_be_judged_stops_the_reduction() {
+fn a_run_without_an_answer_takes_no_fault_out_and_the_answer_is_not_whole() {
     let plan = plan_of("shop-high-kill", 1);
-    let mut left = 5;
-    let got = reduce(&plan, 200, |s| {
-        left -= 1;
-        if left == 0 {
-            return Err("host".to_string());
+    let gives_none = |which: &'static [u8]| {
+        move |s: &Schedule| match numbers(s) == which {
+            true => Tried::NoAnswer,
+            false => needs(&[4])(s),
         }
-        needs(&[2, 5, 9])(s)
+    };
+    // Whether it fails with none at all was never seen.
+    let (left, _, complete) = needed_of(&plan, 200, gives_none(&[]));
+    assert_eq!((numbers(&left), complete), (vec![4], false));
+    // One that gave none on the way does not matter when the end was seen.
+    let (left, _, complete) = needed_of(&plan, 200, gives_none(&[7, 8, 9, 10, 11]));
+    assert_eq!((numbers(&left), complete), (vec![4], true));
+    let whole = numbers(&plan);
+    let of_whole = reduce(&plan, 200, |s| match numbers(s) == whole {
+        true => Tried::NoAnswer,
+        false => panic!("nothing else is asked then"),
     });
-    assert_eq!(got, Err("host".to_string()));
+    assert_eq!(of_whole, Reduction::NotKnown);
+}
+
+#[test]
+fn a_stop_ends_it_with_what_is_known_by_then() {
+    let plan = plan_of("shop-high-kill", 1);
+    for runs in 0..12 {
+        let mut left = runs;
+        let got = reduce(&plan, 200, |s| {
+            if left == 0 {
+                return Tried::Stop;
+            }
+            left -= 1;
+            needs(&[2, 5, 9])(s)
+        });
+        match got {
+            Reduction::NotKnown => assert_eq!(runs, 0),
+            Reduction::Needs {
+                schedule,
+                tries,
+                complete,
+            } => {
+                assert_eq!((tries, complete), (runs, false));
+                assert_eq!(needs(&[2, 5, 9])(&schedule), Tried::Fails);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// For any way in which a failure can hang on its faults, also one where fewer faults fail and more do not.
+#[test]
+fn what_is_left_always_failed_and_when_it_is_whole_each_of_it_was_tried() {
+    let plan = plan_of("shop-high-kill", 1);
+    for world in 0..300u64 {
+        let mut asked = std::collections::BTreeMap::new();
+        let got = reduce(&plan, 60, |s| {
+            let mask = numbers(s).iter().fold(0u64, |m, n| m | 1 << n);
+            let mixed = (mask ^ world.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let tried = match mixed >> 60 {
+                _ if s.faults().len() == plan.faults().len() => Tried::Fails,
+                0..=6 => Tried::Fails,
+                7 => Tried::NoAnswer,
+                _ => Tried::Passes,
+            };
+            asked.insert(numbers(s), tried);
+            tried
+        });
+        assert!(asked.len() <= 60);
+        let (left, complete) = match got {
+            Reduction::FailsWithout { .. } => {
+                assert_eq!(asked[&vec![]], Tried::Fails);
+                continue;
+            }
+            Reduction::Needs {
+                schedule, complete, ..
+            } => (numbers(&schedule), complete),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(asked[&left], Tried::Fails, "{world}");
+        let passed_without = |n: &u8| {
+            let rest: Vec<u8> = left.iter().copied().filter(|m| m != n).collect();
+            asked.get(&rest) == Some(&Tried::Passes)
+        };
+        let all_tried = asked[&vec![]] == Tried::Passes && left.iter().all(passed_without);
+        assert_eq!(complete, all_tried, "{world}");
+    }
 }

@@ -11,8 +11,10 @@ const SPACE_PX = 6;
 
 const place = (from: number, to: number, end: number) => ({ left: `${percent(from, end)}%`, width: `${percent(to, end) - percent(from, end)}%` });
 
+const groupOf = (f: FaultSpan): string => (f.group === undefined ? '' : `, group ${f.group}`);
+
 function wordsOf(f: FaultSpan): string {
-  return `${f.number}: ${faultDone(f.kind) ?? f.kind}`;
+  return `${f.number}: ${faultDone(f.kind) ?? f.kind}${groupOf(f)}`;
 }
 
 function Fault({ fault, room, end }: { fault: FaultSpan; room: number; end: number }) {
@@ -26,6 +28,7 @@ function Fault({ fault, room, end }: { fault: FaultSpan; room: number; end: numb
           <>
             {`${fault.number}: `}
             {faultDone(fault.kind) ?? <GuestText text={fault.kind} max={NETWORK_CHARS} expandable={false} />}
+            {groupOf(fault)}
             {fault.network !== undefined && (
               <>
                 {' on '}

@@ -10,8 +10,8 @@ mod result;
 mod state;
 
 pub use request::{
-    forbidden_logging, ConfirmLimits, ConfirmRequest, DEFAULT_RERUNS, DEFAULT_WALL_SECS,
-    MAX_CONTROL_NAME_CHARS, MAX_RERUNS, MAX_WALL_SECS,
+    forbidden_logging, ConfirmLimits, ConfirmRequest, DEFAULT_NEEDED_FAULTS_RUNS, DEFAULT_RERUNS,
+    DEFAULT_WALL_SECS, MAX_CONTROL_NAME_CHARS, MAX_NEEDED_FAULTS_RUNS, MAX_RERUNS, MAX_WALL_SECS,
 };
 pub use result::{
     CheckCounts, CheckKind, CheckResult, CheckStatus, MAX_ARTEFACTS, MAX_ARTEFACT_CHARS,

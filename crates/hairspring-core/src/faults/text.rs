@@ -8,12 +8,14 @@
 //! ```
 //!
 //! The clock's fault is done to the whole machine: its service is `-` too, and its amount may have a minus sign.
+//! A partition has its two groups in place of a service and a network. Each is a number with one bit for each service, the lowest
+//! for service 0, and the first group is the one with the lowest service.
 //!
 //! In its field the text is followed by spaces up to [`FIELD_BYTES`], so that a schedule never changes how much is read.
 use super::{
-    Fault, FaultKind, Link, Schedule, Start, Target, CLOCK_MS, DELAY_US, LOSS_PERMILLE, MAX_FAULTS,
-    MAX_FAULT_NUMBER, MAX_LENGTH_NS, MAX_NETWORKS, MAX_SERVICES, MAX_WINDOW_MS, MIN_LENGTH_NS,
-    MIN_WINDOW_MS, NS_PER_MS,
+    Fault, FaultKind, Groups, Link, Schedule, Start, Target, CLOCK_MS, DELAY_US, LOSS_PERMILLE,
+    MAX_FAULTS, MAX_FAULT_NUMBER, MAX_LENGTH_NS, MAX_NETWORKS, MAX_SERVICES, MAX_WINDOW_MS,
+    MIN_LENGTH_NS, MIN_WINDOW_MS, NS_PER_MS,
 };
 use std::fmt;
 
@@ -40,6 +42,10 @@ impl fmt::Display for Fault {
             Target::Service(n) => write!(f, "{n} -")?,
             Target::Link(l) => write!(f, "{} {}", l.service, l.network)?,
             Target::Machine => write!(f, "- -")?,
+            Target::Groups(g) => {
+                let (first, second) = g.bits();
+                write!(f, "{first} {second}")?;
+            }
         }
         write!(
             f,
@@ -67,6 +73,12 @@ pub(super) fn fault_number(word: &str) -> Option<u8> {
     index(word, usize::from(MAX_FAULT_NUMBER) + 1).filter(|n| *n > 0)
 }
 
+fn read_groups(first: &str, second: &str) -> Option<Groups> {
+    let bits = |word| u32::try_from(number(word)?).ok();
+    let groups = (bits(first)?, bits(second)?);
+    Groups::new(groups.0, groups.1).filter(|g| g.bits() == groups)
+}
+
 fn read_fault(line: &str, window_ns: u64) -> Option<Fault> {
     let words: Vec<&str> = line.split(' ').collect();
     let ["fault", nr, kind, service, network, start, length, amount, seed] = words[..] else {
@@ -76,6 +88,7 @@ fn read_fault(line: &str, window_ns: u64) -> Option<Fault> {
     let target = match (service, network) {
         ("-", "-") if kind == FaultKind::Clock => Target::Machine,
         _ if kind == FaultKind::Clock => return None,
+        _ if kind == FaultKind::Partition => Target::Groups(read_groups(service, network)?),
         _ if kind.on_link() => Target::Link(Link {
             service: index(service, MAX_SERVICES)?,
             network: index(network, MAX_NETWORKS)?,

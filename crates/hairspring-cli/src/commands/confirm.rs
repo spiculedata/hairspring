@@ -22,6 +22,7 @@ fn request(args: &ConfirmArgs) -> ConfirmRequest {
         reruns: args.reruns,
         control: args.control.clone(),
         strict_verify: args.strict_verify,
+        needed_faults: args.needed_faults.then_some(args.needed_faults_runs),
         allow_environment_change: args.allow_environment_change,
         wall_secs: args.wall_secs,
     }

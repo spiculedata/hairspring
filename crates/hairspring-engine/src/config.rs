@@ -1,4 +1,5 @@
 //! `hairspring.toml` parsing and validation.
+use crate::crash_checks::{CrashChecks, NOT_MADE};
 use crate::erased::Registry;
 use crate::fault_config::{FaultChoice, Faults, RawFaults, NOT_CARRIED_OUT};
 use crate::hermit_args::{is_passable_name, pass_through_active, ENGINE_OWNED_VARS};
@@ -144,6 +145,9 @@ pub enum TargetKind {
         /// The faults that are put between the services (experimental); none unless asked for.
         #[serde(skip_serializing_if = "Option::is_none")]
         faults: Option<Faults>,
+        /// Which crashes of a service count as findings (experimental); all of them unless switched off.
+        #[serde(skip_serializing_if = "CrashChecks::is_default")]
+        checks: CrashChecks,
     },
 }
 
@@ -205,6 +209,14 @@ impl TargetKind {
         match self {
             TargetKind::Compose { faults, .. } => faults.as_ref(),
             _ => None,
+        }
+    }
+
+    /// Which crashes of a service count as findings. Only a compose target has them.
+    pub fn checks(&self) -> CrashChecks {
+        match self {
+            TargetKind::Compose { checks, .. } => *checks,
+            _ => CrashChecks::default(),
         }
     }
 
@@ -348,6 +360,7 @@ struct RawTarget {
     checkpoint_at: Option<String>,
     ready_timeout_secs: Option<u64>,
     faults: Option<RawFaults>,
+    checks: Option<CrashChecks>,
     branch_points: Option<bool>,
     module: Option<String>,
     pack: Option<String>,
@@ -576,6 +589,9 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
         )));
     }
     check_faults(&name, raw.faults.as_ref())?;
+    if raw.checks.is_some() {
+        return Err(ConfigError::Invalid(format!("target `{name}`: {NOT_MADE}")));
+    }
     let missing = |what: &str| ConfigError::Invalid(format!("target `{name}` requires `{what}`"));
     let scheduler = raw.scheduler();
     if !matches!(raw.kind, RawKind::Process)

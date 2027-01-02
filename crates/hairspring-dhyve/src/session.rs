@@ -262,6 +262,20 @@ impl Session {
         }
     }
 
+    /// The same session, whose Compose project has this plan of faults in place of its own.
+    pub(crate) fn with_faults(&self, faults: crate::compose_faults::FaultPlan) -> Session {
+        let project = self.project.as_deref().map(|project| {
+            Arc::new(crate::compose_judge::Project {
+                faults: Some(faults),
+                ..project.clone()
+            })
+        });
+        Session {
+            project,
+            ..self.clone()
+        }
+    }
+
     /// The same session with a prepare cut off after `cap`.
     pub fn with_prepare_cap(&self, cap: Duration) -> Session {
         Session {

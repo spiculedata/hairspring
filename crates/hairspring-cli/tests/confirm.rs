@@ -347,6 +347,7 @@ fn the_help_lists_the_exit_codes() {
         "{help}"
     );
     assert!(help.contains("--strict-verify"), "{help}");
+    assert!(help.contains("--needed-faults"), "{help}");
     let _ = BUG;
 }
 

@@ -6,6 +6,7 @@
 //! | `bundle_replay`, and a replay on its own | a prepare from the beginning, never a kept save, and the seed once |
 //! | `fixed_control` | the control target from a start of its own, the seed as often as the reruns |
 //! | `strict_verify` | nothing more: the ends of the first two are compared with each other and with the bundle |
+//! | `needed_faults` | the seed with fewer and fewer of its faults, from the finding's own save or the fresh one |
 //!
 //! A finding of a branch has a start that no prepare makes: from each start the way to its moment is gone again first and checked as
 //! in the branch itself (`branch`). When it is not the recorded way, the seed is not run, and nothing is said of it.
@@ -14,6 +15,7 @@
 //! the recorded one, a seed that still fails is the finding again and one that does not shows nothing: it is another run.
 mod checks;
 mod compare;
+mod needed;
 mod pace;
 mod start;
 
@@ -47,6 +49,8 @@ const NOT_RUN: &str =
     "the seed was not run, because the moment it starts from was not reached as recorded";
 const DEVICES_MISS: &str = "The machine's devices were not in the same state after the moment was reached, in this check or in that of the finding's own run, so that the seed does not fail shows nothing.";
 const OTHER_FAULTS_NOW: &str = "the faults of this finding are taken from its bundle; this build would draw other faults for its seed, so a new run of the seed is another trial";
+const NEEDED_OF_A_BRANCH: &str = "the finding is of a seed that ran from a chosen moment of an earlier trial, and which faults such a finding needs cannot be looked for; nothing was run. It can be confirmed without that";
+const LEFT_OUT: &str = "the finding is of a run that left the target's faults out, so it needed none of them; nothing was run";
 const OLDER_BUNDLE: &str = "the bundle is from an older build and does not hold how the failure ended, so any failure of the seed counts";
 
 /// How a start compares with the one the finding was found from.
@@ -267,6 +271,9 @@ fn asked(control: Option<&TargetSpec>, req: &ConfirmRequest) -> Vec<CheckKind> {
     if req.strict_verify {
         kinds.push(CheckKind::StrictVerify);
     }
+    if req.needed_faults.is_some() {
+        kinds.push(CheckKind::NeededFaults);
+    }
     kinds
 }
 
@@ -290,6 +297,13 @@ pub(crate) fn confirm(
     if control.is_some() && session.host.session_stamp.is_some() {
         return Err(EngineError::InvalidRequest(ONE_SESSION_NAME.to_string()));
     }
+    if req.needed_faults.is_some() && bundle.params.contains_key(FAULTS_LEFT_OUT) {
+        return Err(EngineError::InvalidRequest(LEFT_OUT.to_string()));
+    }
+    // Its faults are of several seeds, and some of them were over before the moment: fewer of them would lead to another moment.
+    if req.needed_faults.is_some() && matches!(crate::way::of(bundle), Ok(Some(_))) {
+        return Err(EngineError::InvalidRequest(NEEDED_OF_A_BRANCH.to_string()));
+    }
     let mut pace = Pace::new(Some(req.wall()), progress);
     let kinds = asked(control, req);
     let case = match Case::open(
@@ -305,12 +319,15 @@ pub(crate) fn confirm(
             return Ok(kinds.into_iter().map(|k| skipped(k, stop)).collect())
         }
     };
-    let mut checks = Checks::new(&case, session, req.reruns);
+    let mut checks = Checks::new(&case, session, req.reruns, req.needed_faults.is_some());
     let results = kinds.into_iter().map(|kind| {
         if let Some(stop) = pace.stop() {
             return checks.skipped(kind, stop);
         }
         let done = match (kind, control) {
+            (CheckKind::NeededFaults, _) => {
+                checks.needed_faults(req.needed_faults.unwrap_or_default(), &mut pace)
+            }
             (CheckKind::SameSeedRerun, _) => checks.reruns(&mut pace),
             (CheckKind::BundleReplay, _) => checks.replay(&mut pace),
             (CheckKind::FixedControl, Some(control)) => checks.control(control, &mut pace),

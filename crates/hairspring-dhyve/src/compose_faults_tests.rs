@@ -38,7 +38,7 @@ fn console(schedule: &Schedule, until: u64) -> Vec<String> {
         let target = match f.target {
             Target::Service(n) => n.to_string(),
             Target::Link(l) => format!("{}/{}", l.service, l.network),
-            Target::Machine => "-".to_string(),
+            Target::Machine | Target::Groups(_) => "-".to_string(),
         };
         let (on, off) = match f.kind {
             FaultKind::Kill | FaultKind::Restart => ("stop", "start"),
@@ -47,6 +47,7 @@ fn console(schedule: &Schedule, until: u64) -> Vec<String> {
             FaultKind::Delay => ("delay", "delay"),
             FaultKind::Loss => ("loss", "loss"),
             FaultKind::Clock => ("clock", "clock"),
+            FaultKind::Partition => ("partition", "partition"),
         };
         marks.push((f.start_ns, format!("{on} {target} on:{}", f.number)));
         if f.kind != FaultKind::Kill {
@@ -192,7 +193,7 @@ fn a_fault_done_to_another_service_or_link_is_not_the_planned_one() {
                 let other = if own == "1/1" { "1/0" } else { "1/1" };
                 (own, other.to_string())
             }
-            Target::Machine => unreachable!("the clock was not asked for"),
+            Target::Machine | Target::Groups(_) => unreachable!("neither was asked for"),
         };
         tried.insert(matches!(first.target, Target::Link(_)));
         for word in ["on:1", "off:1"] {
@@ -557,6 +558,76 @@ fn a_clock_jump_is_the_whole_machines_and_has_to_come_and_to_be_set_right() {
         assert!(line.ends_with("; still on when the trial ended"), "{line}");
     }
     assert_eq!(ways.len(), 2);
+}
+
+#[test]
+fn a_partition_has_to_come_and_to_end_and_the_bundle_names_both_groups() {
+    let table = "level = \"high\"\nkinds = [\"partition\"]";
+    let plan = FaultPlan::new(&faults(table), &pack_plan()).unwrap();
+    let (seed, schedule) = some_seed(&plan);
+    let whole = console(&schedule, u64::MAX);
+    let says = |lines: &[String]| plan.why_not_done(seed, &serial(lines));
+    assert_eq!(says(&whole), None);
+    let text = whole.join("\n");
+    for (was, is) in [
+        ("partition - on:1", "quiet - -"),
+        ("partition - off:1", "quiet - -"),
+        ("partition - on:1", "clock - on:1"),
+    ] {
+        assert!(text.contains(was));
+        let other: Vec<String> = text.replace(was, is).split('\n').map(Into::into).collect();
+        assert!(says(&other).is_some(), "{was}: {is}");
+    }
+    let (_, line) = &plan.bundle_params(seed, &serial(&whole))[0];
+    assert!(
+        line.starts_with("partition db from web at ") && line.contains("; over at "),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_bundle_gives_its_partition_back_and_none_of_a_service_that_is_not_there() {
+    let table = "level = \"high\"\nkinds = [\"partition\"]";
+    let plan = FaultPlan::new(&faults(table), &pack_plan()).unwrap();
+    let (seed, schedule) = some_seed(&plan);
+    let with = |text: String| {
+        let bundle = Bundle::new(seed, "t", vec![]).with_param(format!("fault_plan.{seed}"), text);
+        plan.clone().given_by(&bundle, &[seed], true)
+    };
+    let given = with(schedule.to_text()).unwrap();
+    assert_eq!(given.schedule(seed).unwrap(), schedule);
+    assert!(!given.would_draw_others());
+
+    let fault = schedule.faults()[0];
+    let Target::Groups(groups) = fault.target else {
+        panic!("{fault:?}")
+    };
+    let (first, second) = groups.bits();
+    let was = format!(" partition {first} {second} ");
+    let text = schedule.to_text();
+    assert!(text.contains(&was), "{text}");
+    let nobody = format!(" partition {first} {} ", second | 1 << 9);
+    let refused = with(text.replacen(&was, &nobody, 1)).unwrap_err();
+    assert!(refused.contains("is not for this target"), "{refused}");
+}
+
+#[test]
+fn a_partition_needs_two_services_that_share_a_network() {
+    let only = "level = \"low\"\nkinds = [\"partition\"]";
+    let both = "level = \"low\"\nkinds = [\"cut\", \"partition\"]";
+    let apart = |table: &str| {
+        let mut plan = pack_plan();
+        plan.services[1].nets.retain(|n| n.network == 1);
+        let made = FaultPlan::new(&faults(table), &plan);
+        made.map(|p| p.note()).unwrap_err().to_string()
+    };
+    assert!(apart(only).contains("`partition` two services that share one"));
+    let said = apart(both);
+    assert!(
+        said.contains("`partition` needs two services that share a network"),
+        "{said}"
+    );
+    assert!(FaultPlan::new(&faults(both), &pack_plan()).is_ok());
 }
 
 /// Two seconds, as the docs say: not less, for a guest may be late, and not more, or a fault that never came would pass.

@@ -313,6 +313,9 @@ impl Engine {
         if backend.id() != bundle.backend {
             return Ok(vec![not_run_check(&bundle.backend, backend.id())]);
         }
+        if req.needed_faults.is_some() && spec.kind.faults().is_none() {
+            return Err(EngineError::InvalidRequest(NO_FAULTS_TO_NEED.to_string()));
+        }
         backend.confirm(spec, control, bundle, &req, progress)
     }
 
@@ -332,6 +335,10 @@ impl Engine {
             .doctor(spec, seeds.min(1000), steps.min(100_000))
     }
 }
+
+/// Said when the needed faults are asked for and the target has none.
+const NO_FAULTS_TO_NEED: &str =
+    "this target has no `faults`, so there are none that a failure could need; nothing was run";
 
 /// Longest part of a caller's backend name repeated in an error.
 const SHOWN_NAME_CHARS: usize = 40;

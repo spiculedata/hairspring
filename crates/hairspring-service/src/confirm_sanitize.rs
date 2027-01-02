@@ -5,8 +5,8 @@
 use crate::{Result, ServiceError};
 use hairspring_core::environment::EnvironmentIdentity;
 use hairspring_engine::confirm::{
-    CheckResult, CheckStatus, MAX_ARTEFACTS, MAX_ARTEFACT_CHARS, MAX_ENVIRONMENT_ENTRIES,
-    MAX_RERUNS,
+    CheckKind, CheckResult, CheckStatus, MAX_ARTEFACTS, MAX_ARTEFACT_CHARS,
+    MAX_ENVIRONMENT_ENTRIES, MAX_NEEDED_FAULTS_RUNS, MAX_RERUNS,
 };
 use hairspring_store::MAX_CHECKS_PER_CONFIRMATION;
 use std::collections::BTreeSet;
@@ -21,10 +21,18 @@ fn invalid(why: &str) -> ServiceError {
 fn counts(check: &CheckResult) -> Result<()> {
     let c = check.counts;
     let total = u64::from(c.passed) + u64::from(c.failed) + u64::from(c.inconclusive);
-    if total > u64::from(MAX_RERUNS) {
+    let most = match check.kind {
+        CheckKind::NeededFaults => MAX_NEEDED_FAULTS_RUNS,
+        _ => MAX_RERUNS,
+    };
+    if total > u64::from(most) {
         return Err(invalid("it counts more runs than a check may make"));
     }
+    let is_needed_faults = check.kind == CheckKind::NeededFaults;
     let consistent = match check.status {
+        // Its `passed` are the runs that gave an answer, and its answer can be whole although some runs on the way gave none.
+        CheckStatus::Pass if is_needed_faults => c.failed == 0 && c.passed > 0,
+        CheckStatus::Fail if is_needed_faults => false,
         CheckStatus::Pass => c.failed == 0 && c.inconclusive == 0,
         CheckStatus::Fail => c.failed > 0,
         CheckStatus::Skipped => total == 0,

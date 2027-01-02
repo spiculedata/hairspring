@@ -897,6 +897,18 @@ pub(super) fn seed_read(vm: &Vm) -> u64 {
         .unwrap_or(0)
 }
 
+/// `exit_needs=3,5`: the `exit` of a trial is 0 unless its schedule holds all of these faults.
+fn has_faults_to_fail(vm: &Vm) -> bool {
+    let Some(needs) = vm.words.iter().find_map(|w| w.strip_prefix("exit_needs=")) else {
+        return true;
+    };
+    let file = vm.p.fwcfg.get("faults").map(std::fs::read);
+    let text = file.and_then(Result::ok).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let has = |n: &str| text.lines().any(|l| l.starts_with(&format!("fault {n} ")));
+    needs.split(',').all(has)
+}
+
 fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
     let seed = seed_read(vm);
     // A user-program guest writes its job line, and none of the plain guest's lines, after it is resumed.
@@ -1017,6 +1029,7 @@ fn guest(vm: &mut Vm, conn: &mut UnixStream) -> i32 {
         // `exit_odd`: a result that depends on the seed alone, so that a seed gives the same result alone and in a sweep.
         let by_seed = i32::from(vm.has("exit_odd") && seed % 2 == 1);
         let code = word_value(&vm.words, "exit").unwrap_or(by_seed);
+        let code = if has_faults_to_fail(vm) { code } else { 0 };
         let signal = word_value(&vm.words, "signal").unwrap_or(0);
         // Ready mode: the launcher says, just before the exit report, whether it handed the seed to a process that had the pipe open.
         if user_guest
