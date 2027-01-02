@@ -1,5 +1,6 @@
 //! Error text that repeats what the caller sent is one short line: no newlines, no control or bidirectional
 //! characters, and at most 500 characters, ending in "..." when it was cut.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -26,11 +27,7 @@ fn boot() -> RunningServer {
 
 /// Posts `body` and returns the status and the `error` text of the answer.
 fn post(srv: &RunningServer, path: &str, body: &Value) -> (u16, String) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let mut resp = agent
         .post(format!("http://{}{path}", srv.addr()))
         .header("Content-Type", "application/json")

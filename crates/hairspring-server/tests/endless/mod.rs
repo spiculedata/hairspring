@@ -1,5 +1,7 @@
 //! A target whose run goes on until it is told to stop, and what the tests of long runs need around it.
 #![allow(dead_code)]
+#[path = "../client/mod.rs"]
+mod client;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
@@ -91,11 +93,7 @@ pub fn serve(cfg: ServerConfig, store: &Arc<dyn Store>, backend: &Endless) -> Ru
 
 /// The status and the body of an answer: a `POST` of `body` when there is one, else a `GET`.
 pub fn asked(srv: &RunningServer, token: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let url = format!("http://{}{path}", srv.addr());
     let bearer = format!("Bearer {token}");
     let mut answer = match body {

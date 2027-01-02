@@ -2,6 +2,7 @@
 //! started with `max_confirmations`; needs the run role; runs on the server's own engine; one at a time per failure and
 //! only as many at once as the server allows, the rest refused and never queued.
 #![cfg(unix)]
+mod client;
 use hairspring_engine::config::{Budget, Config, TargetKind, TargetSpec};
 use hairspring_engine::engine::Engine;
 use hairspring_engine::erased::Registry;
@@ -51,11 +52,7 @@ fn send(
     path: &str,
     origin: Option<&str>,
 ) -> Resp {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let url = format!("http://{addr}{path}");
     let mut resp = if method == "POST" {
         let mut r = agent.post(url);

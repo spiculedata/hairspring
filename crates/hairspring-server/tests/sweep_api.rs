@@ -1,4 +1,5 @@
 //! Starting a sweep over HTTP: `mode` on `POST /api/runs`, every trial readable afterwards, search still the default.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -29,11 +30,7 @@ struct Client {
 
 impl Client {
     fn new(srv: &RunningServer) -> Client {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = client::agent(Duration::from_secs(30));
         Client {
             agent,
             base: format!("http://{}", srv.addr()),

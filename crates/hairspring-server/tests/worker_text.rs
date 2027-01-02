@@ -1,6 +1,7 @@
 //! Text a remote worker sends over HTTP (its name, a progress message, a failure reason) is refused or cleaned on the
 //! way in, so it cannot reach `GET /api/workers`, the event stream or `GET /api/runs/{id}` with a line break or a
 //! character that reorders text.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -28,11 +29,7 @@ fn boot() -> RunningServer {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
+    client::agent(Duration::from_secs(30))
 }
 
 fn call(srv: &RunningServer, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {

@@ -1,5 +1,6 @@
 //! What a caller sees at the edges: worker ids in the event stream, per-caller stream slots, security headers and
 //! the error shape for a bad query string.
+mod client;
 use hairspring_engine::config::Config;
 use hairspring_engine::demos::default_registry;
 use hairspring_engine::engine::Engine;
@@ -46,11 +47,7 @@ impl Resp {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into()
+    client::agent(Duration::from_secs(60))
 }
 
 fn finish(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Resp {

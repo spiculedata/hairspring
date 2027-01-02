@@ -1,4 +1,5 @@
 //! `/api/runs/ID/points`: who may list and start branches, and what is refused. The machine side has its own tests.
+mod client;
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::backend::{Backend, Progress, RunRequest};
 use hairspring_engine::branch::{BranchReceipt, ReachedStep, SavedPoint};
@@ -61,11 +62,7 @@ fn serve() -> (RunningServer, String) {
 }
 
 fn call(server: &RunningServer, token: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = client::agent(Duration::from_secs(30));
     let url = format!("http://{}{path}", server.addr());
     let bearer = format!("Bearer {token}");
     let mut resp = match body {
