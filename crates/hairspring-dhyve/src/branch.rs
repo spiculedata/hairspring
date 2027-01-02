@@ -539,15 +539,21 @@ impl Console {
             });
         }
         let mut lines = Vec::new();
-        let mut parts: Vec<Vec<u8>> = Vec::new();
+        // Each stream can be in the middle of a long line.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
         for (count, text) in logged {
             if !frames::is_frame(text.as_bytes()) {
                 continue;
             }
+            let parts = if text.starts_with('O') {
+                &mut out
+            } else {
+                &mut err
+            };
             parts.push(text.as_bytes().to_vec());
             // A long line comes in several frames and ends with the last of them.
             if !matches!(text.as_bytes().get(1), Some(b'+')) {
-                let whole = frames::decode(&parts).ordered.pop().unwrap_or_default();
+                let whole = frames::decode(parts).ordered.pop().unwrap_or_default();
                 lines.push((count + 1, safe_chars(&String::from_utf8_lossy(&whole))));
                 parts.clear();
             }
@@ -770,6 +776,43 @@ mod tests {
             .map(|l| (l.branches, l.text))
             .collect();
         assert_eq!(listed[1], (300, "a long line".to_string()));
+    }
+
+    #[test]
+    fn two_streams_of_one_program_do_not_mix() {
+        let lines = |frames: [&str; 4]| -> Vec<(u64, String)> {
+            let mut all = vec![(149, "HS_JOB 1 rc=0")];
+            all.extend([199, 249, 299, 349].into_iter().zip(frames));
+            console(&all, false).unwrap().lines
+        };
+        let line = |count: u64, text: &str| (count, text.to_string());
+        // A long line of one stream is begun, and a line of the other ends before it does.
+        assert_eq!(
+            lines(["O+ half of ", "E careful", "O a line", "E done"]),
+            [
+                line(250, "careful"),
+                line(300, "half of a line"),
+                line(350, "done")
+            ]
+        );
+        assert_eq!(
+            lines(["E+ half of ", "O careful", "E a line", "O done"]),
+            [
+                line(250, "careful"),
+                line(300, "half of a line"),
+                line(350, "done")
+            ]
+        );
+        // Both are begun at once.
+        assert_eq!(
+            lines(["O+ one ", "E+ two ", "O line", "E lines"]),
+            [line(300, "one line"), line(350, "two lines")]
+        );
+        // A line whose end never came is no line, and changes no other.
+        assert_eq!(
+            lines(["O whole", "O+ never ends", "E careful", "E done"]),
+            [line(200, "whole"), line(300, "careful"), line(350, "done")]
+        );
     }
 
     #[test]
