@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Link } from './Layout';
 import { GuestText } from './GuestText';
 import { useConnectionLoss } from './useConnectionLoss';
@@ -31,11 +32,33 @@ export function NotFound({ what }: { what: 'run' | 'trial' | 'failure' | 'target
   );
 }
 
+/** When the answer takes the button away from under the keyboard, the keyboard goes to the heading of the page. */
+function TryAgain({ onRetry, isAsking }: { onRetry: () => void; isAsking: boolean }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(
+    () => () => {
+      if (document.activeElement !== button.current) return;
+      queueMicrotask(() => {
+        const heading = document.querySelector('h1');
+        if (heading === null) return;
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      });
+    },
+    [],
+  );
+  return (
+    <button ref={button} type="button" className="secondary" aria-disabled={isAsking} onClick={isAsking ? undefined : onRetry}>
+      {isAsking ? 'Trying again…' : 'Try again'}
+    </button>
+  );
+}
+
 /**
  * A load that failed: what was being loaded, the reason, and what to do about it, all in one announced alert. A page
  * that polls tries again by itself, so it does not tell the reader to reload.
  */
-export function LoadFailed({ what, message, network = false, retries = true }: { what: string; message: string; network?: boolean; retries?: boolean }) {
+export function LoadFailed({ what, message, network = false, retries = true, onRetry, isAsking = false }: { what: string; message: string; network?: boolean; retries?: boolean; onRetry?: () => void; isAsking?: boolean }) {
   const loss = useConnectionLoss();
   // While the connection banner is up the cause is known and announced there; the browser's own text ("Failed to fetch")
   // would only repeat it in worse words, once per section. An error the server sent is its own answer and is kept: the
@@ -46,7 +69,8 @@ export function LoadFailed({ what, message, network = false, retries = true }: {
       {`Could not load ${what}: `}
       <GuestText text={message} max={ERROR_CHARS} expandable={false} />
       {/[.!?]$/.test(message) ? ' ' : '. '}
-      {retries ? 'This page tries again by itself.' : 'Reload the page to try again.'}
+      {onRetry !== undefined && <TryAgain onRetry={onRetry} isAsking={isAsking} />}
+      {onRetry === undefined && (retries ? 'This page tries again by itself.' : 'Reload the page to try again.')}
     </div>
   );
 }

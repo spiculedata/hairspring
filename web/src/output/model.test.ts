@@ -85,7 +85,7 @@ describe('what an answer says', () => {
 
   it('names the filters, so that the answer does not speak for every trial', () => {
     expect(answerSentence(nothing(), { ...ALL, verdict: 'violation', stream: 'stderr' })).toBe('No failed trial has the text in stderr. 2 failed trials were searched, and nothing else.');
-    expect(answerSentence(nothing(), { ...ALL, verdict: 'pass' })).toBe('No passed trial has the text. 2 passed trials were searched, and nothing else.');
+    expect(answerSentence(nothing(), { ...ALL, verdict: 'pass' })).toBe('None of the trials that did not fail has the text. 2 trials that did not fail were searched, and nothing else.');
     expect(answerSentence(nothing({ trials: [trial({ text: 'present' }), trial()] }), { ...ALL, stream: 'stdout' })).toBe('1 of 2 trials have the text in stdout.');
   });
 

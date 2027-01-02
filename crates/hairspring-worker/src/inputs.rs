@@ -33,7 +33,8 @@ pub(crate) fn report(api: &Api, engine: &Engine, worker_id: &str, secret: &str, 
             "hairspring-worker: the server answered {code} to the inputs of job {}; the run has none recorded",
             job.job_id
         ),
-        Err(CallError::Transport(_)) => eprintln!(
+        // `post` itself never says `Undeliverable`.
+        Err(CallError::Transport(_) | CallError::Undeliverable(_)) => eprintln!(
             "hairspring-worker: could not reach the server with the inputs of job {}; the run has none recorded",
             job.job_id
         ),

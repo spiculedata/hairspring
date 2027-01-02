@@ -170,6 +170,28 @@ impl crate::Service {
         Ok((count, first))
     }
 
+    /// When attempt number `attempt` at the run was leased, as the server recorded it. The run's own start is that of its
+    /// first attempt; a later one is found by its `started` event.
+    pub(crate) fn attempt_started_at(
+        &self,
+        run_id: &str,
+        attempt: u32,
+    ) -> crate::Result<Option<i64>> {
+        if attempt <= 1 {
+            return Ok(self.store.get_run(run_id)?.and_then(|r| r.started_at));
+        }
+        let (mut after, mut started) = (0, None);
+        loop {
+            let events = self.store.list_events(run_id, after, crate::MAX_EVENTS)?;
+            let Some(last) = events.last() else {
+                return Ok(started);
+            };
+            after = last.id;
+            let latest = events.iter().rev().find(|e| e.kind == "started");
+            started = latest.map(|e| e.ts).or(started);
+        }
+    }
+
     /// [`completion_of`], except that a run that stored an empty stand-in for any digest says its digest allowance was
     /// used up instead of "ended early", which would blame its caller, and one with trials that were not stored as sent says
     /// that, also when both are so. Such a run still withholds every UNMET result.
@@ -190,18 +212,14 @@ impl crate::Service {
 /// Whether a run that ended short of its trial budget did so on its wall-clock or step limit.
 ///
 /// Decided here, from the server's own clock, and not from anything the worker says about why it stopped: a worker
-/// that simply ends early before either limit is reached has not run out of anything. `started_at` is the time of
-/// the run's first lease, so a retried job (a later attempt) is never taken to have run out of time.
+/// that simply ends early before either limit is reached has not run out of anything. `started_at` is when the attempt
+/// that ended was leased: the time an earlier attempt took is not this one's.
 pub(crate) fn hit_time_or_step_limit(
     budget: &Budget,
     started_at: Option<i64>,
     now: i64,
     steps: u64,
-    attempts: u32,
 ) -> bool {
-    if attempts > 1 {
-        return false;
-    }
     let wall_ms = i64::try_from(budget.wall_secs.saturating_mul(1000)).unwrap_or(i64::MAX);
     let timed_out = started_at.is_some_and(|s| now.saturating_sub(s) >= wall_ms);
     timed_out || steps >= budget.max_steps
@@ -274,28 +292,23 @@ mod tests {
 
     #[test]
     fn the_wall_clock_limit_is_reached_at_exactly_wall_secs() {
-        assert!(!hit_time_or_step_limit(&BUDGET, Some(0), 29_999, 1, 1));
-        assert!(hit_time_or_step_limit(&BUDGET, Some(0), 30_000, 1, 1));
+        assert!(!hit_time_or_step_limit(&BUDGET, Some(0), 29_999, 1));
+        assert!(hit_time_or_step_limit(&BUDGET, Some(0), 30_000, 1));
     }
 
     #[test]
     fn the_step_limit_is_reached_at_exactly_max_steps() {
-        assert!(!hit_time_or_step_limit(&BUDGET, Some(0), 1, 99, 1));
-        assert!(hit_time_or_step_limit(&BUDGET, Some(0), 1, 100, 1));
-    }
-
-    #[test]
-    fn a_retried_job_is_never_taken_to_have_run_out_of_time() {
-        assert!(!hit_time_or_step_limit(&BUDGET, Some(0), 90_000, 1, 2));
+        assert!(!hit_time_or_step_limit(&BUDGET, Some(0), 1, 99));
+        assert!(hit_time_or_step_limit(&BUDGET, Some(0), 1, 100));
     }
 
     #[test]
     fn an_unknown_start_time_does_not_count_as_time_spent() {
-        assert!(!hit_time_or_step_limit(&BUDGET, None, 90_000, 1, 1));
+        assert!(!hit_time_or_step_limit(&BUDGET, None, 90_000, 1));
     }
 
     #[test]
     fn a_clock_that_went_backwards_does_not_count_as_time_spent() {
-        assert!(!hit_time_or_step_limit(&BUDGET, Some(90_000), 0, 1, 1));
+        assert!(!hit_time_or_step_limit(&BUDGET, Some(90_000), 0, 1));
     }
 }

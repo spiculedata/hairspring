@@ -21,7 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trials::request_batches;
+use trials::{request_batches, send_batch};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
@@ -76,6 +76,8 @@ impl std::error::Error for WorkerError {}
 enum CallError {
     Transport(String),
     Status(u16, String),
+    /// Nothing was sent, or what was sent was not taken, for a reason that sending it again does not change.
+    Undeliverable(String),
 }
 
 impl fmt::Display for CallError {
@@ -87,6 +89,7 @@ impl fmt::Display for CallError {
                 "server answered {code}: {}",
                 body.chars().take(200).collect::<String>()
             ),
+            CallError::Undeliverable(why) => f.write_str(why),
         }
     }
 }
@@ -97,6 +100,7 @@ impl CallError {
         match self {
             CallError::Transport(_) => true,
             CallError::Status(code, _) => *code == STATUS_TOO_MANY_REQUESTS || *code >= 500,
+            CallError::Undeliverable(_) => false,
         }
     }
 
@@ -106,6 +110,12 @@ impl CallError {
         matches!(self, CallError::Status(400, body)
             if body.contains("unknown worker") || body.contains("invalid worker credential"))
     }
+}
+
+/// Whether the server says that a job is no longer this worker's: its lease ran out while the two could not reach each
+/// other, and the run was given to another worker or ended.
+fn is_lost_job(e: &CallError) -> bool {
+    matches!(e, CallError::Status(400, body) if body.contains("job is not leased by this worker"))
 }
 
 struct Api {
@@ -288,6 +298,7 @@ fn execute(
     };
     inputs::report(api, engine, worker_id, secret, job);
     let interrupted = Cell::new(false);
+    let lost = Cell::new(false);
     let done = AtomicBool::new(false);
     let trials_path = job_path("trials");
     let (result, sent) = std::thread::scope(|scope| {
@@ -319,7 +330,13 @@ fn execute(
                 // Best effort; the reply tells us if the run was cancelled meanwhile.
                 match api.post(&job_path("progress"), &body) {
                     Ok((_, text)) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v["continue"].as_bool()).unwrap_or(true),
-                    Err(_) => true,
+                    Err(e) => {
+                        // Once lost it stays so, whatever a later report meets.
+                        if is_lost_job(&e) {
+                            lost.set(true);
+                        }
+                        !lost.get()
+                    }
                 }
             })
         }));
@@ -328,6 +345,13 @@ fn execute(
         done.store(true, Ordering::SeqCst);
         (outcome, sent)
     });
+    if lost.get() {
+        eprintln!(
+            "hairspring-worker: stopped job {}: its lease ran out and the server gave the run up or to another worker",
+            job.job_id
+        );
+        return Ok(());
+    }
     let (path, body) = match result {
         Ok(Ok(_)) if interrupted.get() => (
             job_path("fail"),
@@ -379,8 +403,8 @@ fn deliver_trials(
     let rest = &outcome.trial_log[sent.min(total)..];
     let path = format!("/api/worker/jobs/{}/trials", job.job_id);
     for batch in request_batches(rest) {
-        let body = json!({ "worker_id": worker_id, "worker_secret": secret, "trials": batch });
-        if let Err(e) = api.post_reliably(&path, &body, &AtomicBool::new(false)) {
+        let post = |body: &Value| api.post_reliably(&path, body, &AtomicBool::new(false));
+        if let Err(e) = send_batch(&post, (worker_id, secret), batch) {
             eprintln!(
                 "hairspring-worker: could not deliver {} trial records of job {}: {e}",
                 batch.len(),
@@ -465,7 +489,9 @@ mod tests {
         let status = |body: &str| CallError::Status(400, body.to_string());
         assert!(status("invalid request: unknown worker").is_unknown_worker());
         assert!(status("invalid request: invalid worker credential").is_unknown_worker());
-        assert!(!status("invalid request: job is not leased by this worker").is_unknown_worker());
+        let lost = status("invalid request: job is not leased by this worker");
+        assert!(!lost.is_unknown_worker() && is_lost_job(&lost));
+        assert!(!is_lost_job(&status("unknown worker")));
         assert!(!CallError::Status(403, "invalid worker credential".into()).is_unknown_worker());
         assert!(!CallError::Transport("down".into()).is_unknown_worker());
     }

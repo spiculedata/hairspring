@@ -1,7 +1,7 @@
 import type { PropertyPage, RateCellData, RunDetail } from '../types';
 import './runPanel.css';
 import { runPanelModel, type RunPanelInput } from './runPanelModel';
-import { DOES_NOT_SHOW_HEADING, PANEL_LABEL, SHOWS_HEADING } from './runPanelWording';
+import { ALSO_NOT_LEAD, DOES_NOT_SHOW_HEADING, DOES_NOT_SHOW_LEAD, MORE_SUMMARY, PANEL_LABEL, SHOWS_HEADING, UNVERIFIED_NOT } from './runPanelWording';
 
 /** The rate cells of the failed properties on the loaded page. Property ids and messages are not read: they are guest text. */
 function failedRates(page: PropertyPage | undefined): RateCellData[] {
@@ -22,6 +22,7 @@ export function panelInput(detail: RunDetail, page: PropertyPage | undefined): R
     sweepPartial: detail.sweep_partial === true,
     failureCount: detail.failures.length,
     firstFailingSeed: detail.properties?.first_failing_seed,
+    storedSeed: detail.failures[0]?.seed,
     failedRates: failedRates(page),
     failedPropertyCount: page?.counts_by_status.violation,
     findings: detail.failures.map((f) => f.finding?.status),
@@ -32,9 +33,10 @@ export function panelInput(detail: RunDetail, page: PropertyPage | undefined): R
 }
 
 function Sentences({ heading, lines }: { heading: string; lines: readonly string[] }) {
+  if (lines.length === 0) return null;
   return (
     <div>
-      <h2>{heading}</h2>
+      <h3>{heading}</h3>
       <ul>
         {lines.map((line) => (
           <li key={line}>{line}</li>
@@ -45,23 +47,35 @@ function Sentences({ heading, lines }: { heading: string; lines: readonly string
 }
 
 /**
- * What this run shows and what it does not, in sentences built only from the server's run detail and property page.
- * The run's state is in the page's title, above. The sentences are in runPanelModel.ts; the words are in runPanelWording.ts.
+ * The answer first: a failure with its seed when there is one, what the counts say, and the most important thing they do not show. What
+ * is only more detail is behind the line that opens. They are built only from the server's run detail and property page (runPanelModel.ts puts them in order of
+ * weight; the words are in runPanelWording.ts). A warning, and that the data is not to be trusted, always stand in the open.
  */
 export function RunPanel({ detail, page }: { detail: RunDetail; page: PropertyPage | undefined }) {
-  const { shows, doesNotShow } = runPanelModel(panelInput(detail, page));
+  const { answer, limits, shows, doesNotShow } = runPanelModel(panelInput(detail, page));
   return (
-    <section className="card run-panel" aria-label={PANEL_LABEL}>
+    <section className="run-panel" aria-label={PANEL_LABEL}>
+      <p className="run-panel-answer">{answer.join(' ')}</p>
+      {limits.map((l, i) => (
+        <p key={l} className={l === UNVERIFIED_NOT ? 'note' : undefined}>
+          <span className="run-panel-not">{i === 0 ? DOES_NOT_SHOW_LEAD : ALSO_NOT_LEAD}</span> {l}
+        </p>
+      ))}
       {(detail.warnings ?? []).map((w) => (
-        <p key={w} className="run-panel-warning" role="note">
+        <p key={w} className="note run-panel-warning" role="note">
           <strong>Warning: </strong>
           {w}
         </p>
       ))}
-      <div className="run-panel-columns">
-        <Sentences heading={SHOWS_HEADING} lines={shows} />
-        <Sentences heading={DOES_NOT_SHOW_HEADING} lines={doesNotShow} />
-      </div>
+      {shows.length + doesNotShow.length > 0 && (
+        <details>
+          <summary>{MORE_SUMMARY}</summary>
+          <div className="run-panel-columns">
+            <Sentences heading={SHOWS_HEADING} lines={shows} />
+            <Sentences heading={DOES_NOT_SHOW_HEADING} lines={doesNotShow} />
+          </div>
+        </details>
+      )}
     </section>
   );
 }

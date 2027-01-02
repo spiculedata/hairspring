@@ -36,3 +36,9 @@ export const withoutFaultsButton = (seed: string): string => `Run seed ${seed} a
 export const STARTING = 'Starting…';
 export const BRANCH_LEAD = ' began at a moment of an earlier trial. A run like it is started from the page of the run that trial is in.';
 export const branchLink = (trial: number): string => `Run other seeds from a moment of trial ${trial}`;
+
+/** What a list says of a run that began from a moment of an earlier trial. */
+export const IS_A_BRANCH = 'Branch';
+export const branchOfText = (trial: number, runId: string): string => `Branch of trial ${trial} of ${runId}`;
+/** A moment that was given by its place in the machine's own count, which says nothing to a person. */
+export const MOMENT_BY_COUNT = 'at a moment given by its count';

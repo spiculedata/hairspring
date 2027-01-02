@@ -7,10 +7,11 @@ import { startErrorText } from '../startRun';
 import { usePolling } from '../usePolling';
 import * as w from './timelineWording';
 
-/** Whether the server says that runs of the target can have faults, and so can leave them out. Not known counts as no. */
-function useHasFaults(target: string | undefined): boolean {
-  const targets = usePolling(api.targets, 3_600_000, () => true).data;
-  return (targets?.find((t) => t.name === target)?.faults?.length ?? 0) > 0;
+/** Whether the server says that runs of the target can have faults, and so can leave them out. Undefined until it has answered; an error counts as no. */
+function useHasFaults(target: string | undefined): boolean | undefined {
+  const { data, error } = usePolling(api.targets, 3_600_000, () => true);
+  if (data === undefined) return error === undefined ? undefined : false;
+  return (data.find((t) => t.name === target)?.faults?.length ?? 0) > 0;
 }
 
 export interface RerunWithoutFaults {
@@ -22,8 +23,8 @@ export interface RerunWithoutFaults {
   readonly start: () => void;
 }
 
-/** Runs a trial's seed once more and leaves the faults out: the first question after a failure that had some. Undefined when it cannot be offered. */
-export function useRunWithoutFaults(target: string | undefined, seed: string): RerunWithoutFaults | undefined {
+/** Runs a trial's seed once more and leaves the faults out: the first question after a failure that had some. Undefined when it cannot be offered, `unknown` until that is clear. */
+export function useRunWithoutFaults(target: string | undefined, seed: string): RerunWithoutFaults | 'unknown' | undefined {
   const access = startAccess(useMe());
   const hasFaults = useHasFaults(target);
   const [message, setMessage] = useState<string>();
@@ -32,7 +33,8 @@ export function useRunWithoutFaults(target: string | undefined, seed: string): R
   const inFlight = useRef(false);
   const exact = Number(seed);
   // The browser cannot send a larger seed exactly, and another seed would be another trial.
-  if (target === undefined || !hasFaults || !Number.isSafeInteger(exact)) return undefined;
+  if (target === undefined || hasFaults === false || !Number.isSafeInteger(exact)) return undefined;
+  if (hasFaults === undefined) return 'unknown';
 
   const start = async () => {
     if (inFlight.current) return;
@@ -62,11 +64,12 @@ export function WithoutFaultsButton({ rerun, main }: { rerun: RerunWithoutFaults
   );
 }
 
-export function WithoutFaultsNote({ rerun }: { rerun: RerunWithoutFaults }) {
+/** `plain` is for a trial that did not fail: there is no failure to speak of. */
+export function WithoutFaultsNote({ rerun, plain }: { rerun: RerunWithoutFaults; plain?: string }) {
   return (
     <>
       <p className="muted" id={NOTE_ID}>
-        {rerun.note}
+        {plain !== undefined && rerun.canStart ? plain : rerun.note}
       </p>
       {rerun.message !== undefined && (
         <p className="error" role="alert">

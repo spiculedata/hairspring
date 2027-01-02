@@ -6,7 +6,7 @@ import { usePolling, type Polled } from '../usePolling';
 import { CHIP_LABEL_NOT_DECLARED } from '../wording';
 import { trialApi } from './api';
 import type { TailState } from './OutputTail';
-import type { RunContext } from './TrialHeader';
+import type { RunContext } from './runContext';
 import type { StreamName, TrialDetailResponse } from './types';
 
 /** A kept trial never changes, so it is loaded once; this interval only keeps a failed load from retrying at once. */

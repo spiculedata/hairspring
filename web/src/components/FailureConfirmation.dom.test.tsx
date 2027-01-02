@@ -3,7 +3,8 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckView, FailureChecks } from '../types';
 import { resetMeForTests } from '../meStore';
-import { FailureConfirmation } from './FailureConfirmation';
+import { CheckTable } from './CheckTable';
+import { FailureConfirmation, useFailureChecks } from './FailureConfirmation';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const body = (over: Partial<FailureChecks> = {}): FailureChecks => ({
@@ -14,6 +15,17 @@ const body = (over: Partial<FailureChecks> = {}): FailureChecks => ({
   checks: [],
   ...over,
 });
+
+/** As the page has it: the state beside the evidence, the table of checks with the evidence. */
+function Shown({ failureId }: { failureId: string }) {
+  const checks = useFailureChecks(failureId);
+  return (
+    <>
+      <FailureConfirmation failureId={failureId} checks={checks} />
+      {checks.data !== undefined && checks.data.checks.length > 0 && <CheckTable checks={checks.data.checks} confirmationId={checks.data.confirmation_id} />}
+    </>
+  );
+}
 
 describe('FailureConfirmation', () => {
   beforeEach(() => {
@@ -28,7 +40,7 @@ describe('FailureConfirmation', () => {
   it('says what is loading, then asks for the checks of this failure only', async () => {
     const fetchMock = vi.fn(async (_url: string) => json(body()));
     vi.stubGlobal('fetch', fetchMock);
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     expect(container.textContent).toContain('Loading confirmation checks…');
     await waitFor(() => expect(container.textContent).toContain('Candidate'));
     expect(fetchMock.mock.calls[0][0]).toBe('/api/failures/fail_0123456789abcdef/checks');
@@ -36,7 +48,7 @@ describe('FailureConfirmation', () => {
 
   it('shows a plain empty state, derived from the empty list, with the command to run, and no table', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(body())));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.textContent).toContain('No checks recorded. This failure has not been confirmed.'));
     expect(container.querySelector('table')).toBeNull();
     expect(container.textContent).toContain('hairspring confirm fail_0123456789abcdef');
@@ -49,10 +61,10 @@ describe('FailureConfirmation', () => {
       runner_trusted: true, created_at: 2, guest: { command: 'hermit run', detail: {} },
     } as unknown as CheckView;
     vi.stubGlobal('fetch', vi.fn(async () => json(body({ finding: 'rerun_repeated', confirmation_id: 'conf_a', checks: [c, { ...c, id: 'c2', kind: 'bundle_replay', status: 'inconclusive' }] }))));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(2));
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain('Rerun repeated');
-    expect(container.textContent).toContain('3 passed, 0 failed, 0 inconclusive');
+    expect(container.textContent).toContain('3 failed in the same way, 0 did not, 0 gave no answer');
   });
 
   it('passes the confirmation the server names through, so the table marks which checks count', async () => {
@@ -63,7 +75,7 @@ describe('FailureConfirmation', () => {
       }) as unknown as CheckView;
     const checks = [mk('a', 'conf_old'), mk('b', 'conf_new'), mk('c', 'conf_old')];
     vi.stubGlobal('fetch', vi.fn(async () => json(body({ finding: 'confirmed', confirmation_id: 'conf_new', checks }))));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(3));
     const heads = [...container.querySelectorAll('th')].map((h) => h.textContent);
     const col = heads.indexOf('Counts towards the finding');
@@ -84,7 +96,7 @@ describe('FailureConfirmation', () => {
     } as unknown as CheckView;
     const answer = body({ finding: 'confirmed', confirmation_id: source, latest_without_answer: latest, checks: [c] });
     vi.stubGlobal('fetch', vi.fn(async () => json(answer)));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(1));
     expect(container.textContent?.includes('The latest confirmation changed nothing')).toBe(saysNoAnswer);
     expect(container.textContent?.includes('The state above comes from an earlier confirmation.')).toBe(saysKept);
@@ -92,7 +104,7 @@ describe('FailureConfirmation', () => {
 
   it('shows a placeholder, not the text, when the failure id is not in the server format', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(body())));
-    const { container } = render(<FailureConfirmation failureId="<b>x</b>" />);
+    const { container } = render(<Shown failureId="<b>x</b>" />);
     await waitFor(() => expect(container.textContent).toContain('No checks recorded.'));
     expect(container.textContent).toContain('hairspring confirm <failure id>');
     expect(container.textContent).toContain('Linux on x86-64');
@@ -101,7 +113,7 @@ describe('FailureConfirmation', () => {
 
   it('says it could not load, with the reason, and does not claim there are no checks', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'database is locked' }, 503)));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
     expect(container.textContent).toContain('Could not load the confirmation checks: database is locked');
     expect(container.textContent).not.toContain('No checks recorded');
@@ -109,7 +121,7 @@ describe('FailureConfirmation', () => {
 
   it('tells a missing failure apart from a failing server and does not promise a retry', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'not found' }, 404)));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
     expect(container.textContent).toContain('Reload the page to try again.');
     expect(container.textContent).not.toContain('tries again by itself');
@@ -117,7 +129,7 @@ describe('FailureConfirmation', () => {
 
   it('escapes a hostile finding word from the server', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(body({ finding: '<img src=x onerror=alert(1)>' as FailureChecks['finding'] }))));
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.textContent).toContain('no wording for'));
     expect(container.querySelector('img')).toBeNull();
   });
@@ -141,14 +153,14 @@ describe('FailureConfirmation', () => {
 
   it('adds the run control, and keeps the command to run, when the server says this caller may confirm', async () => {
     serve(true);
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.textContent).toContain('Run confirmation'));
     expect(container.textContent).toContain('hairspring confirm fail_0123456789abcdef');
   });
 
   it('shows nothing new when the server says this caller may not', async () => {
     serve(false);
-    const { container } = render(<FailureConfirmation failureId="fail_0123456789abcdef" />);
+    const { container } = render(<Shown failureId="fail_0123456789abcdef" />);
     await waitFor(() => expect(container.textContent).toContain('No checks recorded.'));
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => u === '/api/me')).toBe(true));
     expect(container.textContent).not.toContain('Run confirmation');

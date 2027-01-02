@@ -2,6 +2,7 @@ import './confirmation.css';
 import {
   CHECKS_HEADING,
   CHECKS_NOTE,
+  CHECKS_SUMMARY,
   CHECK_KIND_LABELS,
   ENVIRONMENT_DIFFERS_NOTE,
   ENV_DIFFERS,
@@ -52,7 +53,7 @@ function CheckRow({ check, inFinding }: { check: CheckView; inFinding: boolean |
       <td className="num">{check.ordinal}</td>
       <td>{kind === undefined ? <GuestText text={check.kind} max={WORD_CHARS} expandable={false} /> : <KindName kind={check.kind} label={kind} />}</td>
       <td>
-        <StatusBadge kind="check" status={check.status} />
+        <StatusBadge kind="check" status={check.status} check={check.kind} />
         {!known && (
           <>
             {' '}
@@ -60,7 +61,7 @@ function CheckRow({ check, inFinding }: { check: CheckView; inFinding: boolean |
           </>
         )}
       </td>
-      <td>{countsText(check.counts)}</td>
+      <td>{countsText(check.counts, check.kind)}</td>
       <td>{environmentText(check.guest.detail)}</td>
       <td>
         <TimeStamp ms={check.started_at} />
@@ -109,8 +110,11 @@ export function CheckTable({ checks, confirmationId }: { checks: readonly CheckV
   const heads = ['Order', 'Check', 'Check result', 'Runs counted', 'Environment', 'Started', 'Trusted runner', ...(named ? ['Counts towards the finding'] : []), 'Details'];
   return (
     <section aria-labelledby="checks-heading">
-      <h2 id="checks-heading">{CHECKS_HEADING}</h2>
-      <p className="muted">{CHECKS_NOTE}</p>
+      <h2 id="checks-heading" tabIndex={-1}>{CHECKS_HEADING}</h2>
+      <details>
+        <summary>{CHECKS_SUMMARY}</summary>
+        <p>{CHECKS_NOTE}</p>
+      </details>
       <div className="checks-scroll">
         <table className="checks">
           <caption className="sr-only">{TABLE_CAPTION}</caption>

@@ -7,16 +7,16 @@ use std::time::{Duration, Instant};
 
 const RUN_FOR: Duration = Duration::from_secs(10);
 /// How long a program that hangs keeps whatever it inherited.
-const HANG_SECS: &str = "3";
-const HELD: Duration = Duration::from_secs(2);
+const HANG_SECS: &str = "8";
+const HELD: Duration = Duration::from_secs(5);
 
-fn start(program: &str, arg: Option<&str>) -> Child {
+fn start(program: &str, arg: Option<&str>, output: fn() -> Stdio) -> Child {
     let mut cmd = Command::new(program);
     cmd.args(arg)
         .env_clear()
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(output())
+        .stderr(output());
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     spawn_with_retry(&mut cmd).unwrap()
 }
@@ -39,7 +39,7 @@ fn a_program_that_hangs_does_not_hold_the_output_of_another_open() {
         for _ in 0..4 {
             s.spawn(|| {
                 while Instant::now() < end {
-                    if held_open(start("/usr/bin/true", None)) {
+                    if held_open(start("/usr/bin/true", None, Stdio::piped)) {
                         held.fetch_add(1, Ordering::Relaxed);
                     }
                     short.fetch_add(1, Ordering::Relaxed);
@@ -48,9 +48,10 @@ fn a_program_that_hangs_does_not_hold_the_output_of_another_open() {
         }
         for _ in 0..2 {
             s.spawn(|| {
+                // They have no pipes of their own: with the usual limit of 256 open files there would be too many.
                 let mut hanging = Vec::new();
                 while Instant::now() < end {
-                    hanging.push(start("/bin/sleep", Some(HANG_SECS)));
+                    hanging.push(start("/bin/sleep", Some(HANG_SECS), Stdio::null));
                     std::thread::sleep(Duration::from_millis(40));
                 }
                 for mut child in hanging {

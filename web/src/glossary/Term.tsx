@@ -30,7 +30,7 @@ export function Term({ term, children, heading }: { term: GlossaryKey; children?
     return () => document.removeEventListener('pointerdown', onPress);
   }, [open]);
 
-  if (!isGlossaryKey(term)) return heading ? <h2 id={heading.id}>{children}</h2> : <>{children}</>;
+  if (!isGlossaryKey(term)) return heading ? <h2 id={heading.id} tabIndex={-1}>{children}</h2> : <>{children}</>;
   const entry = GLOSSARY[term];
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || !open) return;
@@ -62,7 +62,7 @@ export function Term({ term, children, heading }: { term: GlossaryKey; children?
   if (heading) {
     return (
       <div className="term-block" ref={root as RefObject<HTMLDivElement>} onKeyDown={onKeyDown} onBlur={onBlur}>
-        <h2 id={heading.id}>{toggle}</h2>
+        <h2 id={heading.id} tabIndex={-1}>{toggle}</h2>
         {pop}
       </div>
     );

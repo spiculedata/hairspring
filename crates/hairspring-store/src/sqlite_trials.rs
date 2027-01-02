@@ -192,6 +192,17 @@ fn collect_orphans(tx: &Transaction, hashes: &[String]) -> Result<()> {
     Ok(())
 }
 
+const DECIDED_ROW: &str = "a decided catalog row cannot change";
+
+/// Decides an undecided catalog row. Whether it did: the statement itself leaves a decided row alone.
+fn decide_catalog_row(tx: &Transaction, run_id: &str, row: &CatalogRowRecord) -> Result<bool> {
+    let changed = tx.execute(
+        "UPDATE run_catalog SET kind=?, must_hit=?, msg=?, loc_file=?, loc_line=?, loc_func=?, decided=? WHERE run_id=? AND idx=? AND NOT decided",
+        params![row.kind, row.must_hit, row.msg, row.loc_file, row.loc_line.map(to_db), row.loc_func, row.decided, run_id, i64::from(row.idx)],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Applies one catalog row: the next index, or the one-time decision of an undecided row.
 fn apply_catalog_row(
     tx: &Transaction,
@@ -240,7 +251,7 @@ fn apply_catalog_row(
         return Ok(Ok(size));
     }
     if existing.decided {
-        return Ok(Err("a decided catalog row cannot change".to_string()));
+        return Ok(Err(DECIDED_ROW.to_string()));
     }
     if existing.prop_id != row.prop_id {
         return Ok(Err("a decision cannot rename a catalog id".to_string()));
@@ -250,10 +261,9 @@ fn apply_catalog_row(
             "an update to an existing catalog row must decide it".to_string()
         ));
     }
-    tx.execute(
-        "UPDATE run_catalog SET kind=?, must_hit=?, msg=?, loc_file=?, loc_line=?, loc_func=?, decided=? WHERE run_id=? AND idx=?",
-        params![row.kind, row.must_hit, row.msg, row.loc_file, row.loc_line.map(to_db), row.loc_func, row.decided, run_id, idx],
-    )?;
+    if !decide_catalog_row(tx, run_id, row)? {
+        return Ok(Err(DECIDED_ROW.to_string()));
+    }
     Ok(Ok(size))
 }
 
@@ -669,4 +679,39 @@ pub(crate) fn discard_earlier_attempts(tx: &Transaction, run_id: &str, attempt: 
         start_attempt(tx, run_id, attempt)?.map_err(StoreError::Backend)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decided(kind: &str) -> CatalogRowRecord {
+        CatalogRowRecord {
+            idx: 0,
+            prop_id: "a.b".to_string(),
+            kind: kind.to_string(),
+            must_hit: true,
+            msg: String::new(),
+            loc_file: None,
+            loc_line: None,
+            loc_func: None,
+            decided: true,
+        }
+    }
+
+    /// No public call reaches this: `apply_catalog_row` looks first.
+    #[test]
+    fn the_statement_itself_leaves_a_decided_row_alone() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::sqlite_schema::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO runs(id,target,backend,state,seed,config_json,created_at) VALUES ('r','t','sim','running',1,'{}',1);
+             INSERT INTO run_catalog(run_id,idx,prop_id,kind,must_hit,msg,decided) VALUES ('r',0,'a.b','always',0,'',0);",
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        assert!(decide_catalog_row(&tx, "r", &decided("sometimes")).unwrap());
+        assert!(!decide_catalog_row(&tx, "r", &decided("reachable")).unwrap());
+        assert_eq!(get_catalog(&tx, "r").unwrap(), [decided("sometimes")]);
+    }
 }

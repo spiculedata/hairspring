@@ -14,6 +14,17 @@
   start what needs the FreeBSD machine, and how to bring a project without changing its files. The last line of `hs-run` now
   says which command failed, because a verdict quotes the test's last line. The quoted line is part of how failures are
   grouped, so the same failure found before and after this change can be listed as two groups.
+- Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
+  are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
+  target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.
+- `hairspring targets --json` prints the objects of `GET /api/targets`, one in a line. Without it, a target that can have moments or faults
+  (experimental) gets a second line that says whether they are on.
+- `hairspring trials RUN` lists a stored run's trials with the filters of the API, `hairspring output RUN --trial N` (or `--seed S`) prints what one trial wrote, as far as it was
+  kept, and `hairspring failures` lists stored failures across runs by run, property or confirmation status. Each has `--json`. Control characters in text of the program
+  under test are spelled out. For a Compose project (experimental) the output comes by service. See `docs/quickstart.md` and `docs/ndjson.md`.
+- MCP tools that only read: `search_output`, `get_trial_output` and, experimental, `get_bugs`. `list_runs` and `list_failures` take the filters and the cursor of the API.
+  They need the role `read`, and over HTTP they share the limit on output searches with the API. See "The same over MCP" in `docs/api.md`.
+- `GET /api/runs/{id}/report?format=junit` or `sarif` gives a finished run as the file that `hairspring test --format` writes for it. Role `read`. See `docs/api.md`.
 - The web UI says and does several things more exactly. A failed trial leads to its own stored failure, and a failure to its own trial; before, both could open another trial's. A
   cancelled run with a failure no longer says that it is not known whether the target fails. The steps of the confirmation ladder say what each takes. A branch (experimental) says under its title that it is one. A run that is going
   says how many trials it has at most. **Copy summary** now holds the failure's message, which it left out before, the target of a trial, and the seed of a failure and where it stands at that moment. The message comes from the program under test: read it before you paste it. It and the property id are written as Markdown code, so that where Markdown is read they can notify nobody and load nothing. A stored failure says how many reruns failed in the same way, and not that the others did not fail. Start a run shows a target's faults (experimental). There is a **Help** link to the wiki. Start a run no longer
@@ -169,13 +180,16 @@
 
 ### Fixed
 
-- On macOS, two trials of a `process` target that started at the same moment could hold each other's output open. If one of them then ran for more than two seconds longer,
-  the other was reported with an incomplete capture. Trials are now started one at a time there. Linux was not affected.
 - Experimental, off by default: naming a moment of a dhyve trial by an output line no longer mixes up the two output streams of a single
   program. When a line of over about 2,000 characters (fewer when it is not plain ASCII) was still being written to one stream and a line of the other ended, `--list-lines`
   showed a part of the long line in place of the other one. `--after-line` could then miss a line, or start at another than the one it
   named. Branch counts were right, and runs that were started from one (`--at`) began at the right place, but the output line shown with
   one may be wrong. Compose projects were not affected.
+- A worker that could not reach the server for longer than its lease, and whose run was given to another, stops that run at its next progress
+  report. Before, it went on to the end, and a worker inside the server could overwrite the trial and step counts of the finished run with its
+  own. What it sent after the run was taken over was otherwise refused, before this change too.
+- A run that was started again, because its worker was lost or its server restarted, and then used up its time or step limit is shown as limited, like
+  any other. Before, it was marked as having incomplete trial data, and what it could say about properties never reached was withheld.
 - The text of a run says why a seed that ended gave no answer, such as output that was cut, how many seeds have that reason and the first of
   them; before, it gave only the count. So does the error of a run in which no seed gave an answer. The dhyve backend (experimental, off by default) no longer advises deleting a
   kept save when the program came to its end and only its output could not be used.
@@ -194,6 +208,10 @@
 - One trial record that the server cannot take no longer costs the whole batch it was sent in (up to 256 trials). The server stores a
   marked stand-in for that trial, which counts for nothing (`refused` in the API), and keeps the others. A run with such a trial
   never ends as passed, and a warning on it says how many there were and why. See `docs/architecture.md`.
+- A trial on a remote worker whose program declares so many SDK properties that their catalog is over the server's 2 MiB request limit is stored
+  like any other. Before, that trial was lost, every later trial that used one of the properties was stored as refused, and a run that passed
+  ended inconclusive. The worker now sends such a catalog ahead of the trial, in parts. **Upgrade the server before its workers:** with an older
+  server the worker says that the server is too old for it, and the run is marked incomplete as before. The limits are unchanged.
 - One odd line printed by the program under test no longer costs a run its results. A count of work or a source line number above
   2^63-1, or an invisible character (such as a zero-width space) in the text of a violation, made the server refuse the trial, so
   the run ended in an error and the finding was not shown. Such a number is now capped, and the character becomes a space.
@@ -227,6 +245,10 @@
 
 ### Changed
 
+- The web UI has one page for a failure and the trial that ran it, at both of their addresses. What failed and its most important limit come first, then one button for what to do next,
+  then what was recorded, with replay, confirmation and the bundle beside it. A run's page also starts with its answer, and a failure with its seed comes first in it. Pages use the width of the
+  window up to 1,440 pixels. A trial that did not fail is called "did not fail" in the trace, the tables and the searches. A check says what happened to the failure, for example "Failed again", and not "Pass". The failures in `GET /api/runs/{id}` have the new key
+  `seed`. See `docs/web-ui.md` and `docs/api.md`.
 - A check without an answer no longer moves a failure's finding. A confirmation in which a check is inconclusive is passed over when its
   other checks show nothing against the finding so far and nothing beyond it, for every backend. Before, a server that could not start
   Hermit moved a confirmed failure back to candidate, and a "not reproducible" one too. A miss or a control that failed counts as before,

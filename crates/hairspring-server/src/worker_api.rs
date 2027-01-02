@@ -11,6 +11,7 @@ use axum::Json;
 use hairspring_engine::backend::Progress;
 use hairspring_engine::report::RunOutcome;
 use hairspring_engine::trial_log::TrialReport;
+use hairspring_props::CatalogUpdate;
 use hairspring_service::{Role, RunInputsSubmission, ServiceError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -247,6 +248,10 @@ pub struct TrialsBody {
     /// The secret issued at registration. Required: a worker id alone is not a credential.
     worker_secret: Option<String>,
     trials: Vec<TrialReport>,
+    /// Catalog rows of a trial that follows in a later request, sent ahead because they do not fit in one request with
+    /// it. A request holds either these or trials.
+    #[serde(default)]
+    catalog: Vec<CatalogUpdate>,
 }
 
 /// Per-trial records for the job's run. Everything in them is checked by the service before anything is stored.
@@ -259,6 +264,24 @@ pub async fn trials(
     caller.need(Role::Run)?;
     check_job(&job)?;
     check_worker(&b.worker_id)?;
+    if !b.catalog.is_empty() {
+        if !b.trials.is_empty() {
+            return Err(ApiError::bad_request(
+                "a request holds either trials or catalog rows, not both",
+            ));
+        }
+        let rows = blocking(move || {
+            s.svc.ingest_catalog_with_secret(
+                &job,
+                &b.worker_id,
+                b.worker_secret.as_deref(),
+                &b.catalog,
+            )
+        })
+        .await?;
+        // The worker looks for this key: a server that predates these rows ignores them and answers without it.
+        return Ok(Json(json!({ "ok": true, "catalog_rows": rows })));
+    }
     let receipt = blocking(move || {
         s.svc
             .ingest_trials_with_secret(&job, &b.worker_id, b.worker_secret.as_deref(), &b.trials)

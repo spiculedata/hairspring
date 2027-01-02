@@ -9,6 +9,7 @@ use crate::{caller_key, AppState};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
+use hairspring_mcp::OutputPlace;
 use hairspring_service::{OutputQuery, ServiceError};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -39,19 +40,21 @@ impl Default for SearchSlots {
 
 impl SearchSlots {
     /// A place for a search of the caller `key`, free again when it is dropped.
-    fn take(&self, key: String) -> Result<impl Send + 'static, ApiError> {
-        let busy = |what: &str| {
-            ApiError::too_many_requests(
-                format!("too many output searches are running{what}; try again shortly"),
-                RETRY_AFTER_SECS,
-            )
-        };
+    fn take(&self, key: String) -> Result<OutputPlace, ApiError> {
+        self.place(key)
+            .map_err(|why| ApiError::too_many_requests(why, RETRY_AFTER_SECS))
+    }
+
+    /// The same, with the reason for a refusal as one short line.
+    pub(crate) fn place(&self, key: String) -> Result<OutputPlace, String> {
+        let busy =
+            |what: &str| format!("too many output searches are running{what}; try again shortly");
         let own = self
             .callers
             .try_acquire(key)
             .ok_or_else(|| busy(" for this caller"))?;
         let shared = self.all.clone().try_acquire_owned().map_err(|_| busy(""))?;
-        Ok((own, shared))
+        Ok(Box::new((own, shared)))
     }
 }
 
@@ -180,6 +183,50 @@ mod tests {
         );
         b.pop();
         assert_eq!(status(slots.take("c".into())), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_mcp_tools_that_read_much_output_draw_on_the_same_places() {
+        let state = crate::tests::state_with(Duration::from_secs(60), Auth::open());
+        let peer: SocketAddr = "192.0.2.7:1".parse().unwrap();
+        let ask = |tool: &'static str| {
+            let state = state.clone();
+            async move {
+                let caller = Caller {
+                    role: Role::Read,
+                    key: "open".into(),
+                    label: None,
+                };
+                let mut headers = HeaderMap::new();
+                headers.insert("content-type", "application/json".parse().unwrap());
+                let args = serde_json::json!({"run_id": "run_0123456789abcdef", "q": "a"});
+                let body = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": tool, "arguments": args}});
+                let sent = crate::api::mcp(
+                    State(state),
+                    ConnectInfo(peer),
+                    caller,
+                    headers,
+                    body.to_string(),
+                );
+                let bytes = axum::body::to_bytes(sent.await.unwrap().into_body(), 9999).await;
+                String::from_utf8(bytes.unwrap().to_vec()).unwrap()
+            }
+        };
+        let key = crate::ratelimit::anonymous_key(peer.ip());
+        let taken = [(); MAX_SEARCHES_PER_CALLER]
+            .map(|()| state.output_searches.take(key.clone()).expect("a place"));
+        for tool in ["search_output", "get_bugs"] {
+            let refused = ask(tool).await;
+            assert!(refused.contains("\"code\":\"output_busy\""), "{refused}");
+            assert!(refused.contains("running for this caller"), "{refused}");
+        }
+        drop(taken);
+        for tool in ["search_output", "get_bugs"] {
+            assert!(ask(tool).await.contains("no such run"), "{tool}");
+        }
+        let all = state.output_searches.all.available_permits();
+        assert_eq!(all, MAX_SEARCHES, "each place was given back");
     }
 
     #[tokio::test]

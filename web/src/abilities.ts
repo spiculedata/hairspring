@@ -74,6 +74,8 @@ const lacksItsWay = (bundle: string | undefined): boolean =>
   bundle !== undefined && /^param\.branch_of=/m.test(bundle) && !/^param\.branch_way=/m.test(bundle);
 
 export interface Refusals {
+  /** The server has not yet said what the target can do. */
+  readonly isPending?: boolean;
   /** Why there is no replay; undefined when there is one, or when that is not known. */
   readonly replay?: string;
   readonly confirm?: string;
@@ -114,5 +116,6 @@ export function useBranchPoints(targetName: string | undefined): boolean {
 export function useRefusals(targetName: string | undefined, bundle?: string): Refusals {
   const targets = usePolling(api.targets, 3_600_000, () => true);
   if (lacksItsWay(bundle)) return { replay: `${WITHOUT_ITS_WAY} replayed.`, confirm: `${WITHOUT_ITS_WAY} confirmed.` };
+  if (targets.data === undefined && targets.error === undefined) return { isPending: true };
   return refusalsOf(targets.data?.find((t) => t.name === targetName));
 }

@@ -1,161 +1,142 @@
 import type { ReactNode } from 'react';
-import { ErrorLine } from '../components/ErrorLine';
-import { GuestText } from '../components/GuestText';
-import { Link } from '../components/Layout';
-import { EMPTY_QUERY, outputSearchPath } from '../output/query';
-import type { OutputLine } from '../router';
-import type { Run } from '../types';
-import { missingDetailText, OUTPUT_LOST, RAW_EVENTS_NOTE } from '../wording';
-import { AboutSection } from './AboutSection';
-import { rankedCaveats } from './caveats';
-import { CutLogs } from './CutLogs';
+import { answerOf } from '../failure/answer';
+import { CaseFacts } from '../failure/CaseFacts';
+import { RecordedMessage } from '../failure/RecordedMessage';
+import { CaseFrame } from '../failure/CaseFrame';
+import { trailOf, type Under } from '../failure/trail';
+import { TrialOutput, type TrialOutputProps } from '../failure/TrialOutput';
+import { hasHappenings, TimelineSection } from '../timeline/TimelineSection';
+import type { FailureSummary, Run } from '../types';
+import { Term } from '../glossary/Term';
+import { DEGRADED_NOTE } from '../failure/answerWording';
+import { CHIP_UNVERIFIED, missingDetailText, NO_FAILING_PROPERTY, PERTURBING_NOTE, RAW_EVENTS_NOTE } from '../wording';
 import { failingProperties, laneRows } from './model';
-import { OutputViewer } from './OutputViewer';
-import type { TailState } from './OutputTail';
-import { outputPart } from './outputPart';
+import { navItems } from './navItems';
 import { HealthSection, ProcessesSection } from './ProcessesSection';
-import { ServicePicker } from './ServicePicker';
+import type { RunContext } from './runContext';
 import { ScheduleSection } from './ScheduleSection';
 import { ThreadLanes } from './ThreadLanes';
-import { TrialHeader, type RunContext } from './TrialHeader';
-import { TrialNav } from './TrialNav';
-import { navItems } from './navItems';
-import type { StreamName, TrialDetailResponse } from './types';
-import { hasHappenings, TimelineSection } from '../timeline/TimelineSection';
-import { OUTPUT_HAS_NO_TIME } from '../timeline/timelineWording';
-import { TogetherView } from '../together/TogetherView';
-import * as t from '../together/togetherWording';
-import type { Together } from '../together/useTogether';
+import type { TrialDetailResponse } from './types';
 import { WitnessSection } from './WitnessSection';
 
+export { isApart } from '../failure/TrialOutput';
 export type { RunContext };
 
-const NAME_CHARS = 128;
-
-export interface TrialViewProps {
-  detail: TrialDetailResponse;
-  /** The target of the run, for the way back to it; left out until it has loaded. */
-  target?: string;
-  /** The run, once it has loaded: a branch says that it is one. */
-  run?: Run;
-  context: RunContext | undefined;
-  tails: Partial<Record<StreamName, TailState>>;
-  onDownload: (stream: StreamName, service?: number) => void;
-  /** The output of all services in one order, in a guest that runs several. */
-  together?: Together;
-  /** The output line the address names. */
-  line?: OutputLine;
-  /** Whose output is shown, in a guest that runs several services; 0 is the test service. */
-  service?: number;
-  onService?: (service: number) => void;
-  /** Shown under the header: links and copy buttons, which need the browser and are left out of a plain render. */
-  actions?: ReactNode;
+export interface TrialViewProps extends Omit<TrialOutputProps, 'happened'> {
+  /** The target of the run; left out until it has loaded. */
+  readonly target?: string;
+  readonly run?: Run;
+  readonly context: RunContext | undefined;
+  /** Which list the address belongs to: the way back leads there. */
+  readonly under?: Under;
+  /** The failure stored for this trial, and where it stands. */
+  readonly record?: FailureSummary;
+  readonly finding?: string;
+  /** The steps of a simulation or a WebAssembly module: they take the place of the time line. */
+  readonly steps?: ReactNode;
+  /** The stored checks of its failure. */
+  readonly checks?: ReactNode;
+  readonly place?: ReactNode;
+  /** The one thing to do first. */
+  readonly action?: ReactNode;
+  readonly side?: ReactNode;
+  /** Which sections `side` has, for the links to them. */
+  readonly hasAgain?: boolean;
+  readonly hasConfirmation?: boolean;
+  /** Failures of this target have no checks to run, and none is stored. */
+  readonly hasNoChecks?: boolean;
+  /** See `AnswerInput`. */
+  readonly isRepeated?: boolean;
+  readonly isFramed?: boolean;
   /** The section of experiments with this trial, for a caller who may make them. */
-  experiments?: ReactNode;
+  readonly experiments?: ReactNode;
 }
 
-const STREAMS: readonly StreamName[] = ['stdout', 'stderr'];
-
-/** Whether the services are shown one at a time. */
-export const isApart = (together: Together | undefined): boolean => together?.status !== 'ready' && together?.status !== 'loading';
-
-function WhyApart({ together }: { together: Together | undefined }) {
-  if (together?.status === 'error') {
-    return (
-      <>
-        <p>{t.NOT_LOADED}</p>
-        <ErrorLine message={together.error} />
-      </>
-    );
-  }
-  return <p className="muted">{together?.status === 'wrong' ? t.ORDER_WRONG : t.ORDER_UNKNOWN}</p>;
-}
-
-/** Whose output was or may have been lost. */
-function LostOutput({ services }: { services: readonly { readonly number: number; readonly name: string; readonly incomplete?: boolean }[] }) {
-  return services.map(
-    (s) =>
-      s.incomplete === true && (
-        <p key={s.number} className="note">
-          <GuestText text={s.name} max={NAME_CHARS} expandable={false} />: {OUTPUT_LOST}
-        </p>
-      ),
+/** What few readers need, closed until it is asked for. A link to a heading in it opens it. */
+function MoreAboutTrial({ detail, record }: { detail: TrialDetailResponse; record: FailureSummary | undefined }) {
+  const { trial } = detail;
+  const { reason } = trial.guest;
+  const kept = detail.guest.detail;
+  const props = kept?.props;
+  const failing = props === undefined ? [] : failingProperties(props.properties);
+  const hasSchedule = detail.guest.schedule !== null || trial.syscalls > 0 || trial.schedule_fp !== null || trial.behaviour_hash !== null;
+  return (
+    <section aria-labelledby="more-title">
+      <h2 id="more-title" tabIndex={-1}>More about this trial</h2>
+      {reason !== '' && reason !== record?.message && <RecordedMessage text={reason} />}
+      <details className="case-technical">
+        <summary>{props === undefined ? 'Rate and schedule' : 'Threads, processes, event health, rate and schedule'}</summary>
+        {trial.rated && (
+          <dl className="facts">
+            <dt><Term term="rated-trial">Counts in a rate</Term></dt>
+            <dd>yes</dd>
+          </dl>
+        )}
+        {props !== undefined ? (
+          <>
+            {failing.length === 0 && <p className="muted">{NO_FAILING_PROPERTY}</p>}
+            <ThreadLanes rows={laneRows(props.procs, failing)} />
+            <ProcessesSection procs={props.procs} />
+            <HealthSection health={props.health} degraded={trial.degraded} />
+          </>
+        ) : (
+          <p className="muted">{missingDetailText(trial)}</p>
+        )}
+        {hasSchedule && <ScheduleSection trial={trial} schedule={detail.guest.schedule} />}
+        {kept !== null && <p className="muted">{RAW_EVENTS_NOTE}</p>}
+      </details>
+    </section>
   );
 }
 
 /**
- * The failure page for one trial as a pure function of its data, so it renders the same on the server for tests.
+ * The page of one trial as a pure function of its data, so it renders the same on the server for tests.
  * Everything from the program under test goes through GuestText in the sections below.
  */
-export function TrialView({ detail, target, run, context, tails, onDownload, line, service = 0, onService, together, actions, experiments }: TrialViewProps) {
+export function TrialView(props: TrialViewProps) {
+  const { detail, target, run, context, under = 'runs', record, finding, steps, checks, place, action, side, hasAgain = false, hasConfirmation = false, hasNoChecks = false, isRepeated, isFramed, experiments } = props;
   const { trial } = detail;
   const kept = detail.guest.detail;
-  const props = kept?.props;
-  const failing = props ? failingProperties(props.properties) : [];
-  const hasDetail = props !== undefined && kept !== null;
-  const services = detail.output_services ?? [];
+  const failing = kept?.props ? failingProperties(kept.props.properties) : undefined;
+  const hasFailing = failing !== undefined && failing.length > 0;
   const happenings = { events: detail.guest.events, faults: detail.guest.faults };
   const happened = hasHappenings(happenings);
-  const [lead, ...rest] = rankedCaveats({
-    stoppedAtFirstFailure: context?.stoppedAtFirstFailure === true,
-    perturbing: trial.perturbing,
-    truncated: kept?.truncated === true,
-  });
-  const part = outputPart(detail, service);
-  const shownLine = (line?.service ?? 0) === service ? line : undefined;
-  const streams = STREAMS.filter((s) => part.output_streams.includes(s) || tails[s] !== undefined || shownLine?.stream === s);
+  const hasOutput = steps === undefined || detail.output_streams.length > 0;
+  const answer = answerOf({ trial, record, target, finding, context, hasFailing, hasNoChecks, isRepeated, isFramed, truncated: kept?.truncated === true });
+  const sections = {
+    witness: hasFailing,
+    timeline: happened,
+    steps: steps !== undefined,
+    output: hasOutput,
+    checks: checks !== undefined,
+    experiments: experiments !== undefined,
+    more: true,
+    confirmation: hasConfirmation,
+    again: hasAgain,
+  };
   return (
-    <>
-      <TrialHeader runId={detail.run_id} target={target} run={run} trial={trial} context={context} />
-      {actions}
-      {lead !== undefined && <p className="note caveat">{lead}</p>}
-      <TrialNav items={navItems(hasDetail, happened, experiments !== undefined)} />
-      <TimelineSection {...happenings} services={services.map((s) => s.guest.name)} />
-      {hasDetail ? (
+    <CaseFrame
+      trail={trailOf({ under, runId: detail.run_id, target, seed: trial.seed, seq: trial.seq })}
+      answer={answer}
+      run={run}
+      labelNotDeclared={context?.labelNotDeclared}
+      warnings={[...(trial.worker_trusted ? [] : [CHIP_UNVERIFIED]), ...(trial.degraded && !trial.report_missing ? [DEGRADED_NOTE] : []), ...(trial.perturbing ? [PERTURBING_NOTE] : [])]}
+      facts={<CaseFacts runId={detail.run_id} trial={trial} seed={trial.seed} finding={finding} how={answer.how} recordedAt={record?.created_at} />}
+      action={action}
+      place={place}
+      nav={navItems(sections)}
+      side={side}
+      evidence={
         <>
-          <WitnessSection failing={failing} procs={props.procs} />
-          <ThreadLanes rows={laneRows(props.procs, failing)} />
-          <ProcessesSection procs={props.procs} />
-          <HealthSection health={props.health} degraded={trial.degraded} />
+          {hasFailing && kept?.props !== undefined && <WitnessSection failing={failing} procs={kept.props.procs} />}
+          <TimelineSection {...happenings} services={(detail.output_services ?? []).map((s) => s.guest.name)} />
+          {steps}
+          {hasOutput && <TrialOutput {...props} happened={happened} />}
+          {checks}
+          {experiments}
+          <MoreAboutTrial detail={detail} record={record} />
         </>
-      ) : (
-        <p className="muted">{missingDetailText(trial)}</p>
-      )}
-      <ScheduleSection trial={trial} schedule={detail.guest.schedule} />
-      <section aria-labelledby="output-title">
-        <h2 id="output-title" tabIndex={-1}>Output</h2>
-        <CutLogs detail={detail} />
-        {together?.status === 'loading' && <p className="muted">{t.LOADING}</p>}
-        {together?.status === 'ready' && (
-          <>
-            <LostOutput services={together.services} />
-            <TogetherView together={together} line={line} exitCode={trial.exit_code} signal={trial.signal} onDownload={onDownload} />
-          </>
-        )}
-        {isApart(together) && (
-          <>
-            {services.length > 0 && <WhyApart together={together} />}
-            {services.length > 0 && onService !== undefined && <ServicePicker services={services} service={service} onService={onService} />}
-            {happened && <p className="muted">{OUTPUT_HAS_NO_TIME}</p>}
-            {part.output_incomplete === true && <p className="note">{OUTPUT_LOST}</p>}
-            {streams.length > 0 ? (
-              <OutputViewer key={service} streams={streams} tails={tails} omittedBytes={part.output_omitted_bytes} target={shownLine} onDownload={onDownload} />
-            ) : (
-              <p className="muted">
-                {trial.kept === 'dropped_cap'
-                  ? 'The output of this trial was dropped: its run had used its allowance for kept output.'
-                  : 'No output was kept for this trial.'}
-              </p>
-            )}
-          </>
-        )}
-        <p>
-          <Link to={outputSearchPath(detail.run_id, EMPTY_QUERY)}>Search the output of all trials</Link>
-        </p>
-        <p className="muted">{RAW_EVENTS_NOTE}</p>
-      </section>
-      {experiments}
-      <AboutSection caveats={rest} labelNotDeclared={context?.labelNotDeclared} />
-    </>
+      }
+    />
   );
 }

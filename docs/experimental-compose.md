@@ -392,6 +392,8 @@ The test's output is the trial's own, and the other services are listed by name 
 after the save is in it. The record also has in which order the lines of all services and the events reached the machine's console (`order`), so the web UI can
 [show them in one list](web-ui.md#ways-of-failing-points-faults-and-services); what that order shows, and what not, is in [the API's page](api.md#searching-a-runs-output). In the trial's record only the test's SDK properties are kept, though a failed one in any service is a finding.
 
+`hairspring output RUN --trial N` prints what was kept, service by service, and `--service NAME` only one of them.
+
 A seed repeats only with the same input: the file, the guest image, the memory and the versions. The start of a run prints a short id of all that.
 
 ### Faults between the services

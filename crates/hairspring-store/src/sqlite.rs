@@ -324,10 +324,13 @@ impl Store for SqliteStore {
 
     fn update_progress(&self, id: &str, steps: u64, trials: u64) -> Result<()> {
         let n = self.conn().execute(
-            "UPDATE runs SET steps=?, trials=? WHERE id=?",
+            "UPDATE runs SET steps=?, trials=? WHERE id=? AND state IN ('queued','running')",
             params![steps as i64, trials as i64, id],
         )?;
-        expect_changed(n, "run", id)
+        if n == 0 && self.get_run(id)?.is_none() {
+            return Err(StoreError::NotFound(format!("run {id}")));
+        }
+        Ok(())
     }
 
     fn finish_run(

@@ -140,9 +140,14 @@ impl Engine {
         Ok(probe.unwrap_or_else(|_| ProbeReport::failed(backend.display_name())))
     }
 
-    /// What the backend that runs `spec` says about itself, or `None` when this engine has no backend registered for it.
+    /// What the backend that runs `spec` says about itself, with what it can do with a target of that kind. `None` when this engine has
+    /// no backend registered for it.
     pub fn backend_info(&self, spec: &TargetSpec) -> Option<BackendInfo> {
-        self.backend_for(spec).ok().map(|b| b.info())
+        let backend = self.backend_for(spec).ok()?;
+        Some(BackendInfo {
+            capabilities: backend.capabilities_for(&spec.kind),
+            ..backend.info()
+        })
     }
 
     /// The services that a run of `spec` starts, when its backend is registered here and can tell.

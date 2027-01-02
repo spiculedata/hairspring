@@ -4,6 +4,8 @@ import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
 import { formatDuration } from '../format';
 import { runPath } from '../router';
+import { BranchSign } from '../runRequest/BranchSign';
+import { readRequest } from '../runRequest/request';
 import type { TrialRow } from '../trial/types';
 import type { Run, RunDetail, RunHeader } from '../types';
 import { SIMULATION_BACKEND } from '../startRunWording';
@@ -65,6 +67,7 @@ export function FactsTable({ a, b, compared }: { a: FactsSide; b: FactsSide; com
       </thead>
       <tbody>
         {both('Target', (s) => s.detail.run.target)}
+        {[runA, runB].some((r) => readRequest(r)?.kind === 'from-a-moment') && both('Branch', (s) => (readRequest(s.detail.run)?.kind === 'from-a-moment' ? <BranchSign run={s.detail.run} /> : w.NOT_A_BRANCH))}
         {both('Backend', (s) => s.detail.run.backend)}
         {both('State', (s) => (
           <StatusBadge kind="run" state={s.detail.run.state} trials={s.detail.run.trials} completion={s.header?.completion} />

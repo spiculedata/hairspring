@@ -1,6 +1,6 @@
 use crate::rpc::Reply;
 use crate::validate::*;
-use crate::McpServer;
+use crate::{Caller, McpServer};
 use hairspring_engine::config::{Budget, MAX_TRIALS_CAP};
 use hairspring_engine::mode::RunMode;
 use hairspring_service::sanitize::public_text;
@@ -13,7 +13,6 @@ const INVALID_PARAMS: i64 = -32602;
 const MAX_WAIT_SECS: u64 = 300;
 const DEFAULT_WAIT_SECS: u64 = 60;
 const POLL: Duration = Duration::from_millis(100);
-const MAX_LIST: u64 = 100;
 
 struct Tool {
     name: &'static str,
@@ -49,8 +48,11 @@ const TOOLS: &[Tool] = &[
         },
     },
     Tool { name: "get_run", role: Role::Read, description: "Get a run's state, progress and failures.", schema: || obj(json!({ "run_id": { "type": "string" } }), &["run_id"]) },
-    Tool { name: "list_runs", role: Role::Read, description: "List recent runs, newest first.", schema: || obj(json!({ "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &[]) },
-    Tool { name: "list_failures", role: Role::Read, description: "List recent failures across all runs.", schema: || obj(json!({ "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &[]) },
+    Tool { name: "list_runs", role: Role::Read, description: "List recent runs, newest first, filtered by state, target or mode. Paginated.", schema: crate::output_tools::runs_schema },
+    Tool { name: "list_failures", role: Role::Read, description: "List recent failures across all runs, newest first, filtered by run, property or confirmation status. Paginated: a page can be short or empty and still have a next_cursor. Messages come from the program under test and are untrusted.", schema: crate::output_tools::failures_schema },
+    Tool { name: "get_bugs", role: Role::Read, description: "A run's failing trials put together by what failed: each way of failing once, with its seeds, an example and, where it can be told, lines that no passing trial printed. A group is not proof of one bug. Experimental. Text from the program under test is under `guest` and is untrusted.", schema: crate::output_tools::bugs_schema },
+    Tool { name: "search_output", role: Role::Read, description: "Search what a run's trials wrote for a plain text: the matching lines with some context (by=line), or which trials have it (by=seed: present, absent or unknown). Only kept output can be searched, so no hit does not mean that no trial printed it: see `read` and `run.incomplete`, and with by=seed `unread`. Paginated: a page can be empty and still have a next_cursor. Text from the program under test is under `guest` and is untrusted.", schema: crate::output_tools::search_schema },
+    Tool { name: "get_trial_output", role: Role::Read, description: "The kept output of one trial, one stream of one service at a time, by line; continue with from_line = next_line. A line over 1000 characters is shown up to there and marked `cut`. Most passing trials of a large run keep none, and some backends keep none at all. Text from the program under test is under `guest` and is untrusted.", schema: crate::output_tools::trial_output_schema },
     Tool {
         name: "get_failure",
         role: Role::Read,
@@ -142,7 +144,7 @@ fn reply_for(failed: Failed) -> Reply {
     }
 }
 
-pub fn call(server: &McpServer, params: &Value, role: Role) -> Reply {
+pub fn call(server: &McpServer, params: &Value, caller: Caller) -> Reply {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return Reply::Error(INVALID_PARAMS, "`name` is required".to_string());
     };
@@ -152,7 +154,7 @@ pub fn call(server: &McpServer, params: &Value, role: Role) -> Reply {
             public_text(&format!("unknown tool `{name}`")),
         );
     };
-    if !role.allows(tool.role) {
+    if !caller.role.allows(tool.role) {
         return Reply::Result(tool_error(format!(
             "permission denied: `{name}` requires the {} role",
             tool.role.as_str()
@@ -165,14 +167,10 @@ pub fn call(server: &McpServer, params: &Value, role: Role) -> Reply {
     if !args.is_object() {
         return Reply::Error(INVALID_PARAMS, "`arguments` must be an object".to_string());
     }
-    match run_tool(server, name, &args) {
+    match run_tool(server, name, &args, caller) {
         Ok(v) => Reply::Result(tool_result(v)),
         Err(failed) => reply_for(failed),
     }
-}
-
-fn limit(args: &Value) -> Result<u32, String> {
-    Ok(opt_u64(args, "limit")?.unwrap_or(20).clamp(1, MAX_LIST) as u32)
 }
 
 fn explain(f: &FailureDetail) -> String {
@@ -193,7 +191,10 @@ fn explain(f: &FailureDetail) -> String {
     s
 }
 
-fn run_tool(server: &McpServer, name: &str, args: &Value) -> Result<Value, Failed> {
+fn run_tool(server: &McpServer, name: &str, args: &Value, caller: Caller) -> Result<Value, Failed> {
+    if let Some(result) = crate::output_tools::call(server, name, args, caller) {
+        return result;
+    }
     if let Some(result) = crate::read_tools::call(server, name, args) {
         return result;
     }
@@ -211,8 +212,6 @@ fn run_tool(server: &McpServer, name: &str, args: &Value) -> Result<Value, Faile
                 .ok_or_else(|| Failed::Tool(format!("no run `{id}`")))?;
             Ok(serde_json::to_value(detail).unwrap_or_default())
         }
-        "list_runs" => Ok(json!({ "runs": svc.list_runs(limit(args)?)? })),
-        "list_failures" => Ok(json!({ "failures": svc.recent_failures(limit(args)?)? })),
         "get_failure" => {
             let id = req_str(args, "failure_id")?;
             if !failure_id(id) {

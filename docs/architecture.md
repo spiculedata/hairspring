@@ -101,8 +101,9 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 - **Identity:** `id`, a display name and a version (the version of the crate that implements it; the version and hash
   of an external program only where they are known without running anything, which is not the case for Hermit today).
 - **Capabilities,** all `false` unless the backend really has the feature: `replay`, `confirm`, `shrink`,
-  `strict_verify`, `snapshot_branch` (exposed to callers: `false` for every backend today, including `sim` and `wasm`), `fault_injection`, `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
-  a Hermit target on macOS still lists `confirm: true`, and still cannot run there.
+  `strict_verify`, `snapshot_branch` (other seeds can be started from a moment of a trial), `fault_injection` (a run can put faults between services), `multi_process`, `shared_start` (every trial of a run starts from one state saved before the first). They describe the backend, not the host:
+  a Hermit target on macOS still lists `confirm: true`, and still cannot run there. A backend that can do more with one kind of target
+  than with another says so for each kind (`capabilities_for`), and that is what a target's listing has. Whether it is switched on for the target is not part of it.
 - **Limits,** `null` unless the backend states one: `max_parallelism` and `max_trial_seconds`. A backend whose confirmation takes minutes also
   states `default_confirm_seconds` and `max_confirm_seconds`; without them, and then they are left out, one confirmation gets 120 seconds and at most 600. Only the
   experimental dhyve backend states them.
@@ -112,7 +113,7 @@ Each backend states, through the `Backend` trait, who it is and what it has:
 | `sim` | yes | no | yes | no | no | no | no | no | not stated |
 | `wasm` | yes | no | yes | no | no | no | no | no | not stated |
 | `hermit` | yes | yes | no | yes | no | no | yes | no | 64 |
-| `dhyve` (experimental, off by default) | yes | yes | no | yes | no | no | yes | yes | 1 |
+| `dhyve` (experimental, off by default) | yes | yes | no | yes | yes (experimental) | `compose` targets only (experimental) | yes | yes | 1 |
 
 `GET /api/targets` and the MCP `list_targets` tool add each target's `backend` and `capabilities` (see
 [api.md](api.md#get-apitargets)). Bundles, stored runs and run identities are unchanged: a bundle still records the
@@ -169,7 +170,9 @@ statistics of each run.
   fingerprint, timing, the worker that reported it and whether that worker was trusted at the time, and a compact
   binary digest). Passing trials have rows too. The seed is stored as its bit pattern and served as a decimal
   string, because a scheduling seed can exceed 2^53.
-- `run_catalog`: every property id a run has seen, with a small index that digests refer to.
+- `run_catalog`: every property id a run has seen, with a small index that digests refer to. A row that a conclusive trial
+  has decided cannot change: the store refuses it, and the one statement that decides a row leaves a decided one alone. No
+  statement updates a stored trial or confirmation check. The schema has no trigger for any of this.
 - `run_properties`: the per-property counts for the run. Rates are not stored; `k` and `n` are, and the interval is
   computed when it is read.
 - Kept detail (a versioned JSON record of one trial's folded events) and output tails go to the blob table, for
@@ -178,7 +181,10 @@ statistics of each run.
 
 Before it runs, a worker may report the hashes of the inputs of its run to `POST /api/worker/jobs/{job}/inputs` (see
 "Run inputs (schema version 8)" below). A worker sends its trials to `POST /api/worker/jobs/{job}/trials` in batches of at most 256 records and about
-1.5 MiB. The server decodes every digest, checks each field against the protocol limits, applies the catalog
+1.5 MiB. A record that is over the 2 MiB request limit by itself has its catalog changes sent ahead of it to the same path, in parts of at
+most 1.5 MiB (`"trials": []` and `"catalog": [...]`; a request that holds both is a 400). The server checks the rows as it checks a trial's own,
+against the same limit of 16,384 ids for a run (that an excluded trial has no catalog is not checked for rows sent ahead), and answers with `catalog_rows`. A server that predates this answers without that key;
+the worker then says that the server is too old and does not send the record. The server decodes every digest, checks each field against the protocol limits, applies the catalog
 changes, and stores the batch all or nothing. Sending a batch again changes nothing. A record that breaks a rule does not
 cost the batch: the server stores a stand-in for it with its number, its seed, its verdict (a pass that the record's own
 digest contradicts becomes `unusable`) and a reason that starts with `ROW_REFUSED_REASON` ("not stored as sent: "), then
@@ -720,7 +726,9 @@ changes.
   record. `reporter_trusted` is the reporting worker's trust when it reported, as for trial rows. `attempt` is the job's attempt
   number (its lease count, from 1).
 - **Attempts.** A job that is leased again (its worker was lost, or the server restarted mid-run) is a new attempt, and
-  its trials replace the earlier attempt's. Its inputs do too: a record from a later attempt replaces the row whole
+  its trials replace the earlier attempt's. Whether it reached its step limit is judged as for a first attempt, and whether it ran out of time from its own lease, not from that of
+  the first attempt. A worker whose lease ran out while it could not reach the server stops at its next progress report once
+  the run was given to another: nothing it still has is stored, and the counts of a run that has ended never change. The attempt's inputs replace the earlier ones as well: a record from a later attempt replaces the row whole
   (fields, missing names, reporter and trust), the same attempt again is a repeat (the first reporter, trust and time
   stay) or, if different, a conflict, and a record from an earlier attempt is refused as stale. A record is also stale when its attempt is older than the attempt the run's stored trials
   belong to, even with no row to compare to (the check and the write are one transaction. On PostgreSQL it locks the run row with `SELECT ... FOR UPDATE`, as a

@@ -3,11 +3,11 @@
 //!
 //! What is sent here is a prefix of the records in the run's outcome; [`crate::deliver_trials`] sends the rest. The bundle of a
 //! finding travels with the run's result, as before: until then the server has its trial, with the seed and the reason.
-use crate::trials::request_batches;
+use crate::trials::{request_batches, send_batch};
 use crate::{Api, CallError};
 use hairspring_engine::judged::{Judged, JudgedBuffer};
 use hairspring_engine::trial_log::TrialReport;
-use serde_json::json;
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
 /// Passing trials are sent this long after the last ones, together. A failing trial is sent at once.
@@ -31,8 +31,8 @@ pub(crate) fn send_judged(
         }));
         while !waiting.is_empty() {
             let size = request_batches(&waiting)[0].len();
-            let body = json!({ "worker_id": worker_id, "worker_secret": secret, "trials": &waiting[..size] });
-            match api.post(path, &body) {
+            let post = |body: &Value| api.post(path, body);
+            match send_batch(&post, (worker_id, secret), &waiting[..size]) {
                 Ok(_) => {
                     waiting.drain(..size);
                     taken += size;

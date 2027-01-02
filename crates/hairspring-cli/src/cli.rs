@@ -45,7 +45,7 @@ pub enum Command {
     /// Write a starter hairspring.toml.
     Init,
     /// List the available targets.
-    Targets,
+    Targets(crate::commands::targets::TargetsArgs),
     /// Explore targets for property violations; exit 1 if any is found.
     Test(TestArgs),
     /// Experimental: run other seeds from a chosen moment of a stored trial (targets of the dhyve backend with
@@ -70,6 +70,12 @@ pub enum Command {
     Show(ShowArgs),
     /// Experimental: the failures of a stored run, each way of failing shown once.
     Bugs(BugsArgs),
+    /// List a stored run's trials, with filters.
+    Trials(crate::commands::trials::TrialsArgs),
+    /// Print what one trial of a stored run wrote.
+    Output(crate::commands::output::OutputArgs),
+    /// List stored failures across runs, newest first.
+    Failures(crate::commands::failures::FailuresArgs),
     /// Search what a run's trials wrote: the lines that have a text, and which seeds have it and which do not.
     SearchOutput(SearchOutputArgs),
     /// Inspect or export stored bundles.

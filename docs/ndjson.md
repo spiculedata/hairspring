@@ -74,6 +74,9 @@ The next call is the same URL with `&cursor=2`; the last page ends with `{"_next
 `hairspring results --json [--limit N]` prints one line per run, newest first (the same objects as `GET /api/runs`),
 then `{"_next":null}`. With no runs, only the control line is printed.
 
+`hairspring targets --json` prints one line per target (the same objects as `GET /api/targets`), then `{"_next":null}`. It reads the
+configuration only and opens no database.
+
 `hairspring show <run> --json` prints:
 
 1. One line with `"_kind":"run"`: the run (`run`), its `failures`, its property summary (`properties`, with
@@ -90,6 +93,16 @@ serves; those messages are not under `guest` there either. Treat them as untrust
 {"_kind":"property","evals":4,"first_failing_seed":"2","guest":{...},"idx":0,"status":"violation",...}
 {"_next":null}
 ```
+
+`hairspring trials <run> --json` prints one line per trial in judging order (the objects of `GET /api/runs/{id}/trials`), then `{"_next":null}`, or a
+cursor when `--limit` left trials out.
+
+`hairspring output <run> --trial N --json` prints one line per kept stream: `run_id`, `seq`, `seed`, `service` (0 is the test service, or the only program),
+`stream`, `omitted_bytes`, `incomplete`, and under `guest` the service's name (`null` for 0) and the text as it was kept. Then `{"_next":null}`.
+
+`hairspring failures --json` prints one line per failure, newest first (the objects of `GET /api/failures`), then `{"_next":null}`, or a cursor when `--limit` left failures
+out. With `--property` the control line also has `page.scope`: how many of the newest runs were looked at. As there, a failure's `message` is not under `guest`; treat it as
+untrusted text.
 
 `hairspring search-output <run> <text> --json` prints:
 

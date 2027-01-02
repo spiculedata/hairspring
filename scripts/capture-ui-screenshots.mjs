@@ -236,7 +236,7 @@ async function capturePages(browser, theme, ids) {
 
   await go(page, '/runs?state=failed', 'run_');
   await shot(page, 'runs-filtered-light');
-  await go(page, `/runs/${ids.buggySweep}?tab=failures`, 'What this run shows');
+  await go(page, `/runs/${ids.buggySweep}?tab=failures`, 'What this does not show');
   await shot(page, 'run-failures-tab-light');
   await go(page, '/failures', 'fail_');
   await page.getByLabel('State').selectOption('Candidate').catch(() => {});
@@ -306,7 +306,7 @@ async function captureReadOnly(browser) {
 
 async function capturePhone(browser, theme, runId) {
   const { page, context } = await newPage(browser, { token: tokens.admin, theme, phone: true });
-  await go(page, `/runs/${runId}`, 'What this run shows');
+  await go(page, `/runs/${runId}`, 'What this does not show');
   await shot(page, `run-phone-${theme}`);
   await context.close();
 }

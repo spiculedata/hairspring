@@ -58,6 +58,8 @@ enum Abort {
     None,
     Stop,
     Cancelled,
+    /// The lease ran out and the run was given to another worker, or ended. Nothing of this attempt is recorded.
+    Lost,
 }
 
 /// Said when a run crashed and its backend does not start it again.
@@ -506,14 +508,14 @@ impl Service {
         let short = ran_to_the_end && uses_rows && budget.is_some_and(|b| held < b.max_trials);
         let limited = match budget {
             Some(b) if short => {
-                let started = self.store.get_run(run_id)?.and_then(|r| r.started_at);
+                let started = self.attempt_started_at(run_id, attempt)?;
                 // A failed sweep's step count is the worker's own word, and a worker that stopped at the failure (one
                 // that predates sweeps) could claim it spent every step. Only the server's clock is believed there.
                 let steps = match finished_clean {
                     true => clean.steps_executed,
                     false => 0,
                 };
-                hit_time_or_step_limit(&b, started, now_ms(), steps, attempt)
+                hit_time_or_step_limit(&b, started, now_ms(), steps)
             }
             _ => false,
         };
@@ -727,8 +729,12 @@ impl Service {
             let keeper = scope.spawn(|| self.keep_judged(&job, worker_id, &judged));
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 engine.run(&req, &mut |p| {
+                    // A store that does not answer says nothing about the lease, and the run goes on.
+                    if matches!(self.heartbeat(&job.job_id, worker_id), Ok(false)) {
+                        abort.set(Abort::Lost);
+                        return false;
+                    }
                     let _ = self.report_progress(&job.run_id, &p);
-                    let _ = self.heartbeat(&job.job_id, worker_id);
                     go_on()
                 })
             }));
@@ -739,6 +745,15 @@ impl Service {
             done.store(true, Ordering::SeqCst);
             (outcome, stored)
         });
+        // Asked once more, because a lease can also be lost after the engine's last report.
+        let lost = || matches!(self.heartbeat(&job.job_id, worker_id), Ok(false));
+        if abort.get() == Abort::Lost || lost() {
+            eprintln!(
+                "hairspring: stopped run {}: its lease ran out and it was given up or to another worker",
+                job.run_id
+            );
+            return Ok(true);
+        }
         let result = result.map(|r| r.map(|outcome| without_stored(outcome, stored)));
 
         // An interrupt that ended the engine early (it saw the flag between batches, or a trial it was running was
@@ -760,8 +775,8 @@ impl Service {
             (Ok(Err(e)), _) => {
                 self.complete(&job.job_id, worker_id, &RunOutcome::error(e.to_string()))?
             }
-            // A backend whose runs are slow to set up is not started again: the run ends as an error now, and says that
-            // what was judged before the crash is not in its counts.
+            // A backend whose runs are slow to set up is not started again: the run ends as an error now. The trials and
+            // findings stored before the crash are kept, and its counts are those of the stored trials.
             (Err(_), _) if !engine.retries_after_crash(&job.target) => self.complete(
                 &job.job_id,
                 worker_id,

@@ -65,13 +65,13 @@ describe('keptText', () => {
 describe('strip text', () => {
   it('describes one trial and a group of trials with their counts, worst first', () => {
     expect(stripBinText(15, 16, countCodes('v'))).toBe('Trial 15: 1 failed');
-    expect(stripBinText(1200, 1300, countCodes('p'.repeat(98) + 'ee'))).toBe('Trials 1,200 to 1,299: 2 did not fail (not counted in a rate), 98 held');
-    expect(stripBinText(0, 4, countCodes('pvip'))).toBe('Trials 0 to 3: 1 failed, 1 inconclusive, 2 held');
+    expect(stripBinText(1200, 1300, countCodes('p'.repeat(98) + 'ee'))).toBe('Trials 1,200 to 1,299: 2 did not fail (not counted in a rate), 98 did not fail');
+    expect(stripBinText(0, 4, countCodes('pvip'))).toBe('Trials 0 to 3: 1 failed, 1 inconclusive, 2 did not fail');
   });
 
   it('summarises a whole run by class, naming only the classes that occur', () => {
     expect(stripSummary(countCodes('p'.repeat(90) + 'vvv' + 'i'.repeat(4) + 'e'.repeat(3)))).toBe(
-      '100 judged: 3 failed, 4 inconclusive, 3 did not fail (not counted in a rate), 90 held',
+      '100 judged: 3 failed, 4 inconclusive, 3 did not fail (not counted in a rate), 90 did not fail',
     );
     expect(stripSummary(countCodes(''))).toBe('0 judged');
   });

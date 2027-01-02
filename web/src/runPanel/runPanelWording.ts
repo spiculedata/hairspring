@@ -8,8 +8,11 @@ import { formatCount } from '../wording';
 
 const trialsPhrase = (n: number): string => `${formatCount(n)} ${n === 1 ? 'trial' : 'trials'}`;
 
-export const SHOWS_HEADING = 'What this run shows';
-export const DOES_NOT_SHOW_HEADING = 'What it does not show';
+export const SHOWS_HEADING = 'It also shows';
+export const DOES_NOT_SHOW_HEADING = 'It also does not show';
+export const DOES_NOT_SHOW_LEAD = 'What this does not show:';
+export const ALSO_NOT_LEAD = 'Nor does it show:';
+export const MORE_SUMMARY = 'What else this run shows and does not show';
 export const PANEL_LABEL = 'What this run shows and does not show';
 
 // ---- Runs that make no result claim ----
@@ -60,6 +63,13 @@ export function sweepCounts(trials: number, passes: number, violations: number):
 }
 export const sweepPartialCounts = (trials: number, violations: number): string =>
   violations === 0 ? trialsRan(trials) : violations === trials && trials > 1 ? `${trialsPhrase(trials)} ran, and all of them failed.` : `${trialsPhrase(trials)} ran, ${formatCount(violations)} of them failed.`;
+/** Said beside the counts, so that trials which gave no answer are not taken for trials that did not fail. */
+export const noClearResult = (unclear: number, trials: number, timedOut: number): string =>
+  timedOut === unclear
+    ? `${formatCount(unclear)} of ${trialsPhrase(trials)} timed out or were cut short, so they say nothing either way.`
+    : `${formatCount(unclear)} of ${trialsPhrase(trials)} had no clear result${timedOut === 0 ? '' : `, ${formatCount(timedOut)} of them because they timed out or were cut short`}.`;
+/** After a sentence that already counts the trials without a clear result. */
+export const ofThoseUnclear = (timedOut: number): string => `Of those without a clear result, ${formatCount(timedOut)} timed out or were cut short.`;
 export const rateForTrialsRun = (rateText: string): string => `Rate for the trials run: ${rateText}`;
 export const severalRates = (n: number): string => `${formatCount(n)} properties failed; any rate is in the property table.`;
 export const SWEEP_OUTSIDE_NOT = 'How often it fails outside these trials: the rate is for the trials run.';

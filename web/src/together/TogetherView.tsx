@@ -11,7 +11,7 @@ import { OUTPUT_LINE_CHARS, OUTPUT_MAX_CHARS } from '../trial/output';
 import { nameOf } from '../trial/ServicePicker';
 import type { StreamName } from '../trial/types';
 import { matchText, outputOmitted, TEST_SERVICE } from '../wording';
-import { around, filterRows, holds, isAt, stretchesOf, type LineRow, type Service, type Stretch } from './model';
+import { around, filterRows, holds, isAt, quotedLine, stretchesOf, type LineRow, type Service, type Stretch } from './model';
 import './together.css';
 import * as w from './togetherWording';
 import type { Together } from './useTogether';
@@ -82,13 +82,15 @@ interface LineProps {
   isSame: boolean;
   isHit: boolean;
   isTarget: boolean;
+  /** The message of the failure quotes this line. */
+  isNamed: boolean;
   target: React.RefObject<HTMLLIElement | null>;
 }
 
-function Line({ row: r, isSame, isHit, isTarget, target }: LineProps) {
-  const names = [r.isNote ? 'tg-note' : '', isHit || isTarget ? 'out-hit' : ''].filter((n) => n !== '').join(' ');
+function Line({ row: r, isSame, isHit, isTarget, isNamed, target }: LineProps) {
+  const names = [r.isNote ? 'tg-note' : '', isHit || isTarget ? 'out-hit' : '', isNamed ? 'tg-named' : ''].filter((n) => n !== '').join(' ');
   return (
-    <li ref={isTarget ? target : undefined} aria-current={isTarget ? 'location' : undefined} className={`tg-line ${names}`}>
+    <li ref={isTarget || isNamed ? target : undefined} aria-current={isTarget ? 'location' : undefined} className={`tg-line ${names}`}>
       <span className={isSame ? 'tg-who tg-same' : 'tg-who'}>
         <Name text={r.service.name} />
         {r.stream === 'stderr' && <span className="tg-stream"> stderr</span>}
@@ -98,12 +100,13 @@ function Line({ row: r, isSame, isHit, isTarget, target }: LineProps) {
       </span>
       <span className="tg-text">
         <GuestText text={r.text} max={isTarget ? OUTPUT_MAX_CHARS : OUTPUT_LINE_CHARS} expandable={false} />
+        {isNamed && <span className="tg-named-note"> {w.NAMED}</span>}
       </span>
     </li>
   );
 }
 
-function StretchPart({ stretch: s, query, line, target }: { stretch: Stretch; query: string; line: OutputLine | undefined; target: LineProps['target'] }) {
+function StretchPart({ stretch: s, query, line, named, target }: { stretch: Stretch; query: string; line: OutputLine | undefined; named: LineRow | undefined; target: LineProps['target'] }) {
   return (
     <>
       {s.lines.length > 0 && (
@@ -115,7 +118,7 @@ function StretchPart({ stretch: s, query, line, target }: { stretch: Stretch; qu
               if (r.type === 'lost') return <li key="lost" className="note">{lostText(r.count)}</li>;
               const above = s.lines[i - 1];
               const isSame = above?.type === 'line' && above.service.number === r.service.number && above.stream === r.stream;
-              return <Line key={`${r.service.number}${r.stream}${r.number}`} row={r} isSame={isSame} isHit={holds(r, query)} isTarget={isAt(r, line)} target={target} />;
+              return <Line key={`${r.service.number}${r.stream}${r.number}`} row={r} isSame={isSame} isHit={holds(r, query)} isTarget={isAt(r, line)} isNamed={r === named} target={target} />;
             })}
           </ol>
         </div>
@@ -149,6 +152,8 @@ export interface TogetherViewProps {
   /** How the test itself ended: no event tells of it. */
   exitCode: number | null;
   signal: number | null;
+  /** What failed, when the trial did: the list opens at the line it quotes, or at its end. */
+  message?: string;
   onDownload: (stream: StreamName, service: number) => void;
 }
 
@@ -156,7 +161,7 @@ export interface TogetherViewProps {
  * What all services of a trial wrote, with the events of the trial between the lines. It claims no more of the order than the record shows: each
  * part between two events says by when its lines had been written, and whether the order of its lines is certain.
  */
-export function TogetherView({ together, line, exitCode, signal, onDownload }: TogetherViewProps) {
+export function TogetherView({ together, line, exitCode, signal, message, onDownload }: TogetherViewProps) {
   const { rows, services, unplaced, momentsFailed } = together;
   const [chosen, setChosen] = useState<number>();
   const [stream, setStream] = useState<StreamName>();
@@ -173,9 +178,17 @@ export function TogetherView({ together, line, exitCode, signal, onDownload }: T
   }, [line?.service, line?.stream, line?.line]);
   useEffect(() => {
     if (target.current === null) return;
+    if (line === undefined) return;
     target.current.scrollIntoView?.({ block: 'center' });
     box.current?.focus({ preventScroll: true });
   }, [line?.service, line?.stream, line?.line]);
+  const named = useMemo(() => (message === undefined || line !== undefined ? undefined : quotedLine(rows, message)), [rows, message, line === undefined]);
+  // Only the list scrolls: the page, and the keyboard, stay where the reader is.
+  useEffect(() => {
+    if (message === undefined || line !== undefined || box.current === null) return;
+    const at = target.current;
+    box.current.scrollTop = at === null ? box.current.scrollHeight : at.offsetTop - box.current.clientHeight / 2;
+  }, [named, message, line === undefined]);
   const service = services.find((s) => s.number === chosen);
   const kept = useMemo(() => filterRows(rows, { service, stream, only: onlyHits ? query : '' }), [rows, service, stream, onlyHits, query]);
   const shown = useMemo(() => around(kept, line), [kept, line?.service, line?.stream, line?.line]);
@@ -186,7 +199,10 @@ export function TogetherView({ together, line, exitCode, signal, onDownload }: T
   const end = shown.later === 0 && (service === undefined || service.number === 0) ? w.endOfTest(exitCode, signal) : undefined;
   return (
     <div className="together">
-      <p className="muted">{w.ORDER_NOTE}</p>
+      <details className="tg-how">
+        <summary>{w.ORDER_SUMMARY}</summary>
+        <p>{w.ORDER_NOTE}</p>
+      </details>
       {isMissing && (
         <p role="alert">
           {asked === undefined ? w.NO_SUCH_SERVICE : <Name text={asked.name} />}
@@ -235,7 +251,7 @@ export function TogetherView({ together, line, exitCode, signal, onDownload }: T
       ) : (
         <div ref={box} className="tg-box" role="region" aria-label={w.LIST_LABEL} tabIndex={0}>
           {stretches.map((s) => (
-            <StretchPart key={s.key} stretch={s} query={query} line={line} target={target} />
+            <StretchPart key={s.key} stretch={s} query={query} line={line} named={named} target={target} />
           ))}
           {end !== undefined && <p className={`tg-event${exitCode === 0 ? '' : ' tg-ended'}`}>{end}</p>}
         </div>

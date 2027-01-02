@@ -112,7 +112,7 @@ export function StartBranchForm({ start, access, trial = '', broughtFor }: Props
       {field('seconds', SECONDS_LABEL, true, SECONDS_HINT)}
       <p className="start-explain muted">{w.PROGRAM_SEED_NOTE}</p>
       <div className="row">
-        <button type="submit" disabled={pending || !access.canStart} aria-describedby={access.note === undefined ? undefined : `${id}-access`}>
+        <button type="submit" className="secondary" disabled={pending || !access.canStart} aria-describedby={access.note === undefined ? undefined : `${id}-access`}>
           {pending ? w.STARTING : w.START}
         </button>
         {access.note !== undefined && (

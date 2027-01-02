@@ -41,6 +41,46 @@ describe('TrialNav', () => {
     expect(document.activeElement).toBe(target);
   });
 
+  const named = (fragment: string) => window.history.replaceState({}, '', `/runs/run_1/trials/2#${fragment}`);
+  const late = (id: string) => (
+    <>
+      <TrialNav items={[...items, { id, label: 'Late' }]} />
+      <h2 id={id} tabIndex={-1}>Late</h2>
+    </>
+  );
+
+  it('goes to a section that is drawn later than the page, once', () => {
+    named('confirmation-heading');
+    const view = render(<TrialNav items={items} />);
+    view.rerender(late('confirmation-heading'));
+    expect(document.activeElement?.id).toBe('confirmation-heading');
+    (document.activeElement as HTMLElement).blur();
+    view.rerender(late('confirmation-heading'));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('does not take a reader away who has begun to do something else', () => {
+    named('checks-heading');
+    const view = render(<TrialNav items={items} />);
+    fireEvent.wheel(window);
+    view.rerender(late('checks-heading'));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('opens a closed part for an old link into it', () => {
+    named('threads-title');
+    const { container } = render(
+      <>
+        <TrialNav items={items} />
+        <details>
+          <summary>More</summary>
+          <h2 id="threads-title" tabIndex={-1}>Threads</h2>
+        </details>
+      </>,
+    );
+    expect(container.querySelector('details')?.open).toBe(true);
+  });
+
   it('goes to a section that comes later than the page, once', () => {
     window.history.replaceState({}, '', '/runs/run_1/trials/2#output-title');
     const heading = <h2 id="output-title" tabIndex={-1}>Output</h2>;

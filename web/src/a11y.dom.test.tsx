@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { App } from './App';
 import { ActivityLog } from './components/ActivityLog';
-import { FailureConfirmation } from './components/FailureConfirmation';
+import { FailureConfirmation, useFailureChecks } from './components/FailureConfirmation';
 import { resetMeForTests } from './meStore';
 import { page } from './explorer/fixtures';
 import { Term } from './glossary/Term';
@@ -184,7 +184,7 @@ describe('axe-core over the main pages', () => {
 
   it('a failure page has no markup violations', async () => {
     mount('/failures/f_1');
-    await settled(/shortest failing steps/);
+    await settled(/failed|a stored failure/);
     expect(await violations()).toEqual([]);
   });
 
@@ -327,13 +327,15 @@ describe('the failure page with the run-confirmation control', () => {
     resetMeForTests();
   });
 
-  const page = () =>
-    render(
+  function Page() {
+    return (
       <main>
         <h1>Failure</h1>
-        <FailureConfirmation failureId={ID} />
-      </main>,
+        <FailureConfirmation failureId={ID} checks={useFailureChecks(ID)} />
+      </main>
     );
+  }
+  const page = () => render(<Page />);
 
   it('has no markup violations with the control, with the question open, and while it runs', async () => {
     serveConfirm('idle');

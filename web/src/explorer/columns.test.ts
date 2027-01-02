@@ -24,8 +24,10 @@ const stylesCss = readSource('styles.css');
 const explorerCss = readSource('explorer/explorer.css');
 
 describe('the page widths the column budgets rest on, read from the stylesheets', () => {
-  it('main is at most 1080px wide with 24px gutters', () => {
-    expect(/main\s*\{[^}]*max-width:\s*1080px/.test(stylesCss)).toBe(true);
+  it('main is 1080px wide with 24px gutters in a window of 1280px, and wider in a wider one', () => {
+    expect(/main\s*\{[^}]*max-width:\s*1440px/.test(stylesCss)).toBe(true);
+    expect(readSource('shell/shell.css')).toContain('grid-template-columns: 12.5rem minmax(0, 1fr)');
+    expect(1280 - 12.5 * 16).toBe(MAIN_MAX_WIDTH_PX);
     expect(/main\s*\{[^}]*padding:\s*1rem 24px/.test(stylesCss)).toBe(true);
     expect(MAIN_MAX_WIDTH_PX).toBe(1080);
     expect(MAIN_GUTTER_PX).toBe(24);

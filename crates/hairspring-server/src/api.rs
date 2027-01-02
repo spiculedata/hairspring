@@ -6,7 +6,7 @@ use crate::error::ApiError;
 use crate::limits::answer_after_body;
 use crate::ndjson::list_response;
 use crate::read_api::{limit, param, Params};
-use crate::AppState;
+use crate::{caller_key, AppState};
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request, State};
@@ -486,6 +486,7 @@ pub async fn workers(
 /// MCP over HTTP: one JSON-RPC message (or batch) per POST.
 pub async fn mcp(
     State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     caller: Caller,
     headers: HeaderMap,
     body: String,
@@ -507,9 +508,14 @@ pub async fn mcp(
     }
     let role = caller.role;
     let mcp = s.mcp.clone();
-    let reply = tokio::task::spawn_blocking(move || mcp.handle_message(&body, role))
-        .await
-        .map_err(|e| ApiError::internal(format!("task failed: {e}")))?;
+    let key = caller_key(&s, peer, &headers, &caller);
+    let slots = s.output_searches.clone();
+    let reply = tokio::task::spawn_blocking(move || {
+        let output_place = &|| slots.place(key.clone());
+        mcp.handle_message_from(&body, hairspring_mcp::Caller { role, output_place })
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("task failed: {e}")))?;
     Ok(match reply {
         Some(text) => ([(header::CONTENT_TYPE, "application/json")], text).into_response(),
         None => StatusCode::ACCEPTED.into_response(),

@@ -14,6 +14,7 @@ mod text;
 mod view;
 
 pub use query::{OutputQuery, DEFAULT_CONTEXT_LINES, MAX_CONTEXT_LINES, MAX_NEEDLE_CHARS};
+pub use text::visible as displayable;
 pub use view::{
     OutputContextLine, OutputHit, OutputHitText, OutputHitsPage, OutputPlace, OutputPlaceText,
     OutputRead, OutputRun, OutputSeedsPage, OutputTrial,

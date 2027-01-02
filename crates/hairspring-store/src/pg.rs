@@ -322,10 +322,13 @@ impl Store for PgStore {
 
     fn update_progress(&self, id: &str, steps: u64, trials: u64) -> Result<()> {
         let n = self.client()?.execute(
-            "UPDATE runs SET steps=$1, trials=$2 WHERE id=$3",
+            "UPDATE runs SET steps=$1, trials=$2 WHERE id=$3 AND state IN ('queued','running')",
             &[&(steps as i64), &(trials as i64), &id],
         )?;
-        expect_changed(n, "run", id)
+        if n == 0 && self.get_run(id)?.is_none() {
+            return Err(StoreError::NotFound(format!("run {id}")));
+        }
+        Ok(())
     }
 
     fn finish_run(

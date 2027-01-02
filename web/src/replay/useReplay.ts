@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { ReplayResult } from '../types';
 import { machineChangedReason, replayAnyway } from './ReplayAnyway';
 
-interface Replay {
+export interface Replay {
   readonly result: ReplayResult | undefined;
   readonly error: string | undefined;
   /** Why the server refused, when the machine or its software changed. */
