@@ -70,9 +70,9 @@ describe('OverviewPage after a poll fails', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const breakIt = flaky({}, ['runs']);
     const { container } = render(<OverviewPage />);
-    await waitFor(() => expect(container.textContent).toContain('This server has no stored runs'));
+    await waitFor(() => expect(container.textContent).toContain('No runs yet'));
     await breakIt(container, 'Could not load runs');
-    expect(container.textContent).not.toContain('This server has no stored runs');
+    expect(container.textContent).not.toContain('No runs yet');
     expect(container.querySelector('.guide')).toBeNull();
   });
 

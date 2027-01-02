@@ -1,9 +1,10 @@
-import { abilitiesText, machineLines } from '../abilities';
+import { abilitiesText, kindText, limitsText, machineLines } from '../abilities';
 import { api } from '../api';
 import { Crumbs } from '../components/Crumbs';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { RunsTable } from '../components/RunsTable';
+import { Term } from '../glossary/Term';
 import { runFiltersToSearch } from '../lists/filters';
 import { runsPage } from '../lists/listApi';
 import { useReportMissing } from '../PageStatus';
@@ -12,7 +13,6 @@ import { ServicesSection } from '../services/ServicesSection';
 import { faultKindsText } from '../services/servicesWording';
 import { SEVERAL_SERVICES, type Target } from '../types';
 import { usePolling } from '../usePolling';
-import { plural } from '../wording';
 
 const RUNS_SHOWN = 5;
 const POLL_MS = 10_000;
@@ -22,11 +22,11 @@ function Facts({ target: t }: { target: Target }) {
   const faults = faultKindsText(t.faults);
   return (
     <dl className="facts">
-      <dt>Kind</dt>
-      <dd>{t.kind}</dd>
+      <dt><Term term="kind">Kind</Term></dt>
+      <dd>{kindText(t.kind)}</dd>
       {t.backend !== undefined && (
         <>
-          <dt>Backend</dt>
+          <dt><Term term="backend">Backend</Term></dt>
           <dd>{t.backend}</dd>
         </>
       )}
@@ -50,8 +50,8 @@ function Facts({ target: t }: { target: Target }) {
       )}
       {t.budget !== undefined && (
         <>
-          <dt>Budget of a run</dt>
-          <dd>{`${plural(t.budget.max_trials, 'trial', 'trials')}, ${plural(t.budget.wall_secs, 'second', 'seconds')}`}</dd>
+          <dt>Limits of one run</dt>
+          <dd>{limitsText(t)}</dd>
         </>
       )}
     </dl>

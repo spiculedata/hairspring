@@ -8,6 +8,10 @@
 
 ### Added
 
+- The web UI explains itself better to somebody new. Signing in says where a token comes from and when one was not accepted; an empty
+  Overview starts with the browser; Targets says how one is added and shows kinds and limits in words; Start a run says what the target is and
+  what a seed is for; Seed, Backend and Input id open their definition, and the Glossary has thirteen more words. A run that is still going no longer says that it
+  stopped. Two runs without a common seed get a sentence on how to start two that can be compared. See `docs/web-ui.md`.
 - Experimental, off by default: the web UI shows the ways a run failed, once each, in its **Failures** tab; the points inside a trial by the
   output line before them; "No answer" for a replay that shows nothing; what happened to the services of a trial in guest time, with a way to run
   its seed again without the faults; for an admin, where the server allows it, a command run or a file read in a copy of a trial's machine,

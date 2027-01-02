@@ -90,7 +90,7 @@ export const SEEDS_TABLE = 'Seeds of the two runs';
 export const SHOW_LABEL = 'Show';
 export const ALL_SEEDS = 'All seeds';
 export const NONE_SHOWN = 'No seed is in this group.';
-export const NO_COMMON_SEEDS = 'The two runs have no seed in common.';
+export const NO_COMMON_SEEDS = 'The two runs have no seed in common, so there is nothing to compare seed by seed. To get two that have, start both with “Measure how often (sweep)” and the same first seed.';
 export const seedsRead = (sofar: number): string => `Reading the stored trials: ${plural(sofar, 'trial', 'trials')} so far…`;
 export const noStoredTrials = (side: SideName): string =>
   `Run ${side} has no stored trials, so seeds cannot be compared. The server stores every trial of a sweep; a search may leave none.`;

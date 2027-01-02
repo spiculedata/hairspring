@@ -35,6 +35,12 @@ describe('NoClaim', () => {
     for (const reason of sent) expect(plainReasons([reason])[0], reason).not.toBe(reason);
   });
 
+  it('gives no reasons while the run goes on: they are only true of a finished one', () => {
+    const html = renderToString(<NoClaim withheld={['the run did not complete: running', 'no trial data was stored']} live />);
+    expect(html).toContain('The run has not finished');
+    expect(html).not.toMatch(/stopped|stored|<details/);
+  });
+
   it('says only the first sentence when no reason was sent', () => {
     expect(text([]).trim()).toBe(NO_CLAIM_INTRO);
   });

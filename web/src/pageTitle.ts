@@ -37,6 +37,9 @@ function heading(route: Route): string {
   }
 }
 
+/** Of every page while a token is asked for. */
+export const SIGN_IN_TITLE = `Sign in · ${PRODUCT}`;
+
 /** The document title of a page: what it is about, then the product name, so tabs and history entries are told apart. */
 export function pageTitle(route: Route): string {
   return `${heading(route)} · ${PRODUCT}`;

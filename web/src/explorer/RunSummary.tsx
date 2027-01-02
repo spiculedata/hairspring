@@ -16,7 +16,7 @@ export function RunSummary({ page }: { page: PropertyPage }) {
         <strong>{page.headline}</strong>
       </p>
       <TierChips chips={claim.chips} caveats={claim.caveats} unverified={header.unverified_worker_data} />
-      {claim.text ? <p className="claim">{claim.text}</p> : <NoClaim withheld={claim.withheld} />}
+      {claim.text ? <p className="claim">{claim.text}</p> : <NoClaim withheld={claim.withheld} live={header.completion.kind === 'running'} />}
       <p className="muted">{runCounts(header)}</p>
       <p className="muted">{workersText(header.workers_contributing, header.workers_untrusted)}</p>
       {excluded && <p className="excluded">{excluded}</p>}

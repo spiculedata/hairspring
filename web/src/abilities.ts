@@ -1,6 +1,8 @@
 import { api } from './api';
 import type { Capabilities, DhyveSettings, Target } from './types';
+import { SIMULATION_KIND, WASM_KIND } from './startRunWording';
 import { usePolling } from './usePolling';
+import { plural } from './wording';
 
 /** Words for what a target's backend can do, and what the server says of its machine. Names and meanings: docs/api.md, `GET /api/targets`. */
 const ABILITY_LABELS: Readonly<Record<keyof Capabilities, string>> = Object.freeze({
@@ -13,6 +15,24 @@ const ABILITY_LABELS: Readonly<Record<keyof Capabilities, string>> = Object.free
   multi_process: 'several processes',
   shared_start: 'one saved start for all seeds',
 });
+
+const KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  sim: 'Simulation',
+  wasm: 'WebAssembly module',
+  process: 'One program',
+  compose: 'Several services (Compose)',
+});
+
+/** What kind of thing a target is, in words. A kind this page does not know is shown as sent. */
+export const kindText = (kind: string): string => (Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] : kind);
+
+/** The limits of one run of a target. The step budget is one for a simulation and, as instructions in each trial, for a WebAssembly module. */
+export function limitsText({ kind, budget }: Pick<Target, 'kind' | 'budget'>): string {
+  if (budget === undefined) return '';
+  const steps =
+    kind === SIMULATION_KIND ? [plural(budget.max_steps, 'step', 'steps')] : kind === WASM_KIND ? [`${plural(budget.max_steps, 'instruction', 'instructions')} in a trial`] : [];
+  return [plural(budget.max_trials, 'trial', 'trials'), ...steps, plural(budget.wall_secs, 'second', 'seconds')].join(', ');
+}
 
 export const NO_ABILITIES = 'none of the optional features';
 export const ABILITIES_NOT_KNOWN = 'not known: this server does not have the backend';
@@ -35,7 +55,7 @@ export function machineLines(d: DhyveSettings): string[] {
   const within = d.ready_timeout_secs === undefined ? '' : ` (within ${d.ready_timeout_secs.toLocaleString('en-GB')} seconds)`;
   return [
     `${d.memory_mib.toLocaleString('en-GB')} MiB of memory`,
-    `${d.branch_limit.toLocaleString('en-GB')} branches at most`,
+    `${d.branch_limit.toLocaleString('en-GB')} processor branches in a trial at most`,
     d.checkpoint_at === 'ready' ? `saved when the program says it is ready${within}` : 'saved before the program starts',
     ...(d.faults === undefined ? [] : [faultsLine(d.faults)]),
     ...(d.branch_points === true ? ['other seeds can be run from a moment of a trial'] : []),

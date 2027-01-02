@@ -24,7 +24,7 @@ export const PATH_LABEL = 'Path of the file in the guest';
 export const PATH_LABEL_IN_SERVICE = 'Path of the file, as the service sees it';
 export const LINE_HINT_IN_PROJECT = 'Each line starts with the name of its service, as in “web: ready”.';
 export const pathHint = (maxBytes: number): string => `One regular file of at most ${sizeOf(maxBytes)}. You can save it afterwards; this page does not open it.`;
-export const TIME_LABEL = 'Time limit in milliseconds of guest time';
+export const TIME_LABEL = 'Time limit in milliseconds, by the clock of the machine';
 export const OUTPUT_LABEL = 'Output limit in KiB';
 export const NO_SECRETS = 'Do not type a password or a key: what you type is stored as it is, every admin can read it, and it stays when the run is removed.';
 export const COST_NOTE = 'The trial is run again up to the moment and checked first, so this takes about as long as three trials, and first the set-up of the machine, often some minutes, when the server keeps no save. It cannot be cancelled.';

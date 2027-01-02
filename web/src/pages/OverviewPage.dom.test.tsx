@@ -232,7 +232,7 @@ describe('OverviewPage', () => {
       const { container } = await mount({ targets: 500 });
       expect(container.textContent).toContain('Could not load targets');
       expect(container.textContent).not.toContain('This server lists no targets.');
-      expect(container.textContent).toContain('The targets could not be loaded, so the commands below use a placeholder.');
+      expect(container.textContent).toContain('The targets could not be loaded, so the commands use a placeholder.');
       const commands = [...container.querySelectorAll('.guide code')].map((c) => c.textContent);
       expect(commands).toContain('hairspring test <target> --seed 1');
     });

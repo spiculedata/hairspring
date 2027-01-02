@@ -1,3 +1,4 @@
+import { useRef, type RefObject } from 'react';
 import { useSharesStart } from '../abilities';
 import { LoadFailed } from '../components/Notices';
 import { startAccess } from '../me';
@@ -16,7 +17,7 @@ const POLL_MS = 5000;
 /** Once nothing in the answer can change, there is nothing to ask for again. */
 const settled = (live: boolean, p: RunPoints): boolean => !live && !p.branches.some(isGoingOn);
 
-function Branches({ points, start }: { points: RunPoints; start: React.ComponentProps<typeof StartBranchForm>['start'] }) {
+function Branches({ points, start, broughtFor }: { points: RunPoints; broughtFor: RefObject<string | undefined>; start: React.ComponentProps<typeof StartBranchForm>['start'] }) {
   const access = startAccess(useMe());
   const trial = trialFromHash(useHash());
   return (
@@ -27,14 +28,14 @@ function Branches({ points, start }: { points: RunPoints; start: React.Component
       {points.available && (
         <details key={trial} open={trial !== undefined}>
           <summary>{w.FORM_SUMMARY}</summary>
-          <StartBranchForm start={start} access={access} trial={trial} />
+          <StartBranchForm start={start} access={access} trial={trial} broughtFor={broughtFor} />
         </details>
       )}
     </section>
   );
 }
 
-function WithPoints({ runId, backend, live }: { runId: string; backend: string; live: boolean }) {
+function WithPoints({ runId, backend, live, broughtFor }: { runId: string; backend: string; live: boolean; broughtFor: RefObject<string | undefined> }) {
   const { data, error, reload } = usePolling(() => branchesApi.points(runId), POLL_MS, (p) => settled(live, p));
   const of = data?.branch_of ?? undefined;
   // A target without branch points says nothing of them: a run of it looks as it always did.
@@ -57,6 +58,7 @@ function WithPoints({ runId, backend, live }: { runId: string; backend: string; 
       {shown && (
         <Branches
           points={data}
+          broughtFor={broughtFor}
           start={async (body) => {
             await branchesApi.start(runId, body);
             reload();
@@ -69,5 +71,6 @@ function WithPoints({ runId, backend, live }: { runId: string; backend: string; 
 
 /** The run page's saved points: the one its seeds start from and, for a target that has them, the points inside its trials. */
 export function RunPointsPanel(props: { runId: string; backend: string; live: boolean }) {
-  return useSharesStart(props.backend) ? <WithPoints key={`${props.runId}:${props.live}`} {...props} /> : null;
+  const broughtFor = useRef<string | undefined>(undefined);
+  return useSharesStart(props.backend) ? <WithPoints key={`${props.runId}:${props.live}`} {...props} broughtFor={broughtFor} /> : null;
 }

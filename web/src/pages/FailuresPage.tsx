@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FailuresTable } from '../components/FailuresTable';
+import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { FailureFilterBar } from '../lists/FilterBars';
@@ -9,6 +10,7 @@ import { FAILURES_FILTERED_EMPTY, FAILURES_NONE_READ_YET, loadMoreFailures, prop
 import { LoadMore } from '../lists/LoadMore';
 import { useListPages } from '../lists/useListPages';
 import { useAddressFilters } from '../lists/useAddressFilters';
+import { START_PATH } from '../router';
 import type { FailureSummary } from '../types';
 import { NO_FAILURES_YET } from '../wording';
 
@@ -45,7 +47,7 @@ function FailuresList({ filters, onNothing }: { filters: FailureFilters; onNothi
       <UpdatedAt at={list.updatedAt} />
       {scope?.cutShort && <p className="muted">{propertyFilterCutShort(scope.recentRuns)}</p>}
       {rows === undefined && list.error === undefined && <Loading what="failures" />}
-      {rows?.length === 0 && !list.hasMore && <p className="muted">{filtered ? FAILURES_FILTERED_EMPTY : NO_FAILURES_YET}</p>}
+      {rows?.length === 0 && !list.hasMore && <p className="muted">{filtered ? FAILURES_FILTERED_EMPTY : <>{NO_FAILURES_YET} <Link to={START_PATH}>Start a run</Link></>}</p>}
       {rows?.length === 0 && list.hasMore && <p className="muted">{FAILURES_NONE_READ_YET}</p>}
       {rows !== undefined && rows.length > 0 && <FailuresTable failures={rows} />}
       {rows !== undefined && (

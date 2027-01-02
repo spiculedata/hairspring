@@ -3,6 +3,8 @@ import { formatCount, plural } from '../wording';
 import type { RunWays, Way } from './api';
 
 export const NOT_ONE_BUG = 'Trials that failed in the same way are together. That is not proof of one bug: two bugs can fail in the same way, and one bug in two ways.';
+export const NUMBER_NOTE = '# stands for a number, which may differ from trial to trial.';
+export const SOME_STORED = 'Only some of the failed trials have a stored failure. All of them are under Seeds and trials.';
 export const LINES_SUMMARY = 'Lines that no passing trial printed, as far as their output was read';
 export const LINES_HINT = 'A hint, not a cause: a harmless line that is rarely printed looks the same.';
 export const AGAIN_SUMMARY = 'Run the first seed again';

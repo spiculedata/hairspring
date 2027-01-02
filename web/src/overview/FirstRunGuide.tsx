@@ -6,12 +6,12 @@ import {
   CMD_INIT,
   CMD_REPLAY,
   CMD_TARGETS,
+  GUIDE_COMMANDS,
   GUIDE_HEADING,
   GUIDE_INTRO,
   GUIDE_NOT_A_RESULT,
   GUIDE_PROCESS_NOTE,
   GUIDE_RUNS_LINK,
-  GUIDE_STEP_BROWSER,
   GUIDE_STEP_INIT,
   GUIDE_STEP_LIST,
   GUIDE_STEP_REPLAY,
@@ -62,18 +62,20 @@ export function FirstRunGuide({ targets, targetsFailed }: Props) {
       <h2 id="overview-guide">{GUIDE_HEADING}</h2>
       <p>{GUIDE_INTRO}</p>
       {line !== undefined && <p className="muted">{line}</p>}
-      <ol className="guide-steps">
-        <Step text={GUIDE_STEP_LIST} command={CMD_TARGETS} />
-        <Step text={GUIDE_STEP_INIT} command={CMD_INIT} />
-        <Step text={GUIDE_STEP_RUN} command={cmdTest(name ?? TARGET_PLACEHOLDER)} />
-        <Step text={GUIDE_STEP_REPLAY} command={CMD_REPLAY} />
-        <Step text={GUIDE_STEP_BROWSER} />
-      </ol>
       <p>
         <Link to={startPath(name)} className="button">{GUIDE_RUNS_LINK}</Link>
       </p>
       <p className="muted">{GUIDE_NOT_A_RESULT}</p>
-      <p className="muted">{GUIDE_PROCESS_NOTE}</p>
+      <details>
+        <summary>{GUIDE_COMMANDS}</summary>
+        <ol className="guide-steps">
+          <Step text={GUIDE_STEP_LIST} command={CMD_TARGETS} />
+          <Step text={GUIDE_STEP_INIT} command={CMD_INIT} />
+          <Step text={GUIDE_STEP_RUN} command={cmdTest(name ?? TARGET_PLACEHOLDER)} />
+          <Step text={GUIDE_STEP_REPLAY} command={CMD_REPLAY} />
+        </ol>
+        <p className="muted">{GUIDE_PROCESS_NOTE}</p>
+      </details>
     </section>
   );
 }

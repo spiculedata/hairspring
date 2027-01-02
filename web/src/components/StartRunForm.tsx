@@ -1,11 +1,14 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { kindText } from '../abilities';
 import type { Access } from '../me';
 import { buildStartRun, enforcedBudget, parseSeconds, seedRangeText, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
 import {
   BUDGET_HEADING,
+  INSTRUCTIONS_LABEL,
   RUN_TYPE_LEGEND,
   SEARCH_EXPLAINED,
   SEARCH_LABEL,
+  SEED_HINT,
   SECONDS_LABEL,
   SIMULATION_KIND,
   START_RUN,
@@ -15,10 +18,11 @@ import {
   SWEEP_LABEL,
   TRIALS_LABEL,
   TRIALS_PLACEHOLDER,
+  WASM_KIND,
 } from '../startRunWording';
 import { runPath } from '../router';
 import type { Budget, Run, Target } from '../types';
-import { plural } from '../wording';
+import { formatCount, plural } from '../wording';
 
 interface Props {
   readonly targets: readonly Target[];
@@ -33,7 +37,7 @@ interface Props {
 
 const ACCESS_NOTE_ID = 'start-access-note';
 
-function BudgetFacts({ budget, showSteps, seeds }: { budget: Budget; showSteps: boolean; seeds: string | undefined }) {
+function BudgetFacts({ budget, kind, seeds }: { budget: Budget; kind: string | undefined; seeds: string | undefined }) {
   return (
     <div className="start-budget">
       <h2>{BUDGET_HEADING}</h2>
@@ -46,7 +50,13 @@ function BudgetFacts({ budget, showSteps, seeds }: { budget: Budget; showSteps: 
             <dd>{seeds}</dd>
           </>
         )}
-        {showSteps && (
+        {kind === WASM_KIND && (
+          <>
+            <dt>{INSTRUCTIONS_LABEL}</dt>
+            <dd>{formatCount(budget.max_steps)}</dd>
+          </>
+        )}
+        {kind === SIMULATION_KIND && (
           <>
             <dt>Step budget</dt>
             <dd>{plural(budget.max_steps, 'step', 'steps')}</dd>
@@ -119,14 +129,19 @@ export function StartRunForm({ targets, initialTarget = '', start, onStarted, ac
     <form className="card start-run" onSubmit={submit} noValidate>
       <label>
         Target
-        <select value={target?.name ?? ''} onChange={(e) => setTargetName(e.target.value)}>
+        <select value={target?.name ?? ''} aria-describedby="target-note" onChange={(e) => setTargetName(e.target.value)}>
           {targets.map((t) => (
             <option key={t.name} value={t.name}>
-              {t.name} ({t.kind})
+              {t.name}
             </option>
           ))}
         </select>
       </label>
+      {target !== undefined && (
+        <p id="target-note" className="muted">
+          {[`${kindText(target.kind)}.`, target.description].filter((s) => s !== '').join(' ')}
+        </p>
+      )}
       <fieldset>
         <legend>{RUN_TYPE_LEGEND}</legend>
         <label className="choice">
@@ -151,11 +166,12 @@ export function StartRunForm({ targets, initialTarget = '', start, onStarted, ac
             placeholder="random"
             value={seedText}
             aria-invalid={errors.seed !== undefined}
-            aria-describedby={errors.seed === undefined ? undefined : 'seed-error'}
+            aria-describedby={errors.seed === undefined ? 'seed-hint' : 'seed-error seed-hint'}
             onChange={(e) => setSeedText(e.target.value)}
           />
         </label>
         <FieldError id="seed-error" message={errors.seed} />
+        <span id="seed-hint" className="muted">{SEED_HINT}</span>
       </div>
       {canSetTrials && (
         <div className="field">
@@ -194,7 +210,7 @@ export function StartRunForm({ targets, initialTarget = '', start, onStarted, ac
         </div>
       )}
       {shown !== undefined && (
-        <BudgetFacts budget={shown} showSteps={target?.kind === SIMULATION_KIND} seeds={isSweep ? seedRangeText(seedText, shown.max_trials) : undefined} />
+        <BudgetFacts budget={shown} kind={target?.kind} seeds={isSweep ? seedRangeText(seedText, shown.max_trials) : undefined} />
       )}
       <div className="row">
         <button

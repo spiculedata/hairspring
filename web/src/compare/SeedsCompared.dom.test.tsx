@@ -17,4 +17,12 @@ describe('SeedsCompared', () => {
     const marks = [...container.querySelectorAll('td > span[aria-hidden="true"]')].map((m) => m.className);
     expect(marks).toEqual(['class-pass', 'class-excluded']);
   });
+
+  it('says how to get two runs that can be compared, in place of a table of seeds that only one has', () => {
+    const side = (seed: string) => ({ rows: [seedRow({ seed, seq: 0 })], complete: true }) satisfies Side<TrialRow>;
+    const { container } = render(<SeedsCompared runA="run_a" runB="run_b" a={side('1')} b={side('2')} />);
+    expect(container.textContent).toContain('no seed in common');
+    expect(container.textContent).toContain('the same first seed');
+    expect(container.querySelector('table')).toBeNull();
+  });
 });

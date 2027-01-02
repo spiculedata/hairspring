@@ -4,6 +4,7 @@
  * shown beside these (NoClaim.tsx), and a reason not known here is shown as sent.
  */
 export const NO_CLAIM_INTRO = 'Hairspring does not write a sentence about this run for you to quote.';
+export const NO_CLAIM_LIVE = 'The run has not finished. Whether Hairspring can write a sentence about it to quote is known then.';
 export const NO_CLAIM_EXACT = 'The exact reasons';
 
 /** The start of the server's reason, and what it means to a reader. */
