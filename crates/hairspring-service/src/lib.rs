@@ -16,6 +16,7 @@ mod decide;
 mod digest_cap;
 mod error;
 pub mod experiments;
+mod history;
 mod ingest;
 mod jobs;
 mod keeping;
@@ -47,8 +48,9 @@ pub mod view;
 mod workers_view;
 
 pub use bugs::{
-    Again, BugGroup, BugLimits, BugLine, BugWatch, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS,
-    MAX_GROUP_SIGNS,
+    Again, Alike, BugGroup, BugLimits, BugLine, BugWatch, EarlierGuest, EarlierLimits,
+    EarlierRunView, EarlierRuns, EarlierWays, FirstRun, GuestBug, NotSeen, NotSeenGuest,
+    OutputsRead, RunBugs, WayMark, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS, NOT_EARLIER,
 };
 pub use claim_view::ClaimView;
 pub use completion::{completion_of, RunCompletion};
@@ -57,6 +59,7 @@ pub use confirm_view::{CheckGuest, CheckView, FailureChecks, FindingSummary};
 pub use digest_cap::DIGEST_CAPPED_REASON;
 pub use error::ServiceError;
 pub use experiments::{BegunExperiment, ExperimentView, StartExperiment};
+pub use history::{HistoryCell, HistoryGuest, HistoryProperty, HistoryRun, TargetHistory};
 pub use list_pages::{
     FailureListQuery, FailurePage, FailureScope, RunListQuery, RunPage, DEFAULT_LIST_PAGE,
     MAX_LIST_OFFSET, MAX_LIST_PAGE, STATUS_SCAN_CAP,

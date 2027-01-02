@@ -8,8 +8,8 @@ mod random;
 mod shape;
 
 pub use group::{
-    group, reason_without_note, ways, FailedTrial, Group, Groups, NewLine, Printed, Sign, Way,
-    MAX_GROUPS, MAX_NEW_LINES,
+    exits, group, reason_without_note, ways, ExitPrinted, FailedTrial, Group, Groups, NewLine,
+    Printed, Sign, Way, MAX_GROUPS, MAX_NEW_LINES,
 };
 pub use lines::{
     FailingLines, PassingLines, Place, MAX_FAILING_LINES, MAX_FAILING_SHAPES, MAX_PASSING_SHAPES,

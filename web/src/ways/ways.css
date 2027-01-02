@@ -7,3 +7,11 @@
 .way li { overflow-wrap: anywhere; }
 .way summary { width: fit-content; min-height: 24px; cursor: pointer; }
 .way summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* What an earlier run had and this one did not: no claim about the program, so the quiet colour. */
+.way-not-seen { border-left-color: var(--neutral-line); }
+.way-not-seen h4 { margin: 0; font-size: var(--text-m); overflow-wrap: anywhere; }
+.earlier-choose { display: grid; gap: var(--space-1); max-width: 40rem; margin: var(--space-3) 0; }
+.earlier-choose select { width: 100%; min-width: 0; min-height: 2.25rem; }
+.earlier .facts .time-relative { display: inline; }
+.earlier .facts .badge-scope { display: none; }
+@media (max-width: 40rem) { .earlier .facts { grid-template-columns: minmax(0, 1fr); } }

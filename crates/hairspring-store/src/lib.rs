@@ -38,6 +38,8 @@ mod pg_run_end;
 #[cfg(feature = "postgres")]
 mod pg_run_inputs;
 #[cfg(feature = "postgres")]
+mod pg_run_ways;
+#[cfg(feature = "postgres")]
 mod pg_schema;
 #[cfg(feature = "postgres")]
 mod pg_search;
@@ -49,6 +51,7 @@ mod reporters;
 mod retention;
 mod run_inputs;
 mod run_mode;
+mod run_ways;
 mod search;
 mod sqlite;
 mod sqlite_checks;
@@ -66,6 +69,7 @@ mod sqlite_read_pool;
 mod sqlite_retention;
 mod sqlite_run_end;
 mod sqlite_run_inputs;
+mod sqlite_run_ways;
 mod sqlite_schema;
 mod sqlite_search;
 mod sqlite_tree_query;
@@ -90,6 +94,7 @@ pub use run_inputs::{
     NewRunInputs, RunInputsOutcome, RunInputsRecord, RunInputsRejection, MAX_RUN_INPUTS_JSON_BYTES,
     MAX_RUN_INPUT_FIELDS, MAX_RUN_INPUT_NAME_BYTES,
 };
+pub use run_ways::{EarlierCount, EarlierRun, KeptRunWays, NewRunWays, RunPlace, MAX_TRIES};
 pub use search::{
     FailureHit, PropertyHit, RunHit, ScheduleHit, SearchHits, SearchQuery, SeedHit,
     SEARCH_PROPERTY_RUNS, SEARCH_RECENT_RUNS,
@@ -105,7 +110,7 @@ pub use trials::*;
 pub use types::*;
 
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -439,6 +444,35 @@ pub trait Store: Send + Sync {
     /// The inputs recorded for a run, or `None` (a run stored before schema version 8, or one whose worker recorded
     /// none).
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>>;
+
+    // the ways a finished run failed, kept once they were worked out (experimental; see `run_ways.rs`)
+    /// Whether anything can be kept here. Not when a PostgreSQL role may not write the tables, or nobody could make them.
+    fn keeps_run_ways(&self) -> Result<bool>;
+    /// Keeps the ways of a finished run, in the place of what was kept of it. False, changing nothing, for a run that is not there
+    /// or has not ended. A look that ran out of time is counted, and does not take the place of one that got to its end.
+    fn put_run_ways(&self, new: &NewRunWays) -> Result<bool>;
+    /// The summary kept for a run by these rules.
+    fn get_run_ways(&self, run_id: &str, rules: u32) -> Result<Option<KeptRunWays>>;
+    fn run_way_signs(&self, run_id: &str, rules: u32) -> Result<BTreeSet<String>>;
+    /// The finished runs of the same target that were created before this one, newest first.
+    fn earlier_runs(&self, run_id: &str, offset: u64, limit: u32) -> Result<Vec<EarlierRun>>;
+    /// Whether `other` is one of [`Store::earlier_runs`].
+    fn is_earlier_run(&self, run_id: &str, other: &str) -> Result<bool>;
+    fn count_earlier_runs(&self, run_id: &str, rules: u32) -> Result<EarlierCount>;
+    /// The earlier runs with nothing kept by these rules, newest first, and after them those that time ran out for.
+    fn earlier_runs_without_ways(
+        &self,
+        run_id: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>>;
+    /// For each sign that an earlier run has, the first such run. One seek for each sign.
+    fn first_runs_with_signs(
+        &self,
+        run_id: &str,
+        rules: u32,
+        signs: &[String],
+    ) -> Result<BTreeMap<String, RunPlace>>;
 
     // experiments (experimental; see `experiments.rs`)
     /// Records that an experiment is about to start. It must not start when this fails.

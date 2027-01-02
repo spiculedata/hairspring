@@ -1,0 +1,9 @@
+/* A target's properties by run. The name of the property stays in sight while the runs scroll. Colour tokens only. */
+table.history { margin-top: 0; }
+table.history th, table.history td { vertical-align: top; min-width: 8.5rem; }
+table.history thead th { position: sticky; top: 0; z-index: 2; background: var(--card); }
+table.history tbody th, table.history thead th:first-child { position: sticky; left: 0; background: var(--card); min-width: 12rem; max-width: 20rem; overflow-wrap: anywhere; }
+table.history tbody th { z-index: 1; color: var(--fg); font-weight: 400; }
+table.history thead th:first-child { z-index: 3; }
+.history-run, .history-rate { display: block; font-size: var(--text-xs); color: var(--text-muted); font-weight: 400; }
+@media (max-width: 40rem) { table.history tbody th, table.history thead th:first-child { min-width: 8rem; max-width: 9rem; } }

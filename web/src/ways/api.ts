@@ -22,6 +22,8 @@ export interface WayLine {
 
 /** Trials that failed in the same way. It is no proof of one bug. */
 export interface Way {
+  /** Names the way in the answer about the earlier runs. */
+  readonly way: string;
   readonly trials: number;
   readonly first_seq: number;
   /** The first seeds, as decimal strings; `trials` is the whole count. */
@@ -65,7 +67,7 @@ function isLine(v: unknown): boolean {
 function isWay(v: unknown): boolean {
   if (!isObject(v) || !isObject(v.guest)) return false;
   const { failed, example, new_lines } = v.guest;
-  if (!areTexts(failed) || failed.length === 0 || typeof example !== 'string' || !isTextOrNull(v.run_again)) return false;
+  if (!areTexts(failed) || failed.length === 0 || typeof example !== 'string' || !isTextOrNull(v.run_again) || typeof v.way !== 'string') return false;
   return [v.trials, v.first_seq, v.outputs_read, v.failed_in_all].every(isCount) && areTexts(v.seeds) && Array.isArray(new_lines) && new_lines.every(isLine);
 }
 

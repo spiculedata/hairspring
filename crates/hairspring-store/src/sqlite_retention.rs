@@ -1,5 +1,6 @@
 //! Retention on SQLite: the reads and deletes behind [`crate::retention`]. See that module for the rules.
 use crate::retention::*;
+use crate::run_ways::TABLES;
 use crate::sqlite_tx::write_tx;
 use crate::types::{Result, RunState};
 use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -93,6 +94,7 @@ pub(crate) fn delete(
         tx.rollback()?;
         return Ok(report);
     }
+    crate::sqlite_run_ways::sweep(conn)?;
     while next < list.len() {
         let tx = write_tx(conn)?;
         let mut batch = RetentionReport::default();
@@ -305,6 +307,9 @@ impl RetentionOps for Ops<'_> {
                 return Err(tree_changed(tree));
             }
             self.remove("trees", "id=?", [tree])?;
+        }
+        for (run, table) in runs.iter().flat_map(|r| TABLES.map(|t| (r, t))) {
+            self.remove(table, "run_id=?", [run])?;
         }
         for run in runs {
             for table in [

@@ -38,6 +38,7 @@ const ON_THE_WRITER: &[&str] = &[
     "put_blob",
     "put_run_identity",
     "put_run_inputs",
+    "put_run_ways",
     "record_branch_verify",
     "register_worker",
     "register_worker_with_secret",

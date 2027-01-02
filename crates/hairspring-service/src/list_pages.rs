@@ -162,6 +162,11 @@ fn next_cursor(position: u64, max_offset: u64) -> Option<String> {
     (position <= max_offset).then(|| position.to_string())
 }
 
+/// The name of a target, as the lists take it.
+pub(crate) fn target_name(value: &str) -> Result<String> {
+    Ok(plain_text(Some(value), "target", MAX_TARGET_LEN)?.unwrap_or_default())
+}
+
 impl Service {
     /// One page of runs, newest first, narrowed by the query's filters.
     pub fn run_page(&self, q: &RunListQuery) -> Result<RunPage> {

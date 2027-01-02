@@ -99,6 +99,77 @@ Trials are stored as they are judged, so the command can be used while a run goe
 A run whose first attempt found a failure and crashed is started again on most backends, and that attempt may fail no trial. The run has then failed all the same: the failure is kept,
 `hairspring show` says that it comes from an earlier attempt, and `hairspring bugs` has no failing trial to show for it.
 
+## Beside the earlier runs of the target
+
+The **Failures** tab of a run's page and `GET /api/runs/{id}/bugs/earlier` (role `read`) set the ways a run failed beside the earlier finished runs of
+the same target. Each way of `/bugs` has an id, `way`, and the answer has a mark for each:
+
+| `seen` | On the page | Meaning |
+|---|---|---|
+| `new` | New | every earlier run was looked at and is complete, and none has it |
+| `not_before` | Not seen before | none of the complete earlier runs has it, and there are others that are incomplete, gave no clear result or were not looked at |
+| `before` | Seen before | an earlier run failed in the same way, a complete one or not |
+| `part` | Seen before in part | several properties failed together, and only some of them failed before (`guest.not_before` has the others) |
+| `not_known` | Not known | the earlier runs do not tell; `why` has the reason |
+| `null` | no mark | the target has no earlier finished run |
+
+Each mark says only what the stored runs carry. What "not seen before" rests on is beside it, as in "In none of 12 complete earlier runs; 1 more is incomplete", and in `earlier` as numbers: `runs`, `complete`, `in_part` and
+`not_looked_at`; those in none of the last three gave no clear result. A run is complete when it has a clear result and nothing of it is missing. It is counted in `in_part` when it was cancelled or ended by an error, lost trials, had a failing
+trial of an earlier attempt removed, or there was no time to read all of it.
+
+`why` is one of
+
+- `cannot_tell`: an earlier run ended with the same exit status, and what is stored does not tell whether for the same reason. That is so for every trial of which only
+  the exit status is known, when an output is missing or cut, and when a trial of the earlier run printed the same error line but is known by another one;
+- `reports_missing`: of a property, when every complete earlier run has a trial that lost its report or events of it. When only some have, those are left out of the mark's own number, `complete`;
+- `runs_left`, `in_part` or `no_answer`: no earlier run is complete, because not all were looked at, something of them is missing, or none gave a clear result;
+- `too_many`: more properties failed together than are compared.
+
+`first_seen` comes with `before` and `part`: the earliest stored run that shows the way. When `whole_way` is false, that run is only known to have had a part of it, and the parts
+need not have failed together before. While `earlier.not_looked_at` or `earlier.in_part` is not 0, an older run may have had it too; so may one that lost a report, when the way is a property.
+
+One earlier run is compared in particular: the newest that passed, failed or was inconclusive. Runs that were cancelled, ended by an error, ran without
+the target's faults or started from a point of a trial are passed over and counted (`passed_over`). `?with=RUN_ID`, or **Compare with** on the page,
+takes another finished run of the same target that was created before this one; anything else is a 400. `in_compared` says whether that run had each way, and `not_seen` lists the
+ways it had and this run did not, with their trials and seeds.
+
+**Not seen is not fixed.** Other seeds can run into other failures, a rare failure can stay away, and a program can behave otherwise the next time. So the
+answer says how many seeds each run ran, how many gave no clear result, how many of the seeds that failed there ran here as well and gave an answer (`seeds_ran_here`), and how many of those
+failed here in whatever way (`seeds_failed_here`): a seed that failed otherwise can have stopped before the old failure could show. `why` says why a way is `not_known` here, as above, or `going_on` while the run has not finished.
+
+It also says under `alike` what is the same in the two runs, each `same`, `differs` or `not_known`:
+
+- `program` and `environment`, from the inputs that a run recorded, or else from the bundle of a failure of each. Today only runs of a `sim` target
+  record their inputs, so for a Hermit or `wasm` run without a stored failure they are not known. For the `dhyve` backend (experimental) there is one id for all of it, `input`.
+- `settings`, as the runs were started: backend, budget, kind of run, faults and starting point; `fields` names those that differ.
+- `seeds`: whether both ran the same seeds.
+
+`same` is said only when both runs recorded all of it. The digests themselves are not in the answer.
+
+What it can't tell:
+
+- A trial that only ended with an exit code is known by one error line (rule 3 above). The same exit code and the same line, which no passing trial printed, are taken as the same way; that is not
+  proof of one bug. The exit code alone is never enough.
+- A failure without a named property is known by the text of its reason, apart from its numbers and ids. When that text changes, the same failure looks new: for example when the
+  program or its test prints another last line that the verdict quotes, or a newer version of Hairspring words it otherwise. A named property is known by its id, whatever the text says.
+- A run that stored no trials, or lost some, is not taken to have been without a failure: what is missing in it is not known. `earlier.in_part` counts such runs.
+- `first_seen` is the first of the runs that are still stored. `hairspring gc` removes runs.
+- At most 50 ways of each run are compared, those with the most trials, and of each way the first 100 properties that failed together.
+
+The first request looks at the stored trials of earlier runs, the newest first, and keeps a short summary of each in the results database, so that the next
+request is quick. It begins with no further run after two seconds, and reads at most five seconds of one; this run and the one compared with have up to ten seconds each. Runs that are left are
+counted in `earlier.not_looked_at`, and the page asks again while `earlier.goes_on` is true. A run that time ran out for is counted in `in_part`. It is looked at once more, for up to five seconds, when no other is left, and then only when it is opened or compared with, for up to ten seconds. When time runs out for the third time, it is not read again and stays incomplete. The page also stops asking when nothing of what it looked at could be kept. In a PostgreSQL database
+where the server's role may not write the summaries, each request looks at the newest runs only, `goes_on` is false, and the page says so and does not ask again: see
+[the tables](architecture.md#ways-of-failing-by-run). Nothing else that is stored changes, and runs of earlier versions are looked at in the same way. While a run goes on, a way that has just come up can be without a mark for up to half a minute.
+The requests share the places of `/bugs` and of the output search: 429 when none is free.
+
+## The properties of a target over its runs
+
+A target's page and `GET /api/targets/{name}/history` (role `read`) show the target's 12 newest finished runs, among its newest 50, with the status and rate of each property in
+each. It comes from the property counts that a run stores when it ends. A property that a run does not list is `null` in `cells`, which is not a pass. A run with
+`properties_recorded` false stored none: its program named none, or the run is from a version that kept none. At most 50 properties are listed, those that failed in one of the runs first, and all are counted in `total`.
+Each run has its `state`, and `apart` is true for one without the target's faults or from a point of a trial.
+
 ## Going on for a set time
 
 `--for` makes a sweep go on over new seeds until the time is spent, and shows each new way of failing when it is found:

@@ -8,6 +8,10 @@
 
 ### Added
 
+- Experimental: a run's **Failures** tab marks each way of failing as new, not seen before (with the number of complete earlier runs that rests on), seen before (with the first stored run that shows it) or not known (with the reason), and lists the ways of an earlier run that were not seen in this one. It
+  compares with the newest earlier run of the target that came to a result, or with one you choose, gives the seeds of both, and says where the two are not alike or nobody knows. "Not seen" is not "fixed". A target's page shows
+  its properties over its newest finished runs. Also as `GET /api/runs/{id}/bugs/earlier` and `GET /api/targets/{name}/history`, and each group of `/bugs` has an id, `way`. The results database gets
+  two small tables for it when it is opened, outside the schema version: an older version still opens it. On PostgreSQL a role that does not own the tables needs `SELECT`, `INSERT` and `DELETE` on `run_ways` and `run_way_signs`; without, it works more slowly and says what it did not look at. See `docs/experimental-bugs.md`.
 - Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
   are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
   target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.

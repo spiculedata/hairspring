@@ -182,6 +182,8 @@ fn every_read_endpoint_needs_a_token_and_the_read_role_is_enough() {
         format!("/api/runs/{run}/coverage"),
         format!("/api/runs/{run}/strip"),
         format!("/api/runs/{run}/bugs"),
+        format!("/api/runs/{run}/bugs/earlier"),
+        "/api/targets/lock-lease/history".to_string(),
         format!("/api/runs/{run}/output/search?q=red"),
         format!("/api/runs/{run}/output/seeds?q=red"),
     ] {
@@ -211,6 +213,7 @@ fn ids_are_validated_before_anything_is_looked_up() {
             "trials",
             "coverage",
             "strip",
+            "bugs/earlier",
             "output/search?q=a",
             "output/seeds?q=a",
         ] {
@@ -326,6 +329,8 @@ fn guest_text_is_under_a_guest_object_on_every_endpoint() {
         format!("/api/runs/{run}/trials"),
         format!("/api/runs/{run}/trials/1"),
         format!("/api/runs/{run}/bugs"),
+        format!("/api/runs/{run}/bugs/earlier"),
+        "/api/targets/lock-lease/history".to_string(),
     ] {
         let r = get(server.addr(), Some(READ), &path);
         assert_eq!(r.status, 200, "{path}");
@@ -672,4 +677,40 @@ fn the_output_of_a_service_is_asked_for_by_a_small_number() {
         assert_eq!(r.status, 400, "{bad}");
         assert_eq!(r.json()["error"], "`service` is not valid");
     }
+}
+
+#[test]
+fn a_run_is_set_beside_the_earlier_ones_of_its_target_and_another_one_is_refused() {
+    let (server, run) = boot();
+    let of = |path: &str| get(server.addr(), Some(READ), path);
+    let path = format!("/api/runs/{run}/bugs/earlier");
+    let v = of(&path).json();
+    assert_eq!(
+        (&v["compared"], &v["earlier"]["runs"]),
+        (&Value::Null, &0.into())
+    );
+    // The way is named as in the run's own list.
+    let bugs = of(&format!("/api/runs/{run}/bugs")).json();
+    assert_eq!(v["ways"][0]["way"], bugs["groups"][0]["way"]);
+    assert!(v["ways"][0]["way"].is_string());
+    for with in [run.as_str(), "run_0000000000000000", "%3Cb%3E", ""] {
+        let refused = of(&format!("{path}?with={with}"));
+        assert_eq!(refused.status, 400, "{with}");
+        assert!(!refused.body.contains("<b>"));
+    }
+    assert_eq!(
+        of("/api/runs/run_0000000000000000/bugs/earlier").status,
+        404
+    );
+    for odd in ["x", "%00", "run_1%00", "run_%27"] {
+        let refused = of(&format!("{path}?with={odd}"));
+        assert_eq!(refused.status, 400, "{odd}");
+    }
+    let history = of("/api/targets/lock-lease/history").json();
+    assert_eq!(history["properties"][0]["cells"][0]["status"], "violation");
+    assert_eq!(
+        of("/api/targets/none/history").json()["runs"],
+        serde_json::json!([])
+    );
+    assert_eq!(of("/api/targets/%00/history").status, 400);
 }

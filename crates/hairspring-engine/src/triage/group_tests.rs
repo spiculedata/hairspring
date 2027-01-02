@@ -39,6 +39,7 @@ fn all(trials: &[Trial], passing: &PassingLines) -> Groups {
             properties: properties.iter().map(|p| Arc::from(*p)).collect(),
             reason: reason.to_string(),
             printed: printed.map_or(Printed::Missing, |p| read(*seq, p)),
+            output_cut: false,
         })
         .collect();
     super::group(&failed, &lines, passing)
@@ -383,10 +384,67 @@ fn many_lines_in_many_groups_are_put_together_quickly() {
                 .collect(),
             reason: String::new(),
             printed: Printed::Lines(first.clone()),
+            output_cut: false,
         })
         .collect();
     let began = std::time::Instant::now();
     let g = super::group(&failed, &lines, &passing(&[&["ok"]]));
     assert!(g.total > 1);
     assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+}
+
+/// The line that names a way is chosen by what the other trials printed. For another run every error line counts.
+#[test]
+fn what_was_printed_with_an_exit_status_is_all_its_error_lines_and_whether_any_can_be_missing() {
+    let mut lines = FailingLines::default();
+    let mut failed = |reason: &str, text: Option<&[&str]>, output_cut: bool| {
+        let place = |line| Place {
+            seq: 1,
+            service: None,
+            stream: "stdout",
+            line,
+        };
+        FailedTrial {
+            reason: reason.into(),
+            printed: text.map_or(Printed::Missing, |t| {
+                Printed::Lines(lines.add_trial((1..).map(place).zip(t.iter().copied())))
+            }),
+            output_cut,
+            ..FailedTrial::default()
+        }
+    };
+    let trials = [
+        failed("exit code 1", Some(&["ERROR a", "started"]), false),
+        failed("exit code 1", Some(&["ERROR b 7"]), false),
+        failed("exit code 2", Some(&["ERROR a"]), true),
+        failed("exit code 3", None, false),
+        failed("lost an order", Some(&["ERROR c"]), false),
+    ];
+    let found = exits(&trials, &lines);
+    let of = |reason: &str| {
+        let e = &found[reason];
+        let text: Vec<&str> = e.error_lines.iter().map(String::as_str).collect();
+        (text, e.all)
+    };
+    assert_eq!(found.len(), 3, "a reason is not an exit status");
+    assert_eq!(of("exit code 1"), (vec!["ERROR a", "ERROR b #"], true));
+    assert_eq!(of("exit code 2"), (vec!["ERROR a"], false));
+    assert_eq!(of("exit code 3"), (vec![], false));
+}
+
+#[test]
+fn only_a_sign_of_an_exit_status_has_one() {
+    let exit = |s: Sign| s.exit().map(str::to_owned);
+    let (reason, line) = ("exit code 1".to_string(), "ERROR x".to_string());
+    assert_eq!(exit(Sign::Reason(reason.clone())), Some(reason.clone()));
+    assert_eq!(exit(Sign::ExitUnread(reason.clone())), Some(reason.clone()));
+    assert_eq!(
+        exit(Sign::ExitWithLine {
+            reason: reason.clone(),
+            line
+        }),
+        Some(reason)
+    );
+    assert_eq!(exit(Sign::Reason("lost # orders".into())), None);
+    assert_eq!(exit(Sign::Property("a.id".into())), None);
 }
