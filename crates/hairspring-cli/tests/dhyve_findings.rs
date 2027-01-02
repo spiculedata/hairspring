@@ -53,7 +53,7 @@ impl Rig {
         for dir in [&fake, &lib, &root.join("img"), &root.join("rootfs/bin")] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        for program in ["bhyve", "bhyvectl", "env", "kldstat", "cpuset"] {
+        for program in ["bhyve", "bhyvectl", "env", "kldstat", "sysctl", "cpuset"] {
             std::os::unix::fs::symlink(fake_vmm(), fake.join(program)).unwrap();
         }
         std::fs::write(fake.join("lib"), lib.display().to_string()).unwrap();
@@ -962,7 +962,7 @@ fn with_a_run_to_branch_from(name: &str) -> (Rig, String) {
     let rig = Rig::new(name, &["user timeline"], 60);
     let image = b"busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH end";
     std::fs::write(rig.root.join("img/initrd"), image).unwrap();
-    std::fs::write(rig.root.join("fake/ctl"), "cpu_entry=long\n").unwrap();
+    std::fs::write(rig.root.join("fake/ctl"), "module=next\n").unwrap();
     let program = "200 O started {seed}\n4000 O half way {seed}\n20000 exit\n";
     std::fs::write(rig.root.join("fake/timeline"), program).unwrap();
     let config = rig.root.join("hairspring.toml");

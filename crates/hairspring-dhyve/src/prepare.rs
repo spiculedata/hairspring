@@ -18,6 +18,7 @@ use crate::spawn::Spawner;
 use crate::start_order::{start_order, StartOrder, MAX_STARTS};
 use crate::vm_end::wrong_stop;
 use crate::vmargs::prepare_args;
+use crate::vmm_version::LoadedModule;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -35,7 +36,7 @@ pub struct Prepared {
     pub name: VmName,
     pub elapsed: Duration,
     /// The `vmm` module's line of the module list when the prepare started. Every restore must see the same line.
-    pub vmm: String,
+    pub vmm: LoadedModule,
     /// The prepare's own files. They are kept (the VM's standard error in full among them) only in a session that keeps
     /// everything; otherwise the directory is gone.
     pub prepare_run: RunPaths,
@@ -103,7 +104,7 @@ struct Boot {
     fwcfg: Files,
     inputs: Inputs,
     started: Instant,
-    vmm: String,
+    vmm: LoadedModule,
     spawner: Spawner,
 }
 
@@ -388,8 +389,11 @@ impl Session {
             .ready_event
             .ok_or_else(|| InfraError::bare(InfraKind::NoReady))?;
         let record = CheckpointRecord::read(stamp, ckpt_dir, RestoreKeys::from_event(&ready))
+            .and_then(|record| record.check_version(vmm.saves).map(|()| record))
             .map_err(|e| match e {
-                RecordError::Module(_) => InfraError::bare(InfraKind::ModuleMismatch),
+                RecordError::Module(why) => {
+                    InfraError::new(InfraKind::ModuleMismatch, why.to_string())
+                }
                 other => InfraError::new(InfraKind::Checkpoint, other.to_string()),
             })?;
         if !self.keep_all {

@@ -425,7 +425,7 @@ fn a_checkpoint_made_by_another_module_is_refused() {
     assert_eq!(err.kind, InfraKind::ModuleMismatch);
     assert_eq!(
         err.to_string(),
-        "the checkpoint was not made by the expected module"
+        "the checkpoint was not made by the expected module (the checkpoint's vmcx entry is 1139 bytes, not a size this version knows)"
     );
 }
 

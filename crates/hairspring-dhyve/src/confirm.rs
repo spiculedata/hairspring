@@ -19,6 +19,7 @@ use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
 use crate::run::{input_now, set_up_target, Machine, NotSetUp, BRANCH_OF, MAX_TRIAL_SECS};
 use crate::session::Session;
+use crate::vmname::Stamp;
 use checks::Checks;
 use compare::{host_of, Host};
 use hairspring_core::bundle::Bundle;
@@ -133,6 +134,14 @@ impl<'a> Case<'a> {
             )));
         }
         let machine = machine_for(session, spec, bundle, pace)?;
+        // A module that is not there or cannot be told has a reason of its own, and is no change to go on in spite of.
+        machine
+            .session
+            .spawner(&Stamp::from_counter(1))
+            .vmm_identity()
+            .map_err(|e| {
+                NotOpened::Refused(EngineError::Backend(format!("{e}; nothing was run")))
+            })?;
         let input = input_now(&machine.session, machine.ready);
         let host = host_of(bundle, &input, allow_environment_change).map_err(NotOpened::Refused)?;
         // The recorded limit, so that a seed is not cut sooner than it was.

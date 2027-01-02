@@ -23,6 +23,9 @@
 - A backend says whether every seed of a run starts from one state that is saved before the first of them: `shared_start` in the
   capabilities of `GET /api/targets` and of the MCP `list_targets` tool, `true` for the dhyve backend (experimental, off by default). The
   web UI's "Where the seeds start" goes by it, not by the backend's name, and is left out for a backend without it. See `docs/api.md`.
+- Experimental, off by default: the dhyve backend works with either of two versions of its VM module, which write saves of different sizes. It asks the
+  running kernel which one is loaded, uses a save only with the version that made it, and refuses a run when the version cannot be told. A finding
+  made with the other version is one from a changed environment. See "The two versions of the VM module" in `docs/experimental-dhyve-backend.md`.
 - Search what the trials of a run wrote to standard output and standard error: the **Output** tab of a run's page,
   `hairspring search-output RUN_ID TEXT`, and `GET /api/runs/{id}/output/search` and `/output/seeds`. It lists the matching lines with a link to
   each, and which failed and passed seeds have the text. It says what could not be read, because most passing trials keep no output,

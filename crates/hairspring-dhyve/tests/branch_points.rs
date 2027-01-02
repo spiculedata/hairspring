@@ -28,7 +28,7 @@ fn rig(name: &str) -> Rig {
     let rig = Rig::new(name);
     std::fs::write(rig.root.join("img/initrd"), IMAGE).unwrap();
     std::fs::write(rig.fake.join("timeline"), PROGRAM).unwrap();
-    rig.ctl(&["cpu_entry=long"]);
+    rig.ctl(&["module=next"]);
     rig.modes(&["user timeline"]);
     rig
 }
@@ -773,7 +773,7 @@ fn a_kept_save_serves_a_branch_and_is_left_as_it_was() {
     rig.host.keep_saves = 1;
     std::fs::write(rig.root.join("vmm.ko"), b"module").unwrap();
     let module = format!("kld_path={}", rig.root.join("vmm.ko").display());
-    rig.ctl(&["cpu_entry=long", &module]);
+    rig.ctl(&["module=next", &module]);
     for (name, value) in [
         ("hw.model", "A CPU"),
         ("kern.osrelease", "15.2"),

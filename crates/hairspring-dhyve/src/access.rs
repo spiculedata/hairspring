@@ -43,6 +43,15 @@ macro_rules! load_short {
 }
 pub(crate) use load_short;
 
+/// Why the version of the module cannot be told, and what to do.
+macro_rules! version_untold {
+    () => {
+        "`sysctl -N hw.vmm.vmx` did not answer, or does not list the settings of a version this Hairspring works with. Run it \
+         by hand; if it answers, load the vmm module that belongs to this bhyve"
+    };
+}
+pub(crate) use version_untold;
+
 /// The longest a path is shown in a short text; a longer one keeps its end, which is what tells it apart.
 const SHORT_PATH_CHARS: usize = 100;
 

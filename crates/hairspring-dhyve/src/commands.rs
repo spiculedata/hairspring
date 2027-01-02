@@ -15,6 +15,7 @@ use crate::host::{HostConfig, ALLOWED_CORES};
 use crate::layout::{StateLayout, CHECKPOINT_FILES, POINTS, STOPS};
 use crate::shape::LimitFrom;
 use crate::startcheck::{start_args_ok, LimitRule};
+use crate::vmm_version::SETTINGS;
 use crate::vmname::{Stamp, VmName};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
@@ -49,6 +50,8 @@ pub enum Approved {
     /// `kldstat -v -n vmm`: the module's line with the path of the file it was loaded from.
     KldstatVerbose,
     Sysctl,
+    /// `sysctl -N hw.vmm.vmx`: the names of the loaded module's settings.
+    ModuleSettings,
     FreeSpace,
 }
 
@@ -111,6 +114,7 @@ fn check_read_only_with(kldstat: &str, argv: &[String]) -> Result<Approved, Refu
         [program, "-n", "vmm"] if *program == kldstat => Ok(Approved::KldstatIdentity),
         [program, "-v", "-n", "vmm"] if *program == kldstat => Ok(Approved::KldstatVerbose),
         [SYSCTL, "-n", name] if SYSCTL_NAMES.contains(name) => Ok(Approved::Sysctl),
+        [SYSCTL, "-N", SETTINGS] => Ok(Approved::ModuleSettings),
         [DF, "-Pk", dir] if !dir.starts_with('-') && !dir.is_empty() => Ok(Approved::FreeSpace),
         _ => Err(Refusal::NotAllowed),
     }
@@ -489,6 +493,11 @@ impl Commands {
         [SYSCTL, "-n", name].map(String::from).to_vec()
     }
 
+    /// The names of the loaded module's settings, which tell its version (see `vmm_version`).
+    pub fn module_settings() -> Vec<String> {
+        [SYSCTL, "-N", SETTINGS].map(String::from).to_vec()
+    }
+
     pub fn free_space(dir: &Path) -> Vec<String> {
         vec![DF.to_string(), "-Pk".to_string(), shown(dir)]
     }
@@ -857,6 +866,18 @@ mod tests {
             c.check(&Commands::sysctl("machdep.panic_on_nmi")),
             Ok(Approved::Sysctl)
         );
+        assert_eq!(
+            c.check(&Commands::module_settings()),
+            Ok(Approved::ModuleSettings)
+        );
+        for argv in [
+            ["/sbin/sysctl", "-N", "hw.vmm"],
+            ["/sbin/sysctl", "-n", "hw.vmm.vmx"],
+            ["/sbin/sysctl", "-N", "hw.vmm.vmx.det_timer_margin=1"],
+            ["sysctl", "-N", "hw.vmm.vmx"],
+        ] {
+            assert_eq!(c.check(&argv.map(String::from)), Err(Refusal::NotAllowed));
+        }
         assert_eq!(
             c.check(&Commands::free_space(&PathBuf::from("/w/state"))),
             Ok(Approved::FreeSpace)

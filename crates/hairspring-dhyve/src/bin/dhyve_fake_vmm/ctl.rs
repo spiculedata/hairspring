@@ -4,16 +4,13 @@
 //! not there). `bhyvectl --checkpoint=<dir>/boot --vm=NAME` exits 2 with no output when `<dir>` is missing, 1 when the VM
 //! does not exist, and otherwise writes the three checkpoint files; the `ctl` file can make it fail or write a file whose
 //! restored pointer cannot be decoded.
+use super::module;
 use super::scenario::{environment_ok, Fake};
-use hairspring_dhyve::ckptmeta::{synthetic, synthetic_with_area};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
-
-/// What the fake `kldstat` prints for the `vmm` module, unless the `ctl` file says another line.
-const KLD_LINE: &str = " 7    1 0xffffffff82100000 3a000 vmm.ko";
 
 /// The restored pointer the fake's checkpoints decode to.
 pub const FAKE_RIP: u64 = 0xffff_ffff_8012_3456;
@@ -27,8 +24,9 @@ const MEMORY_C2: &[u8] = b"fake mem.c2";
 const MEMORY_C2_LONGER: &[u8] = b"fake memory c2, longer";
 /// The memory of a prepare that came out another way (`checkpoint=memory_differs`), and as long as `MEMORY`.
 const MEMORY_DIFFERS: &[u8] = b"fake mEmory";
-const MEMSIZE: &str = "268435456";
-const MEMSIZE_OTHER: &str = "134217728";
+const MEMSIZE_OTHER: u64 = 134_217_728;
+/// The `vmcx` size of a module older than both versions.
+const UNKNOWN_VMCX_SIZE: u64 = 1139;
 
 /// `kldstat -q -n vmm` (exit status only; the only one that is counted as an ask) and `kldstat -n vmm` (the module's line). `kld=absent` says it is not loaded.
 pub fn kldstat(fake: &Fake, args: &[String]) -> i32 {
@@ -52,7 +50,7 @@ pub fn kldstat(fake: &Fake, args: &[String]) -> i32 {
     if args.first().map(String::as_str) != Some("-q") {
         let mut line = fake
             .setting("kld_line")
-            .unwrap_or_else(|| KLD_LINE.to_string());
+            .unwrap_or_else(|| module::kld_line(fake).to_string());
         if after("kld_line_after") {
             line = " 9    1 0xffffffff83000000 4b000 vmm.ko".to_string();
         }
@@ -118,41 +116,41 @@ pub fn bhyvectl(fake: &Fake, args: &[String]) -> i32 {
 /// restored VM's differ in memory bytes, in the pointer and in a `lineage` key of the meta, so that a second-generation
 /// checkpoint never hashes equal to the first; the words change one property each. Reading only: no run has taken such a
 /// checkpoint.
-fn files_for(rip2: Option<u64>, mode: Option<&str>) -> (&'static [u8], String, Vec<u8>) {
-    // `<word>_old_module` is that word and another module's `vmcx` size as well.
+fn files_for(
+    fake: &Fake,
+    rip2: Option<u64>,
+    mode: Option<&str>,
+) -> (&'static [u8], String, Vec<u8>) {
+    // `<word>_old_module` is that word and the `vmcx` size of a module that no version of Hairspring works with as well.
     let (mode, other_module) = match mode {
-        Some(m) if m != "old_module" && m.ends_with("_old_module") => {
-            (Some(m.trim_end_matches("_old_module")), true)
-        }
+        Some("old_module") => (Some("old_module"), true),
+        Some(m) if m.ends_with("_old_module") => (Some(m.trim_end_matches("_old_module")), true),
         m => (m, false),
     };
-    let (plain_meta, plain_kern) = synthetic(FAKE_RIP);
-    match mode {
-        Some("memory_differs") if rip2.is_none() => {
-            return (MEMORY_DIFFERS, plain_meta, plain_kern)
-        }
-        Some("undecodable") => return (MEMORY, "{}".to_string(), vec![0u8; 8]),
-        Some("old_module") => return (MEMORY, plain_meta.replace("1155", "1139"), plain_kern),
-        Some("same_as_c1") => return (MEMORY, plain_meta, plain_kern),
-        _ if rip2.is_none() => return (MEMORY, plain_meta, plain_kern),
-        _ => {}
+    if mode == Some("undecodable") {
+        return (MEMORY, "{}".to_string(), vec![0u8; 8]);
     }
-    let (meta, kern) = synthetic(rip2.unwrap_or(FAKE_RIP));
-    let mut doc: serde_json::Value = serde_json::from_str(&meta).unwrap_or_default();
+    let first_of_its_kind = matches!(mode, Some("old_module" | "same_as_c1")) || rip2.is_none();
+    let rip = rip2.filter(|_| !first_of_its_kind).unwrap_or(FAKE_RIP);
+    let (mut doc, kern) = module::save(fake, rip, other_module.then_some(UNKNOWN_VMCX_SIZE));
+    if first_of_its_kind {
+        let memory = if mode == Some("memory_differs") {
+            MEMORY_DIFFERS
+        } else {
+            MEMORY
+        };
+        return (memory, doc.to_string(), kern);
+    }
     doc["lineage"] = serde_json::json!(2);
-    let mut meta = doc.to_string();
     if mode == Some("memsize_differs") {
-        meta = meta.replace(MEMSIZE, MEMSIZE_OTHER);
+        doc["basic metadata"]["memsize"] = serde_json::json!(MEMSIZE_OTHER);
     }
     let memory = if mode == Some("size_differs") {
         MEMORY_C2_LONGER
     } else {
         MEMORY_C2
     };
-    if other_module {
-        meta = meta.replace("1155", "1139");
-    }
-    (memory, meta, kern)
+    (memory, doc.to_string(), kern)
 }
 
 fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
@@ -182,17 +180,13 @@ fn checkpoint(fake: &Fake, vm: &str, target: &Path) -> i32 {
             .and_then(|l| l.parse().ok())
             .unwrap_or(FAKE_RIP2)
     });
-    let (memory, mut meta, mut kern) = files_for(rip2, mode.as_deref());
-    // `cpu_entry=long`: the other form of the CPU entry (see `ckptmeta`).
-    if fake.setting("cpu_entry") == Some("long".into()) {
-        (meta, kern) = synthetic_with_area(rip2.unwrap_or(FAKE_RIP));
-    }
+    let (memory, meta, kern) = files_for(fake, rip2, mode.as_deref());
     let of_guest = super::timeline::memory_of(fake, vm);
     let memory = of_guest.as_deref().unwrap_or(memory);
     let slow = mode.as_deref() == Some("slow");
     if mode.as_deref() == Some("partial") {
         // The memory file is written and the command then does not return, so a kill finds a partial checkpoint.
-        let _ = std::fs::write(target, files_for(rip2, None).0);
+        let _ = std::fs::write(target, files_for(fake, rip2, None).0);
         sleep(Duration::from_secs(20));
         return 1;
     }

@@ -4,11 +4,13 @@
 //! and a VM is started in its own process group.
 use crate::access::effective_uid;
 use crate::bounded::{run_bounded, BoundedError};
+use crate::ckptmeta::SaveForm;
 use crate::commands::{Approved, Commands, SaveBudget};
 use crate::error::{InfraError, InfraKind};
 use crate::host::{HostConfig, Timings};
 use crate::leftover::remove_own_socket;
 use crate::logs::parse_free_kib;
+use crate::vmm_version::{version_of, LoadedModule};
 use crate::vmname::{Stamp, VmName};
 use std::fs::File;
 use std::os::unix::process::CommandExt;
@@ -295,8 +297,8 @@ impl Spawner {
 
     /// Whether the `vmm` module is loaded, and what it is: its line of the module list. A VM start may load a module on
     /// its own when none is loaded, so this runs under the host lock before every start, and a start is refused unless
-    /// the answer is loaded.
-    pub fn vmm_identity(&self) -> Result<String, InfraError> {
+    /// the answer is loaded and is one of the versions this crate works with.
+    pub fn vmm_identity(&self) -> Result<LoadedModule, InfraError> {
         let loaded = self.run_helper(&self.commands.kldstat(), Approved::Kldstat)?;
         if loaded.code != Some(0) {
             return Err(InfraError::new(
@@ -313,13 +315,33 @@ impl Spawner {
             ));
         }
         let said = self.run_helper(&self.commands.kldstat_identity(), Approved::KldstatIdentity)?;
-        said.stdout
+        let line = said
+            .stdout
             .lines()
             .rev()
             .map(str::trim)
             .find(|l| !l.is_empty())
             .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-            .ok_or_else(|| InfraError::new(InfraKind::VmmNotLoaded, "the module list was empty"))
+            .ok_or_else(|| InfraError::new(InfraKind::VmmNotLoaded, "the module list was empty"))?;
+        let saves = self.module_version().ok_or_else(|| {
+            InfraError::new(InfraKind::VmmVersion, crate::access::version_untold!())
+        })?;
+        Ok(LoadedModule { line, saves })
+    }
+
+    /// Which version of the module is running, by the names of its settings; `None` when that cannot be told.
+    pub(crate) fn module_version(&self) -> Option<SaveForm> {
+        #[cfg_attr(not(feature = "fake-vmm"), allow(unused_mut))]
+        let mut argv = Commands::module_settings();
+        self.approve(&argv, Approved::ModuleSettings).ok()?;
+        // With the stand-in programs only: the question goes to the one beside the stand-in `kldstat`.
+        #[cfg(feature = "fake-vmm")]
+        if let Some(stand_in) = self.beside_kldstat("sysctl").filter(|p| p.exists()) {
+            argv[0] = stand_in.display().to_string();
+        }
+        let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+        let said = run_bounded(&argv[0], &args, self.timings.helper_cap).ok()?;
+        said.success.then(|| version_of(&said.stdout)).flatten()
     }
 
     /// What `kldstat -v -n vmm` says about the loaded module, asked once as a question only (the pair of asks that checks
@@ -334,8 +356,13 @@ impl Spawner {
     /// What a test wrote into `file` beside the stand-in programs.
     #[cfg(feature = "fake-vmm")]
     fn told_by_a_test(&self, file: &str) -> Option<String> {
+        std::fs::read_to_string(self.beside_kldstat(file)?).ok()
+    }
+
+    #[cfg(feature = "fake-vmm")]
+    fn beside_kldstat(&self, file: &str) -> Option<PathBuf> {
         let kldstat = self.commands.kldstat();
-        std::fs::read_to_string(Path::new(kldstat.first()?).parent()?.join(file)).ok()
+        Some(Path::new(kldstat.first()?).parent()?.join(file))
     }
 
     /// One line of a read-only setting, or `None` when it cannot be read.

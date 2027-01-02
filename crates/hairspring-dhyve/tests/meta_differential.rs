@@ -1,7 +1,7 @@
-//! `restored_rip` and `check_module` against a reference decoder (written in Python), on cases whose answers were
+//! `restored_rip` and `vmcx_form` against a reference decoder (written in Python), on cases whose answers were
 //! generated once by running that decoder. A case the reference refuses or cannot decode, the port must not decode.
 use hairspring_core::point::encoding::sha256_hex;
-use hairspring_dhyve::ckptmeta::{check_module, restored_rip, MetaError};
+use hairspring_dhyve::ckptmeta::{restored_rip, vmcx_form, MetaError, SaveForm};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("fixtures/meta_cases.json");
@@ -28,7 +28,7 @@ fn the_port_agrees_with_the_reference_decoder_on_every_case() {
         let meta = case["meta"].as_str().unwrap();
         let kern = from_hex(case["kern_hex"].as_str().unwrap());
         let rip = restored_rip(meta, &kern);
-        let module = check_module(meta);
+        let module = vmcx_form(meta);
         if case["parse"] == "error" {
             assert!(
                 matches!(
@@ -48,7 +48,7 @@ fn the_port_agrees_with_the_reference_decoder_on_every_case() {
             ),
         }
         match case["vmcx"].as_str().unwrap() {
-            "OK" => assert_eq!(module, Ok(()), "{name}"),
+            "OK" => assert_eq!(module, Ok(SaveForm::Bytes1155), "{name}"),
             "WRONG-SIZE" => assert_eq!(
                 module,
                 Err(MetaError::ModuleEntry(Some(

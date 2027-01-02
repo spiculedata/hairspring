@@ -1,6 +1,6 @@
 //! What a finding ran with, compared with what the target and this host are now, before any VM starts. Another program is not the
 //! recorded failure and is refused; another host is refused unless the caller goes on in spite of it.
-use crate::input_id::{changed_parts, InputId, HOST_PARTS, UNKNOWN};
+use crate::input_id::{changed_parts, InputId, HOST_PARTS, MODULE_VERSION, UNKNOWN};
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::EngineError;
 
@@ -61,6 +61,7 @@ fn recorded_parts(bundle: &Bundle, now: &InputId) -> Vec<(String, String)> {
         "pack_sha256",
         "compose_image_sha256",
         "faults",
+        MODULE_VERSION,
     ];
     now.parts
         .iter()

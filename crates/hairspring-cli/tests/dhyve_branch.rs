@@ -18,7 +18,7 @@ fn rig(name: &str, points: bool) -> Rig {
     )
     .unwrap();
     std::fs::write(rig.root.join("fake/timeline"), PROGRAM).unwrap();
-    std::fs::write(rig.root.join("fake/ctl"), "cpu_entry=long\n").unwrap();
+    std::fs::write(rig.root.join("fake/ctl"), "module=next\n").unwrap();
     rig
 }
 

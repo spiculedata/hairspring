@@ -14,6 +14,7 @@
 //! The id is SHA-256 over a versioned, ordered list of `name=value` lines. The parts are kept too, so that two ids can be
 //! compared part by part and the line can say what changed.
 use crate::checkpoint::{CheckpointRecord, RestoreKeys};
+use crate::ckptmeta::SaveForm;
 use crate::fwcfg::Files;
 use crate::host::{HostConfig, DEFAULT_CORE};
 use crate::layout::StateLayout;
@@ -30,6 +31,9 @@ use std::path::{Path, PathBuf};
 const VERSION: &str = "hairspring-dhyve-input v2";
 /// What a part is when it could not be read.
 pub const UNKNOWN: &str = "unknown";
+/// The part that names the version of the module by the size of the saves it writes. It is there for the newer version only: the other
+/// is the only one that earlier builds worked with.
+pub(crate) const MODULE_VERSION: &str = "vmm_save_bytes";
 /// How many hex digits the short form has.
 const SHORT_DIGITS: usize = 12;
 /// The placeholders that stand for the values that differ from run to run in the arguments.
@@ -68,6 +72,8 @@ impl InputId {
 pub struct Context {
     /// SHA-256 of the kernel module's file, or `unknown`.
     pub module: Option<String>,
+    /// The value of the part `vmm_save_bytes`, when the id is to have it.
+    pub module_save_bytes: Option<String>,
     /// The build of Hairspring, as `hairspring --version` prints it.
     pub build: String,
     pub cpu_model: Option<String>,
@@ -250,6 +256,10 @@ pub(crate) fn compute_all(
             });
         parts.insert(at, ("checkpoint_at", "ready".to_string()));
     }
+    // Only for the newer version, so that no id made with the other changes.
+    if let Some(bytes) = &context.module_save_bytes {
+        parts.push((MODULE_VERSION, bytes.clone()));
+    }
     // Last, and only for a target that has them, so that no other id changes.
     parts.extend(more);
     let info = [
@@ -291,6 +301,11 @@ pub(crate) fn gather_context(session: &Session) -> Context {
         .and_then(|listing| module_file_hash(&listing));
     Context {
         module,
+        module_save_bytes: match spawner.module_version() {
+            Some(SaveForm::Bytes1155) => None,
+            Some(form) => Some(form.vmcx_bytes().to_string()),
+            None => Some(UNKNOWN.to_string()),
+        },
         build: session.build.clone(),
         cpu_model: spawner.sysctl_line("hw.model"),
         os_release: spawner.sysctl_line("kern.osrelease"),
@@ -332,11 +347,12 @@ fn id_of(parts: &[(&'static str, String)]) -> String {
 }
 
 /// The parts of the id that belong to the host and to Hairspring. Every other part is the program or the machine it is given.
-pub(crate) const HOST_PARTS: [&str; 5] = [
+pub(crate) const HOST_PARTS: [&str; 6] = [
     "bhyve_sha256",
     "bhyvectl_sha256",
     "lib_manifest_sha256",
     "vmm_module_sha256",
+    MODULE_VERSION,
     "hairspring_build",
 ];
 
@@ -378,6 +394,7 @@ pub(crate) fn changed_parts(
         ("bhyvectl_sha256", "bhyvectl changed"),
         ("lib_manifest_sha256", "the VM library directory changed"),
         ("vmm_module_sha256", "the kernel module changed"),
+        (MODULE_VERSION, "the version of the vmm module changed"),
         ("vm_args_sha256", "the VM's arguments changed"),
         ("vm_cpus", "the VM's CPU count changed"),
         ("vm_memory", "the VM's memory changed"),
@@ -433,6 +450,7 @@ mod tests {
     fn context() -> Context {
         Context {
             module: Some("m".repeat(64)),
+            module_save_bytes: None,
             build: "abc1234 2026-12-28".into(),
             cpu_model: Some("Some CPU".into()),
             os_release: Some("15.0-RELEASE".into()),
@@ -474,6 +492,28 @@ mod tests {
         let sha = sha256_file(&host.initrd).unwrap();
         assert_eq!(compute(&host, &given(sha)), read);
         assert_ne!(compute(&host, &given("another".into())).id, read.id);
+    }
+
+    #[test]
+    fn the_newer_version_of_the_module_adds_one_part_of_the_host_and_no_other_id_changes() {
+        let (host, dir) = host("module-version");
+        let plain = compute(&host, &context());
+        assert!(plain.parts.iter().all(|(n, _)| *n != MODULE_VERSION));
+        let newer = Context {
+            module_save_bytes: Some("1171".into()),
+            ..context()
+        };
+        let newer = compute(&host, &newer);
+        assert_ne!(newer.id, plain.id);
+        assert_eq!(newer.parts.len(), plain.parts.len() + 1);
+        for (before, now) in [(&plain, &newer), (&newer, &plain)] {
+            assert_eq!(
+                changed_parts(&parts_of(before), now),
+                [(MODULE_VERSION, "the version of the vmm module changed")]
+            );
+        }
+        assert!(HOST_PARTS.contains(&MODULE_VERSION));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

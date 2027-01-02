@@ -24,8 +24,32 @@ const VM_ENTRY: &str = "vm";
 /// How deep the document is searched for entries. The JSON reader itself refuses a document nested deeper than 128, so this
 /// is never the limit that matters; the reference decoder has none.
 const MAX_DEPTH: usize = 128;
-/// The size of the `vmcx` entry the expected module writes. Another size is another module.
-pub const VMCX_ENTRY_SIZE: u64 = 1155;
+const VMCX_ENTRY: &str = "vmcx";
+
+/// The two versions of the VM module this crate works with write saves of different sizes: one a `vmcx` entry of 1155 bytes and the
+/// short `vm` entry, the other a `vmcx` entry of 1171 bytes and the long one. A save is restored only by the version that made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveForm {
+    Bytes1155,
+    Bytes1171,
+}
+
+impl SaveForm {
+    pub const ALL: [SaveForm; 2] = [SaveForm::Bytes1155, SaveForm::Bytes1171];
+
+    /// The size of the `vmcx` entry.
+    pub fn vmcx_bytes(self) -> u64 {
+        match self {
+            SaveForm::Bytes1155 => 1155,
+            SaveForm::Bytes1171 => 1171,
+        }
+    }
+
+    /// Whether the `vm` entry has a register area.
+    fn has_area(self) -> bool {
+        self == SaveForm::Bytes1171
+    }
+}
 
 /// Why the pointer could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +65,15 @@ pub enum MetaError {
     OutsideKern,
     /// An entry whose device is not text or whose size or offset is not a whole number.
     BadEntry,
-    /// The `vmcx` entry is missing or not the size of the expected module's.
+    /// The `vmcx` entry is missing, there is more than one, or it is not of a size that is known.
     ModuleEntry(Option<u64>),
+    /// The `vm` entry is not the one that goes with the `vmcx` entry, or the `vmcx` entry lies outside the state file.
+    ModuleLayout(SaveForm),
+    /// A save of the one version where one of the other was expected.
+    OtherVersion {
+        found: SaveForm,
+        loaded: SaveForm,
+    },
     /// No `memsize` under `basic metadata`, or one that is not a whole number.
     Memsize,
 }
@@ -70,9 +101,24 @@ impl std::fmt::Display for MetaError {
                 "the checkpoint's description has an entry that is not well formed"
             ),
             MetaError::Memsize => write!(f, "the checkpoint's description has no memory size"),
-            MetaError::ModuleEntry(_) => {
-                write!(f, "the checkpoint was not made by the expected module")
+            MetaError::ModuleEntry(Some(n)) => write!(
+                f,
+                "the checkpoint's vmcx entry is {n} bytes, not a size this version knows"
+            ),
+            MetaError::ModuleEntry(None) => {
+                write!(f, "the checkpoint does not have exactly one vmcx entry")
             }
+            MetaError::ModuleLayout(form) => write!(
+                f,
+                "the checkpoint's vmcx entry is {} bytes and the rest of it does not go with that",
+                form.vmcx_bytes()
+            ),
+            MetaError::OtherVersion { found, loaded } => write!(
+                f,
+                "the checkpoint's vmcx entry is {} bytes, and the loaded version of the vmm module writes {}",
+                found.vmcx_bytes(),
+                loaded.vmcx_bytes()
+            ),
         }
     }
 }
@@ -199,33 +245,56 @@ pub fn has_register_area(meta: &str, kern: &[u8]) -> Result<bool, MetaError> {
     Ok(vm_entry(meta, kern)?.len() as u64 != VM_ENTRY_SIZE)
 }
 
-/// Whether the checkpoint was made by the expected module: exactly one `vmcx` entry, of the expected size.
-pub fn check_module(meta: &str) -> Result<(), MetaError> {
+/// Which version's size the one `vmcx` entry has. See [`save_form`], which looks at the whole layout.
+pub fn vmcx_form(meta: &str) -> Result<SaveForm, MetaError> {
+    vmcx_entry(meta).map(|(form, _)| form)
+}
+
+fn vmcx_entry(meta: &str) -> Result<(SaveForm, u64), MetaError> {
     let (map, duplicated) = entries(meta)?;
-    if duplicated.iter().any(|n| n == "vmcx") {
+    if duplicated.iter().any(|n| n == VMCX_ENTRY) {
         return Err(MetaError::ModuleEntry(None));
     }
-    match map.get("vmcx") {
-        Some(&(VMCX_ENTRY_SIZE, _)) => Ok(()),
-        Some(&(size, _)) => Err(MetaError::ModuleEntry(Some(size))),
-        None => Err(MetaError::ModuleEntry(None)),
+    let &(size, offset) = map.get(VMCX_ENTRY).ok_or(MetaError::ModuleEntry(None))?;
+    let form = SaveForm::ALL.into_iter().find(|f| f.vmcx_bytes() == size);
+    form.map(|f| (f, offset))
+        .ok_or(MetaError::ModuleEntry(Some(size)))
+}
+
+/// Which version of the module made the save, from its description and its state file: both entries must be as that version writes them.
+pub fn save_form(meta: &str, kern: &[u8]) -> Result<SaveForm, MetaError> {
+    let (form, offset) = vmcx_entry(meta)?;
+    let end = offset.checked_add(form.vmcx_bytes());
+    let inside = end.is_some_and(|end| end <= kern.len() as u64);
+    if !inside || has_register_area(meta, kern)? != form.has_area() {
+        return Err(MetaError::ModuleLayout(form));
+    }
+    Ok(form)
+}
+
+/// Refuses a save that is not one of the `loaded` version's.
+pub fn check_module(meta: &str, kern: &[u8], loaded: SaveForm) -> Result<(), MetaError> {
+    match save_form(meta, kern)? {
+        found if found == loaded => Ok(()),
+        found => Err(MetaError::OtherVersion { found, loaded }),
     }
 }
 
-/// A `.meta` text and `.kern` bytes that decode to `rip`, for tests and the fake.
+/// A `.meta` text and `.kern` bytes of the 1155 form that decode to `rip`, for tests.
 pub fn synthetic(rip: u64) -> (String, Vec<u8>) {
-    synthetic_entry(rip, None)
+    synthetic_entry(rip, SaveForm::Bytes1155, None)
 }
 
-/// As [`synthetic`], with the long form of the CPU entry.
+/// As [`synthetic`], of the 1171 form.
 pub fn synthetic_with_area(rip: u64) -> (String, Vec<u8>) {
-    synthetic_entry(rip, Some(USUAL_AREA_BYTES))
+    synthetic_entry(rip, SaveForm::Bytes1171, Some(USUAL_AREA_BYTES))
 }
 
-fn synthetic_entry(rip: u64, area: Option<u32>) -> (String, Vec<u8>) {
+fn synthetic_entry(rip: u64, form: SaveForm, area: Option<u32>) -> (String, Vec<u8>) {
     let lead = 16usize;
     let size = area.map_or(VM_ENTRY_SIZE, |a| RECORD_BYTES + u64::from(a) + TAIL_BYTES);
-    let mut kern = vec![0u8; lead + size as usize + 8];
+    let vmcx = form.vmcx_bytes();
+    let mut kern = vec![0u8; lead + size as usize + vmcx as usize];
     kern[lead + NEXTRIP_OFFSET..][..8].copy_from_slice(&rip.to_le_bytes());
     if let Some(area) = area {
         kern[lead + FORMAT_OFFSET..][..4].copy_from_slice(&FORMAT.to_le_bytes());
@@ -234,7 +303,7 @@ fn synthetic_entry(rip: u64, area: Option<u32>) -> (String, Vec<u8>) {
     let meta = serde_json::json!({
         "basic metadata": {"memsize": "268435456"},
         "snapshot": [
-            {"device": "vmcx", "size": VMCX_ENTRY_SIZE, "file_offset": 0},
+            {"device": "vmcx", "size": vmcx, "file_offset": lead as u64 + size},
             {"device": "vm", "size": size, "file_offset": lead},
         ]
     });
@@ -258,7 +327,7 @@ mod tests {
             assert_eq!(has_register_area(&made.0, &made.1), Ok(area));
         }
         // A processor with more register sets writes a longer area.
-        let (meta, kern) = synthetic_entry(6, Some(2696));
+        let (meta, kern) = synthetic_entry(6, SaveForm::Bytes1171, Some(2696));
         assert_eq!(restored_rip(&meta, &kern), Ok(6));
         assert_eq!(has_register_area(&meta, &kern), Ok(true));
     }
@@ -356,15 +425,44 @@ mod tests {
     }
 
     #[test]
-    fn the_module_check_wants_one_vmcx_entry_of_the_expected_size() {
-        let (meta, _) = synthetic(1);
-        assert_eq!(check_module(&meta), Ok(()));
-        let old = r#"{"e":[{"device":"vmcx","size":1139,"file_offset":0}]}"#;
-        assert_eq!(check_module(old), Err(MetaError::ModuleEntry(Some(1139))));
+    fn the_module_check_wants_one_vmcx_entry_of_the_loaded_versions_size() {
+        let size = |n: u64| format!(r#"{{"e":[{{"device":"vmcx","size":{n},"file_offset":0}}]}}"#);
+        assert_eq!(vmcx_form(&size(1155)), Ok(SaveForm::Bytes1155));
+        assert_eq!(vmcx_form(&size(1171)), Ok(SaveForm::Bytes1171));
+        for n in [0, 1139, 1154, 1156, 1170, 1172] {
+            assert_eq!(vmcx_form(&size(n)), Err(MetaError::ModuleEntry(Some(n))));
+        }
         let none = r#"{"e":[{"device":"vm","size":344,"file_offset":0}]}"#;
-        assert_eq!(check_module(none), Err(MetaError::ModuleEntry(None)));
+        assert_eq!(vmcx_form(none), Err(MetaError::ModuleEntry(None)));
         let twice = r#"{"e":[{"device":"vmcx","size":1155,"file_offset":0},{"device":"vmcx","size":1155,"file_offset":0}]}"#;
-        assert_eq!(check_module(twice), Err(MetaError::ModuleEntry(None)));
+        assert_eq!(vmcx_form(twice), Err(MetaError::ModuleEntry(None)));
+
+        let made = [synthetic(1), synthetic_with_area(1)];
+        for (i, (meta, kern)) in made.iter().enumerate() {
+            let (found, loaded) = (SaveForm::ALL[i], SaveForm::ALL[1 - i]);
+            assert_eq!(check_module(meta, kern, found), Ok(()));
+            assert_eq!(
+                check_module(meta, kern, loaded),
+                Err(MetaError::OtherVersion { found, loaded })
+            );
+        }
+    }
+
+    /// The size of the `vmcx` entry does not decide alone: the rest must be as the same version writes it.
+    #[test]
+    fn a_vmcx_entry_with_the_other_versions_cpu_entry_or_outside_the_file_is_refused() {
+        for (form, area) in [
+            (SaveForm::Bytes1155, Some(USUAL_AREA_BYTES)),
+            (SaveForm::Bytes1171, None),
+        ] {
+            let (meta, kern) = synthetic_entry(1, form, area);
+            assert_eq!(save_form(&meta, &kern), Err(MetaError::ModuleLayout(form)));
+        }
+        let (meta, kern) = synthetic(1);
+        assert_eq!(
+            save_form(&meta, &kern[..kern.len() - 1]),
+            Err(MetaError::ModuleLayout(SaveForm::Bytes1155))
+        );
     }
 
     #[test]
@@ -379,6 +477,12 @@ mod tests {
             MetaError::OutsideKern,
             MetaError::BadEntry,
             MetaError::ModuleEntry(None),
+            MetaError::ModuleEntry(Some(3)),
+            MetaError::ModuleLayout(SaveForm::Bytes1155),
+            MetaError::OtherVersion {
+                found: SaveForm::Bytes1155,
+                loaded: SaveForm::Bytes1171,
+            },
         ] {
             assert!(e.to_string().starts_with("the checkpoint"));
         }

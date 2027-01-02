@@ -6,7 +6,7 @@
 //! with those readings and with nothing about the box.
 #[path = "common/scratch.rs"]
 mod scratch;
-use hairspring_dhyve::ckptmeta::{check_module, restored_rip, synthetic};
+use hairspring_dhyve::ckptmeta::{restored_rip, save_form, SaveForm};
 use hairspring_dhyve::runlog::{connect_text, stop_text};
 use hairspring_dhyve::wire::{Kind, Message, SIZE};
 use std::io::{Read, Write};
@@ -544,10 +544,10 @@ fn a_checkpoint_of_a_vm_that_was_not_restored_is_the_plain_one_with_no_lineage()
     let bench = Bench::new();
     let c1 = bench.checkpoint_c1("c1");
     let (memory, meta, kern) = files_of(&c1);
-    let (want_meta, want_kern) = synthetic(FAKE_RIP);
     assert_eq!(memory, C1_MEMORY);
-    assert_eq!(meta, want_meta);
-    assert_eq!(kern, want_kern);
+    assert!(!meta.contains("lineage"), "{meta}");
+    assert_eq!(restored_rip(&meta, &kern), Ok(FAKE_RIP));
+    assert_eq!(save_form(&meta, &kern), Ok(SaveForm::Bytes1155));
     assert!(bench.read_fake("restored").is_empty());
 }
 
@@ -604,7 +604,7 @@ fn checkpoint_c2_words_change_only_the_checkpoint_of_a_restored_vm() {
     // old_module: another module's vmcx size; the pointer still decodes.
     let (_, _, c2, _b) = c2_with(&["checkpoint_c2=old_module"]);
     let (_, meta, kern) = files_of(&c2);
-    assert!(check_module(&meta).is_err());
+    assert!(save_form(&meta, &kern).is_err());
     assert!(restored_rip(&meta, &kern).is_ok());
 
     // memsize_differs: the memsize in the meta is not c1's.

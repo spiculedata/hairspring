@@ -190,7 +190,9 @@ pub fn end_code(e: &InfraError) -> Option<&'static str> {
         InfraKind::InputFiles => Some("END:FWCFG-MISMATCH"),
         InfraKind::Refused => Some("END:ARGV-REFUSED"),
         // Stop rule 19: the module this session loaded is gone or changed, so cleanup runs without R3 and the operator is asked.
-        InfraKind::VmmChanged | InfraKind::VmmNotLoaded => Some("END:VMM-CHANGED"),
+        InfraKind::VmmChanged | InfraKind::VmmNotLoaded | InfraKind::VmmVersion => {
+            Some("END:VMM-CHANGED")
+        }
         _ => None,
     }
 }

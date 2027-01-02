@@ -35,6 +35,8 @@ pub enum InfraKind {
     VmmNotLoaded,
     HostAccess,
     VmmChanged,
+    /// The loaded module is not plainly one of the two versions this crate works with.
+    VmmVersion,
     SecondPrepare,
     PinMismatch,
     ModuleMismatch,
@@ -85,6 +87,7 @@ impl InfraKind {
             InfraKind::VmmNotLoaded => "no vmm module is loaded",
             InfraKind::HostAccess => "this account cannot use the VM device on this host",
             InfraKind::VmmChanged => "the loaded vmm module is not the one seen at the start",
+            InfraKind::VmmVersion => "which version of the vmm module is loaded cannot be told",
             InfraKind::SecondPrepare => "a second prepare was refused in this session",
             InfraKind::PinMismatch => "a program or a library does not match its pin",
             InfraKind::ModuleMismatch => "the checkpoint was not made by the expected module",
@@ -142,7 +145,7 @@ impl std::error::Error for InfraError {}
 mod tests {
     use super::*;
 
-    const ALL: [InfraKind; 37] = [
+    const ALL: [InfraKind; 38] = [
         InfraKind::HostBusy,
         InfraKind::Settings,
         InfraKind::Refused,
@@ -170,6 +173,7 @@ mod tests {
         InfraKind::VmmNotLoaded,
         InfraKind::HostAccess,
         InfraKind::VmmChanged,
+        InfraKind::VmmVersion,
         InfraKind::SecondPrepare,
         InfraKind::PinMismatch,
         InfraKind::ModuleMismatch,
