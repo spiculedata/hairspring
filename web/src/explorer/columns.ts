@@ -1,7 +1,7 @@
 /**
  * Column widths of the property table, in one place so the stylesheet, the markup and a test agree.
  *
- * `main` in styles.css is at most 1080px wide with 24px gutters, so the scroll box gets 1032px, 1030px inside its border,
+ * `main` in styles.css is 1080px wide in a window of 1280px, and wider in a wider one. With its 24px gutters the scroll box gets 1032px there, 1030px inside its border,
  * and a classic page scrollbar (about 15px) can narrow it further in a window just over that wide. So one column has
  * no fixed width: it takes whatever the others leave, and the budget counts it at its minimum. The budget then fits the
  * box even with a scrollbar, and the table scrolls sideways, with a visible hint, only in a window narrower than that.

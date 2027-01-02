@@ -22,51 +22,52 @@ describe('TrialView navigation', () => {
   it('has an in-page list of links and a select for phones, both naming the sections', () => {
     const html = view();
     expect(html).toMatch(/<nav[^>]*aria-label="On this page"/);
-    expect(html).toContain('<a href="#threads-title">Threads</a>');
+    expect(html).toMatch(/<a[^>]*href="#output-title"[^>]*>Output<\/a>/);
     expect(html).toMatch(/<select[^>]*aria-label="Jump to section"/);
     expect(html).toMatch(/<option[^>]*value="output-title"/);
   });
 
   it('gives every nav target an element with that id', () => {
     const html = view();
-    for (const id of ['witness-title', 'threads-title', 'procs-title', 'health-title', 'schedule-title', 'output-title', 'about-title']) {
+    for (const id of ['witness-title', 'threads-title', 'procs-title', 'health-title', 'schedule-title', 'output-title', 'more-title']) {
       expect(html).toContain(`id="${id}"`);
     }
   });
 
   it('makes every nav target heading programmatically focusable, so a jump can move focus', () => {
     const html = view();
-    for (const id of ['witness-title', 'threads-title', 'procs-title', 'health-title', 'schedule-title', 'output-title', 'about-title']) {
+    for (const id of ['witness-title', 'threads-title', 'procs-title', 'health-title', 'schedule-title', 'output-title', 'more-title']) {
       expect(html, id).toMatch(new RegExp(`<h2[^>]*(id="${id}"[^>]*tabindex="-1"|tabindex="-1"[^>]*id="${id}")`));
     }
   });
 });
 
-describe('TrialView ranked caveat', () => {
-  const caveats = (html: string): number => count(html, 'class="note caveat"');
+describe('TrialView caveats', () => {
+  const MORE = 'More about what this page shows and does not show';
 
-  it('shows no ranked caveat for an ordinary trial', () => {
-    expect(caveats(view())).toBe(0);
+  it('has no line to open for an ordinary trial, and its one limit in the open', () => {
+    const t = text(view());
+    expect(t).not.toContain(MORE);
+    expect(t).toContain('This is one seed that failed. This does not say how often it fails.');
   });
 
-  it('shows exactly one caveat when several apply, the first-failure one outranking the others', () => {
-    const html = view({ detail: everything(), context: stopped });
-    expect(caveats(html)).toBe(1);
-    const at = html.indexOf('class="note caveat"');
-    expect(text(html.slice(at, html.indexOf('</p>', at)))).toContain('stopped at its first failure');
+  it('keeps what only limits the page behind the line, the most important first', () => {
+    const t = text(view({ detail: everything(), context: stopped }));
+    const at = [MORE, 'Opening this page runs nothing', 'stopped at its first failure', 'too large to keep'].map((s) => t.indexOf(s));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(0);
   });
 
-  it('keeps the caveats that were not ranked first on the page, under About this page', () => {
-    const html = view({ detail: everything(), context: stopped });
-    const about = text(html.slice(html.indexOf('id="about-title"')));
-    expect(about).toContain('eval lines perturb the schedule');
-    expect(about).toContain('The property list was too large to keep');
-    expect(about).toContain('This page does not re-run anything');
+  it('keeps what makes the trial itself less sure in the open, above the message', () => {
+    const d = detail({ trial: trialRow({ perturbing: true, degraded: true, worker_trusted: false }) });
+    const html = view({ detail: d });
+    const warnings = text(html.slice(html.indexOf('aria-label="Warnings"'), html.indexOf('case-answer')));
+    for (const s of ['unverified worker data', 'degraded: part of its property report is missing', 'eval lines perturb the schedule']) expect(warnings).toContain(s);
   });
 
   it('keeps every honesty sentence on the page for a trial with everything to say', () => {
     const t = text(view({ detail: everything(), context: stopped }));
-    for (const s of ['not a rate', 'eval lines perturb the schedule', 'too large to keep', 'does not re-run anything', 'not aligned in time', 'longer lane does not mean more time']) {
+    for (const s of ['not a rate', 'eval lines perturb the schedule', 'too large to keep', 'Opening this page runs nothing', 'not aligned in time', 'longer lane does not mean more time']) {
       expect(t).toContain(s);
     }
     expect(t).toContain(RAW_EVENTS_NOTE);

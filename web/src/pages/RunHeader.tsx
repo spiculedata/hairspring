@@ -81,18 +81,14 @@ interface ActionsProps {
   readonly onCancel: (() => void) | undefined;
 }
 
-/** What to do next with a run. The filled button is the failure, if there is one: its steps and its replay are there. */
+/** What to do next with a run. The filled button is the failure, if there is one; a failure and its trial are one page, so there is one way to it. */
 export function RunNextSteps({ run, failures, firstFailing, onCancel }: ActionsProps) {
   const failure = failures[0] === undefined ? undefined : failurePath(failures[0].id);
   const trial = firstFailing === undefined ? undefined : trialPath(run.id, firstFailing);
   return (
     <div className="actions">
-      {failure !== undefined && <Link className="button" to={failure}>Open the failure</Link>}
-      {trial !== undefined && (
-        <Link className={failure === undefined ? 'button' : 'button secondary'} to={trial}>
-          Open the first failing trial
-        </Link>
-      )}
+      {failure !== undefined && <Link className="button" to={failure}>{failures.length === 1 ? 'Open the failure' : failures[0].seed === undefined ? 'Open a failure' : `Open the failure of seed ${failures[0].seed}`}</Link>}
+      {failure === undefined && trial !== undefined && <Link className="button" to={trial}>Open the first failing trial</Link>}
       {onCancel !== undefined && <button type="button" className="secondary" onClick={onCancel}>Cancel run</button>}
       <Link to={comparePath(run.id)}>Compare with another run</Link>
       <AgainLink run={run} />

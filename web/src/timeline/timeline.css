@@ -19,6 +19,7 @@
 .tl-label { position: absolute; left: 2px; bottom: 100%; white-space: nowrap; font-size: var(--text-s); font-weight: 600; line-height: 1.3; color: var(--gap); }
 .tl-name .guest-text, .tl-label .guest-text { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .timeline-section td.num { text-align: left; white-space: nowrap; }
+.timeline-section details { margin-top: var(--space-2); }
 .timeline-section summary { width: fit-content; min-height: 24px; cursor: pointer; }
 .timeline-section summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 40rem) {

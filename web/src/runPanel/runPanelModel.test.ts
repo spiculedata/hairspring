@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FindingStatus, RateCellData, RunCompletion, SweepSummary } from '../types';
 import { sweepCounts } from './runPanelWording';
-import { runPanelModel, type RunPanelInput } from './runPanelModel';
+import { runPanelModel as placed, type RunPanelInput } from './runPanelModel';
 
 const complete: RunCompletion = { kind: 'complete' };
 const sweepSummary = (over: Partial<SweepSummary> = {}): SweepSummary => ({
@@ -29,6 +29,11 @@ function input(over: Partial<RunPanelInput> = {}): RunPanelInput {
   };
 }
 
+/** Every sentence of the page on its side, wherever it stands. */
+function runPanelModel(i: RunPanelInput): { shows: readonly string[]; doesNotShow: readonly string[] } {
+  const m = placed(i);
+  return { shows: [...m.answer, ...m.shows], doesNotShow: [...m.limits, ...m.doesNotShow] };
+}
 const all = (m: { shows: readonly string[]; doesNotShow: readonly string[] }): string => [...m.shows, ...m.doesNotShow].join('\n');
 
 describe('a run with no sweep summary (the server reports mode "search" for sweeps too, so the panel never asserts a mode)', () => {
@@ -138,7 +143,7 @@ describe('a sweep as the real server reports it (run mode "search", with a sweep
   });
   it('states counts only until the property page has loaded', () => {
     const m = runPanelModel(input({ trials: 100, completion: undefined, sweep: sweepSummary(), failedRates: [rateCell] }));
-    expect(m.shows).toEqual(['100 trials ran, 3 of them failed.']);
+    expect(m.shows).toEqual(['A failure: seed 1016 failed.', '100 trials ran, 3 of them failed.']);
     expect(m.doesNotShow).toContain('How the run ended: its completion has not loaded.');
   });
 });
@@ -191,7 +196,7 @@ describe('whatever the mode', () => {
   });
   it('lists what was left out of every rate, using the existing wording', () => {
     const m = runPanelModel(input({ excluded: { degraded: 9, perturbing: 0, inconclusive: 13, report_missing: 0 } }));
-    expect(m.doesNotShow).toContain('Excluded from every rate: 9 degraded, 13 inconclusive.');
+    expect(all(m)).toContain('Excluded from every rate: 9 degraded, 13 inconclusive.');
   });
   it('says unverified worker data is included', () => {
     const m = runPanelModel(input({ unverifiedWorkerData: true }));
@@ -254,5 +259,91 @@ describe('no case reads as a pass', () => {
     [1, 1, 0, 'The one trial did not fail.'],
   ])('says in one sentence how many of %i trials failed (%i held, %i failed)', (trials, passes, violations, said) => {
     expect(sweepCounts(trials, passes, violations)).toBe(said);
+  });
+});
+
+describe('the answer, which is never behind a line that opens', () => {
+  const FAILED = 'A failure: seed 7 failed.';
+  const UNCONFIRMED = 'That a failure is confirmed: no failure of this run has a confirmed or verified status.';
+  const failed = { state: 'failed', failureCount: 1, findings: ['candidate'] as FindingStatus[] };
+  const timedOut = (over: Partial<SweepSummary>) => sweepSummary({ trials: 200, inconclusive: 195, violations: 0, passes: 5, first_failing_seeds: [], ...over });
+
+  it('names the failing seed before the count of a search', () => {
+    const m = placed(input({ ...failed, trials: 7, firstFailingSeed: '7' }));
+    expect(m.answer).toEqual([FAILED, '7 trials ran.']);
+    expect(m.limits[0]).toBe(UNCONFIRMED);
+  });
+
+  it('takes the seed from the stored failure when nothing else has it', () => {
+    expect(placed(input({ ...failed, trials: 1, storedSeed: '7' })).answer[0]).toBe(FAILED);
+  });
+
+  it.each(['cancelled', 'error'])('names the failing seed of a run that ended as %s, with the counts', (state) => {
+    const m = placed(input({ ...failed, state, trials: 15, sweep: sweepSummary({ trials: 15, passes: 13, violations: 2, first_failing_seeds: ['7'] }), sweepPartial: true }));
+    expect(m.answer[0]).toBe(FAILED);
+    expect(m.answer).toContain('15 trials ran, 2 of them failed.');
+    expect(m.limits).toContain(UNCONFIRMED);
+  });
+
+  it('names the time-outs beside the few trials that did not fail', () => {
+    const m = placed(input({ trials: 200, state: 'inconclusive', sweep: timedOut({}) }));
+    expect(m.answer).toEqual(['None of the 5 trials with a clear result failed.', '195 of 200 trials timed out or were cut short, so they say nothing either way.']);
+  });
+
+  it('names them for a sweep that stopped early too', () => {
+    const m = placed(input({ trials: 200, state: 'inconclusive', sweep: timedOut({}), sweepPartial: true }));
+    expect(m.answer.join(' ')).toContain('195 of 200 trials timed out');
+  });
+
+  it('has the failure, the counts and the time-outs when there are all three', () => {
+    const m = placed(input({ ...failed, trials: 200, sweep: timedOut({ violations: 1, passes: 4, first_failing_seeds: ['7'] }) }));
+    expect(m.answer).toEqual([FAILED, '1 of 200 trials failed, 4 did not, and 195 had no clear result.', 'Of those without a clear result, 195 timed out or were cut short.']);
+  });
+
+  it('tells trials that could not be used from those that timed out', () => {
+    const m = placed(input({ trials: 200, state: 'inconclusive', sweep: timedOut({ inconclusive: 190, infra: 5 }) }));
+    expect(m.answer[1]).toBe('195 of 200 trials had no clear result, 190 of them because they timed out or were cut short.');
+  });
+
+  it('has the trials without an answer of a search, which has no summary', () => {
+    const excluded = { degraded: 0, perturbing: 0, inconclusive: 195, report_missing: 0 };
+    const m = placed(input({ trials: 200, excluded }));
+    expect(m.answer).toEqual(['200 trials ran.', 'Excluded from every rate: 195 inconclusive.']);
+    expect(m.doesNotShow).not.toContain('Excluded from every rate: 195 inconclusive.');
+  });
+
+  it('names the trials without an answer where the counts do not, as before the property page has come', () => {
+    const m = placed(input({ ...failed, trials: 200, completion: undefined, sweep: timedOut({ violations: 1, passes: 4, first_failing_seeds: ['7'] }) }));
+    expect(m.answer).toEqual([FAILED, '200 trials ran, 1 of them failed.', '195 of 200 trials timed out or were cut short, so they say nothing either way.']);
+  });
+
+  it('says nothing of the trials of a run in a state it does not know', () => {
+    const m = placed(input({ state: 'mystery', trials: 200, sweep: timedOut({ violations: 0 }) }));
+    expect(m.answer).toEqual(['The server sent a run state this page does not know, so it makes no claim.']);
+  });
+
+  it('speaks of no time-out where there was none', () => {
+    const m = placed(input({ trials: 200, state: 'inconclusive', sweep: timedOut({ inconclusive: 0, unusable: 5, passes: 195 }) }));
+    expect(m.answer[1]).toBe('5 of 200 trials had no clear result.');
+  });
+
+  it('keeps data that is not to be trusted in the open', () => {
+    expect(placed(input({ unverifiedWorkerData: true })).limits).toContain('That the trial data is trustworthy: it includes unverified worker data.');
+  });
+
+  it('speaks of a rate only where one is shown, and else leads with what is not confirmed', () => {
+    const OUTSIDE = 'How often it fails outside these trials: the rate is for the trials run.';
+    const noRate = placed(input({ ...failed, trials: 200, sweep: timedOut({ violations: 1, passes: 4, first_failing_seeds: ['7'] }) }));
+    expect(noRate.limits).toEqual([UNCONFIRMED]);
+    expect([...noRate.shows, ...noRate.doesNotShow]).not.toContain(OUTSIDE);
+    const rated = placed(input({ ...failed, trials: 100, sweep: sweepSummary(), failedRates: [rateCell] }));
+    expect(rated.limits).toEqual([OUTSIDE, UNCONFIRMED]);
+    expect(placed(input({ ...failed, findings: ['confirmed'], trials: 100, sweep: sweepSummary() })).limits).toEqual([OUTSIDE]);
+  });
+
+  it('says each sentence once', () => {
+    const m = placed(input({ ...failed, firstFailingSeed: '7', sweep: sweepSummary({ first_failing_seeds: ['7'] }) }));
+    const lines = [...m.answer, ...m.shows, ...m.limits, ...m.doesNotShow];
+    expect(new Set(lines).size).toBe(lines.length);
   });
 });

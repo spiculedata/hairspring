@@ -130,7 +130,7 @@ describe('a replay refused because the machine changed', () => {
   it('is not offered for any other refusal, nor for a replay that ran on the same machine', async () => {
     serve(() => json({ error: 'the queue is full' }, 409));
     await pressReplay();
-    expect((await screen.findByText('the queue is full')).getAttribute('role')).toBe('alert');
+    expect((await screen.findByText('the queue is full')).closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByRole('button', anyway)).toBeNull();
     cleanup();
     serve(() => json({ reproduced: false, steps: [] }));

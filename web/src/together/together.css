@@ -18,6 +18,9 @@
 .tg-line .ln { text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
 .tg-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .tg-line.out-hit { background: var(--accent-soft); }
+.tg-box { position: relative; }
+.tg-line.tg-named { background: var(--fail-bg); }
+.tg-named-note { margin-left: var(--space-2); font-family: var(--font-ui); color: var(--fail); font-weight: 600; white-space: nowrap; }
 .tg-line.tg-note .tg-text { font-style: italic; color: var(--muted); }
 .tg-moment { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); margin: var(--space-1) 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-s); font-size: var(--text-s); }
 @media (max-width: 40rem) {

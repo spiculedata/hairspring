@@ -6,6 +6,7 @@ use crate::confirm_view::derive_for_claim;
 use crate::{Result, Service};
 use hairspring_core::bundle::Bundle;
 use hairspring_engine::confirm::FindingStatus;
+use hairspring_store::FailureRecord;
 use std::collections::BTreeMap;
 
 /// A failing seed's stored checks, reduced to what a claim needs.
@@ -28,6 +29,14 @@ pub(crate) fn seed_of(bundle: &Bundle) -> u64 {
 }
 
 impl Service {
+    /// The seed of a stored failure, as its bundle has it; none when the bundle is gone or cannot be read.
+    pub(crate) fn seed_of_failure(&self, failure: &FailureRecord) -> Result<Option<String>> {
+        let text = self.get_bundle(&failure.bundle_hash)?;
+        Ok(text
+            .and_then(|t| Bundle::decode(&t).ok())
+            .map(|b| seed_of(&b).to_string()))
+    }
+
     /// The id of the run's stored failure whose bundle runs `seed`. One whose bundle cannot be read matches no seed.
     pub(crate) fn failure_at(&self, run_id: &str, seed: u64) -> Result<Option<String>> {
         for failure in self.store.list_failures(run_id)? {

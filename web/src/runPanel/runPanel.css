@@ -1,8 +1,10 @@
-/* Run page: what this run shows and does not show. Meaning is in the sentences; tokens only, no colour literals. */
-.run-panel { margin: 1rem 0; }
-.run-panel-outcome { margin: 0 0 .5rem; }
-.run-panel-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
-.run-panel h2 { margin: 0 0 .25rem; font-size: 1rem; }
+/* Run page: the answer, and the most important thing it does not show. Meaning is in the sentences; tokens only, no colour literals. */
+.run-panel { margin: var(--space-4) 0; }
+.run-panel p { margin: var(--space-1) 0; }
+.run-panel-answer { font-size: var(--text-xl); line-height: 1.35; max-width: 60ch; }
+.run-panel-not { color: var(--text-muted); }
+.run-panel summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.run-panel summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.run-panel-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 var(--space-6); }
 .run-panel ul { margin: 0; padding-left: 1.2rem; }
-.run-panel li { margin: .25rem 0; overflow-wrap: anywhere; }
-.run-panel-warning { margin: 0 0 .5rem; }
+.run-panel li { max-width: 75ch; margin: var(--space-1) 0; overflow-wrap: anywhere; }

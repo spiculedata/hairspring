@@ -6,6 +6,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
 import { runsPage } from '../lists/listApi';
 import '../lists/lists.css';
+import { BranchSign } from '../runRequest/BranchSign';
 import { comparePath, isRunId, navigate, START_PATH } from '../router';
 import type { Run } from '../types';
 import { usePolling } from '../usePolling';
@@ -80,6 +81,7 @@ function RunChoices({ label, runs, to }: { label: string; runs: readonly Run[]; 
           <tr key={r.id}>
             <td>
               <RecordLink to={to(r)} target={r.target} id={r.id} />
+              <BranchSign run={r} />
             </td>
             <td>
               <StatusBadge kind="run" state={r.state} trials={r.trials} />

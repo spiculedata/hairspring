@@ -30,8 +30,8 @@ function failedLine(what: string, mark?: string): string | undefined {
 }
 
 /** The line for a stored failure, whose message can have the frame of the backend. A trial's own reason has none: a count in it is the program's. */
-function storedFailureLine(message: string): string | undefined {
-  const text = failureText(message);
+function storedFailureLine(message: string, isFramed?: boolean): string | undefined {
+  const text = failureText(message, isFramed);
   return failedLine(text.what, rerunsMark(text));
 }
 
@@ -76,20 +76,27 @@ export interface FailureSummaryInput {
   readonly seed?: string;
   /** Where it stands now, as the server has it; the record's own is from when the page was loaded. */
   readonly finding?: string;
+  /** The number of its trial in the run, when the run kept it. */
+  readonly seq?: number;
+  /** False for a backend whose record counts something else than steps. */
+  readonly hasSteps?: boolean;
+  /** False for a backend that writes no count of reruns round a message: then nothing is read out of it. */
+  readonly isFramed?: boolean;
   readonly link: string;
 }
 
 /** What to paste about one stored failure: what failed, where, and where it stands, as the server states it. */
-export function failureSummary({ record, seed, finding = record.finding?.status, link }: FailureSummaryInput): string {
+export function failureSummary({ record, seed, finding = record.finding?.status, seq, hasSteps = true, isFramed, link }: FailureSummaryInput): string {
   const standing = finding === undefined ? undefined : FINDING_LABELS[finding];
   return [
     'Hairspring failure',
-    storedFailureLine(record.message),
+    storedFailureLine(record.message, isFramed),
     seed === undefined ? undefined : `Seed: ${safe(seed)}`,
     `Target: ${safe(record.target)}`,
     `Run: ${safe(record.run_id)}`,
+    seq === undefined ? undefined : `Trial: ${seq}`,
     `Failure: ${safe(record.id)}`,
-    record.shrunk_len > 0 ? `Shortest failing steps: ${record.shrunk_len} (from ${record.original_len})` : undefined,
+    hasSteps && record.shrunk_len > 0 ? `Shortest failing steps: ${record.shrunk_len} (from ${record.original_len})` : undefined,
     standing === undefined ? undefined : `Confirmation: ${standing}`,
     `Bundle hash: ${safe(record.bundle_hash)}`,
     `Link: ${link}`,

@@ -76,7 +76,7 @@ The list refreshes by itself every few seconds, and **Load more** adds older row
 
 ### 3. Read a run
 
-![A run page for pubsub-buggy: Failed, a trace of 20 marks that all failed, the buttons Open the failure and Open the first failing trial, a panel of what the run shows and does not show, five tabs, and under Properties a line that says that no trial reported a property.](images/ui/run-properties-light.png)
+![A run page for pubsub-buggy: Failed, the sentence "A failure: seed 1 failed. All 20 trials failed.", under it what this does not show, the button Open the failure, a trace of 20 marks that all failed, five tabs, and under Properties a line that says that no trial reported a property.](images/ui/run-properties-light.png)
 
 *A run page, Properties tab. Simulation data: no trial reports a property, so there is no table, and the run opens on its Failures tab.*
 
@@ -92,12 +92,11 @@ first 250,000.
 for a simulation, its step budget (for a WebAssembly target, the instructions one trial may run). **Run again with these settings** opens the
 [start form](#start-a-run-or-a-sweep-from-the-web-ui) filled in from it. A run stored without its settings says so, and then the link only chooses its target.
 
-**Open the failure** leads to the shortest failing steps and to Replay; **Open the first failing trial** to the first one in
-judging order. Each is shown only when there is one. While the run is going, **Progress** says how many trials are done and how many it has at most.
+One button leads to what failed: **Open the failure** when the run has one stored failure, **Open the failure of seed N** or **Open a failure** when it has
+more, and **Open the first failing trial** when it has none stored. It is shown only when a trial failed. While the run is going, **Progress** says how many trials are done and how many it has at most.
 
-The panel states only what the server reports for the run: how many trials ran, the first failing seed, and,
-for a finished sweep, the counts and the rate. "What it does not show" says what the numbers do not mean, for example
-that no failure of the run is confirmed. The **Properties** tab holds the property table and **Coverage over trials**,
+The panel states only what the server reports for the run. In the open it has the answer, a failure with its seed first when there is one, then the counts, and the trials
+without a clear result when there were any; and after "What this does not show" the most important limit. The line under them opens the rest, for example the rate of a finished sweep and the other limits. The **Properties** tab holds the property table and **Coverage over trials**,
 three small charts of what was reached and seen. For a simulation target there is nothing to count, and the page says so
 in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can be linked.
 
@@ -105,7 +104,7 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 *The Failures tab: the ways in which trials failed (experimental, see [below](#ways-of-failing-points-faults-and-services)), then the run's stored failures. Open a stored failure to see its steps. Simulation data.*
 
-![The run page in the dark theme at 390 pixels wide: the facts, the trace, the buttons, the outcome panel and the tab row, under a top bar with the search box and the Menu button.](images/ui/run-phone-dark.png)
+![The run page in the dark theme at 390 pixels wide: the facts, the answer with what it does not show, the button Open the failure, the trace and the tab row, under a top bar with the search box and the Menu button.](images/ui/run-phone-dark.png)
 
 *A phone-width window (390 pixels, dark theme): the left column is behind Menu and the tab row scrolls sideways. The light theme is [run-phone-light.png](images/ui/run-phone-light.png).*
 
@@ -115,14 +114,24 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 *The Failures page, newest first, filtered to Candidate. Simulation data.*
 
-Open a failure from Failures, from a run's Failures tab, or from the search box. The failure page shows the shortest
-failing steps, where the failure stands on the confirmation ladder, and the bundle text. Press a step to see the state
-recorded with it, or **Show every state**. The `dhyve` backend
-stores a failing seed without steps, so its page is headed "a stored failure" and lists none. **Replay** runs the stored steps once more on the server and says whether this bundle
+Open a failure from Failures, from a run's Failures tab, or from the search box. A failure and the trial that
+ran it have one page with two addresses, `/failures/<failure id>` and `/runs/<run id>/trials/<number>`; they differ only in the way back. The page reads in this order:
+
+- **The answer**: the target, the seed and "failed"; what the program said; and one sentence with the most important limit, which the server's stored checks decide. Further limits, when there are any,
+  are behind **More about what this page shows and does not show**. What makes the trial itself less sure, such as an unverified worker, is always in the open.
+- **One button**, for what to do first: **Run again without the faults** (experimental) when the trial had faults, otherwise **Replay**.
+- **What was recorded**: the property that failed, what happened in the trial, its output, the stored checks, and behind a line the threads, processes and schedule. The output opens at its end, or at the line that
+  the message quotes. A simulation or a WebAssembly module has its steps in place of the time line: press a step to see the state
+  recorded with it, or **Show every state**.
+- **Beside it**, or below it in a narrow window: **Run it again**, **Confirmation**, and **Keep and share** with the bundle.
+
+When the trial of a failure is not stored, or an older server does not say which it was, the page says so and shows what it has. A trial that did not fail has the same page, without a confirmation. A trial that counts in no rate says so beside its seed.
+
+**Replay** runs the stored bundle once more on the server and says whether this bundle
 fails again. The page says while a replay is going on, and starts no second one. For a `process` target run with Hermit, the server refuses a replay when the files of the system's
 dynamic loader have changed since the failure was recorded, for example after a package upgrade; other changes only give a warning. The experimental `dhyve` backend also refuses when the build of
 Hairspring or the host's own VM software has changed. The page then says that nothing was run, gives the server's reason, and offers **Replay all the same**. The result then says so too: if the
-failure does not come back, that shows nothing about a fix. **Open trial** leads to the trial that ran this failure's seed, when it is stored. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
+failure does not come back, that shows nothing about a fix. **Copy link**, **Copy summary** and **Copy bundle** put text on your clipboard (the page says "Copied", or
 asks you to copy by hand if the browser refuses), and **Download bundle** saves the file for `hairspring replay` on
 another machine.
 
@@ -133,7 +142,7 @@ often the failure happens or that it is fixed.*
 
 ### 5. What the confirmation ladder means
 
-![The failure page for pubsub-buggy: the shortest failing steps, then a Confirmation section that says the sim backend has no confirmation checks, then the bundle text.](images/ui/failure-confirmation-light.png)
+![The failure page for pubsub-buggy: "seed 5 failed", the message, its most important limit and Replay, then the 8 steps, and beside them a Confirmation section that says the sim backend has no confirmation checks.](images/ui/failure-confirmation-light.png)
 
 *A simulation failure. The backend has no confirmation checks, so the page says that and draws no ladder. Simulation data.*
 
@@ -146,7 +155,7 @@ ladder, not rungs: "Control failed" (the reruns repeat the failure, but the fixe
 120 seconds, and its checks are trusted; when checks of the latest confirmation were inconclusive and the others show nothing new, the state stays as it was and a line under the ladder says so. See [api.md](api.md#post-apifailuresidconfirm) and [SECURITY.md](../SECURITY.md#known-limitations-read-these).)
 A confirmation needs the `process` backend with Hermit, which runs on Linux x86-64, or the experimental
 [dhyve backend](experimental-dhyve-backend.md), which is off by default and not covered by the support matrix. A simulation failure
-cannot be confirmed and its page says so. The checks table, which lists each recorded check, appears once a failure has checks. It was
+cannot be confirmed and its page says so. The checks table appears once a failure has checks, and says of each what happened: "Failed again" or "Did not fail in the same way" for a rerun and a replay. The second can also be a run that failed with other output or another property. It was
 not captured here because that needs Hermit.
 
 ![The failure page with the word Confirmation pressed: a box defines it as recorded checks that a failure repeats, with a Glossary link.](images/ui/failure-term-popover-light.png)
@@ -160,10 +169,10 @@ not captured here because that needs Hermit.
 *The seed explorer, the run's "Seeds and trials" tab: one mark per judged trial, with filters for verdict,
 property and schedule fingerprint. In this simulation sweep all 20 trials failed.*
 
-![A trial page: "Seed 1 failed", a line that says there are no properties, threads or processes on record for this trial, and the schedule figures from its row.](images/ui/trial-light.png)
+![A trial page: "pubsub-buggy: seed 1 failed", the message with its most important limit, Replay, the trace of the run with this trial marked, and the steps of its stored failure beside Confirmation and Keep and share.](images/ui/trial-light.png)
 
 *A trial page. The trace marks the place of this trial, and links lead to the previous and the next failing one. A simulation
-trial has no properties, threads or processes on record, and the page says so.*
+trial has no properties, threads or processes on record.*
 
 ### 7. Targets, workers, search and the glossary
 
@@ -491,8 +500,9 @@ table is inside a scroll region, so on a narrow screen it scrolls sideways and t
 
 ## The trial page's own links
 
-**Open its stored failure** leads from a failed trial to the failure stored for that very trial. A run stores only some of its failures; for a failed trial without one the page says
-that the server names none, and has no link. The links under **On this page** put the section into the address, so that a copied address opens the page there.
+The page of a failed trial has the failure that is stored for that very trial on it. A run stores only some of its failures; for a failed trial without one the page says
+that the server names none. The links under **On this page** put the section into the address, so that a copied address opens the page there. An address that also
+names a line (`?line=`) opens at the line.
 
 ## How the pages are sent
 

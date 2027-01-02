@@ -43,11 +43,18 @@ describe('RunPanel', () => {
     expect(html).not.toContain('run-panel-warning');
   });
 
-  it('has the two headings, and leaves the state to the title of the page', () => {
+  it('has the answer and its first limit in the open, and leaves the state to the title of the page', () => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion({ kind: 'complete' })} />);
-    expect(text(html)).toContain('What this run shows');
-    expect(text(html)).toContain('What it does not show');
+    expect(text(html)).toContain('30 trials ran.');
+    expect(text(html)).toContain('What this does not show: That the target cannot fail');
     expect(html).not.toContain('class="badge');
+    expect(html.split('<details')[0]).toContain('What this does not show:');
+  });
+
+  it('puts a failure of a search before its count, and nothing of it behind the line that opens', () => {
+    const d = detail({ state: 'failed', trials: 7 }, { properties: { first_failing_seed: '7', stopped_at_first_failure: true } });
+    const html = renderToString(<RunPanel detail={d} page={withCompletion({ kind: 'stopped_at_first_failure' })} />);
+    expect(text(html.split('<details')[0])).toContain('A failure: seed 7 failed. 7 trials ran.');
   });
 
   it.each<[string, RunCompletion]>([
@@ -59,10 +66,9 @@ describe('RunPanel', () => {
     ['digest_allowance_used_up', { kind: 'digest_allowance_used_up' }],
     ['rows_refused', { kind: 'rows_refused' }],
     ['aborted', { kind: 'aborted' }],
-  ])('renders a non-empty list on each side for completion %s', (_n, completion) => {
+  ])('says something and a limit for completion %s', (_n, completion) => {
     const html = renderToString(<RunPanel detail={detail()} page={withCompletion(completion)} />);
-    const lists = html.match(/<li/g) ?? [];
-    expect(lists.length).toBeGreaterThanOrEqual(2);
+    expect(text(html)).toMatch(/\S+.*What this does not show: \S+/);
   });
 
   it('renders a failure with no sweep summary', () => {

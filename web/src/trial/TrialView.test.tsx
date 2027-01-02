@@ -20,15 +20,16 @@ describe('TrialView header', () => {
   it('says the seed failed, names the failing property and keeps the reason as guest text', () => {
     const t = text(view());
     expect(t).toContain('Seed 1016 failed');
+    expect(text(view({ target: 'wal' }))).toContain('wal: seed 1016 failed');
     expect(t).toContain('wal.no-lost-commit');
     expect(t).toContain('always wal.no-lost-commit was false 1 time(s)');
     expect(t).toMatch(/wal\.c\s*:2231/);
   });
 
-  it('says that no label was declared only under About this page, in plain words, and only when the run says so', () => {
+  it('says that no label was declared only behind the line that opens, in plain words, and only when the run says so', () => {
     expect(text(view())).not.toMatch(/label (was |not )?declared/);
     const html = view({ context: { stoppedAtFirstFailure: false, completionLabel: 'complete', labelNotDeclared: true } });
-    expect(html.indexOf('No label was declared for this run')).toBeGreaterThan(html.indexOf('id="about-title"'));
+    expect(html.indexOf('No label was declared for this run')).toBeGreaterThan(html.indexOf('More about what this page shows'));
     expect(text(html)).toContain('Nothing records how much help the test had');
   });
 
@@ -38,9 +39,8 @@ describe('TrialView header', () => {
     expect(text(view({ detail: untrusted }))).toContain('unverified worker data');
   });
 
-  it('says what it does not do: no replay claim, no reproduction claim', () => {
+  it('makes no claim of a replay or of a repeat', () => {
     const t = text(view());
-    expect(t).toContain('This page does not re-run anything');
     expect(t).not.toMatch(/reproduced|\bfound\b|discovered|unassisted|flaky/i);
   });
 
@@ -55,6 +55,13 @@ describe('TrialView header', () => {
     const t = text(view({ detail: detail({ trial: trialRow({ perturbing: true, exit_code: null, signal: 11 }) }) }));
     expect(t).toContain('eval lines perturb the schedule');
     expect(t).toContain('signal 11');
+  });
+
+  it('says in the open that a trial counts in no rate, and only behind a line that it counts in one', () => {
+    const open = (rated: boolean) => text(view({ detail: detail({ trial: trialRow({ rated, verdict: 'pass' }) }) }).split('id="more-title"')[0]);
+    expect(open(false)).toMatch(/Counts in a rate.*? no /);
+    expect(open(true)).not.toContain('Counts in a rate');
+    expect(text(view({ detail: detail({ trial: trialRow({ rated: true }) }) }))).toMatch(/Counts in a rate.*? yes /);
   });
 
   it('links back to the run', () => {

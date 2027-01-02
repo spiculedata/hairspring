@@ -10,6 +10,7 @@ import {
   LADDER_HEADING,
   LADDER_NOTE,
   LADDER_RUNGS,
+  LADDER_SUMMARY,
   NOT_REACHED_MARK,
   REACHED_MARK,
   RUNG_TAKES,
@@ -42,13 +43,14 @@ export function ConfirmationLadder({ finding, environmentPinned }: { finding: st
       <Term term="confirmation" heading={{ id: 'confirmation-heading' }}>
         {LADDER_HEADING}
       </Term>
-      <p>
-        <StatusBadge kind="finding" status={finding} />
-        {showsEnvironment && <span className="muted ladder-env">{` ${environmentPinned ? ENVIRONMENT_PINNED : ENVIRONMENT_NOT_PINNED}`}</span>}
-      </p>
-      {known ? (
-        <p>{FINDING_MEANINGS[finding]}</p>
-      ) : (
+      {current < 0 && (
+        <p>
+          <StatusBadge kind="finding" status={finding} />
+        </p>
+      )}
+      {showsEnvironment && <p className="muted ladder-env">{environmentPinned ? ENVIRONMENT_PINNED : ENVIRONMENT_NOT_PINNED}</p>}
+      {isEnd && <p>{FINDING_MEANINGS[finding]}</p>}
+      {!known && (
         <p>
           {UNKNOWN_FINDING_TEXT} <GuestText text={finding} max={80} expandable={false} />
         </p>
@@ -63,7 +65,10 @@ export function ConfirmationLadder({ finding, environmentPinned }: { finding: st
           </li>
         ))}
       </ol>
-      <p className="muted">{LADDER_NOTE}</p>
+      <details>
+        <summary>{LADDER_SUMMARY}</summary>
+        <p>{LADDER_NOTE}</p>
+      </details>
     </section>
   );
 }

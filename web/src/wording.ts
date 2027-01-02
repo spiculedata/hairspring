@@ -229,7 +229,7 @@ export const REPLAY_CAVEAT =
 // ---- Failure page (one trial) ----
 
 const VERDICT_LABELS: Record<string, string> = {
-  pass: 'had no failing property',
+  pass: 'did not fail',
   violation: 'failed',
   inconclusive: 'was inconclusive',
   cut: 'was cut short by the run\'s limit and did not run',
@@ -275,7 +275,7 @@ export function missingDetailText(t: { report_missing: boolean; kept: string; ve
 }
 export const LABEL_LEAD = 'No label was declared for this run.';
 export const DETAIL_TRUNCATED_NOTE = 'The property list was too large to keep and is left out; processes, threads and health are shown.';
-export const RAW_EVENTS_NOTE = 'Raw event lines are not stored. The counts and witnesses above are what the worker folded from them.';
+export const RAW_EVENTS_NOTE = 'Raw event lines are not stored. The counts and witnesses on this page are what the worker folded from them.';
 export const NO_SCHEDULE_NOTE = 'No scheduler summary was kept for this trial; the figures below come from its row.';
 export const NO_FAILING_PROPERTY = 'No kept property failed in this trial.';
 
@@ -291,6 +291,7 @@ export function matchText(count: number): string {
 export const TEST_SERVICE = 'Test service';
 export const OUTPUT_LOST = 'Some of this output was or may have been lost before it was recorded. How much is not known.';
 export const LOG_CUT_AFTER = 'It was longer than what is kept. Of what came after, only violations and properties were kept, as far as they fitted.';
+export const OUTPUT_HOW = 'How this output is kept and numbered';
 export const OUTPUT_ORDER_NOTE =
   'Line numbers count the kept lines of this stream from 1. Lines are in the order they were recorded; no time order between stdout and stderr, or between threads that write to one, is recorded.';
 
@@ -314,7 +315,7 @@ export function seenInInconclusive(n: number): string {
 // ---- Seed explorer (plan 5.3) ----
 
 const CLASS_LABELS: Record<TrialClass, string> = {
-  pass: 'held',
+  pass: 'did not fail',
   violation: 'failed',
   inconclusive: 'inconclusive',
   unusable: 'unusable',
@@ -323,7 +324,7 @@ const CLASS_LABELS: Record<TrialClass, string> = {
 };
 
 /** A non-colour cue for each class, repeated beside its words. */
-const CLASS_MARKS: Record<TrialClass, string> = { pass: '✓', violation: '✕', inconclusive: '?', unusable: '⊘', infra: '!', excluded: '◌' };
+const CLASS_MARKS: Record<TrialClass, string> = { pass: '–', violation: '✕', inconclusive: '?', unusable: '⊘', infra: '!', excluded: '◌' };
 
 export const classLabel = (c: TrialClass): string => CLASS_LABELS[c];
 
