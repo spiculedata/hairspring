@@ -456,6 +456,8 @@ fn router(state: AppState) -> Router {
         .route("/api/runs/{id}/strip", get(read_api::strip))
         .route("/api/runs/{id}/coverage", get(read_api::coverage))
         .route("/api/runs/{id}/bugs", get(bugs_api::bugs))
+        .route("/api/runs/{id}/bugs/earlier", get(bugs_api::earlier))
+        .route("/api/targets/{name}/history", get(bugs_api::history))
         .route("/api/runs/{id}/report", get(report_api::report))
         .route("/api/search", get(api::search))
         .route("/api/failures", get(api::list_failures))

@@ -12,17 +12,19 @@ use crate::pg_explorer as explorer;
 use crate::pg_lineage as lineage;
 use crate::pg_run_end as run_end;
 use crate::pg_run_inputs;
+use crate::pg_run_ways;
 use crate::pg_schema;
 use crate::pg_tree_query as query;
 use crate::pg_trials as trials;
 use crate::run_inputs::{NewRunInputs, RunInputsOutcome, RunInputsRecord};
 use crate::run_mode::mode_of_config;
+use crate::run_ways::{EarlierCount, EarlierRun, KeptRunWays, NewRunWays, RunPlace};
 use crate::trials::*;
 use crate::types::*;
 use crate::{new_id, sha256_hex, FailureFilter, RunFilter, Store, MAX_JOB_ATTEMPTS};
 use postgres::{Client, Config, NoTls, Row};
 use r2d2_postgres::{r2d2, PostgresConnectionManager};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Pool = r2d2::Pool<PostgresConnectionManager<NoTls>>;
 
@@ -178,6 +180,7 @@ impl PgStore {
         // Transaction-scoped: released on commit or rollback, even if this connection dies mid-way.
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
         pg_schema::migrate(&mut tx)?;
+        pg_run_ways::create(&mut tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -796,6 +799,52 @@ impl Store for PgStore {
 
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>> {
         pg_run_inputs::get(&mut *self.client()?, run_id)
+    }
+
+    fn keeps_run_ways(&self) -> Result<bool> {
+        pg_run_ways::usable(&mut *self.client()?)
+    }
+
+    fn put_run_ways(&self, new: &NewRunWays) -> Result<bool> {
+        pg_run_ways::put(&mut *self.client()?, new)
+    }
+
+    fn get_run_ways(&self, run_id: &str, rules: u32) -> Result<Option<KeptRunWays>> {
+        pg_run_ways::summary(&mut *self.client()?, run_id, rules)
+    }
+
+    fn run_way_signs(&self, run_id: &str, rules: u32) -> Result<BTreeSet<String>> {
+        pg_run_ways::signs(&mut *self.client()?, run_id, rules)
+    }
+
+    fn earlier_runs(&self, run_id: &str, offset: u64, limit: u32) -> Result<Vec<EarlierRun>> {
+        pg_run_ways::earlier(&mut *self.client()?, run_id, offset, limit)
+    }
+
+    fn is_earlier_run(&self, run_id: &str, other: &str) -> Result<bool> {
+        pg_run_ways::is_earlier(&mut *self.client()?, run_id, other)
+    }
+
+    fn count_earlier_runs(&self, run_id: &str, rules: u32) -> Result<EarlierCount> {
+        pg_run_ways::count(&mut *self.client()?, run_id, rules)
+    }
+
+    fn earlier_runs_without_ways(
+        &self,
+        run_id: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>> {
+        pg_run_ways::without_ways(&mut *self.client()?, run_id, rules, limit)
+    }
+
+    fn first_runs_with_signs(
+        &self,
+        run_id: &str,
+        rules: u32,
+        signs: &[String],
+    ) -> Result<BTreeMap<String, RunPlace>> {
+        pg_run_ways::first_with_signs(&mut *self.client()?, run_id, rules, signs)
     }
 
     fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {

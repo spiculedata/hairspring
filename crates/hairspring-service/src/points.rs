@@ -234,7 +234,7 @@ impl Service {
     }
 
     /// The input id a run stated while it was going. A backend states it at its start, so only the first events are read.
-    fn stated_input_id(&self, run_id: &str) -> Result<Option<String>> {
+    pub(crate) fn stated_input_id(&self, run_id: &str) -> Result<Option<String>> {
         let events = self.store.list_events(run_id, 0, MAX_EVENTS)?;
         Ok(events
             .iter()

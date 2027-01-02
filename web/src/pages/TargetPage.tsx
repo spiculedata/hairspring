@@ -5,6 +5,7 @@ import { Crumbs } from '../components/Crumbs';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { RunsTable } from '../components/RunsTable';
+import { PropertyHistory } from '../history/PropertyHistory';
 import { Term } from '../glossary/Term';
 import { runFiltersToSearch } from '../lists/filters';
 import { runsPage } from '../lists/listApi';
@@ -75,6 +76,7 @@ function Loaded({ target }: { target: Target }) {
           <p>
             <Link to={`/runs${runFiltersToSearch({ target: target.name })}`}>All runs of this target</Link>
           </p>
+          <PropertyHistory key={rows.map((r) => `${r.id} ${r.state}`).join()} target={target.name} />
         </>
       )}
     </>

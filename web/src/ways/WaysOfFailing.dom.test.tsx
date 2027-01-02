@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import axe from 'axe-core';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api';
 import { isRunWays, waysApi } from './api';
+import * as listApi from '../lists/listApi';
+import { earlierApi } from './earlierApi';
 import { runWays, way, wayLine } from './fixtures';
 import { WaysOfFailing, WaysView } from './WaysOfFailing';
 import { comparedWith, leftOut, seedsOf, waysTitle } from './waysWording';
@@ -11,6 +13,10 @@ import { comparedWith, leftOut, seedsOf, waysTitle } from './waysWording';
 const text = (): string => document.body.textContent ?? '';
 
 describe('WaysOfFailing', () => {
+  beforeEach(() => {
+    vi.spyOn(earlierApi, 'earlier').mockRejectedValue(new ApiError(404, 'not found'));
+    vi.spyOn(listApi, 'runsPage').mockResolvedValue({ items: [], nextCursor: undefined });
+  });
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();

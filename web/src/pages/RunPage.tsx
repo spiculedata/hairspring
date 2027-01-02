@@ -128,7 +128,7 @@ export function RunPage({ id, seeds = false }: { id: string; seeds?: boolean }) 
             {failures.length === 0 && <h2>Failures</h2>}
             {failures.length === 0 && <p className="muted">{noFailuresText({ live, headline: properties.page?.headline })}</p>}
             <FirstFailingSeed runId={run.id} seed={firstFailingSeed} />
-            {(failures.length > 0 || run.state === 'failed') && (
+            {(failures.length > 0 || !live) && (
               <ErrorBoundary label="Ways of failing">
                 <WaysOfFailing runId={run.id} live={live} />
               </ErrorBoundary>

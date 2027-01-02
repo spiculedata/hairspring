@@ -6,7 +6,14 @@
 //! What it can tell depends on what was kept. Most passing trials keep no output, and some backends keep none at all, so the
 //! answer always says how many outputs were read. A line called new is one that no passing trial **that was read** printed.
 mod again;
+mod alike;
+mod earlier;
+mod earlier_view;
+mod filled;
+mod kept;
 mod output;
+mod seeds;
+mod signs;
 mod view;
 mod watch;
 
@@ -18,6 +25,12 @@ use std::time::Duration;
 
 pub use again::Again;
 use again::RunAsked;
+pub(crate) use alike::is_apart;
+pub use earlier::{EarlierLimits, NOT_EARLIER};
+pub use earlier_view::{
+    Alike, EarlierGuest, EarlierRunView, EarlierRuns, EarlierWays, FirstRun, NotSeen, NotSeenGuest,
+    WayMark,
+};
 pub use view::{
     BugGroup, BugLine, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS,
 };

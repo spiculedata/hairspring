@@ -4,6 +4,7 @@ use crate::experiments::{ExperimentRecord, NewExperiment};
 use crate::lineage::*;
 use crate::run_inputs::{NewRunInputs, RunInputsOutcome, RunInputsRecord};
 use crate::run_mode::mode_of_config;
+use crate::run_ways::{EarlierCount, EarlierRun, KeptRunWays, NewRunWays, RunPlace};
 use crate::sqlite_checks as checks;
 use crate::sqlite_experiments;
 use crate::sqlite_explorer as explorer;
@@ -11,6 +12,7 @@ use crate::sqlite_lineage as lineage;
 use crate::sqlite_read_pool::ReadPool;
 use crate::sqlite_run_end as run_end;
 use crate::sqlite_run_inputs;
+use crate::sqlite_run_ways;
 use crate::sqlite_schema;
 use crate::sqlite_tree_query as query;
 use crate::sqlite_trials as trials;
@@ -19,7 +21,7 @@ use crate::trials::*;
 use crate::types::*;
 use crate::{new_id, sha256_hex, FailureFilter, RunFilter, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -203,6 +205,7 @@ impl SqliteStore {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         sqlite_schema::migrate(&conn)?;
+        sqlite_run_ways::create(&conn)?;
         Ok(SqliteStore {
             readers: None,
             conn: Mutex::new(conn),
@@ -270,6 +273,13 @@ impl SqliteStore {
         limit: u32,
     ) -> Result<Vec<String>> {
         self.read(|c| crate::sqlite_listing::explain_failures(c, filter, offset, limit))
+    }
+
+    /// SQLite's plan for finding the first run with a sign, for tests that assert it.
+    #[doc(hidden)]
+    pub fn explain_first_run_with_sign(&self) -> Vec<String> {
+        let plan = sqlite_run_ways::explain_first_with_sign(&self.conn());
+        plan.expect("a plan")
     }
 }
 
@@ -714,6 +724,52 @@ impl Store for SqliteStore {
 
     fn get_run_inputs(&self, run_id: &str) -> Result<Option<RunInputsRecord>> {
         self.read(|c| sqlite_run_inputs::get(c, run_id))
+    }
+
+    fn keeps_run_ways(&self) -> Result<bool> {
+        Ok(true)
+    }
+
+    fn put_run_ways(&self, new: &NewRunWays) -> Result<bool> {
+        sqlite_run_ways::put(&mut self.conn(), new)
+    }
+
+    fn get_run_ways(&self, run_id: &str, rules: u32) -> Result<Option<KeptRunWays>> {
+        self.read(|c| sqlite_run_ways::summary(c, run_id, rules))
+    }
+
+    fn run_way_signs(&self, run_id: &str, rules: u32) -> Result<BTreeSet<String>> {
+        self.read(|c| sqlite_run_ways::signs(c, run_id, rules))
+    }
+
+    fn earlier_runs(&self, run_id: &str, offset: u64, limit: u32) -> Result<Vec<EarlierRun>> {
+        self.read(|c| sqlite_run_ways::earlier(c, run_id, offset, limit))
+    }
+
+    fn is_earlier_run(&self, run_id: &str, other: &str) -> Result<bool> {
+        self.read(|c| sqlite_run_ways::is_earlier(c, run_id, other))
+    }
+
+    fn count_earlier_runs(&self, run_id: &str, rules: u32) -> Result<EarlierCount> {
+        self.read(|c| sqlite_run_ways::count(c, run_id, rules))
+    }
+
+    fn earlier_runs_without_ways(
+        &self,
+        run_id: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>> {
+        self.read(|c| sqlite_run_ways::without_ways(c, run_id, rules, limit))
+    }
+
+    fn first_runs_with_signs(
+        &self,
+        run_id: &str,
+        rules: u32,
+        signs: &[String],
+    ) -> Result<BTreeMap<String, RunPlace>> {
+        self.read(|c| sqlite_run_ways::first_with_signs(c, run_id, rules, signs))
     }
 
     fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {

@@ -3,6 +3,7 @@ import axe from 'axe-core';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
+import { historyApi } from '../history/api';
 import * as listApi from '../lists/listApi';
 import { matchRoute, targetPath } from '../router';
 import { seedsApi } from '../seeds/api';
@@ -19,6 +20,7 @@ const text = (): string => document.body.textContent ?? '';
 describe('TargetPage', () => {
   beforeEach(() => {
     vi.spyOn(api, 'targets').mockResolvedValue([shop, { ...shop, name: 'plain', kind: 'process', faults: undefined }]);
+    vi.spyOn(historyApi, 'history').mockResolvedValue({ target: 'shop', runs: [], more_runs: false, total: 0, properties: [] });
     vi.spyOn(listApi, 'runsPage').mockResolvedValue({ items: [run], nextCursor: undefined });
     vi.spyOn(seedsApi, 'trials').mockResolvedValue({ run_id: 'run_1', trials: [trialRow({ seq: 2, verdict: 'pass' }), trialRow({ seq: 7 })], next_cursor: null, scanned_trials: 2 });
     const d = detail();

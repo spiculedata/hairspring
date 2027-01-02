@@ -36,6 +36,8 @@ pub struct FailedTrial {
     pub properties: Vec<Arc<str>>,
     pub reason: String,
     pub printed: Printed,
+    /// Some of its output is missing, so it may have printed more than `printed` has.
+    pub output_cut: bool,
 }
 
 /// What a group's trials have in common.
@@ -49,6 +51,21 @@ pub enum Sign {
     ExitWithLine { reason: String, line: String },
     /// The trial ended with this exit status and its output is missing, so nobody can say which of the others it is like.
     ExitUnread(String),
+}
+
+impl Sign {
+    /// The exit status, for a trial that only ended badly: it says how the trial ended, not why.
+    pub fn exit(&self) -> Option<&str> {
+        match self {
+            Sign::ExitWithLine { reason, .. } | Sign::ExitUnread(reason) => Some(reason),
+            Sign::Reason(reason) => is_exit(reason).then_some(reason),
+            Sign::Property(_) => None,
+        }
+    }
+}
+
+fn is_exit(reason: &str) -> bool {
+    EXIT_REASONS.iter().any(|r| reason.starts_with(r))
 }
 
 /// A line that no passing trial printed that was read, apart from its numbers and ids.
@@ -115,10 +132,43 @@ fn seen(trial: &FailedTrial) -> Seen {
         let ids = named.into_iter().map(|id| Arc::from(id.as_str()));
         return Seen::Signs(ids.map(Sign::Property).collect());
     }
-    match EXIT_REASONS.iter().any(|r| reason.starts_with(r)) {
+    match is_exit(reason) {
         true => Seen::Exit(shape(reason)),
         false => Seen::Signs(BTreeSet::from([Sign::Reason(shape(reason))])),
     }
+}
+
+/// What the trials that ended with one exit status printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitPrinted {
+    /// The shape of every error line of theirs, also of one that passing trials printed.
+    pub error_lines: BTreeSet<String>,
+    /// The whole output of each of them was read.
+    pub all: bool,
+}
+
+/// What was printed with each exit status. [`ways`] names such a trial by one line, chosen by what the others of its run
+/// printed, so another run that knows the same failure by another line can only be recognised by all of them.
+pub fn exits(failed: &[FailedTrial], lines: &FailingLines) -> BTreeMap<String, ExitPrinted> {
+    let mut out: BTreeMap<String, ExitPrinted> = BTreeMap::new();
+    for trial in failed {
+        let Seen::Exit(reason) = seen(trial) else {
+            continue;
+        };
+        let of = out.entry(reason).or_insert_with(|| ExitPrinted {
+            error_lines: BTreeSet::new(),
+            all: true,
+        });
+        let Printed::Lines(ids) = &trial.printed else {
+            of.all = false;
+            continue;
+        };
+        of.all &= !trial.output_cut;
+        let held = ids.iter().map(|id| &lines.held[*id as usize]);
+        let errors = held.filter(|h| h.looks_like_error);
+        of.error_lines.extend(errors.map(|h| h.shape.clone()));
+    }
+    out
 }
 
 /// The error lines that tell trials with the same exit status apart. Of those a trial printed, the one that most of the others

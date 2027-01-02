@@ -2,6 +2,8 @@ import { runOutcome } from '../runOutcome';
 import type { ReplayAnswer, Tone } from '../statusMap';
 import { checkStatusEntry, findingEntry, propertyStatusEntry, replayEntry, workerStateEntry, workerTrustEntry } from '../statusMap';
 import type { RunCompletion } from '../types';
+import type { NotSeen, Seen } from '../ways/earlierApi';
+import { HERE, SEEN_LABEL } from '../ways/earlierWording';
 
 export type StatusBadgeProps =
   /** A run. Without `trials` there is no honest scope to give, so the label stands alone. */
@@ -18,6 +20,10 @@ export type StatusBadgeProps =
   | { readonly kind: 'workerState'; readonly state: string }
   /** Whether an administrator has marked a worker trusted. */
   | { readonly kind: 'workerTrust'; readonly trusted: boolean }
+  /** Whether earlier runs of the target failed in a way. New is a caution, and seen before is no comfort. */
+  | { readonly kind: 'seen'; readonly seen: Seen }
+  /** A way of an earlier run that this one did not show. It is never a pass. */
+  | { readonly kind: 'notSeen'; readonly here: NotSeen['here'] }
   /** The label of an experiment, which is no result: a colour and a mark that no status has. */
   | { readonly kind: 'experiment' };
 
@@ -46,6 +52,10 @@ function viewOf(props: StatusBadgeProps): BadgeView {
       return { ...workerStateEntry(props.state), title: `Server state: ${props.state}` };
     case 'workerTrust':
       return workerTrustEntry(props.trusted);
+    case 'seen':
+      return { label: SEEN_LABEL[props.seen], tone: props.seen === 'new' || props.seen === 'part' ? 'gap' : 'idle' };
+    case 'notSeen':
+      return { label: HERE[props.here], tone: 'idle' };
     case 'experiment':
       return { label: 'Experiment', tone: 'experiment' };
   }

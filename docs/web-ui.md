@@ -324,6 +324,10 @@ seeds, a link to the first one, the lines that no passing trial printed (with a 
 proof of one bug, and the page says so. When no output of a passing trial was kept, no line can be called new, and the page says that once. Trials with no clear result
 are counted in words and are not in the list. It is the answer of [`GET /api/runs/{id}/bugs`](experimental-bugs.md).
 
+Each way has a mark: **New**, **Seen before** with a link to the first stored run that shows it, **Not seen before** with the number of complete earlier runs that rests on, **Seen before in part**, or **Not known** with the reason. An exit code alone is never new or seen before. Under the list, and on the Failures tab of a finished run without a failure too, **Beside an earlier run**
+compares with the target's newest earlier run that came to a result, or with another that you choose under **Compare with** (the 50 finished runs before this one). It gives the number of seeds of both, says what was not the same in
+them or is not known to be, and lists the ways of failing of that run that were not seen in this one. Not seen does not mean fixed, and the page says so. See [how it is decided](experimental-bugs.md#beside-the-earlier-runs-of-the-target).
+
 **A replay without an answer.** A replay can end with **No answer**: it ran and shows nothing about the failure, for the reason that is given. It can
 also have **Failed in another way** than recorded. Neither is "Did not fail on replay", and neither says that the failure is fixed. A failure that was found from a moment inside
 a trial (experimental) is replayed from that moment, which is reached and checked again first. When its bundle is from an older version that did not record the way there, the page offers no replay and says to run the branch again.

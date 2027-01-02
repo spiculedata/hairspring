@@ -56,6 +56,8 @@ pub struct GuestBug {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BugGroup {
+    /// A digest of what its trials have in common: [`crate::EarlierWays`] names the way by it.
+    pub way: String,
     pub trials: u64,
     pub first_seq: u64,
     /// The first seeds, as decimal strings, at most [`MAX_GROUP_SEEDS`].
@@ -129,6 +131,7 @@ pub(super) fn group(g: Group, failed: &[FailedTrial], run_again: Option<String>)
     let first = &failed[members[0]];
     let seeds = members.iter().take(MAX_GROUP_SEEDS);
     BugGroup {
+        way: super::signs::way_id(&g.way),
         trials: members.len() as u64,
         first_seq: first.seq,
         seeds: seeds.map(|i| failed[*i].seed.to_string()).collect(),

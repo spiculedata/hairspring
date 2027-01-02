@@ -4,6 +4,10 @@ import { Loading, LoadFailed } from '../components/Notices';
 import { outputLinePath, trialPath } from '../router';
 import { usePolling } from '../usePolling';
 import { waysApi, type RunWays, type Way, type WayLine } from './api';
+import type { EarlierWays } from './earlierApi';
+import { EarlierMark } from './EarlierMark';
+import { EarlierRuns } from './EarlierRuns';
+import { useEarlier } from './useEarlier';
 import './ways.css';
 import * as w from './waysWording';
 
@@ -25,7 +29,7 @@ function NewLine({ runId, line, of }: { runId: string; line: WayLine; of: number
   );
 }
 
-function WayItem({ runId, way, open }: { runId: string; way: Way; open: boolean }) {
+function WayItem({ runId, way, open, earlier }: { runId: string; way: Way; open: boolean; earlier?: EarlierWays }) {
   const [title, ...others] = way.guest.failed;
   const unnamed = way.failed_in_all - way.guest.failed.length;
   const trial = trialPath(runId, way.first_seq);
@@ -34,6 +38,7 @@ function WayItem({ runId, way, open }: { runId: string; way: Way; open: boolean 
       <h3>
         <Text text={title} />
       </h3>
+      {earlier !== undefined && <EarlierMark way={way.way} earlier={earlier} />}
       <p>{w.seedsOf(way)}</p>
       {way.guest.example !== title && (
         <p>
@@ -74,7 +79,7 @@ function WayItem({ runId, way, open }: { runId: string; way: Way; open: boolean 
 }
 
 /** Each way the run's trials failed, once, as a pure function of the answer. */
-export function WaysView({ runId, ways }: { runId: string; ways: RunWays }) {
+export function WaysView({ runId, ways, earlier }: { runId: string; ways: RunWays; earlier?: EarlierWays }) {
   if (ways.groups.length === 0) return null;
   return (
     <section aria-labelledby="ways-title">
@@ -91,11 +96,22 @@ export function WaysView({ runId, ways }: { runId: string; ways: RunWays }) {
       )}
       <ol className="ways">
         {ways.groups.map((g, i) => (
-          <WayItem key={`${g.first_seq}-${g.guest.failed[0]}`} runId={runId} way={g} open={i === 0} />
+          <WayItem key={`${g.first_seq}-${g.guest.failed[0]}`} runId={runId} way={g} open={i === 0} earlier={earlier} />
         ))}
       </ol>
       {ways.no_command !== null && <p className="muted">{ways.no_command}</p>}
     </section>
+  );
+}
+
+/** The ways with what the earlier runs say of them. It asks for that only once the ways are there: both take the server time. */
+function BesideEarlier({ runId, ways, live }: { runId: string; ways: RunWays; live: boolean }) {
+  const model = useEarlier(runId, live);
+  return (
+    <>
+      <WaysView runId={runId} ways={ways} earlier={model.marks} />
+      <EarlierRuns runId={runId} target={ways.target} model={model} />
+    </>
   );
 }
 
@@ -104,5 +120,5 @@ export function WaysOfFailing({ runId, live }: { runId: string; live: boolean })
   const { data, error, notFound, networkError } = usePolling(() => waysApi.ways(runId), REFRESH_MS, () => !live);
   if (notFound) return null;
   if (data === undefined) return error === undefined ? <Loading what="the ways of failing" /> : <LoadFailed what="the ways of failing" message={error} network={networkError} />;
-  return <WaysView runId={runId} ways={data} />;
+  return <BesideEarlier runId={runId} ways={data} live={live} />;
 }

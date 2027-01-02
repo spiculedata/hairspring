@@ -1,12 +1,15 @@
 //! Putting failures together while trials come in, over one run or several that follow each other.
 use super::again::Again;
 use super::output::{lines, may_have_held_any_line, whole_lines};
+use super::seeds::SeedRanges;
 use super::view::{group as view, names};
 use super::{BugGroup, BugLimits, OutputsRead};
 use crate::scan::{failing_indexes, Flow};
 use crate::{Result, Service};
 use hairspring_engine::output_record::{Gap, OutputRecord, STREAMS};
-use hairspring_engine::triage::{group, ways, FailedTrial, FailingLines, PassingLines, Printed};
+use hairspring_engine::triage::{
+    exits, group, ways, ExitPrinted, FailedTrial, FailingLines, PassingLines, Printed, Way,
+};
 use hairspring_props::TrialDigest;
 use hairspring_store::{TrialRecord, TrialVerdict};
 use std::collections::BTreeMap;
@@ -53,6 +56,21 @@ impl Reader {
     }
 }
 
+/// Whether a trial says how its seed ends. A pass whose events were lost, or never came, does not.
+pub(super) fn has_answer(verdict: TrialVerdict, degraded: bool, report_missing: bool) -> bool {
+    match verdict {
+        TrialVerdict::Violation => true,
+        TrialVerdict::Pass => !degraded && !report_missing,
+        _ => false,
+    }
+}
+
+/// Whether a property may have failed in a trial that says it passed, or failed for something else.
+pub(super) fn lost_report(verdict: TrialVerdict, degraded: bool, report_missing: bool) -> bool {
+    let judged = matches!(verdict, TrialVerdict::Pass | TrialVerdict::Violation);
+    judged && (degraded || report_missing)
+}
+
 /// Where the watch is in the run it follows.
 #[derive(Default)]
 struct Place {
@@ -77,6 +95,12 @@ pub struct BugWatch {
     properties: usize,
     no_answer: u64,
     cut: u64,
+    ran: SeedRanges,
+    answered: SeedRanges,
+    failed_seeds: SeedRanges,
+    /// Trials that gave an answer.
+    answers: u64,
+    reports_lost: bool,
     place: Place,
     /// How many of `failed` were looked at by [`BugWatch::new_ways`].
     looked_at: usize,
@@ -94,6 +118,11 @@ impl BugWatch {
             properties: 0,
             no_answer: 0,
             cut: 0,
+            ran: SeedRanges::default(),
+            answered: SeedRanges::default(),
+            failed_seeds: SeedRanges::default(),
+            answers: 0,
+            reports_lost: false,
             place: Place::default(),
             looked_at: 0,
         }
@@ -115,7 +144,13 @@ impl BugWatch {
         let end = svc.scan_trials(run_id, after, |t| {
             if t.verdict != TrialVerdict::Cut {
                 self.place.last_seed = self.place.last_seed.max(Some(t.seed));
+                self.ran.add(t.seed);
             }
+            if has_answer(t.verdict, t.degraded, t.report_missing) {
+                self.answered.add(t.seed);
+                self.answers += 1;
+            }
+            self.reports_lost |= lost_report(t.verdict, t.degraded, t.report_missing);
             match t.verdict {
                 TrialVerdict::Pass => self.add_passing(svc, t)?,
                 TrialVerdict::Violation => {
@@ -151,8 +186,11 @@ impl BugWatch {
     }
 
     fn add_failing(&mut self, svc: &Service, t: &TrialRecord) -> Result<()> {
+        self.failed_seeds.add(t.seed);
+        let mut output_cut = false;
         let printed = match self.failing.trial(svc, t)? {
             Some(record) => {
+                output_cut = record.gap.is_some() || may_have_held_any_line(&record);
                 let lines = whole_lines(&record, t.seq);
                 let lines = lines.iter().map(|(place, line)| (place.clone(), &**line));
                 Printed::Lines(self.printed.add_trial(lines))
@@ -165,6 +203,7 @@ impl BugWatch {
             properties: Vec::new(),
             reason: t.reason.clone(),
             printed,
+            output_cut,
         });
         Ok(())
     }
@@ -269,6 +308,32 @@ impl BugWatch {
             .filter(|w| w.members.iter().all(|i| *i >= from))
             .map(|w| (self.failed[w.members[0]].seed, names(&w).join("; ")))
             .collect()
+    }
+
+    /// Every way of failing so far, and the trials its members stand for.
+    pub(super) fn all_ways(&self) -> (Vec<Way>, &[FailedTrial]) {
+        (
+            ways(&self.failed, &self.printed, &self.passed),
+            &self.failed,
+        )
+    }
+
+    pub(super) fn exits(&self) -> BTreeMap<String, ExitPrinted> {
+        exits(&self.failed, &self.printed)
+    }
+
+    /// The seeds that ran, those of them that gave an answer, and those that failed.
+    pub(super) fn seeds(&self) -> [&SeedRanges; 3] {
+        [&self.ran, &self.answered, &self.failed_seeds]
+    }
+
+    pub(super) fn answers(&self) -> u64 {
+        self.answers
+    }
+
+    /// Whether some trial may have failed a property that nobody was told of.
+    pub(super) fn reports_lost(&self) -> bool {
+        self.reports_lost
     }
 
     /// How many ways of failing there are so far.

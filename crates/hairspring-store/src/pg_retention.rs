@@ -1,6 +1,8 @@
 //! Retention on PostgreSQL: the reads and deletes behind [`crate::retention`]. See that module for the rules. The
 //! statements are the SQLite ones, so both backends keep and delete the same things.
+use crate::pg_run_ways;
 use crate::retention::*;
+use crate::run_ways::TABLES;
 use crate::types::{Result, RunState};
 use postgres::fallible_iterator::FallibleIterator;
 use postgres::{Client, IsolationLevel, Transaction};
@@ -96,6 +98,7 @@ pub(crate) fn delete(
         tx.rollback()?;
         return Ok(report);
     }
+    pg_run_ways::sweep(c)?;
     while next < list.len() {
         let mut batch = RetentionReport::default();
         match apply_batch(c, &pass, &list, &mut next, &mut done, &mut batch) {
@@ -304,6 +307,12 @@ impl RetentionOps for Ops<'_, '_> {
                 return Err(tree_changed(tree));
             }
             self.remove("trees", "id=$1", tree)?;
+        }
+        // A role that may not use these leaves the rows, which nobody reads once the run is gone.
+        if pg_run_ways::usable(&mut *self.tx)? {
+            for (run, table) in runs.iter().flat_map(|r| TABLES.map(|t| (r, t))) {
+                self.remove(table, "run_id=$1", run)?;
+            }
         }
         for run in runs {
             for table in [
