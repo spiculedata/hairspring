@@ -14,6 +14,8 @@ export interface StartWithoutFaults {
   readonly target: string;
   readonly seed: number;
   readonly without_faults: true;
+  /** The target's own limits when it is left out. The server runs one trial in any case. */
+  readonly budget?: Budget;
 }
 
 /** The body of `POST /api/runs`. `budget`, when sent, replaces the target's budget whole. */

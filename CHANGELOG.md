@@ -8,6 +8,11 @@
 
 ### Added
 
+- The web UI has controls for what so far needed the HTTP API or the command line. A run's page shows what was asked for, and **Run again with these settings** opens the start
+  form filled in from it. The output search takes a seed and the number of lines around a match. The seed explorer filters degraded and perturbing trials. A replay
+  that was refused because the machine or its software changed can be run all the same, and is labelled so. An administrator can trust a worker, or stop trusting it, on the Workers page. See `docs/web-ui.md`.
+- Experimental, off by default: in the web UI, other seeds from a moment of a trial can be given their first seed and a time limit, and a target's page says whether its runs can start from
+  a moment and have faults, and if not, why. See `docs/web-ui.md`.
 - The web UI explains itself better to somebody new. Signing in says where a token comes from and when one was not accepted; an empty
   Overview starts with the browser; Targets says how one is added and shows kinds and limits in words; Start a run says what the target is and
   what a seed is for; Seed, Backend and Input id open their definition, and the Glossary has thirteen more words. A run that is still going no longer says that it

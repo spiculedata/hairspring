@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useRefusals } from '../abilities';
 import { api } from '../api';
 import { useReportMissing } from '../PageStatus';
@@ -6,7 +5,8 @@ import { Crumbs } from '../components/Crumbs';
 import { FailureConfirmation } from '../components/FailureConfirmation';
 import { Loading, LoadFailed, NotFound } from '../components/Notices';
 import { ReplayVerdict } from '../components/ReplayVerdict';
-import type { ReplayResult } from '../types';
+import { OtherMachineNote, ReplayAnyway } from '../replay/ReplayAnyway';
+import { useReplay } from '../replay/useReplay';
 import { Term } from '../glossary/Term';
 import { runPath } from '../router';
 import { usePolling } from '../usePolling';
@@ -26,8 +26,8 @@ function download(name: string, text: string) {
 
 export function FailurePage({ id }: { id: string }) {
   const detail = usePolling(() => api.failure(id), 3_600_000, () => true);
-  const [replay, setReplay] = useState<ReplayResult>();
-  const [replayError, setReplayError] = useState<string>();
+  const replaying = useReplay(detail.data?.bundle);
+  const { result: replay, error: replayError, machineChanged } = replaying;
   useReportMissing(detail.notFound);
   const refusals = useRefusals(detail.data?.record.target, detail.data?.bundle);
 
@@ -41,34 +41,33 @@ export function FailurePage({ id }: { id: string }) {
   // The dhyve backend stores a failing seed without steps.
   const hasSteps = record.shrunk_len > 0 || stepsToShow.length > 0;
 
-  const runReplay = async () => {
-    try {
-      setReplayError(undefined);
-      setReplay(await api.replay(bundle));
-    } catch (e) {
-      setReplayError(e instanceof Error ? e.message : String(e));
-    }
-  };
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: record.target, to: runPath(record.run_id) }, { label: 'Failure' }]} />
       <h1>{record.target}: {hasSteps ? 'shortest failing steps' : 'a stored failure'}</h1>
       <p>{record.message}</p>
       <div className="actions">
-        {refusals.replay === undefined && <button onClick={runReplay}>Replay</button>}
+        {refusals.replay === undefined && (
+          <button ref={replaying.button} aria-disabled={replaying.going !== undefined} onClick={() => void replaying.run()}>
+            {replaying.going === 'replay' ? 'Replaying…' : 'Replay'}
+          </button>
+        )}
         <button className="secondary" onClick={() => download(`${record.target}-${record.bundle_hash.slice(0, 8)}.hairspring`, bundle)}>
           Download bundle
         </button>
         <FailureActions record={record} bundle={bundle} />
       </div>
       {refusals.replay !== undefined && <p className="muted">{refusals.replay}</p>}
+      {replaying.going !== undefined && <p className="muted" role="status">The server is replaying the failure.</p>}
       {replayError && <p className="error" role="alert">{replayError}</p>}
+      {machineChanged !== undefined && <ReplayAnyway reason={machineChanged} pending={replaying.going === 'anyway'} onReplay={() => void replaying.runAnyway()} />}
       {replay && ranNothing && (
         <p role="status">
           Nothing was run: the bundle was recorded on another backend than this target's. This does not show the bug is fixed.
         </p>
       )}
       {replay && !ranNothing && <ReplayVerdict replay={replay} />}
+      {replay && !ranNothing && <OtherMachineNote replay={replay} />}
       {hasSteps && <FailureSteps steps={stepsToShow} />}
       <FailureConfirmation failureId={id} refusal={refusals.confirm} wallSecs={refusals.confirmWallSecs} />
       <Term term="bundle" heading={{ id: 'bundle-heading' }}>Bundle</Term>

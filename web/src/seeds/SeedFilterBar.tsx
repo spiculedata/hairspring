@@ -15,6 +15,7 @@ import {
   propertyModeLabel,
   START_AT_NOTE,
 } from '../wording';
+import { MarkFilters } from './MarkFilters';
 import { hasFilters, isFingerprint, propertyOf, VERDICT_FILTERS, withProperty, type PropertyMode, type SeedFilters } from './filters';
 
 const MODES: readonly PropertyMode[] = ['fails', 'hits', 'misses'];
@@ -140,6 +141,7 @@ export function SeedFilterBar(props: Props) {
             }}
           />
         </label>
+        <MarkFilters filters={filters} onChange={onChange} />
         {hasFilters(filters) && (
           <button
             className="secondary"

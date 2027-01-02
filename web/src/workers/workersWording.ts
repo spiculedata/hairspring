@@ -12,8 +12,6 @@ export const queueLine = (queued: number, running: number): string =>
 
 export const STATE_NOTE =
   'State is worked out when the page loads. Busy: the worker holds a job lease that has not ended. Idle: it holds none and the server heard from it within one lease length (two minutes by default). Not seen recently: it was last heard from longer ago than that.';
-export const TRUST_NOTE =
-  'Claims need trusted workers. Data from an untrusted worker is shown, labelled as unverified. An administrator sets trust through the API (POST /api/workers/{id}/trust); this page does not change it.';
 export const CAPS_NOTE = 'Capabilities are what the worker said about itself when it registered. The server does not check them.';
 
 export const HEADER_NAME = 'Name';

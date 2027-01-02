@@ -1,6 +1,7 @@
 /** Branches of a run: other seeds run from a chosen moment of one of its trials. The data and its checks; nothing is drawn or worded. */
 import { request, unreadableAnswer } from '../api';
 import type { Run } from '../types';
+import { readOptions, type OptionField, type OptionInput } from './branchOptions';
 
 export type PointAt = { readonly branches: number } | { readonly after_line: { readonly text: string; readonly occurrence: number } };
 
@@ -40,6 +41,7 @@ export interface StartBranchBody {
   readonly at: PointAt;
   readonly seeds: number;
   readonly first_seed?: string;
+  readonly wall_secs?: number;
 }
 
 /** The server's own limits. The form refuses past them. */
@@ -118,7 +120,7 @@ export function byTrial(points: readonly BranchPoint[]): TrialPoints[] {
   return [...trials].map(([key, held]) => ({ key, points: held }));
 }
 
-export interface BranchFormInput {
+export interface BranchFormInput extends OptionInput {
   readonly trial: string;
   readonly by: 'line' | 'count';
   readonly text: string;
@@ -127,7 +129,7 @@ export interface BranchFormInput {
   readonly seeds: string;
 }
 
-export type BranchField = 'trial' | 'text' | 'occurrence' | 'count' | 'seeds';
+export type BranchField = 'trial' | 'text' | 'occurrence' | 'count' | 'seeds' | OptionField;
 export type BranchErrors = Partial<Record<BranchField, string>>;
 export type BranchFormResult = { readonly ok: true; readonly body: StartBranchBody } | { readonly ok: false; readonly errors: BranchErrors };
 
@@ -159,9 +161,10 @@ export function buildStartBranch(input: BranchFormInput): BranchFormResult {
   const trial = whole(input.trial, 0);
   const seeds = whole(input.seeds, 1, MAX_BRANCH_SEEDS);
   const moment = buildMoment(input);
-  const errors: BranchErrors = { ...moment.errors };
+  const options = readOptions(input);
+  const errors: BranchErrors = { ...moment.errors, ...options.errors };
   if (trial === undefined) errors.trial = 'Give the number of a trial of this run; the first is 0';
   if (seeds === undefined) errors.seeds = 'Seeds must be between 1 and 1,000';
-  if (moment.at === undefined || trial === undefined || seeds === undefined) return { ok: false, errors };
-  return { ok: true, body: { trial, at: moment.at, seeds } };
+  if (moment.at === undefined || trial === undefined || seeds === undefined || options.body === undefined) return { ok: false, errors };
+  return { ok: true, body: { trial, at: moment.at, seeds, ...options.body } };
 }

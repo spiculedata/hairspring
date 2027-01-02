@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } fr
 import type { Access } from '../me';
 import { startErrorText } from '../startRun';
 import { buildStartBranch, type BranchErrors, type BranchField, type BranchFormInput, type StartBranchBody } from './branches';
+import { FIRST_SEED_HINT, FIRST_SEED_LABEL, NO_OPTIONS, SECONDS_HINT, SECONDS_LABEL } from './branchOptions';
 import * as w from './branchWording';
 import { holdInView } from './holdInView';
 
-const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1', count: '', seeds: '10' };
+const EMPTY: BranchFormInput = { trial: '', by: 'line', text: '', occurrence: '1', count: '', seeds: '10', ...NO_OPTIONS };
 
 interface Props {
   readonly start: (body: StartBranchBody) => Promise<unknown>;
@@ -35,7 +36,7 @@ export function StartBranchForm({ start, access, trial = '', broughtFor }: Props
     setMessage(undefined);
     setErrors(built.ok ? {} : built.errors);
     if (!built.ok) {
-      const fields: readonly BranchField[] = ['trial', 'text', 'occurrence', 'count', 'seeds'];
+      const fields: readonly BranchField[] = ['trial', 'text', 'occurrence', 'count', 'seeds', 'firstSeed', 'seconds'];
       const first = fields.find((f) => built.errors[f] !== undefined);
       form.current?.querySelector<HTMLInputElement>(`input[name="${first}"]`)?.focus();
       return;
@@ -107,6 +108,8 @@ export function StartBranchForm({ start, access, trial = '', broughtFor }: Props
         field('count', w.COUNT_LABEL, true, w.COUNT_HINT)
       )}
       {field('seeds', w.SEEDS_LABEL)}
+      {field('firstSeed', FIRST_SEED_LABEL, true, FIRST_SEED_HINT)}
+      {field('seconds', SECONDS_LABEL, true, SECONDS_HINT)}
       <p className="start-explain muted">{w.PROGRAM_SEED_NOTE}</p>
       <div className="row">
         <button type="submit" disabled={pending || !access.canStart} aria-describedby={access.note === undefined ? undefined : `${id}-access`}>

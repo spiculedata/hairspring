@@ -11,6 +11,8 @@ export class ApiError extends Error {
     message: string,
     /** How long the server asked callers to wait (429 Retry-After), in milliseconds. */
     public retryAfterMs?: number,
+    /** The server's fixed name for this error, when it has one. */
+    public code?: string,
   ) {
     super(message);
   }
@@ -108,13 +110,15 @@ function headers(json: boolean): Record<string, string> {
 async function failure(res: Response): Promise<ApiError> {
   if (res.status === 401) unauthorizedListeners.forEach((fn) => fn());
   let message = res.statusText || `HTTP ${res.status}`;
+  let code: string | undefined;
   try {
     const body = await res.json();
     if (typeof body?.error === 'string') message = body.error;
+    if (typeof body?.code === 'string') code = body.code;
   } catch {
     // Non-JSON error body: keep the status text.
   }
-  return new ApiError(res.status, message, parseRetryAfter(res.headers.get('Retry-After'), Date.now()));
+  return new ApiError(res.status, message, parseRetryAfter(res.headers.get('Retry-After'), Date.now()), code);
 }
 
 /** How long the role lookup may take before the UI treats it as unavailable and lets the server decide. */
