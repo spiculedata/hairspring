@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SQL: Sql = Sql { postgres: true };
 
-/// Whether both tables are there and this role may read and write them. Asked of the system catalogs, which show a table
+/// Whether the tables are there and this role may read and write them. Asked of the system catalogs, which show a table
 /// whatever the role may do with it.
 pub(crate) fn usable<C: GenericClient>(c: &mut C) -> Result<bool> {
     let may = ["SELECT", "INSERT", "DELETE"]
@@ -28,10 +28,19 @@ pub(crate) fn create<C: GenericClient>(c: &mut C) -> Result<()> {
                has_schema_privilege(current_user, current_schema(), 'CREATE') AND EXISTS (SELECT 1 FROM pg_class c \
                  JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() \
                  AND c.relname = 'runs' AND pg_has_role(current_user, c.relowner, 'USAGE'))";
-    let row = c.query_one(sql, &[&&TABLES[..]])?;
-    let (there, may_create): (i64, bool) = (row.get(0), row.get(1));
-    if there == 0 && may_create {
-        c.batch_execute(&create_sql("BIGINT"))?;
+    // Each pair by itself: a build that had the first only may have made it as another role, whose index cannot be made again.
+    for (tables, make) in [
+        (["run_ways", "run_way_signs"], create_sql("BIGINT")),
+        (
+            ["run_problems", "run_problem_failures"],
+            crate::problems::create_sql("BIGINT"),
+        ),
+    ] {
+        let row = c.query_one(sql, &[&&tables[..]])?;
+        let (there, may_create): (i64, bool) = (row.get(0), row.get(1));
+        if there < tables.len() as i64 && may_create {
+            c.batch_execute(&make)?;
+        }
     }
     Ok(())
 }
@@ -91,6 +100,7 @@ pub(crate) fn put(c: &mut postgres::Client, new: &NewRunWays) -> Result<bool> {
         "INSERT INTO run_way_signs(run_id,sign,target,created_at) SELECT $1, s, $2, $3 FROM UNNEST($4::TEXT[]) AS s",
         &[&new.run_id, &target, &created_at, &signs],
     )?;
+    crate::pg_problems::insert(&mut tx, new, &target, created_at)?;
     tx.commit()?;
     Ok(true)
 }

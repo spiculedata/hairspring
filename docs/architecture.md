@@ -1003,21 +1003,23 @@ unescaped.
 ## Ways of failing by run
 
 Experimental, not covered by the support matrix, no results published. `GET /api/runs/{id}/bugs/earlier` needs to know of every earlier run of a target how it
-failed, and working that out reads its trials and output. So what it finds for a finished run is kept in two tables:
+failed, and working that out reads its trials and output. `GET /api/problems` needs the same of the runs of all targets. So what is found for a finished run is kept in four tables:
 
 - `run_ways` has one row for a run: the version of the rules it was worked out by, whether everything of the run was there to look at, and a JSON summary (its
   largest ways of failing, and its seeds as ranges).
 - `run_way_signs` has one row for each thing that failed, as a digest, with the run, its target and when it was created, and an index to look up the first run with a given digest.
+- `run_problems` has one row for each thing that failed in a run that did not pass, at most 200: its digest, its text, the number of trials and the first of them. One more row, without a digest, says how many were left out.
+- `run_problem_failures` names the stored failures of each.
 
 They are made when a store is opened, if they are missing. They are outside the schema versions, as the table of experiments is: raising the version would make an older release refuse the
 database, for a cache. So a database keeps its version, an older release opens it and ignores them, and nothing that is stored changes. Everything in them can be worked out
 again from the stored trials. Text in the summary comes from the program under test and is served only under `guest`. A `GET` with the `read` role
 writes them, as a cache. When the rules change, their version is raised, older rows are not read and the run is looked at again.
 
-- *Rights.* On PostgreSQL only a role that owns the other tables (and may create tables) makes them. Another role opens the store all the same. It needs `SELECT`, `INSERT` and `DELETE` on both, granted by
-  the owner. Without, nothing is kept: each request looks at the newest earlier runs again, counts the rest as not looked at, and says that asking again does not help (`goes_on` false). The server says so once on
+- *Rights.* On PostgreSQL only a role that owns the other tables (and may create tables) makes them. Another role opens the store all the same. It needs `SELECT`, `INSERT` and `DELETE` on all four, granted by
+  the owner. Without, nothing is kept: each request looks at the newest earlier runs again, counts the rest as not looked at, and says that asking again does not help (`goes_on` false), and the list of problems is empty with `can_keep` false. The server says so once on
   standard error.
-- *Removal.* `hairspring gc` removes both with the run. The `gc` of an older release does not know them and leaves the rows of the runs it removes, with the text in their summaries. Nobody reads them, because every read goes through
+- *Removal.* `hairspring gc` removes the rows of all four with the run. The `gc` of an older release does not know them and leaves the rows of the runs it removes, with the text in them. Nobody reads them, because every read goes through
   `runs`, and the next `gc` of this release that applies its changes removes them.
 
 One request begins with no further earlier run after two seconds, reads at most five seconds of one, and looks at no more than 500; the next one goes on. The run itself and the one compared with have up to ten seconds each

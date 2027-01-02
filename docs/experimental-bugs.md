@@ -165,6 +165,38 @@ where the server's role may not write the summaries, each request looks at the n
 [the tables](architecture.md#ways-of-failing-by-run). Nothing else that is stored changes, and runs of earlier versions are looked at in the same way. While a run goes on, a way that has just come up can be without a mark for up to half a minute.
 The requests share the places of `/bugs` and of the output search: 429 when none is free.
 
+## Problems: each thing that failed, over all runs
+
+The **Failures** page and `GET /api/problems` (role `read`) list what failed in the finished runs of all targets, or of one (`?target=NAME`), each thing once for each target. One row, a *problem*, is
+one property by its id, or one failure without a named property by the text of its reason apart from numbers and ids (without the seed and the count of reruns that the Hermit backend writes round it), as in [what makes two failures the same](#what-makes-two-failures-the-same). A Hermit failure's message keeps only the first 150 characters of the reason, so a longer one that no stored trial shows can get a row of its own.
+
+**One row is not proof of one bug.** Two bugs can fail in the same way, and one bug in two ways. And unlike a way of `/bugs`, which is everything that failed together in a trial, a problem is one
+thing: **a trial in which several things failed counts in the row of each**, so the trials of all rows together can be more than the trials that failed.
+
+Each row has
+
+- `runs` and `trials`: the runs in which it was seen, and the stored trials that show it. `runs_without_trials` counts the runs with a stored failure of it and no stored trial of it that was read; they add nothing to `trials`.
+  `runs_from_branch` counts the runs that started from a point of another run's trial;
+- `first_seen` and `last_seen`: the oldest and the newest stored run with it, by when they were created. `hairspring gc` removes runs, so an older one may have had it;
+- `best_state`: the highest state on the [confirmation ladder](web-ui.md#5-what-the-confirmation-ladder-means) that a stored failure with it reached, or `null` when no failure of it is stored. The stored failure of a trial in which several things failed gives its state to the row of each. A failure that nobody checked is a candidate, and stands above one that was
+  checked and is not reproducible or whose control failed. At most 100 checked failures of a problem are read for it, the newest; `states_cut` is true when there are more;
+- `told_apart`: false when only an exit status is known. Trials that failed for different reasons can then be in the same row;
+- `guest.failed`: what failed, which is text of the program under test.
+
+The problem seen last comes first. `limit` (default 50, at most 100) and `cursor` work as on the [other lists](api.md#paging-and-filters). `GET /api/problems/{problem}?target=NAME` lists the runs that have it, the newest first, each with its number of trials, the
+first trial that shows it (`first_seq`), its stored failures with their states, and the trial it started from, if any (`branch`).
+
+What may be missing is in `looked_at`. Of the finished runs that did not pass (`runs`), it counts those nobody looked at yet (`not_looked_at`), those of which something is missing (`in_part`: trials that were lost or not stored, or too much to read in time) and those
+with more problems than are kept (`with_more`: 200 of one run, those with the most trials). A run that is still going on, and a run that passed, is in none of these numbers.
+
+Runs are looked at once, when the list is first asked for after they end: no further one is begun after two seconds, at most 500 in one request, and the page asks again while `goes_on` is true. What was seen is kept in
+[tables of the results database](architecture.md#ways-of-failing-by-run). Where the server may not write them, `can_keep` is false and the list is empty whatever the runs did; the page says so. Runs of earlier versions are looked at in the same way.
+Both endpoints share the places of `/bugs` and of the output search: 429 when none is free.
+
+Every request for the list adds up all rows kept for the target, or for all targets. With 500 failed runs of 20 problems each that took about 0.1 seconds in an unoptimised build; with a hundred times as many it would take seconds, by estimate.
+
+Every stored failure by itself, with the filters for run, property and state, is under **Stored failures** on the same page (`/failures?view=records`), and as before in `GET /api/failures`.
+
 ## The properties of a target over its runs
 
 A target's page and `GET /api/targets/{name}/history` (role `read`) show the target's 12 newest finished runs, among its newest 50, with the status and rate of each property in

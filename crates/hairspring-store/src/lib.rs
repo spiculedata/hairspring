@@ -32,6 +32,8 @@ mod pg_listing;
 #[cfg(feature = "postgres")]
 mod pg_output_rows;
 #[cfg(feature = "postgres")]
+mod pg_problems;
+#[cfg(feature = "postgres")]
 mod pg_retention;
 #[cfg(feature = "postgres")]
 mod pg_run_end;
@@ -47,6 +49,7 @@ mod pg_search;
 mod pg_tree_query;
 #[cfg(feature = "postgres")]
 mod pg_trials;
+mod problems;
 mod reporters;
 mod retention;
 mod run_inputs;
@@ -64,6 +67,7 @@ mod sqlite_jobs;
 mod sqlite_lineage;
 mod sqlite_listing;
 mod sqlite_output_rows;
+mod sqlite_problems;
 mod sqlite_process;
 mod sqlite_read_pool;
 mod sqlite_retention;
@@ -89,6 +93,7 @@ pub use listing::{FailureFilter, RunFilter, FAILURE_PROPERTY_RUNS};
 pub use pg::PgStore;
 #[cfg(feature = "postgres")]
 pub use pg_downgrade::downgrade_postgres;
+pub use problems::{ProblemCount, ProblemRow, ProblemRun, RunProblem};
 pub use retention::{KeptReason, RetentionCandidate, RetentionLock, RetentionReport};
 pub use run_inputs::{
     NewRunInputs, RunInputsOutcome, RunInputsRecord, RunInputsRejection, MAX_RUN_INPUTS_JSON_BYTES,
@@ -254,6 +259,10 @@ pub trait Store: Send + Sync {
         &self,
         failure_ids: &[&str],
     ) -> Result<BTreeMap<String, Vec<CheckRecord>>>;
+
+    /// What each of these runs was asked for (`config_json`), one query for each [`CHECK_READ_BATCH`] runs. A run that is not
+    /// there has no entry.
+    fn configs_of_runs(&self, run_ids: &[&str]) -> Result<BTreeMap<String, String>>;
 
     // job queue
     fn enqueue_job(&self, run_id: &str, kind: &str, payload_json: &str, now: i64) -> Result<Job>;
@@ -473,6 +482,44 @@ pub trait Store: Send + Sync {
         rules: u32,
         signs: &[String],
     ) -> Result<BTreeMap<String, RunPlace>>;
+
+    // the problems of a target over its runs (experimental; see `problems.rs`)
+    /// A page of the problems of a target, or of all, those seen last first. Only of runs whose ways are kept by these rules.
+    fn list_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRow>>;
+    /// The runs that have a problem, newest first.
+    fn problem_runs(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRun>>;
+    /// The stored failures of a problem that have checks, those of the newest runs first.
+    fn checked_failures_of_problem(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<String>>;
+    /// The finished runs that did not pass and have nothing kept by these rules, newest first, and after them those that time
+    /// ran out for.
+    fn runs_without_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>>;
+    /// What is kept of one run for the list of problems, and how many more it had.
+    fn run_problems(&self, run_id: &str, rules: u32) -> Result<(Vec<RunProblem>, u64)>;
+    fn count_problem_runs(&self, target: Option<&str>, rules: u32) -> Result<ProblemCount>;
 
     // experiments (experimental; see `experiments.rs`)
     /// Records that an experiment is about to start. It must not start when this fails.

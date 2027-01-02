@@ -49,8 +49,10 @@ mod workers_view;
 
 pub use bugs::{
     Again, Alike, BugGroup, BugLimits, BugLine, BugWatch, EarlierGuest, EarlierLimits,
-    EarlierRunView, EarlierRuns, EarlierWays, FirstRun, GuestBug, NotSeen, NotSeenGuest,
-    OutputsRead, RunBugs, WayMark, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS, NOT_EARLIER,
+    EarlierRunView, EarlierRuns, EarlierWays, ExampleFailure, FirstRun, GuestBug, NotSeen,
+    NotSeenGuest, OutputsRead, Problem, ProblemExample, ProblemExamples, ProblemGuest, ProblemPage,
+    ProblemQuery, ProblemRuns, RunBugs, SeenIn, WayMark, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS,
+    NOT_EARLIER,
 };
 pub use claim_view::ClaimView;
 pub use completion::{completion_of, RunCompletion};
@@ -209,6 +211,7 @@ fn summary(f: &FailureRecord) -> FailureSummary {
         created_at: f.created_at,
         seed: None,
         finding: None,
+        branch: None,
     }
 }
 

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The version of the rules for what makes two failures the same, here and in `hairspring_engine::triage`. Raise it when they
 /// change: what was kept by other rules is then worked out again.
-pub(super) const RULES: u32 = 1;
+pub(super) const RULES: u32 = 2;
 
 /// Why nobody knows of a property where a report was lost.
 pub(super) const REPORTS_MISSING: &str = "reports_missing";
@@ -26,6 +26,21 @@ fn digest(kind: &str, text: &str) -> String {
 /// Some trial ended with this exit status.
 fn any_exit(reason: &str) -> String {
     digest("any exit", reason)
+}
+
+/// Whether the text can be one of these digests.
+pub(super) fn is_digest(text: &str) -> bool {
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    text.len() == DIGEST_CHARS && text.bytes().all(hex)
+}
+
+/// What a sign is known by in the list of problems, and whether all that have it failed alike. Everything that only ended with
+/// one exit status is together.
+pub(super) fn problem_of(sign: &Sign) -> (String, bool) {
+    match KeptSign::of(sign).same {
+        Some(same) => (same, true),
+        None => (any_exit(sign.exit().unwrap_or_default()), false),
+    }
 }
 
 /// Some trial ended with this exit status and not all of its output was read.

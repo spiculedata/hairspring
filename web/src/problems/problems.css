@@ -1,0 +1,25 @@
+/* The list of problems, and the links between the two lists of the Failures page. They are links and not tabs: each has an
+   address of its own. They look like the tabs of a run (components/tabs.css). */
+.page-views { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0 .75rem; border-bottom: 1px solid var(--border); }
+.page-views a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: .4rem .9rem;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.page-views a:hover { background: var(--surface-2); color: var(--text); }
+.page-views a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.page-views a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.problems td button { margin-top: .5rem; }
+.problems td button::before { content: '▸' / ''; display: inline-block; width: 1.1em; color: var(--accent); }
+.problems td button[aria-expanded="true"]::before { content: '▾' / ''; }
+.problem-runs { margin: 0; padding: 0; list-style: none; }
+.problem-runs li { padding: .5rem 0 .5rem .9rem; border-left: 3px solid var(--border-strong); margin-bottom: .75rem; }
+.problem-runs p { margin: .25rem 0; }
+/* On a phone the table is wider than the window; the runs of an opened row stay within it. */
+@media (max-width: 40rem) { .problem-runs { max-width: calc(100vw - 4rem); } }

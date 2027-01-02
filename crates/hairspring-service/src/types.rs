@@ -147,6 +147,17 @@ pub struct FailureSummary {
     /// failures across runs, and absent from a summary stored before checks existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding: Option<crate::FindingSummary>,
+    /// The trial that the failure's run was started from, for a run from a point of a trial. Only in lists of failures
+    /// across runs; absent for an ordinary run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchOrigin>,
+}
+
+/// The trial a run started from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchOrigin {
+    pub run_id: String,
+    pub trial: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

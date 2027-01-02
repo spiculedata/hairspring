@@ -112,6 +112,8 @@ export interface FailureSummary {
   /** The seed its bundle runs, as a string. Present on the failures of `GET /api/runs/{id}` where the bundle can be read. */
   seed?: string;
   finding?: FindingSummary;
+  /** The trial its run started from, for a run from a point of a trial. Only in `GET /api/failures`. */
+  branch?: { run_id: string; trial: number };
 }
 
 export type CheckKind = 'same_seed_rerun' | 'bundle_replay' | 'fixed_control' | 'strict_verify';

@@ -9,6 +9,7 @@
 //!
 //! `tries` is how often time ran out for a run, and 0 once a look got to its end. After [`MAX_TRIES`] it is left as it is. The
 //! looks made for other runs have less time, so they leave the last try to somebody who asks for the run itself.
+use crate::problems::RunProblem;
 use crate::types::RunState;
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ pub struct KeptRunWays {
 }
 
 /// The ways of one run. `signs` are short digests that say what its trials failed with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewRunWays {
     pub run_id: String,
     pub rules: u32,
@@ -38,6 +39,12 @@ pub struct NewRunWays {
     pub out_of_time: bool,
     pub summary_json: String,
     pub signs: BTreeSet<String>,
+    /// What it failed with, for the list of a target's problems.
+    pub problems: Vec<RunProblem>,
+    /// Problems of the run that are not in `problems`, because there were too many.
+    pub problems_left_out: u64,
+    /// The run started from a point of another run's trial.
+    pub from_branch: bool,
 }
 
 /// A finished run of the same target that was created before another.
@@ -77,7 +84,7 @@ pub(crate) struct Anchor {
     pub order: i64,
 }
 
-/// The statements that make the tables. `int` is the backend's type for 64 bits.
+/// The statements that make the first two tables. `int` is the backend's type for 64 bits.
 pub(crate) fn create_sql(int: &str) -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS run_ways (
@@ -101,7 +108,12 @@ pub(crate) fn tries_now(new: &NewRunWays, before: Option<i64>) -> Option<i64> {
 }
 
 /// The tables above, in the order in which their rows are removed.
-pub(crate) const TABLES: [&str; 2] = ["run_way_signs", "run_ways"];
+pub(crate) const TABLES: [&str; 4] = [
+    "run_way_signs",
+    "run_problem_failures",
+    "run_problems",
+    "run_ways",
+];
 
 /// The SQL of the reads, written once. Placeholders are `?1` and the order of storing is `rowid`, as on SQLite.
 pub(crate) struct Sql {
@@ -109,7 +121,7 @@ pub(crate) struct Sql {
 }
 
 impl Sql {
-    fn text(&self, sqlite: String) -> String {
+    pub(crate) fn text(&self, sqlite: String) -> String {
         match self.postgres {
             true => sqlite.replace('?', "$").replace("rowid", "seq"),
             false => sqlite,

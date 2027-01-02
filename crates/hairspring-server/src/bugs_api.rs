@@ -11,7 +11,8 @@ use axum::http::HeaderMap;
 use axum::Json;
 use hairspring_mcp::validate;
 use hairspring_service::{
-    BugLimits, EarlierLimits, EarlierWays, Role, RunBugs, ServiceError, TargetHistory, NOT_EARLIER,
+    BugLimits, EarlierLimits, EarlierWays, ProblemExamples, ProblemPage, ProblemQuery, Role,
+    RunBugs, ServiceError, TargetHistory, NOT_EARLIER,
 };
 use std::net::SocketAddr;
 
@@ -70,4 +71,56 @@ pub async fn history(
     })
     .await?;
     Ok(Json(found))
+}
+
+fn limit(p: &Params) -> Result<Option<u32>, ApiError> {
+    let bad = |_| ServiceError::InvalidRequest("`limit` is not valid".into());
+    Ok(param(p, "limit")
+        .map(|v| v.parse())
+        .transpose()
+        .map_err(bad)?)
+}
+
+/// What failed in the runs of all targets, or of the one named. A request for the first page looks at stored trials of runs that
+/// nobody has looked at, as [`earlier`] does.
+pub async fn problems(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    caller: Caller,
+    headers: HeaderMap,
+    ApiQuery(p): ApiQuery<Params>,
+) -> Result<Json<ProblemPage>, ApiError> {
+    caller.need(Role::Read)?;
+    let query = ProblemQuery {
+        target: param(&p, "target"),
+        cursor: param(&p, "cursor"),
+        limit: limit(&p)?,
+    };
+    let key = caller_key(&s, peer, &headers, &caller);
+    let slots = s.output_searches.clone();
+    let page = in_slot(&slots, key, move || {
+        s.svc.problem_page(&query, EarlierLimits::default())
+    });
+    Ok(Json(page.await?))
+}
+
+/// The runs of the target that have one of them.
+pub async fn problem(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    caller: Caller,
+    headers: HeaderMap,
+    Path(problem): Path<String>,
+    ApiQuery(p): ApiQuery<Params>,
+) -> Result<Json<ProblemExamples>, ApiError> {
+    caller.need(Role::Read)?;
+    let (target, cursor) = (param(&p, "target").unwrap_or_default(), param(&p, "cursor"));
+    let limit = limit(&p)?;
+    let key = caller_key(&s, peer, &headers, &caller);
+    let slots = s.output_searches.clone();
+    let found = in_slot(&slots, key, move || {
+        s.svc
+            .problem_examples(&target, &problem, cursor.as_deref(), limit)
+    });
+    found.await?.map(Json).ok_or_else(ApiError::not_found)
 }

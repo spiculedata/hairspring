@@ -101,11 +101,11 @@ pub struct RunBugs {
 }
 
 /// A guest's text as one printable line of bounded length.
-fn shown(text: &str) -> String {
+pub(super) fn shown(text: &str) -> String {
     printable(text).chars().take(MAX_LINE_CHARS).collect()
 }
 
-fn sign_text(sign: &Sign) -> String {
+pub(super) fn sign_text(sign: &Sign) -> String {
     match sign {
         Sign::Property(id) => format!("property {}", shown(id)),
         Sign::Reason(reason) => shown(reason),

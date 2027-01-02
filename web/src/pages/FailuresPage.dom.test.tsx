@@ -20,10 +20,10 @@ const many = (from: number, n: number): FailureSummary[] => Array.from({ length:
 const urls = (fetchMock: ReturnType<typeof vi.fn>): string[] => fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
 const RUN = 'run_0123456789abcdef';
 
-describe('FailuresPage', () => {
+describe('FailuresPage, the stored failures', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-    window.history.replaceState({}, '', '/failures');
+    window.history.replaceState({}, '', '/failures?view=records');
   });
   afterEach(() => {
     cleanup();
@@ -185,7 +185,7 @@ describe('FailuresPage', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     await waitFor(() => expect(urls(fetchMock)).toContain('/api/failures?limit=50'));
-    expect(window.location.search).toBe('');
+    expect(window.location.search).toBe('?view=records');
   });
 
   it('shows what a refused value looks like to the reader, from the server, when a request is refused', async () => {
@@ -195,7 +195,7 @@ describe('FailuresPage', () => {
   });
 
   describe.each([
-    ['with no state filter', '/failures', 4],
+    ['with no state filter', '/failures?view=records', 4],
     ['with a state filter', '/failures?status=confirmed', 3],
   ])('a failure pushed off the newest page by a newer one, %s', (_name, address, expectedRows) => {
     it('is kept only when no filter can have taken it out of the list', async () => {

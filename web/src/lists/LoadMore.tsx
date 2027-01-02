@@ -5,7 +5,7 @@ import { allShown, LIST_DEPTH_REACHED, LOADING_MORE, loadMoreFailed, shownAnnoun
 interface Props {
   /** The label of the button, which says what is shown so far. */
   readonly label: string;
-  readonly what: 'runs' | 'failures';
+  readonly what: 'runs' | 'failures' | 'problems';
   readonly shown: number;
   /** An older page exists. Without one, nothing is drawn but the live note. */
   readonly hasMore: boolean;

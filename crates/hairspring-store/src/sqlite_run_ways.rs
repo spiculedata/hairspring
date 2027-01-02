@@ -9,7 +9,8 @@ const SQL: Sql = Sql { postgres: false };
 
 /// Makes the tables when they are missing. Called when a store is opened, after its schema was brought up to date.
 pub(crate) fn create(c: &Connection) -> Result<()> {
-    Ok(c.execute_batch(&create_sql("INTEGER"))?)
+    c.execute_batch(&create_sql("INTEGER"))?;
+    Ok(c.execute_batch(&crate::problems::create_sql("INTEGER"))?)
 }
 
 fn place(r: &Row<'_>) -> rusqlite::Result<RunPlace> {
@@ -70,6 +71,7 @@ pub(crate) fn put(c: &mut Connection, new: &NewRunWays) -> Result<bool> {
             insert.execute(params![new.run_id, sign, target, created_at])?;
         }
     }
+    crate::sqlite_problems::insert(&tx, new, &target, created_at)?;
     tx.commit()?;
     Ok(true)
 }

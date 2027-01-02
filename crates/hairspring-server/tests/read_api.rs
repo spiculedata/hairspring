@@ -184,6 +184,7 @@ fn every_read_endpoint_needs_a_token_and_the_read_role_is_enough() {
         format!("/api/runs/{run}/bugs"),
         format!("/api/runs/{run}/bugs/earlier"),
         "/api/targets/lock-lease/history".to_string(),
+        "/api/problems".to_string(),
         format!("/api/runs/{run}/output/search?q=red"),
         format!("/api/runs/{run}/output/seeds?q=red"),
     ] {
@@ -331,6 +332,7 @@ fn guest_text_is_under_a_guest_object_on_every_endpoint() {
         format!("/api/runs/{run}/bugs"),
         format!("/api/runs/{run}/bugs/earlier"),
         "/api/targets/lock-lease/history".to_string(),
+        "/api/problems".to_string(),
     ] {
         let r = get(server.addr(), Some(READ), &path);
         assert_eq!(r.status, 200, "{path}");
@@ -713,4 +715,53 @@ fn a_run_is_set_beside_the_earlier_ones_of_its_target_and_another_one_is_refused
         serde_json::json!([])
     );
     assert_eq!(of("/api/targets/%00/history").status, 400);
+}
+
+#[test]
+fn what_failed_in_the_runs_of_a_target_is_listed_once_and_opens_its_runs() {
+    let (server, run) = boot();
+    let of = |path: &str| get(server.addr(), Some(READ), path);
+    let list = of("/api/problems?target=lock-lease").json();
+    assert_eq!(list["can_keep"], true);
+    assert_eq!(list["looked_at"]["not_looked_at"], 0);
+    let p = &list["problems"][0];
+    assert_eq!(
+        (&p["target"], &p["runs"], &p["trials"]),
+        (&"lock-lease".into(), &1.into(), &1.into())
+    );
+    assert_eq!(p["first_seen"]["run_id"], run.as_str());
+    let problem = format!("/api/problems/{}", p["problem"].as_str().unwrap());
+    let examples = of(&format!("{problem}?target=lock-lease"));
+    assert_eq!(examples.status, 200);
+    assert_eq!(examples.json()["runs"][0]["run_id"], run.as_str());
+    assert_eq!(examples.json()["runs"][0]["first_seq"], 1);
+    assert_eq!(
+        of("/api/problems?target=none").json()["problems"],
+        serde_json::json!([])
+    );
+
+    let addr = server.addr();
+    assert_eq!(get(addr, None, &format!("{problem}?target=x")).status, 401);
+    for none in [
+        format!("{problem}?target=none"),
+        "/api/problems/nope?target=lock-lease".to_string(),
+        "/api/problems/%00?target=lock-lease".to_string(),
+        format!("/api/problems/{}?target=lock-lease", "0".repeat(32)),
+    ] {
+        assert_eq!(of(&none).status, 404, "{none}");
+    }
+    for bad in [
+        "/api/problems?target=".to_string(),
+        "/api/problems?target=%00".to_string(),
+        "/api/problems?target=%3Cscript%3E%0A".to_string(),
+        "/api/problems?cursor=zzz".to_string(),
+        "/api/problems?cursor=100001".to_string(),
+        "/api/problems?limit=zzz".to_string(),
+        problem.clone(),
+        format!("{problem}?target=lock-lease&cursor=-1"),
+    ] {
+        let r = of(&bad);
+        assert_eq!(r.status, 400, "{bad}");
+        assert!(!r.body.contains("script") && !r.body.contains("zzz"));
+    }
 }

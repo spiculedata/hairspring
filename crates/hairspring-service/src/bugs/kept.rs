@@ -1,5 +1,7 @@
 //! What is kept of a run's ways of failing for the runs after it: worked out when somebody first asks, and only once for a run
 //! that has ended, because none of the rows behind it can change then.
+use super::alike::is_branch;
+use super::run_problems::RunProblems;
 use super::seeds::SeedRanges;
 use super::signs::{all_signs, way_id, KeptSign, RULES};
 use super::view::names;
@@ -57,6 +59,8 @@ pub(super) struct KeptWays {
 pub(super) struct Looked {
     pub ways: KeptWays,
     pub signs: BTreeSet<String>,
+    /// For the list of problems. Empty when it was kept before.
+    pub problems: RunProblems,
     /// The store has it, or would if the run had ended.
     pub kept: bool,
     /// The store had a look at it that ran out of time, and counts it among the incomplete ones.
@@ -68,7 +72,8 @@ static NO_RIGHTS_SAID: AtomicBool = AtomicBool::new(false);
 static NOT_KEPT_SAID: AtomicBool = AtomicBool::new(false);
 
 const NO_RIGHTS: &str = "how earlier runs failed cannot be kept in this database, so only the newest are looked at for each \
-    request; the PostgreSQL role needs SELECT, INSERT and DELETE on run_ways and run_way_signs";
+    request; the PostgreSQL role needs SELECT, INSERT and DELETE on run_ways, \
+    run_way_signs, run_problems and run_problem_failures";
 
 fn say_once(said: &AtomicBool, text: &str) {
     if !said.swap(true, Ordering::Relaxed) {
@@ -117,6 +122,8 @@ impl Service {
         if looked.ways.out_of_time && before.trials >= looked.ways.trials {
             // The older one saw as much. It is kept once more, which counts this try.
             looked = self.with_signs(run, before)?;
+            let (kept, left_out) = self.store.run_problems(&run.id, RULES)?;
+            looked.problems = RunProblems { kept, left_out };
         }
         looked.had_row = true;
         looked.kept = self.keep(run, &looked);
@@ -135,6 +142,7 @@ impl Service {
         Ok(Looked {
             ways,
             signs: self.store.run_way_signs(&run.id, RULES)?,
+            problems: RunProblems::default(),
             kept: true,
             had_row: false,
         })
@@ -154,6 +162,9 @@ impl Service {
             out_of_time: looked.ways.out_of_time,
             summary_json,
             signs: looked.signs.clone(),
+            problems: looked.problems.kept.clone(),
+            problems_left_out: looked.problems.left_out,
+            from_branch: is_branch(&run.config_json),
         };
         if let Ok(false) = self.store.keeps_run_ways() {
             say_once(&NO_RIGHTS_SAID, NO_RIGHTS);
@@ -199,6 +210,7 @@ impl Service {
             && signs.len() <= MAX_RUN_SIGNS
             && !self.lost_something(run, watch.failing().trials)?;
         Ok(Looked {
+            problems: self.problems_of(run, &ways, failed)?,
             ways: KeptWays {
                 trials: watch.trials(),
                 no_answer: watch.trials() - watch.answers(),
@@ -243,6 +255,7 @@ impl Service {
         ways.whole = end.exhausted && !self.lost_something(run, 0)?;
         let signs = all_signs(&[], &BTreeMap::new(), ways.reports_lost);
         Ok(Looked {
+            problems: self.problems_of(run, &[], &[])?,
             ways,
             signs,
             kept: true,

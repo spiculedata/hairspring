@@ -3,20 +3,23 @@ import { FailuresTable } from '../components/FailuresTable';
 import { Link } from '../components/Layout';
 import { Loading, LoadFailed } from '../components/Notices';
 import { UpdatedAt } from '../components/UpdatedAt';
-import { FailureFilterBar } from '../lists/FilterBars';
-import { failureFiltersFromSearch, failureFiltersToSearch, hasFailureFilters, type FailureFilters } from '../lists/filters';
+import { FailureFilterBar, ProblemFilterBar } from '../lists/FilterBars';
+import { failureFiltersFromSearch, failureFiltersToSearch, hasFailureFilters, runFiltersFromSearch, runFiltersToSearch, type FailureFilters } from '../lists/filters';
 import { failuresPage, type FailureScope } from '../lists/listApi';
 import { FAILURES_FILTERED_EMPTY, FAILURES_NONE_READ_YET, loadMoreFailures, propertyFilterCutShort } from '../lists/listWording';
 import { LoadMore } from '../lists/LoadMore';
 import { useListPages } from '../lists/useListPages';
 import { useAddressFilters } from '../lists/useAddressFilters';
-import { START_PATH } from '../router';
+import { ProblemsList } from '../problems/ProblemsList';
+import { PROBLEMS, RECORDS, VIEWS_LABEL } from '../problems/problemsWording';
+import { START_PATH, useSearch } from '../router';
 import type { FailureSummary } from '../types';
 import { NO_FAILURES_YET } from '../wording';
 
 /** Failures asked for per request; the server allows up to 500. */
 const PAGE_SIZE = 50;
 const POLL_MS = 5000;
+const RECORDS_SEARCH = '?view=records';
 
 const failureId = (failure: FailureSummary): string => failure.id;
 
@@ -67,16 +70,51 @@ function FailuresList({ filters, onNothing }: { filters: FailureFilters; onNothi
   );
 }
 
-export function FailuresPage() {
+/** The address of the stored failures: a filter says it by itself. */
+const recordsSearch = (f: FailureFilters): string => (hasFailureFilters(f) ? failureFiltersToSearch(f) : RECORDS_SEARCH);
+
+/** A link with one of the filters is a link to the stored failures, also when its value is no good. */
+function isRecords(search: string): boolean {
+  const p = new URLSearchParams(search);
+  return p.get('view') === 'records' || ['run', 'property', 'status'].some((key) => p.has(key));
+}
+
+/** Every stored failure by itself, as the runs recorded them. */
+function Records() {
   // The address mirrors the filters, so a view can be shared or reloaded.
-  const [filters, setFilters] = useAddressFilters<FailureFilters>(failureFiltersFromSearch, failureFiltersToSearch);
+  const [filters, setFilters] = useAddressFilters<FailureFilters>(failureFiltersFromSearch, recordsSearch);
   const [nothing, setNothing] = useState(false);
-  const search = failureFiltersToSearch(filters);
+  return (
+    <>
+      {!nothing && <FailureFilterBar filters={filters} onChange={setFilters} />}
+      <FailuresList key={failureFiltersToSearch(filters)} filters={filters} onNothing={setNothing} />
+    </>
+  );
+}
+
+const targetFromSearch = (search: string): { target?: string } => ({ target: runFiltersFromSearch(search).target });
+
+function Problems() {
+  const [{ target }, setFilter] = useAddressFilters(targetFromSearch, runFiltersToSearch);
+  return (
+    <>
+      <ProblemFilterBar target={target} onChange={(next) => setFilter({ target: next })} />
+      <ProblemsList key={target ?? ''} target={target} />
+    </>
+  );
+}
+
+/** What failed, in two lists: each thing that failed once over all runs, and every stored failure. */
+export function FailuresPage() {
+  const records = isRecords(useSearch());
   return (
     <>
       <h1>Failures</h1>
-      {!nothing && <FailureFilterBar filters={filters} onChange={setFilters} />}
-      <FailuresList key={search} filters={filters} onNothing={setNothing} />
+      <nav className="page-views" aria-label={VIEWS_LABEL}>
+        <Link to="/failures" current={!records}>{PROBLEMS}</Link>
+        <Link to={`/failures${RECORDS_SEARCH}`} current={records}>{RECORDS}</Link>
+      </nav>
+      {records ? <Records /> : <Problems />}
     </>
   );
 }

@@ -79,3 +79,17 @@ pub(crate) fn explain_failures(
         r.get::<_, String>(0)
     })
 }
+
+/// The `config_json` of each run that is there, one query for each batch of ids.
+pub(crate) fn configs_of(
+    c: &mut Client,
+    run_ids: &[&str],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut found = std::collections::BTreeMap::new();
+    for chunk in run_ids.chunks(crate::CHECK_READ_BATCH) {
+        let sql = "SELECT id, config_json FROM runs WHERE id = ANY($1)";
+        let rows = c.query(sql, &[&chunk])?;
+        found.extend(rows.iter().map(|r| (r.get(0), r.get(1))));
+    }
+    Ok(found)
+}

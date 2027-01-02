@@ -83,3 +83,24 @@ pub(crate) fn explain_failures(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(steps)
 }
+
+/// The `config_json` of each run that is there, one query for each batch of ids.
+pub(crate) fn configs_of(
+    conn: &Connection,
+    run_ids: &[&str],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut found = std::collections::BTreeMap::new();
+    for chunk in run_ids.chunks(crate::CHECK_READ_BATCH) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT id, config_json FROM runs WHERE id IN ({marks})");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        for row in rows {
+            let (id, config): (String, String) = row?;
+            found.insert(id, config);
+        }
+    }
+    Ok(found)
+}

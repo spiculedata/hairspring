@@ -71,7 +71,7 @@ fn asked_about(here: &Looked) -> BTreeSet<String> {
 
 /// Whether asking again can look at more runs. Not when nothing of what was looked at could be kept: the same runs would be looked
 /// at again and again.
-fn goes_on(left: u64, kept: usize, not_kept: usize) -> bool {
+pub(super) fn goes_on(left: u64, kept: usize, not_kept: usize) -> bool {
     left > 0 && (kept > 0 || not_kept == 0)
 }
 

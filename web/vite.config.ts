@@ -29,5 +29,5 @@ export default defineConfig({
   plugins: [react(), compressedCopies()],
   server: { proxy: { '/api': 'http://127.0.0.1:7878', '/mcp': 'http://127.0.0.1:7878' } },
   build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
-  test: { environment: 'node' },
+  test: { environment: 'node', setupFiles: ['src/testSetup.ts'], testTimeout: 20_000 },
 });

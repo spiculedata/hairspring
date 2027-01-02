@@ -7,6 +7,7 @@ import {
   FAILURE_STATUS_LABEL,
   FILTER_ALL,
   FILTERS_CLEAR,
+  PROBLEM_FILTERS_LABEL,
   PROPERTY_FILTER_HINT,
   RUN_FILTERS_LABEL,
   RUN_MODE_LABEL,
@@ -150,6 +151,16 @@ export function RunFilterBar({ filters, onChange }: RunBarProps) {
         onValue={(target) => onChange({ ...filters, target })}
       />
       <Actions show={hasRunFilters(filters)} onClear={() => onChange({})} />
+    </Bar>
+  );
+}
+
+/** The one filter of the list of problems. It applies on Enter or when the box loses focus. */
+export function ProblemFilterBar({ target, onChange }: { target: string | undefined; onChange: (target: string | undefined) => void }) {
+  return (
+    <Bar label={PROBLEM_FILTERS_LABEL}>
+      <TextField label={RUN_TARGET_LABEL} value={target} check={checkTarget} maxLength={MAX_TARGET_BYTES} onValue={onChange} />
+      <Actions show={target !== undefined} onClear={() => onChange(undefined)} />
     </Bar>
   );
 }
