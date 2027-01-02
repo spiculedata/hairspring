@@ -547,7 +547,7 @@ kind = "process"
 backend = "dhyve"
 command = ["/myapp"]        # an absolute path inside rootfs; there is no PATH search
 rootfs = "rootfs"
-trial_timeout_secs = 60     # at most 100
+trial_timeout_secs = 60     # at most 100, unless HAIRSPRING_DHYVE_MAX_TRIAL_SECS allows more
 ```
 
 Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-secs 100`.
@@ -568,7 +568,7 @@ Then `. ~/hs/env.sh` and `hairspring test myapp --sweep --seeds 1..21 --budget-s
 - **A full disk can look like a bug.** The root is a RAM disk, so a program that writes too much sees "no space left on device"
   and may fail for that reason alone. `fsync` does nothing on a RAM disk, so bugs that need a sudden power cut cannot be found.
 - **One CPU core**, so bugs that need two cores running at the same moment cannot be found. Loopback networking only,
-  everything owned by root, a trial of 100 seconds at most, hard links counted in full.
+  everything owned by root, a trial of 100 seconds at most (more only with `HAIRSPRING_DHYVE_MAX_TRIAL_SECS`), hard links counted in full.
 - **A program that makes the guest run out of memory** ends the trial as inconclusive, not as a failure.
 - **`branch_limit`** (1,000,000,000 to 4,294,967,296; the default is 4,000,000,000) ends a trial that uses it all as
   inconclusive. Raise it only if your trials end that way.

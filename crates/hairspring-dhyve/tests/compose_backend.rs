@@ -4,6 +4,7 @@ mod common;
 use common::{quick, tiny_bounds, Rig, AMPLE_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::faults::{FaultKind, Schedule};
+use hairspring_dhyve::host::Timings;
 use hairspring_dhyve::test_pack::{TestFile, TestPack};
 use hairspring_dhyve::DhyveBackend;
 use hairspring_engine::ask::{Ask, End, What};
@@ -16,6 +17,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::trial_log::ReportedVerdict;
 use hairspring_props::TrialDigest;
+use std::time::{Duration, Instant};
 
 /// What the guest image for Compose projects holds: `init`'s own text and the supervisor's.
 const BASE: &[u8] = b"busybox init HS_READY_FILE supervisor HS_SVC_FAIL end";
@@ -1829,6 +1831,55 @@ fn a_whole_answer_stays_one_when_a_run_on_the_way_gave_none() {
         detail(&check, "no_answer").starts_with("1 of the runs"),
         "{check:?}"
     );
+}
+
+/// Stopped while a run goes on, the search ends with what the runs before it showed, and that run is not among them.
+#[test]
+fn a_stop_is_heard_while_the_needed_faults_are_looked_for() {
+    let (shop, _, bundle, _) = found_with_faults("cb-needed-stop", false);
+    let listening = Timings {
+        listen_every: Duration::from_millis(200),
+        ..quick()
+    };
+    let host = shop.rig.host.clone();
+    let backend = DhyveBackend::with_settings(host, listening, tiny_bounds());
+    let backend = backend.with_build("build one");
+    let req = ConfirmRequest {
+        needed_faults: Some(100),
+        reruns: 1,
+        ..ConfirmRequest::default()
+    };
+    // The rerun and the replay come first, then as many runs of the search as are to end before the stop.
+    for whole in [0, 2] {
+        shop.rig.forget_calls();
+        let fails = vec!["user exit=1 exit_needs=2"; 2 + whole];
+        shop.rig
+            .modes(&[&["user"], &fails[..], &["user hang"]].concat());
+        let hangs = 1 + fails.len() + 1;
+        let mut asked = None;
+        let checks = backend.confirm(&shop.spec, None, &bundle, &req, &mut |p| {
+            let goes_on = p.message.starts_with("running the seed: ");
+            if goes_on && shop.rig.start_words().len() == hangs {
+                asked.get_or_insert_with(Instant::now);
+            }
+            asked.is_none()
+        });
+        let took = asked.expect("nothing said that the run goes on").elapsed();
+        assert!(took < Duration::from_secs(AMPLE_SECS / 2), "{took:?}");
+        let check = checks.unwrap().pop().unwrap();
+        assert_eq!(check.kind, CheckKind::NeededFaults);
+        assert_eq!(shop.rig.start_words().len(), hangs, "nothing came after it");
+        if whole == 0 {
+            assert_eq!(check.status, CheckStatus::Skipped, "{check:?}");
+            assert_eq!(detail(&check, "skipped"), "cancelled");
+            continue;
+        }
+        assert_eq!(check.counts.passed as usize, whole, "{check:?}");
+        assert_eq!(check.counts.inconclusive, 0, "{check:?}");
+        assert_eq!(detail(&check, "stopped"), "cancelled");
+        assert_eq!(detail(&check, "runs"), "2 of at most 100");
+        assert!(!check.detail.contains_key("no_answer"), "{check:?}");
+    }
 }
 
 #[test]

@@ -316,7 +316,7 @@ second of the Hermit process dying; with the default mode both signals are sent 
 but a stop that reaches the server later is not noticed and the killed run counts as a miss. The strict verify has no
 such handling. With `KillMode=mixed`, as in the unit above, SIGTERM goes to the server alone: the run in progress
 finishes (which takes up to the target's trial time): a matched rerun is stored inconclusive, a replay that reproduced is
-stored pass, and checks that did not run are skipped; then the server exits, with no window to depend on. Any processes still left after that
+stored pass, and checks that did not run are skipped (the experimental dhyve backend ends the run in progress instead, and does not count it); then the server exits, with no window to depend on. Any processes still left after that
 get SIGKILL, so keep `TimeoutStopSec` at its default or raise it above your targets' trial timeout, or systemd will
 send SIGKILL first and nothing is stored. The unit was edited for `KillMode=mixed` after `systemd-analyze verify` was
 run on it, and was not run through systemd again; the behaviour of both modes is from systemd's documentation, and was
@@ -531,7 +531,7 @@ Know this before you raise it:
 - **Stopping the server.** A run that was given 600 seconds or less is finished before the server stops, as before. One that
   was given more goes back to the queue after the trial in progress, and begins again at its first seed when a server or a
   worker takes it. That counts as one of the three times. Some backends notice the stop only after a group of trials, and
-  a target with a long `trial_timeout_secs` can make that wait long too.
+  a target with a long `trial_timeout_secs` can make that wait long too. The experimental dhyve backend ends such a run's trial at once instead.
 - A run keeps the time limit it was accepted with, also when the server is started again with a lower one.
 - A worker on another machine must be as new as the server: an older one stops a run after 600 seconds. It keeps the
   result of a run for a server it cannot reach for as long as the run took, at least two minutes and at most one hour.

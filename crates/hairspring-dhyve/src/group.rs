@@ -200,7 +200,7 @@ impl Session {
         }
         let free = spawner.free_kib(&self.host.state_dir)?;
         let need = self
-            .bounds
+            .trial_bounds()
             .required_free_kib_at_once(vms, memory, dir_bytes(saved));
         if free < need {
             return Err(InfraError::new(

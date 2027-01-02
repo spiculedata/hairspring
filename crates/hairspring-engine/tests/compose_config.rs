@@ -50,7 +50,7 @@ fn the_numbers_are_those_of_the_backend() {
         ("memory_mib = 100", "multiple of 64"),
         ("memory_mib = 4096", "from 256 to 3072"),
         ("branch_limit = 1", "`branch_limit` must be from"),
-        ("trial_timeout_secs = 101", "at most 100"),
+        ("trial_timeout_secs = 601", "at most 600"),
         ("ready_timeout_secs = 0", "from 1 to 3600"),
         ("ready_timeout_secs = 3601", "from 1 to 3600"),
     ] {

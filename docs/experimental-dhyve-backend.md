@@ -40,7 +40,8 @@ it is still off until a target sets `backend = "dhyve"`.
 - **Everything is owned by root** in the guest. A program that refuses to run as root needs a script that starts it as a user
   (see "Bringing a program from a container image").
 - **A program is started by an absolute path.** There is no `PATH` search for `command[0]`.
-- **A trial lasts 100 seconds at most** (`trial_timeout_secs` is 100 or less).
+- **A trial lasts 100 seconds at most** (`trial_timeout_secs`), unless the operator of the machine allows more, up to 600 (see
+  "Trials of more than 100 seconds").
 - **The program and everything it needs sit in one folder** (`rootfs`), which goes into the guest's memory. At the default
   of 256 MiB the folder may hold 96 MiB and 15,000 entries. More memory allows more, up to 1504 MiB and 180,000 entries at 3072
   MiB (see "The guest's memory", which also says how much memory is left for the program). We have run 256, 512, 1024 and 2048 MiB with files at
@@ -126,7 +127,8 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
   prepare. Two versions of it can be used; see "The two versions of the VM module".
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
-  a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory. With
+  a trial is cut off after 100 seconds unless more is allowed and asked for (see "Trials of more than 100 seconds"), and at least
+  2 GiB must be free under the state directory. With
   `checkpoint_at = "ready"` the VM's log may be larger until the program says `ready`: 256 MiB for every 150 seconds of
   `ready_timeout_secs`, and that much must be free as well.
 - **The branch limit.** The default limit is 4,000,000,000 branches for every trial; `branch_limit` changes it (see "The guest's
@@ -171,7 +173,7 @@ command = ["/usr/bin/myapp", "--check"]   # command[0] is an absolute path insid
 rootfs = "/srv/myapp-root"                # a directory on the host that holds the whole tree the program needs
 env = { MODE = "test" }
 cwd = "/work"                             # optional, defaults to /
-trial_timeout_secs = 30                   # at most 100
+trial_timeout_secs = 30                   # at most 100, or what the machine's operator allows
 memory_mib = 512                          # optional: the guest's memory, 256 (the default) to 3072 in steps of 64
 branch_limit = 4000000000                 # optional: 1,000,000,000 to 4,294,967,296 (the default is 4,000,000,000)
 ```
@@ -187,7 +189,7 @@ memory" below for what `memory_mib` changes and what it costs. **We have run
 `memory_mib` at 256, 512, 1024 and 2048 on one real machine; for 3072 see "The guest's memory". We have not run any `branch_limit` other than the default.**
 
 Every Hermit-only key is refused for such a target, and a message never repeats the value it refused: `parallelism`
-above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 100. `rootfs`
+above 1, `hermit_args`, scheduler options, `pass_env`, `hang_is_violation` and a `trial_timeout_secs` above 600. `rootfs`
 is refused on any other backend and on any other kind. A default build (without the `dhyve` feature) still loads a file
 that has such a target and runs its other targets; running the dhyve target says the backend is not available in that
 build.
@@ -406,8 +408,8 @@ not keep what it is for.
 *How a sweep can end early.* When it ends for one of the first three reasons below, the trials judged so far, every finding
 and its bundle are kept, and the checkpoint is removed:
 
-- Ctrl-C takes effect between trials (a trial that is running ends first, at the latest at its time limit). The run is
-  stored as cancelled with its trial rows, the bundles already written are named, and the exit code is the one the other
+- Ctrl-C also ends the trial that is running, within seconds. That seed has no answer: it counts as inconclusive, and its row says
+  why. The run is stored as cancelled with its trial rows, the bundles already written are named, and the exit code is the one the other
   backends use for an interrupted run.
 - Three trials in a row that fail in the host (not in the program) end the sweep. The text output says so,
   `ended early: 3 trials in a row failed in the host; the last: ...`, and a sweep that had found something is still
@@ -463,7 +465,7 @@ build runs, name the build by its full path in `command`. A control saved at `re
 `HAIRSPRING_DHYVE_STAMP` set, `--control` is refused, because only one start can be made.
 
 **Time.** A prepare takes minutes, so the whole confirmation gets 1,800 seconds here, and at most 7,200 (`--wall-secs`). What does not fit
-is `skipped`. Ctrl-C ends a prepare within seconds, and otherwise takes effect after the run of the seed that is going on. The VM is ended first,
+is `skipped`. Ctrl-C ends a prepare or the run of a seed within seconds, and a run that was ended so is not counted. The VM is ended first,
 and the files of a save that was being written are removed.
 
 **When something is not as recorded.**
@@ -702,7 +704,7 @@ the same count another program is at another moment of its work, so a clean resu
 with what the target's gave. A control that never gets to the moment is inconclusive.
 A bundle of an older version has no `branch_way`. It is refused before anything runs; run the branch again and use the bundle of the new finding.
 
-**Stopping it.** Before the first new seed, a cancel (or Ctrl-C) is seen only between the steps of the check, not in the middle of one, and the
+**Stopping it.** Before the first new seed, a cancel (or Ctrl-C) ends the step of the check that is going on, within seconds. The
 wall limit (`--budget-secs`) does not cover those steps: it starts with the first new seed. A
 cancelled branch stores no record of the check, so it cannot be branched from again.
 
@@ -746,7 +748,8 @@ command ends, so each use repeats the trial again.
 **The command** runs in the program's file system, with its working folder and its environment, as root, beside the running program.
 It goes through no shell: for one, name it (`-- /bin/sh -c "..."`), and it must be in the target's `rootfs`. A name
 without a slash is looked for in the program's `PATH`. It gets `--time-ms` of guest time (5000; at most 10000) and `--output-kib` of output (64; at most 256):
-what is over that is dropped, and the answer says so. When it ends, or its time is up, everything in the machine is ended. There is no limit of its own on processes or
+what is over that is dropped, and the answer says so. When it ends, or its time is up, everything in the machine is ended.
+The machine that does it runs for 100 seconds of real time at most, also where the trials of the target may take longer. There is no limit of its own on processes or
 memory. Its lines are shown after `out |` and `err |`, and a character that could change the terminal is shown as `?`. Its exit code is
 printed; the exit code of `hairspring exec` is 0 when there was an answer and 2 on an error, so that a script cannot take an experiment for a finding.
 
@@ -932,7 +935,7 @@ on one Intel Xeon machine, in one run, with real software files at each limit an
 | 2048 | 992 MiB | 186 to 192 s | 7.6 to 8.6 | 3.02 billion | about **0.98 billion** |
 
 So at 2048 MiB with full files only about a quarter of the default limit is left for a seed. A program that does a lot of work
-after a big unpack can reach the branch limit, or the 100 seconds of a trial, before it reaches the memory. Two things help: put fewer
+after a big unpack can reach the branch limit, or the time limit of a trial, before it reaches the memory. Two things help: put fewer
 files in the folder, or raise `branch_limit`, which can go up to 4,294,967,296 and so adds only about 0.29 billion. Hairspring does not
 refuse a folder for this, but it says so at the start of a run (a line beginning `dhyve branches:`) when less than an eighth of the
 limit is likely to be left.
@@ -1074,6 +1077,7 @@ it is about to do, and use a status of its own (such as 70) for "could not set u
 | `HAIRSPRING_DHYVE_COMPOSE_INITRD` | Experimental. The guest image for targets of `kind = "compose"`; see [Testing a Docker Compose project](experimental-compose.md). Not needed otherwise. |
 | `HAIRSPRING_DHYVE_KEEP_SAVES` | Experimental. How many saves to keep for later commands, 0 to 16. Defaults to 0: none. See "Keeping the save for the next command" below. |
 | `HAIRSPRING_DHYVE_SEEDS_AT_ONCE` | Experimental. How many seeds run at once: 1, 2 or 3. Defaults to 1. See "Several seeds at once" below. |
+| `HAIRSPRING_DHYVE_MAX_TRIAL_SECS` | Experimental. The longest trial a target may ask for on this machine, 100 to 600 seconds. Defaults to 100. See "Trials of more than 100 seconds" below. |
 
 `HAIRSPRING_DHYVE_SUDO` no longer exists. If it is set, the backend stops with a message that says to remove it. The device
 (`/dev/vmmctl`) and the socket directory (`/var/run/bhyve`) are fixed; only a build with the stand-in programs can be told
@@ -1165,8 +1169,8 @@ the next group starts when the last VM of a group has ended. The prepare still r
 - **The host lock** is taken once for a group and held until its last VM has gone and the save has been checked again. Another
   command that uses the same state directory waits, as it does for one seed. Never run two commands with different state directories at the same time:
   their VMs could be on the same cores.
-- **Ctrl-C and cancel** take effect when the group has ended, which can take as long as one trial may. What it gave is kept, and no
-  new group starts.
+- **Ctrl-C and cancel** end every seed of the group that still runs, within seconds. Those have no answer and count as inconclusive.
+  What the others gave is kept, and no new group starts.
 - **If Hairspring is killed** (SIGKILL, or a second Ctrl-C), up to three VMs are left. The next command with this setting
   names each on standard error, with the command that destroys it, and starts nothing while one is there. It also
   names copies of guest memory (`state_mem.bin`) that an earlier run left under the state directory; delete them when no command is running.
@@ -1174,6 +1178,40 @@ the next group starts when the last VM of a group has ended. The prepare still r
 
 To check a finding, use `hairspring confirm` (see "Checking a finding again"). It runs the seed alone each time, whatever this
 variable says.
+
+## Trials of more than 100 seconds
+
+**Experimental, not covered by the support matrix, no results published.** Off by default. No trial of more than 100 seconds has
+been run on a real machine yet.
+
+A trial may take 100 seconds of real time. The operator of a machine can allow more, up to 600, with
+`HAIRSPRING_DHYVE_MAX_TRIAL_SECS`, in the environment of the command, the server or the worker that runs on that machine. A target then asks for it:
+
+```toml
+trial_timeout_secs = 300
+```
+
+- **Both are needed.** A target that names no limit keeps 100 seconds, whatever the machine allows. A target that asks for more than the
+  machine allows is refused before any VM starts, and the message names both numbers. It is never cut short instead.
+- **What it costs.** A program that hangs holds the machine for its whole limit, for every seed that hangs, and a seed that ran out of time
+  beside others is run again alone: up to 20 minutes for one seed at 600 seconds. Other commands on the machine wait 60 seconds and are
+  then told that another run holds the host. That is why it is for the operator to allow, and not for the target file alone.
+- **Give the run enough time.** `--budget-secs` is 60 unless you say otherwise, and no trial starts once it is used up. With long trials the first
+  one can use it all. Reckon with the trial's limit for every seed you ask for. On a server the most is 600 seconds for each run, unless
+  it was started with `--max-run-secs` (see [deploy.md](deploy.md#runs-of-more-than-ten-minutes)).
+- **Stopping.** Ctrl-C, a cancel in the web interface and a stopping server end the trial that is running, within seconds. While the
+  command waits for another run to give up the machine, or reads a save's files, it is heard when that is over. Only a run
+  that a server finishes before it stops (one that was given 600 seconds or less) goes on to its end, so keep `TimeoutStopSec` of its unit above the longest such run
+  (see [deploy.md](deploy.md)).
+- **Disk.** The VM's log may be larger: 256 MiB for every 150 seconds of the limit started, so 1 GiB for 600 seconds, for each VM that
+  runs at once. That much must be free before a trial starts, as well as what is needed otherwise.
+- **Checking a finding again.** A bundle records the limit its trial had, and `hairspring replay` and `hairspring confirm` use that one. Where the machine does not
+  allow it, they refuse and run nothing, and so they do when the target file now asks for more than the machine allows. A version of Hairspring from before this setting does not refuse: it ends the trial after 100 seconds, so a failure
+  that comes later does not show there. Use this version or a newer one on both machines. A confirmation gets 1,800 seconds; give it more with
+  `--wall-secs` (at most 7,200) when its trials are long.
+- **The branch limit stays as it is.** A trial that uses up its `branch_limit` ends then, whatever time is left.
+- **An older version refuses the target file.** It accepts at most 100 and reads none of the file's targets otherwise, so update a server and its
+  workers before the file.
 
 ## Running without root
 

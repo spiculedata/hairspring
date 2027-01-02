@@ -64,6 +64,14 @@ impl<'a> Pace<'a> {
         self.stop().map_or(Ok(()), Err)
     }
 
+    /// Says that the run of a seed still goes on, and whether it is wanted. Time that is used up is no reason to end it: what has started
+    /// runs to its end.
+    pub(super) fn still(&mut self, message: &str) -> bool {
+        let step = self.message(message);
+        self.step(step);
+        !self.cancelled
+    }
+
     /// Says that one more run of a seed has finished. A stop is heard at the next [`Pace::stop`].
     pub(super) fn ran(&mut self, message: &str) {
         self.runs += 1;

@@ -23,7 +23,7 @@ use crate::compose_faults::FAULTS_LEFT_OUT;
 use crate::compose_judge::Project;
 use crate::ending::{damaged, Miss, Recorded, PREPARE_SEED, TRIAL_TIMEOUT};
 use crate::input_id::InputId;
-use crate::run::{input_now, set_up_target, Machine, NotSetUp, MAX_TRIAL_SECS, OTHER_DEVICES};
+use crate::run::{input_now, set_up_target, Machine, NotSetUp, OTHER_DEVICES};
 use crate::session::Session;
 use crate::vmname::Stamp;
 use crate::way::{self, WayBack};
@@ -174,6 +174,15 @@ impl<'a> Case<'a> {
             let text = format!("{why}; nothing was run");
             return Err(NotOpened::Refused(EngineError::InvalidRequest(text)));
         }
+        // The recorded limit, so that a seed is not cut sooner than it was: where it is not allowed, nothing is run.
+        let recorded_secs: Option<u64> = bundle
+            .params
+            .get(TRIAL_TIMEOUT)
+            .and_then(|v| v.parse().ok());
+        session
+            .host
+            .allows_trials_of(recorded_secs.unwrap_or(0), "the finding was made with")
+            .map_err(|why| NotOpened::Refused(EngineError::Backend(why)))?;
         let way =
             way::of(bundle).map_err(|why| NotOpened::Refused(EngineError::InvalidRequest(why)))?;
         let machine = machine_for(session, spec, bundle, pace)?;
@@ -191,14 +200,7 @@ impl<'a> Case<'a> {
             let text = format!("the bundle is damaged: {what}; nothing was run");
             NotOpened::Refused(EngineError::InvalidRequest(text))
         })?;
-        // The recorded limit, so that a seed is not cut sooner than it was.
-        let recorded_secs = bundle
-            .params
-            .get(TRIAL_TIMEOUT)
-            .and_then(|v| v.parse().ok());
-        let timeout_secs = recorded_secs
-            .unwrap_or(machine.timeout_secs)
-            .clamp(1, MAX_TRIAL_SECS);
+        let timeout_secs = recorded_secs.unwrap_or(machine.timeout_secs).max(1);
         machine.session.say(input.start_line());
         Ok(Case {
             bundle,
@@ -375,6 +377,7 @@ pub(crate) fn replay(
     let ran = start.run(case.seed, &mut pace);
     warnings.extend(ran.second_go);
     let outcome = match ran.seen {
+        Seen::Stopped(stop) => return Err(cancelled(stop)),
         Seen::NoAnswer(why) => ReplayOutcome::new(false, Vec::new())
             .with_inconclusive(format!("the seed gave no answer: {why}")),
         Seen::Ended(end) => match case.recorded.mismatch(&end) {

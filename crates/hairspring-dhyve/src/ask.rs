@@ -6,11 +6,12 @@ use crate::compose_log::frame_among;
 use crate::error::{InfraError, InfraKind};
 use crate::frames::{self, frame_of};
 use crate::ready_errors::image_has;
-use crate::session::{Ended, Session};
+use crate::session::{so_far, Ended, Session};
 use crate::user_judge::safe_chars;
 use hairspring_engine::ask::{Answer, AnswerLine, Ask, End, What};
 use hairspring_engine::config::TargetKind;
 use std::sync::Arc;
+use std::time::Duration;
 
 const DONE: &[u8] = b"HS_ASK_END ";
 const NOT_DONE: &[u8] = b"HS_ASK_FAIL ";
@@ -23,6 +24,9 @@ const OTHER_SERVICES: &str = "the guest does not have the services of the target
 const NO_ANSWER: &str =
     "the machine ended, or its time, its branch limit or the room for its logs ran out, before there was a whole answer";
 const NOT_TAKEN: &str = "the program's launcher did not say that it saw the request";
+
+/// How long the one machine of a command may take, whatever a trial of its target may.
+const LONGEST: Duration = Duration::from_secs(100);
 
 /// Refuses, before any VM starts, a guest image whose launcher does not know what a command is. That no image is set for Compose
 /// projects is said when the target is set up.
@@ -55,20 +59,47 @@ pub(crate) fn place(session: &Session, ask: &Ask) -> Result<Option<Place>, Strin
     Ok(ask.place(names)?.map(|number| Place { number, services }))
 }
 
-/// Starts one machine from the point, with the seed of the trial, and reads its answer.
-pub(crate) fn answer(reached: &Reached, ask: &Ask) -> Result<Answer, NoPoint> {
+/// `session` for the machine that does what `field` says.
+fn session_for(session: &Session, field: String) -> Session {
+    Session {
+        ask: Some(Arc::from(field)),
+        ..session
+            .with_keep_all()
+            .with_trial_cap(session.timings.trial_cap.min(LONGEST))
+    }
+}
+
+/// Starts one machine from the point, with the seed of the trial, and reads its answer. `say` is told what is being done and how
+/// long it has taken; its `false` ends the machine.
+pub(crate) fn answer(
+    reached: &Reached,
+    ask: &Ask,
+    say: &mut dyn FnMut(&str) -> bool,
+) -> Result<Answer, NoPoint> {
+    const DOING: &str = "running the command from the point";
     let place = place(&reached.session, ask).map_err(NoPoint::Because)?;
     let field = ask
         .field(place.map(|p| p.number))
         .map_err(NoPoint::Because)?;
-    let session = Session {
-        ask: Some(Arc::from(field)),
-        ..reached.session.with_keep_all()
-    };
+    let session = session_for(&reached.session, field);
     let seed = reached.receipt.steps.last().map_or(0, |s| s.seed);
     let inputs = session.inputs_of(seed)?.with_look(reached.next_look());
     let _files = RunFiles::before(&session, &reached.base, reached.first_run)?;
-    let trial = session.restore_at(&reached.base, reached.first_run, 0, inputs, reached.limit)?;
+    if !say(DOING) {
+        return Err(NoPoint::Cancelled);
+    }
+    let mut is_wanted = true;
+    let trial = session.heard(
+        &mut |t| {
+            is_wanted = say(&format!("{DOING}{}", so_far(t)));
+            is_wanted
+        },
+        || session.restore_at(&reached.base, reached.first_run, 0, inputs, reached.limit),
+    );
+    if !is_wanted {
+        return Err(NoPoint::Cancelled);
+    }
+    let trial = trial?;
     // It ends by itself and with a status too, so this is said first.
     if let Some(e) = &trial.wrong_stop {
         return Err(e.clone().into());
@@ -234,6 +265,20 @@ fn base64(text: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_has_100_seconds_also_where_a_trial_may_take_longer_and_never_more_than_a_trial() {
+        let path = || std::path::PathBuf::from("/x");
+        let host = crate::host::HostConfig::new(path(), path(), path(), path(), path(), path());
+        let bounds = crate::logs::Bounds::interim();
+        let session = Session::new(host, crate::host::Timings::standard(), bounds);
+        for (trial, given) in [(600, 100), (100, 100), (30, 30)] {
+            let of_target = session.with_trial_cap(Duration::from_secs(trial));
+            let own = session_for(&of_target, "x".to_string());
+            assert_eq!(own.timings.trial_cap, Duration::from_secs(given));
+            assert_eq!(own.trial_bounds(), bounds);
+        }
+    }
 
     fn lines(items: &[&str]) -> Vec<Vec<u8>> {
         items.iter().map(|s| s.as_bytes().to_vec()).collect()

@@ -8,7 +8,8 @@ use crate::error::{InfraError, InfraKind};
 use crate::kept::{InUse, Store};
 use crate::prepare::Prepared;
 use crate::run::{judge_for, prepare_stoppable, unusable_start, Machine, RemoveOnDrop};
-use crate::second_go::{once_more_after_wrong_stop, SeedStart};
+use crate::second_go::{once_more_after_wrong_stop, Asked, SeedStart};
+use crate::session::{so_far, Ended};
 use crate::trial::TrialRun;
 use crate::way::WayBack;
 use hairspring_engine::verdict::Verdict;
@@ -29,6 +30,8 @@ pub(super) enum Seen {
     Ended(Ending),
     /// The trial was not judged a pass or a failure, for a reason of the program or of the host.
     NoAnswer(String),
+    /// The caller wanted no more while it ran.
+    Stopped(Stop),
 }
 
 /// One run of a seed.
@@ -225,13 +228,20 @@ impl<'m> Start<'m> {
                 limit: None,
             },
         };
-        let first = from.inputs(seed).and_then(|inputs| match point {
-            Some(reached) => reached.restore(ordinal, inputs),
-            None => session.restore_trial(&self.prepared, ordinal, inputs),
+        let mut ask = |what: Asked| match what {
+            Asked::OnceMore => {
+                pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
+            }
+            Asked::StillWanted(t) => pace.still(&format!("running the seed{}", so_far(t))),
+        };
+        let prepared = &self.prepared;
+        let first = from.inputs(seed).and_then(|inputs| {
+            session.heard(&mut |t| ask(Asked::StillWanted(t)), || match point {
+                Some(reached) => reached.restore(ordinal, inputs),
+                None => session.restore_trial(prepared, ordinal, inputs),
+            })
         });
-        let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, || {
-            pace.stop().is_none() && pace.next("the same seed, once more").is_ok()
-        });
+        let (trial, second_go) = once_more_after_wrong_stop(session, &from, seed, first, &mut ask);
         let second_go = second_go.map(|second| second.said);
         let trial = match trial {
             Ok(trial) => trial,
@@ -240,6 +250,11 @@ impl<'m> Start<'m> {
                 return Ran { seen, second_go };
             }
         };
+        if trial.ended == Ended::Stopped {
+            session.clean_trial(&trial, false);
+            let seen = Seen::Stopped(Stop::Cancelled);
+            return Ran { seen, second_go };
+        }
         let framed = machine.user.is_some();
         let project = session.project.as_deref();
         let judged = judge_for(project, framed, machine.ready, &trial, machine.timeout_secs);
@@ -263,6 +278,7 @@ impl<'m> Start<'m> {
         if let Some(held) = self.held.as_mut().filter(|_| point.is_none()) {
             match (&seen, &judged) {
                 (Seen::Ended(_), _) => held.judged(),
+                (Seen::Stopped(_), _) => {}
                 (Seen::NoAnswer(_), Ok(j)) if j.started => held.no_answer(j),
                 (Seen::NoAnswer(_), Ok(_)) => held.failed(),
                 (Seen::NoAnswer(_), Err(e)) => held.errored(e),

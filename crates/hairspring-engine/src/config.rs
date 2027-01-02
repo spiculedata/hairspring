@@ -169,9 +169,11 @@ pub const DHYVE_MAX_READY_TIMEOUT_SECS: u64 = 3600;
 /// The id of the experimental backend that runs a program from a root filesystem inside a virtual machine. It is not a
 /// [`BackendKind`]: it records no identity, so no identity scheme names it.
 pub const DHYVE_BACKEND_ID: &str = "dhyve";
-/// The longest a trial of the `dhyve` backend may run, in seconds. The backend cuts a longer one short, so a config that
-/// asks for more is refused.
-pub const DHYVE_MAX_TRIAL_SECS: u64 = 100;
+/// How long a trial of the `dhyve` backend may run when its target does not say, in seconds, and the most a target may ask for. More
+/// than the former also needs the operator of the machine to allow it, which the backend checks when a run starts: the file is read
+/// on machines that run nothing too.
+pub const DHYVE_DEFAULT_TRIAL_SECS: u64 = 100;
+pub const DHYVE_MAX_TRIAL_SECS: u64 = 600;
 /// The guest memory of a `dhyve` target that names none, and the least and most it may name, in MiB. The step is the unit the
 /// guest's memory map is built in. The most is what `bhyve` puts in one block below its device area (`VM_LOWMEM_LIMIT`, 3 GiB);
 /// anything above would be a second block, which nothing here has been tried with.
@@ -490,7 +492,7 @@ fn check_trial_timeout(target: &str, secs: Option<u64>) -> Result<(), ConfigErro
         return Ok(());
     }
     Err(ConfigError::Invalid(format!(
-        "target `{target}`: `trial_timeout_secs` for the `dhyve` backend may be at most {DHYVE_MAX_TRIAL_SECS}"
+        "target `{target}`: `trial_timeout_secs` for the `dhyve` backend may be at most {DHYVE_MAX_TRIAL_SECS}, and above {DHYVE_DEFAULT_TRIAL_SECS} the operator of the machine has to allow it"
     )))
 }
 

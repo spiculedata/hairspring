@@ -163,6 +163,10 @@ fn run_seed(
             tally.second_go.get_or_insert(why);
         }
         match seen {
+            Seen::Stopped(stop) => {
+                tally.stopped = Some(stop);
+                break;
+            }
             Seen::Ended(end) => match judge(end) {
                 Judged::Passed => tally.passed += 1,
                 Judged::Failed(why) => {
@@ -563,6 +567,7 @@ impl<'c> Checks<'c> {
             second_go = ran.second_go;
             pace.ran("strict verify");
             match ran.seen {
+                Seen::Stopped(stop) => return Err(stop),
                 Seen::Ended(end)
                     if case.recorded.mismatch(&end).is_none()
                         && end.unlike(&self.ends[0]).is_none() =>
