@@ -43,6 +43,13 @@ describe('FailuresTable', () => {
     expect(html).toContain('dateTime="2026-10-30T15:44:50.000Z"');
   });
 
+  it('says when the run of a failure started from a point of a trial, with a link to that trial', () => {
+    const html = renderToString(<FailuresTable failures={[failure({ branch: { run_id: 'run_abc', trial: 3 } })]} />);
+    expect(text(html)).toContain('Started from a point of trial 3 of run_abc');
+    expect(html).toContain('href="/runs/run_abc/trials/3"');
+    expect(renderToString(<FailuresTable failures={[failure()]} />)).not.toContain('Started from');
+  });
+
   it('lists the newest first', () => {
     const html = renderToString(<FailuresTable failures={[failure({ id: 'f_old', created_at: 1 }), failure({ id: 'f_new', created_at: 2 })]} />);
     expect(html.indexOf('f_new')).toBeLessThan(html.indexOf('f_old'));

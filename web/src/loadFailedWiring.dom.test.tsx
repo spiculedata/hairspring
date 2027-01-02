@@ -31,7 +31,15 @@ const serve = (answer: () => Promise<Response>) =>
 
 const pages: ReadonlyArray<{ name: string; what: string; show: () => unknown }> = [
   { name: 'Runs list', what: 'runs', show: () => render(<Runs />) },
-  { name: 'Failures list', what: 'failures', show: () => render(<FailuresPage />) },
+  {
+    name: 'Failures list',
+    what: 'failures',
+    show: () => {
+      window.history.replaceState({}, '', '/failures?view=records');
+      return render(<FailuresPage />);
+    },
+  },
+  { name: 'Problems list', what: 'problems', show: () => render(<FailuresPage />) },
   { name: 'coverage panel', what: 'coverage', show: () => render(<CoveragePanel runId="run_1" live />) },
   { name: 'trial page', what: 'this trial', show: () => render(<TrialPage runId="run_1" seq={1} />) },
   { name: 'seed page', what: 'this seed', show: () => render(<SeedPage runId="run_1" seed="7" />) },

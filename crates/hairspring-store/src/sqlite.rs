@@ -2,6 +2,7 @@ use crate::checks::{CheckRecord, ConfirmationOutcome, NewConfirmation};
 use crate::digest_allowance::DigestUse;
 use crate::experiments::{ExperimentRecord, NewExperiment};
 use crate::lineage::*;
+use crate::problems::{ProblemCount, ProblemRow, ProblemRun, RunProblem};
 use crate::run_inputs::{NewRunInputs, RunInputsOutcome, RunInputsRecord};
 use crate::run_mode::mode_of_config;
 use crate::run_ways::{EarlierCount, EarlierRun, KeptRunWays, NewRunWays, RunPlace};
@@ -12,7 +13,6 @@ use crate::sqlite_lineage as lineage;
 use crate::sqlite_read_pool::ReadPool;
 use crate::sqlite_run_end as run_end;
 use crate::sqlite_run_inputs;
-use crate::sqlite_run_ways;
 use crate::sqlite_schema;
 use crate::sqlite_tree_query as query;
 use crate::sqlite_trials as trials;
@@ -20,6 +20,7 @@ use crate::sqlite_wal_limit::{WalLimit, Writer, JOURNAL_SIZE_LIMIT};
 use crate::trials::*;
 use crate::types::*;
 use crate::{new_id, sha256_hex, FailureFilter, RunFilter, Store};
+use crate::{sqlite_problems, sqlite_run_ways};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -718,6 +719,10 @@ impl Store for SqliteStore {
         self.read(|c| checks::list_many(c, failure_ids))
     }
 
+    fn configs_of_runs(&self, run_ids: &[&str]) -> Result<BTreeMap<String, String>> {
+        self.read(|c| crate::sqlite_listing::configs_of(c, run_ids))
+    }
+
     fn put_run_inputs(&self, new: &NewRunInputs, now: i64) -> Result<RunInputsOutcome> {
         sqlite_run_inputs::put(&mut self.conn(), new, now)
     }
@@ -770,6 +775,54 @@ impl Store for SqliteStore {
         signs: &[String],
     ) -> Result<BTreeMap<String, RunPlace>> {
         self.read(|c| sqlite_run_ways::first_with_signs(c, run_id, rules, signs))
+    }
+
+    fn list_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRow>> {
+        self.read(|c| sqlite_problems::list(c, target, rules, offset, limit))
+    }
+
+    fn problem_runs(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRun>> {
+        self.read(|c| sqlite_problems::runs(c, target, problem, rules, offset, limit))
+    }
+
+    fn checked_failures_of_problem(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<String>> {
+        self.read(|c| sqlite_problems::checked_failures(c, target, problem, rules, limit))
+    }
+
+    fn runs_without_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>> {
+        self.read(|c| sqlite_problems::without(c, target, rules, limit))
+    }
+
+    fn run_problems(&self, run_id: &str, rules: u32) -> Result<(Vec<RunProblem>, u64)> {
+        self.read(|c| sqlite_problems::of_run(c, run_id, rules))
+    }
+
+    fn count_problem_runs(&self, target: Option<&str>, rules: u32) -> Result<ProblemCount> {
+        self.read(|c| sqlite_problems::count(c, target, rules))
     }
 
     fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {

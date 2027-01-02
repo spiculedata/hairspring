@@ -112,9 +112,10 @@ in one sentence. The tab is kept in the address (`?tab=failures`), so a tab can 
 
 ![The Failures page filtered to the Candidate state, listing three failures with their target, state, message, run, original and shortest step counts.](images/ui/failures-list-light.png)
 
-*The Failures page, newest first, filtered to Candidate. Simulation data.*
+*The stored failures, newest first, filtered to Candidate. Simulation data. The page now has two lists; this is **Stored failures**.*
 
-Open a failure from Failures, from a run's Failures tab, or from the search box. A failure and the trial that
+The Failures page opens with **Problems** (experimental): each thing that failed, once for each target, over all its runs. Press **Its runs** in a row for examples.
+Open a failure from there, from **Stored failures**, from a run's Failures tab, or from the search box. A failure and the trial that
 ran it have one page with two addresses, `/failures/<failure id>` and `/runs/<run id>/trials/<number>`; they differ only in the way back. The page reads in this order:
 
 - **The answer**: the target, the seed and "failed"; what the program said; and one sentence with the most important limit, which the server's stored checks decide. Further limits, when there are any,
@@ -238,7 +239,10 @@ reached.
 
 ## Filtering and paging the Runs and Failures pages
 
-The Runs page and the Failures page show the newest 50 rows and load the newest page again every few seconds (two for
+The Failures page has two lists, **Problems** (`/failures`) and **Stored failures** (`/failures?view=records`). A link with a filter for run, property or state opens the second. This section is about that one and the Runs page;
+for the first see [Problems](#problems-on-the-failures-page).
+
+The Runs page and the stored failures show the newest 50 rows and load the newest page again every few seconds (two for
 runs, five for failures), so a run's state stays current. When older rows exist, **Load more** adds the next page below;
 it makes one request at a time, and if it fails the rows already shown stay, with the reason, and pressing it again tries
 again. When the last page arrives the button is replaced by a note saying all rows are shown, and a list can be read
@@ -276,6 +280,17 @@ you paste it. The message and the property id are cut, kept on one line, and wri
 A Glossary page at `/glossary` defines the words the pages use (seed, trial, sweep, bundle and so on). A word with
 a dotted underline, such as Confirmation on the failure page or Seed on a run's page, opens its definition when pressed or activated from the
 keyboard, with a link to the glossary entry. Most definitions are shortened from the wiki Glossary, which the page links to.
+
+## Problems on the Failures page
+
+Experimental, not covered by the support matrix, no results published. The Failures page opens with one row for each thing that failed in the runs of a target: a property, a message without its numbers, or only an exit status. A row says in how many
+trials and runs it was seen, how many of those runs are branches (started from a point of another run's trial), the first and the last run with it, and the best state that a stored failure of it reached.
+**Its runs** opens the runs under the row, each with its first trial and its stored failures. The one filter is an exact target name, which is in the address (`/failures?target=NAME`).
+
+A row is not proof of one bug, and a trial in which several things failed counts in the row of each, and so does its stored failure. The page says when runs have not been looked at yet, when something of a run is missing, and when the database cannot keep what the list is
+made from. What each number means is in [experimental-bugs.md](experimental-bugs.md#problems-each-thing-that-failed-over-all-runs).
+
+In **Stored failures**, a failure whose run started from a point of a trial says so under its run, with a link to that trial.
 
 ## Tabs on the run page
 

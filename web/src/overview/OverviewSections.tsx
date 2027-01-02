@@ -79,7 +79,7 @@ export function AttentionFailures({ failures, limit }: { failures: readonly Fail
           })}
       </ul>
       <p>
-        <Link to="/failures">{ALL_FAILURES_LINK}</Link>
+        <Link to="/failures?view=records">{ALL_FAILURES_LINK}</Link>
       </p>
     </>
   );

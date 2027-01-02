@@ -19,6 +19,7 @@ export const RUN_MODE_LABEL = 'Run type';
 export const RUN_TARGET_LABEL = 'Target';
 
 export const FAILURE_FILTERS_LABEL = 'Filter failures';
+export const PROBLEM_FILTERS_LABEL = 'Filter the problems';
 export const FAILURE_RUN_LABEL = 'Run id';
 export const FAILURE_PROPERTY_LABEL = 'Property id prefix';
 export const FAILURE_STATUS_LABEL = 'State';
@@ -52,10 +53,10 @@ export function problemText(problem: FilterProblem): string {
 
 export const loadMoreRuns = (shown: number): string => `Load more runs (${formatCount(shown)} shown)`;
 export const loadMoreFailures = (shown: number): string => `Load more failures (${formatCount(shown)} shown)`;
-export const allShown = (shown: number, what: 'runs' | 'failures'): string =>
-  shown === 1 ? `The only ${what === 'runs' ? 'run' : 'failure'} is shown.` : `All ${formatCount(shown)} ${what} are shown.`;
+export const allShown = (shown: number, what: 'runs' | 'failures' | 'problems'): string =>
+  shown === 1 ? `The only ${what.slice(0, -1)} is shown.` : `All ${formatCount(shown)} ${what} are shown.`;
 /** The server reads a list down to a fixed depth; a filter reaches what lies beyond it. */
 export const LIST_DEPTH_REACHED = 'That is as far back as this list can be read. Narrow it with a filter to see older ones.';
 export const LOADING_MORE = 'Loading more…';
-export const shownAnnouncement = (shown: number, what: 'runs' | 'failures'): string => `${formatCount(shown)} ${what} shown.`;
-export const loadMoreFailed = (what: 'runs' | 'failures', message: string): string => `Could not load more ${what}: ${message}`;
+export const shownAnnouncement = (shown: number, what: 'runs' | 'failures' | 'problems'): string => `${formatCount(shown)} ${what} shown.`;
+export const loadMoreFailed = (what: 'runs' | 'failures' | 'problems', message: string): string => `Could not load more ${what}: ${message}`;

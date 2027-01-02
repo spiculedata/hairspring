@@ -8,10 +8,25 @@ pub fn run_all_listing(make: &dyn Fn() -> Arc<dyn Store>) {
     runs_come_newest_first_with_the_later_insert_first_on_a_tie(&*make());
     run_pages_cover_every_row_once(&*make());
     run_filters_match_exactly_and_combine(&*make());
+    the_configs_of_many_runs_are_read_at_once(&*make());
     failures_come_newest_first_and_page_without_gaps(&*make());
     failure_filters_match_the_run_and_the_violated_property_prefix(&*make());
     the_property_filter_looks_at_the_newest_runs_only(&*make());
     the_property_window_orders_runs_by_stored_time_then_storing_order(&*make());
+}
+
+fn the_configs_of_many_runs_are_read_at_once(s: &dyn Store) {
+    let made: Vec<String> = (0..CHECK_READ_BATCH as i64 + 3)
+        .map(|i| start(s, &format!("t{i}"), "sweep", i).id)
+        .collect();
+    let mut asked: Vec<&str> = made.iter().map(String::as_str).collect();
+    asked.push("run_none");
+    let found = s.configs_of_runs(&asked).unwrap();
+    assert_eq!(found.len(), made.len());
+    for id in &made {
+        assert_eq!(found[id], s.get_run(id).unwrap().unwrap().config_json);
+    }
+    assert!(s.configs_of_runs(&[]).unwrap().is_empty());
 }
 
 fn start(s: &dyn Store, target: &str, mode: &str, now: i64) -> RunRecord {

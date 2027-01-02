@@ -33,6 +33,7 @@ fn put(s: &dyn Store, run_id: &str, rules: u32, whole: bool, signs: &[&str]) -> 
         out_of_time: false,
         summary_json: format!("{{\"n\":{}}}", signs.len()),
         signs: set(signs),
+        ..Default::default()
     })
     .unwrap()
 }
@@ -71,6 +72,7 @@ fn runs_that_time_ran_out_for_come_after_those_nobody_looked_at(s: &dyn Store) {
             out_of_time,
             summary_json: "{}".into(),
             signs: set(&["x"]),
+            ..Default::default()
         };
         assert!(s.put_run_ways(&new).unwrap());
     };
@@ -100,6 +102,7 @@ fn timed(s: &dyn Store, id: &str, out_of_time: bool) {
         out_of_time,
         summary_json: format!("{{\"cut\":{out_of_time}}}"),
         signs: set(&["x"]),
+        ..Default::default()
     };
     assert!(s.put_run_ways(&new).unwrap());
 }

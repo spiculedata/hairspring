@@ -14,6 +14,10 @@
   start what needs the FreeBSD machine, and how to bring a project without changing its files. The last line of `hs-run` now
   says which command failed, because a verdict quotes the test's last line. The quoted line is part of how failures are
   grouped, so the same failure found before and after this change can be listed as two groups.
+- Experimental: the **Failures** page opens with **Problems**, one row for each thing that failed in the runs of a target: in how many trials and runs, first and last seen, and the best state that a stored failure of it reached. A row opens its runs. It is not proof of
+  one bug, and a trial in which several things failed counts in the row of each. The list of every stored failure is under **Stored failures**, and now says when a failure is from a branch. Also as `GET /api/problems` and
+  `GET /api/problems/{problem}`, and `branch` in `GET /api/failures`. The results database gets two more small tables, `run_problems` and `run_problem_failures`, outside the schema version; on PostgreSQL a role that does not own the tables needs the same rights on them as on
+  `run_ways`. See `docs/experimental-bugs.md`.
 - Experimental, off by default: `snapshot_branch` and `fault_injection` in the capabilities of `GET /api/targets` and of the MCP `list_targets` tool
   are now `true` for the targets that can have them, both of the dhyve backend: other seeds from a moment of a trial for a `process` and for a `compose`
   target, faults for a `compose` target only. The flags say what the kind of target can have, not that it is switched on. See `docs/api.md`.

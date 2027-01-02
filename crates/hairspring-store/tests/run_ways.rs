@@ -1,4 +1,6 @@
 //! What is kept of the ways a run failed: made by the first run that is looked at, and by nothing else.
+#[path = "common/problems.rs"]
+mod problems;
 #[path = "common/run_ways.rs"]
 mod run_ways;
 use hairspring_store::*;
@@ -8,6 +10,7 @@ use std::sync::Arc;
 #[test]
 fn sqlite_keeps_the_ways_of_a_run() {
     run_ways::all(&|| Arc::new(SqliteStore::open_in_memory().unwrap()));
+    problems::all(&|| Arc::new(SqliteStore::open_in_memory().unwrap()));
 }
 
 fn new_run(target: &str) -> NewRun {
@@ -36,6 +39,7 @@ fn ways_of(run_id: &str) -> NewRunWays {
         out_of_time: false,
         summary_json: "{}".into(),
         signs: BTreeSet::from(["x".to_string()]),
+        ..Default::default()
     }
 }
 
@@ -115,6 +119,7 @@ fn postgres_keeps_the_same_also_when_several_ask_at_once() {
         store
     };
     run_ways::all(&|| Arc::new(make()));
+    problems::all(&|| Arc::new(make()));
     let store = make();
     let id = failed_run(&store);
     let ways = NewRunWays {
@@ -151,7 +156,8 @@ fn a_postgres_role_without_rights_on_the_tables_keeps_nothing_and_goes_on() {
     let mut sql = |text: String| admin.batch_execute(&text).unwrap();
     // As an earlier build left it, with a role that even has CREATE: the tables are the owner's to make.
     sql(format!(
-        "DROP TABLE \"{schema}\".run_ways; DROP TABLE \"{schema}\".run_way_signs;
+        "DROP TABLE \"{schema}\".run_problems; DROP TABLE \"{schema}\".run_problem_failures;
+         DROP TABLE \"{schema}\".run_ways; DROP TABLE \"{schema}\".run_way_signs;
          CREATE ROLE \"{role}\" LOGIN;
          GRANT USAGE, CREATE ON SCHEMA \"{schema}\" TO \"{role}\";
          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"{schema}\" TO \"{role}\";
@@ -181,9 +187,19 @@ fn a_postgres_role_without_rights_on_the_tables_keeps_nothing_and_goes_on() {
     // The owner opens it and has the tables; the role sees them and has no right to them.
     drop(PgStore::connect_in_schema(&url, &schema, 1).unwrap());
     keeps_nothing(&open());
-    sql(format!(
-        "GRANT SELECT, INSERT, DELETE ON \"{schema}\".run_ways, \"{schema}\".run_way_signs TO \"{role}\""
-    ));
+    // As granted for a build that had the first two only.
+    for (tables, all) in [
+        (["run_ways", "run_way_signs"], false),
+        (["run_problems", "run_problem_failures"], true),
+    ] {
+        let [a, b] = tables.map(|t| format!("\"{schema}\".{t}"));
+        sql(format!(
+            "GRANT SELECT, INSERT, DELETE ON {a}, {b} TO \"{role}\""
+        ));
+        if !all {
+            keeps_nothing(&open());
+        }
+    }
     let store = open();
     assert!(store.keeps_run_ways().unwrap() && store.put_run_ways(&ways_of(&id)).unwrap());
     drop(store);

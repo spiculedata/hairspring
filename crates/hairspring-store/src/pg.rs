@@ -10,12 +10,14 @@ use crate::pg_checks as checks;
 use crate::pg_experiments;
 use crate::pg_explorer as explorer;
 use crate::pg_lineage as lineage;
+use crate::pg_problems;
 use crate::pg_run_end as run_end;
 use crate::pg_run_inputs;
 use crate::pg_run_ways;
 use crate::pg_schema;
 use crate::pg_tree_query as query;
 use crate::pg_trials as trials;
+use crate::problems::{ProblemCount, ProblemRow, ProblemRun, RunProblem};
 use crate::run_inputs::{NewRunInputs, RunInputsOutcome, RunInputsRecord};
 use crate::run_mode::mode_of_config;
 use crate::run_ways::{EarlierCount, EarlierRun, KeptRunWays, NewRunWays, RunPlace};
@@ -755,6 +757,10 @@ impl Store for PgStore {
         checks::list_many(&mut *self.client()?, failure_ids)
     }
 
+    fn configs_of_runs(&self, run_ids: &[&str]) -> Result<BTreeMap<String, String>> {
+        crate::pg_listing::configs_of(&mut *self.client()?, run_ids)
+    }
+
     fn reporters_of(&self, run_id: &str, seeds: &[u64]) -> Result<BTreeMap<u64, String>> {
         explorer::reporters_of(&mut *self.client()?, run_id, seeds)
     }
@@ -845,6 +851,54 @@ impl Store for PgStore {
         signs: &[String],
     ) -> Result<BTreeMap<String, RunPlace>> {
         pg_run_ways::first_with_signs(&mut *self.client()?, run_id, rules, signs)
+    }
+
+    fn list_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRow>> {
+        pg_problems::list(&mut *self.client()?, target, rules, offset, limit)
+    }
+
+    fn problem_runs(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<ProblemRun>> {
+        pg_problems::runs(&mut *self.client()?, target, problem, rules, offset, limit)
+    }
+
+    fn checked_failures_of_problem(
+        &self,
+        target: &str,
+        problem: &str,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<String>> {
+        pg_problems::checked_failures(&mut *self.client()?, target, problem, rules, limit)
+    }
+
+    fn runs_without_problems(
+        &self,
+        target: Option<&str>,
+        rules: u32,
+        limit: u32,
+    ) -> Result<Vec<RunPlace>> {
+        pg_problems::without(&mut *self.client()?, target, rules, limit)
+    }
+
+    fn run_problems(&self, run_id: &str, rules: u32) -> Result<(Vec<RunProblem>, u64)> {
+        pg_problems::of_run(&mut *self.client()?, run_id, rules)
+    }
+
+    fn count_problem_runs(&self, target: Option<&str>, rules: u32) -> Result<ProblemCount> {
+        pg_problems::count(&mut *self.client()?, target, rules)
     }
 
     fn begin_experiment(&self, new: &NewExperiment, now: i64) -> Result<ExperimentRecord> {

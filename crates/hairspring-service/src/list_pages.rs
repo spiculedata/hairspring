@@ -16,10 +16,12 @@
 //! carries a `scope` saying how many runs that is and whether older runs exist that it did not look at.
 use crate::confirm_view::summary as finding_of;
 use crate::query::{page_size, parse_cursor};
+use crate::types::{BranchOrigin, JobPayload};
 use crate::{summary, FailureSummary, Result, Service, ServiceError, MAX_LIST, MAX_TARGET_LEN};
 use hairspring_engine::confirm::FindingStatus;
 use hairspring_store::{FailureFilter, RunFilter, RunRecord, RunState, FAILURE_PROPERTY_RUNS};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Rows in a page when the caller gives no limit.
 pub const DEFAULT_LIST_PAGE: u32 = 50;
@@ -162,6 +164,15 @@ fn next_cursor(position: u64, max_offset: u64) -> Option<String> {
     (position <= max_offset).then(|| position.to_string())
 }
 
+/// The trial a run was started from, by what it was asked for.
+pub(crate) fn origin_of(config_json: &str) -> Option<BranchOrigin> {
+    let asked: JobPayload = serde_json::from_str(config_json).ok()?;
+    asked.branch.map(|b| BranchOrigin {
+        run_id: b.run_id,
+        trial: b.trial,
+    })
+}
+
 /// The name of a target, as the lists take it.
 pub(crate) fn target_name(value: &str) -> Result<String> {
     Ok(plain_text(Some(value), "target", MAX_TARGET_LEN)?.unwrap_or_default())
@@ -230,7 +241,27 @@ impl Service {
         let limit = page_size(q.limit, DEFAULT_LIST_PAGE, MAX_LIST_PAGE);
         let scope = self.property_scope(&filter)?;
         let page = self.failures_matching(&filter, want, offset, limit, scan_cap, max_offset)?;
-        Ok(FailurePage { scope, ..page })
+        Ok(FailurePage {
+            scope,
+            failures: self.with_branches(page.failures)?,
+            ..page
+        })
+    }
+
+    /// Says of each failure whether its run started from a point of a trial. The runs of a page are read at once.
+    fn with_branches(&self, failures: Vec<FailureSummary>) -> Result<Vec<FailureSummary>> {
+        let runs: BTreeSet<&str> = failures.iter().map(|f| f.run_id.as_str()).collect();
+        let runs: Vec<&str> = runs.into_iter().collect();
+        let configs = self.store.configs_of_runs(&runs)?;
+        let origins: BTreeMap<String, BranchOrigin> = configs
+            .into_iter()
+            .filter_map(|(id, config)| Some((id, origin_of(&config)?)))
+            .collect();
+        let said = failures.into_iter().map(|f| FailureSummary {
+            branch: origins.get(&f.run_id).cloned(),
+            ..f
+        });
+        Ok(said.collect())
     }
 
     /// The scope of a `property` filter: none without one. The window is cut short when a run is stored at the

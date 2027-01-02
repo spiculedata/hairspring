@@ -29,6 +29,11 @@ pub(crate) fn is_apart(config_json: &str) -> bool {
     payload(config_json).is_some_and(|p| p.without_faults || p.branch.is_some())
 }
 
+/// Whether the run started from a point of a trial.
+pub(super) fn is_branch(config_json: &str) -> bool {
+    payload(config_json).is_some_and(|p| p.branch.is_some())
+}
+
 fn payload(config_json: &str) -> Option<JobPayload> {
     serde_json::from_str(config_json).ok()
 }

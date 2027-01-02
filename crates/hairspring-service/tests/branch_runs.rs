@@ -217,6 +217,39 @@ fn a_branch_is_a_run_of_its_own_linked_to_the_trial_and_the_parent_does_not_chan
 }
 
 #[test]
+fn the_list_of_failures_says_which_are_from_a_branch() {
+    let (svc, store, _) = setup();
+    let engine = engine_that(Plays::Right, true);
+    let from = parent(&svc, &engine);
+    let run = branch(&svc, &engine, &from.id, &ask(3, PointAt::Branches(5000)));
+    for id in [&from.id, &run.id] {
+        let failure = hairspring_store::NewFailure {
+            run_id: id.clone(),
+            target: run.target.clone(),
+            message: "boom".into(),
+            original_len: 0,
+            shrunk_len: 0,
+            bundle_hash: "0".repeat(64),
+            steps_json: "[]".into(),
+        };
+        store.add_failure(&failure, 1).unwrap();
+    }
+    for status in [None, Some("candidate".to_string())] {
+        let q = hairspring_service::FailureListQuery {
+            status,
+            ..Default::default()
+        };
+        let page = svc.failure_page(&q).unwrap();
+        let of = |id: &str| {
+            let f = page.failures.iter().find(|f| f.run_id == id).unwrap();
+            f.branch.as_ref().map(|b| (b.run_id.clone(), b.trial))
+        };
+        assert_eq!(of(&run.id), Some((from.id.clone(), 3)));
+        assert_eq!(of(&from.id), None);
+    }
+}
+
+#[test]
 fn a_point_named_by_a_line_gets_its_count_from_the_receipt() {
     let (svc, store, _) = setup();
     let engine = engine_that(Plays::Right, true);

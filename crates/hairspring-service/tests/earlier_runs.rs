@@ -14,6 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use ReportedVerdict::{Inconclusive, Pass, Violation};
 
+/// The version of the rules that the service keeps by.
+const RULES: u32 = 2;
+
 struct Bench {
     svc: Service,
     store: Arc<dyn Store>,
@@ -737,17 +740,18 @@ fn a_run_that_always_runs_out_of_time_is_given_up_and_stays_incomplete() {
     let mut limits = EarlierLimits::default();
     limits.each.time = Duration::ZERO;
     b.svc.earlier_ways(&now, None, limits).unwrap().unwrap();
-    let tries = || b.store.get_run_ways(&older, 1).unwrap().unwrap();
+    let tries = || b.store.get_run_ways(&older, RULES).unwrap().unwrap();
     while tries().tries < MAX_TRIES {
         let again = NewRunWays {
             run_id: older.clone(),
-            rules: 1,
+            rules: RULES,
             whole: false,
             answered: true,
             reports_lost: false,
             out_of_time: true,
             summary_json: tries().summary_json,
             signs: BTreeSet::new(),
+            ..Default::default()
         };
         assert!(b.store.put_run_ways(&again).unwrap());
     }

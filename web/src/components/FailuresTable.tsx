@@ -1,5 +1,5 @@
 import { failureText } from '../failureText';
-import { failurePath, runPath } from '../router';
+import { failurePath, runPath, trialPath } from '../router';
 import type { FailureSummary } from '../types';
 import { formatCount } from '../wording';
 import { ScrollRegion } from './ScrollRegion';
@@ -22,6 +22,13 @@ export function newestFirst(failures: readonly FailureSummary[]): FailureSummary
     .map((f, i) => ({ f, i }))
     .sort((a, b) => b.f.created_at - a.f.created_at || a.i - b.i)
     .map(({ f }) => f);
+}
+
+/** Says that the failure's run started from a point of another run's trial, which an ordinary run does not. */
+export function BranchOf({ branch }: { branch: NonNullable<FailureSummary['branch']> }) {
+  const to = trialPath(branch.run_id, branch.trial);
+  const words = `trial ${branch.trial} of ${branch.run_id}`;
+  return <div className="muted">Started from a point of {to === undefined ? words : <Link to={to}>{words}</Link>}</div>;
 }
 
 /**
@@ -58,7 +65,10 @@ export function FailuresTable({ failures }: { failures: readonly FailureSummary[
                   <GuestText text={failureText(f.message).what} max={MESSAGE_CHARS} expandable={false} />
                   <RerunsMark message={f.message} />
                 </td>
-                <td>{RUN_ID_PLAIN.test(f.run_id) ? <Link to={runPath(f.run_id)}><code className="record-id">{f.run_id}</code></Link> : f.run_id}</td>
+                <td>
+                  {RUN_ID_PLAIN.test(f.run_id) ? <Link to={runPath(f.run_id)}><code className="record-id">{f.run_id}</code></Link> : f.run_id}
+                  {f.branch !== undefined && <BranchOf branch={f.branch} />}
+                </td>
                 <td className="num opt">{formatCount(f.original_len)}</td>
                 <td className="num opt">{formatCount(f.shrunk_len)}</td>
                 <td>

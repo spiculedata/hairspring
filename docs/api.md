@@ -80,6 +80,8 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/targets/{name}/history` | `read` | experimental: [the target's properties over its 12 newest finished runs](experimental-bugs.md#the-properties-of-a-target-over-its-runs) |
 | `GET /api/runs/{id}/report?format=junit` or `sarif` | `read` | [a finished run as a JUnit or SARIF file](#a-runs-report-as-a-file) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
+| `GET /api/problems` | `read` | experimental: [each thing that failed, once for each target over all its runs](experimental-bugs.md#problems-each-thing-that-failed-over-all-runs); `?target=NAME` for one target, with `limit` (at most 100) and `cursor` |
+| `GET /api/problems/{problem}?target=NAME` | `read` | experimental: the runs of the target that have one of them |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
 | `GET /api/failures/{id}` | `read` | one failure: its steps and bundle, and the `seed` the bundle runs, as a string; left out when the bundle cannot be read |
 | `GET /api/failures/{id}/checks` | `read` | the failure's stored confirmation checks and where they leave it |
@@ -553,6 +555,8 @@ $ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:7878/api/runs?stat
 | `/api/failures` | `run` | a run id: only that run's failures |
 | `/api/failures` | `property` | a property id prefix (1 to 128 bytes), matched against runs in which a property with such an id is stored as a violation |
 | `/api/failures` | `status` | `candidate`, `rerun_repeated`, `confirmed`, `verified`, `not_reproducible` or `control_failed` |
+
+A failure whose run was started from a point of a trial (experimental) has `branch`: `run_id` and `trial` name that trial. It is absent for every other failure.
 
 A `status` filter makes the server read the stored checks of the failures it passes over, so one request reads at most
 1000 failures and a page can come back short, or empty, with a `next_cursor` to carry on from: keep following

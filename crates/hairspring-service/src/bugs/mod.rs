@@ -12,6 +12,9 @@ mod earlier_view;
 mod filled;
 mod kept;
 mod output;
+mod problems;
+mod problems_view;
+mod run_problems;
 mod seeds;
 mod signs;
 mod view;
@@ -30,6 +33,10 @@ pub use earlier::{EarlierLimits, NOT_EARLIER};
 pub use earlier_view::{
     Alike, EarlierGuest, EarlierRunView, EarlierRuns, EarlierWays, FirstRun, NotSeen, NotSeenGuest,
     WayMark,
+};
+pub use problems_view::{
+    ExampleFailure, Problem, ProblemExample, ProblemExamples, ProblemGuest, ProblemPage,
+    ProblemQuery, ProblemRuns, SeenIn,
 };
 pub use view::{
     BugGroup, BugLine, GuestBug, OutputsRead, RunBugs, MAX_GROUP_SEEDS, MAX_GROUP_SIGNS,

@@ -12,6 +12,7 @@ import './seeds/seeds.css';
 import './lists/lists.css';
 import './workers/workers.css';
 import './search/search.css';
+import './problems/problems.css';
 
 applyTheme(readStoredTheme());
 const root = document.getElementById('root');
