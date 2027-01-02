@@ -50,7 +50,7 @@ describe('FailurePage bundle', () => {
     render(<FailurePage id="f_abc" />);
     const trail = await screen.findByRole('navigation', { name: 'Breadcrumb' });
     const back = trail.querySelectorAll('a')[1];
-    expect(back.textContent).toBe(failure.record.target);
+    expect(back.textContent).toBe(`Run of ${failure.record.target}`);
     expect(back.getAttribute('href')).toBe('/runs/run_1');
   });
 });

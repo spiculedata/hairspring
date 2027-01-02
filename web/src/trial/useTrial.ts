@@ -1,6 +1,7 @@
 import { saveBlob } from '../saveBlob';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import type { Run } from '../types';
 import { usePolling, type Polled } from '../usePolling';
 import { CHIP_LABEL_NOT_DECLARED } from '../wording';
 import { trialApi } from './api';
@@ -40,9 +41,9 @@ export function useRunContext(runId: string): RunContext | undefined {
   return context;
 }
 
-/** The name of the run's target. The page is complete without it, so only the part that needs it says that the lookup failed. */
-export function useRunTarget(runId: string): Polled<string> {
-  return usePolling(async () => (await api.run(runId)).run.target, RETRY_MS, () => true);
+/** The run itself. The page is complete without it, so only the part that needs its target says that the lookup failed. */
+export function useRun(runId: string): Polled<Run> {
+  return usePolling(async () => (await api.run(runId)).run, RETRY_MS, () => true);
 }
 
 type Tails = Partial<Record<StreamName, TailState>>;

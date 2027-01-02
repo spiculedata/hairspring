@@ -5,7 +5,11 @@ import { StatusBadge } from './StatusBadge';
 import { Link } from './Layout';
 import { RecordLink } from './RecordLink';
 import { TimeStamp } from './TimeStamp';
-import { plural } from '../wording';
+import { SIMULATION_BACKEND } from '../startRunWording';
+import { NO_VALUE, plural } from '../wording';
+
+/** Only a simulation has steps of its own; for every other backend they are the trials again. */
+const hasSteps = (r: Run): boolean => r.backend === SIMULATION_BACKEND;
 
 /**
  * The runs list. The Trials and Steps columns are optional: the stylesheet drops them on a phone. `filtered` says the list is narrowed
@@ -28,13 +32,13 @@ export function RunsTable({ runs, filtered = false }: { runs: readonly Run[]; fi
           <tr key={r.id}>
             <td>
               <RecordLink to={runPath(r.id)} target={r.target} id={r.id} />
-              <span className="muted steps-note">{plural(r.steps, 'step', 'steps')}</span>
+              <span className="muted steps-note">{hasSteps(r) ? plural(r.steps, 'step', 'steps') : plural(r.trials, 'trial', 'trials')}</span>
             </td>
             <td>
               <StatusBadge kind="run" state={r.state} trials={r.trials} />
             </td>
             <td className="num opt">{r.trials.toLocaleString()}</td>
-            <td className="num opt">{r.steps.toLocaleString()}</td>
+            <td className="num opt">{hasSteps(r) ? r.steps.toLocaleString() : NO_VALUE}</td>
             <td>
               <TimeStamp ms={r.created_at} />
             </td>

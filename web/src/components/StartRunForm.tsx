@@ -1,9 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { kindText } from '../abilities';
+import { levelText } from '../abilityRows/words';
 import type { Access } from '../me';
+import { faultKindsText } from '../services/servicesWording';
 import { buildStartRun, enforcedBudget, parseSeconds, seedRangeText, startErrorText, type RunMode, type StartFormErrors, type StartRunBody } from '../startRun';
 import {
   BUDGET_HEADING,
+  FAULTS_LEAD,
   INSTRUCTIONS_LABEL,
   RUN_TYPE_LEGEND,
   SEARCH_EXPLAINED,
@@ -146,6 +149,12 @@ export function StartRunForm({ targets, asked, initialTarget = '', start, onStar
       {target !== undefined && (
         <p id="target-note" className="muted">
           {[`${kindText(target.kind)}.`, target.description].filter((s) => s !== '').join(' ')}
+        </p>
+      )}
+      {target?.faults !== undefined && target.faults.length > 0 && (
+        <p className="muted start-faults">
+          {FAULTS_LEAD} {faultKindsText(target.faults)}
+          {levelText(target.dhyve?.faults?.level)} (experimental).
         </p>
       )}
       <fieldset>

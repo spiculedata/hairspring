@@ -15,8 +15,12 @@ export const PANEL_LABEL = 'What this run shows and does not show';
 // ---- Runs that make no result claim ----
 export const LIVE_SHOWS = 'The run has not finished, so nothing here is a result yet.';
 export const LIVE_NOT = 'Whether the target fails: the run has not finished.';
-export const ERRORED_SHOWS = 'The run ended in an error or was cancelled.';
-export const ERRORED_NOT = 'Whether the target fails: the run did not finish.';
+export const LIVE_FAILED_SHOWS = 'The run has not finished. At least one trial failed so far.';
+export const LIVE_FAILED_NOT = 'How often the target fails: the run has not finished.';
+export const ERROR_SHOWS = 'The run ended in an error.';
+export const CANCELLED_SHOWS = 'The run was cancelled.';
+export const UNFINISHED_NOT = 'Whether the target fails: the run did not finish.';
+export const UNFINISHED_FAILED_NOT = 'How often the target fails: the run did not finish.';
 export const UNKNOWN_STATE_SHOWS = 'The server sent a run state this page does not know, so it makes no claim.';
 export const UNKNOWN_STATE_NOT = 'Anything about the target: the run state is not one this page knows.';
 export const ZERO_SHOWS = 'No trials were run.';

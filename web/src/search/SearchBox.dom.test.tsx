@@ -137,7 +137,7 @@ describe('asking', () => {
     expect(screen.getAllByText('Type at least 2 characters.').length).toBeGreaterThan(0);
     type('a b');
     await wait(1000);
-    expect(screen.getAllByText('Use letters, digits and these marks only: _ - . : /').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/only letters, digits .*To search what programs printed, open a run and its Output tab\./).length).toBeGreaterThan(0);
     type('a'.repeat(65));
     await wait(1000);
     expect(screen.getAllByText('Use at most 64 characters.').length).toBeGreaterThan(0);

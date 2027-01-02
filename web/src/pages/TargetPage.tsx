@@ -61,7 +61,7 @@ function Loaded({ target }: { target: Target }) {
       <h1>{target.name}</h1>
       {target.description !== '' && <p>{target.description}</p>}
       <div className="actions">
-        <Link className="button" to={startPath(target.name)}>Run this target</Link>
+        <Link className="button" to={startPath(target.name)}>Start a run</Link>
       </div>
       <Facts target={target} />
       {target.kind === SEVERAL_SERVICES && rows?.[0] !== undefined && <ServicesSection key={rows[0].id} run={rows[0]} />}

@@ -9,12 +9,16 @@ import { formatDuration } from '../format';
 import { Term } from '../glossary/Term';
 import { comparePath, failurePath, trialPath } from '../router';
 import { ranWithoutFaults } from '../runConfig';
+import { BranchOf } from '../runRequest/MomentText';
+import { readRequest } from '../runRequest/request';
+import { SIMULATION_BACKEND } from '../startRunWording';
 import { AgainLink } from '../runRequest/AgainLink';
 import { RequestPanel } from '../runRequest/RequestPanel';
 import type { FailureSummary, Run, RunCompletion } from '../types';
-import { plural } from '../wording';
+import { formatCount, plural } from '../wording';
 
 const SET_UP_CHARS = 400;
+const LIVE: ReadonlySet<string> = new Set(['queued', 'running']);
 const FAULTS_LEFT_OUT = 'left out: the same seed with nothing done to its services';
 
 function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
@@ -35,22 +39,30 @@ interface HeaderProps {
   readonly updatedAt: number | undefined;
 }
 
+/** How far the run is. Only a simulation has steps of its own; for every other backend they are the trials again. */
+function progressText(run: Run, live: boolean): string {
+  const most = live ? readRequest(run)?.budget?.max_trials : undefined;
+  const trials = most === undefined ? plural(run.trials, 'trial', 'trials') : `${formatCount(run.trials)} of at most ${plural(most, 'trial', 'trials')}`;
+  const duration = run.started_at && run.finished_at ? `, ${formatDuration(run.finished_at - run.started_at)}` : '';
+  return `${run.backend === SIMULATION_BACKEND ? `${plural(run.steps, 'step', 'steps')}, ` : ''}${trials}${duration}`;
+}
+
 /** Which run this is and how it stands: the trail, the title with its state, and one row of facts. The same on every tab. */
 export function RunHeader({ run, completion, inputId, setUp, updatedAt }: HeaderProps) {
-  const duration = run.started_at && run.finished_at ? `, ${formatDuration(run.finished_at - run.started_at)}` : '';
   return (
     <>
       <Crumbs trail={[{ label: 'Runs', to: '/runs' }, { label: run.target }]} />
       <h1>
         <span>{run.target}</span> <StatusBadge kind="run" state={run.state} trials={run.trials} completion={completion} />
       </h1>
+      <BranchOf run={run} />
       <dl className="facts facts-row">
         <Fact term="Run"><code>{run.id}</code></Fact>
         <Fact term={<Term term="seed">Seed</Term>}><code>{run.seed}</code></Fact>
         <Fact term={<Term term="backend">Backend</Term>}>{run.backend}</Fact>
         {ranWithoutFaults(run) && <Fact term="Faults">{FAULTS_LEFT_OUT}</Fact>}
         {inputId !== undefined && <Fact term={<Term term="input-id">Input id</Term>}><code>{inputId}</code></Fact>}
-        <Fact term="Progress">{`${plural(run.steps, 'step', 'steps')}, ${plural(run.trials, 'trial', 'trials')}${duration}`}</Fact>
+        <Fact term="Progress">{progressText(run, LIVE.has(run.state))}</Fact>
         {setUp !== undefined && <Fact term="Now"><GuestText text={setUp} max={SET_UP_CHARS} expandable={false} /></Fact>}
         <Fact term="Created"><TimeStamp ms={run.created_at} /></Fact>
       </dl>

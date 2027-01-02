@@ -6,7 +6,8 @@ import { formatDuration } from '../format';
 import { runPath } from '../router';
 import type { TrialRow } from '../trial/types';
 import type { Run, RunDetail, RunHeader } from '../types';
-import { formatCount, plural } from '../wording';
+import { SIMULATION_BACKEND } from '../startRunWording';
+import { formatCount, NO_VALUE, plural } from '../wording';
 import { budgetOf, countResults, exactSeed, type ResultCounts, type SeedResult } from './compareModel';
 import * as w from './compareWording';
 
@@ -22,7 +23,8 @@ const RESULTS: readonly SeedResult[] = ['failed', 'did_not_fail', 'no_result'];
 
 function budgetText(run: Run): string {
   const b = budgetOf(run);
-  return b === undefined ? w.NOT_SENT : `${plural(b.max_trials, 'trial', 'trials')}, ${plural(b.max_steps, 'step', 'steps')}, ${formatCount(b.wall_secs)} s`;
+  const steps = b !== undefined && run.backend === SIMULATION_BACKEND ? `${plural(b.max_steps, 'step', 'steps')}, ` : '';
+  return b === undefined ? w.NOT_SENT : `${plural(b.max_trials, 'trial', 'trials')}, ${steps}${formatCount(b.wall_secs)} s`;
 }
 
 const took = (run: Run): string => (run.started_at !== null && run.finished_at !== null ? formatDuration(run.finished_at - run.started_at) : w.NOT_SENT);
@@ -73,7 +75,7 @@ export function FactsTable({ a, b, compared }: { a: FactsSide; b: FactsSide; com
         {both('First seed', (s) => exactSeed(s.detail.run) ?? w.NOT_SENT)}
         {both('Budget', (s) => budgetText(s.detail.run))}
         {both('Trials run', (s) => formatCount(s.detail.run.trials))}
-        {both('Steps', (s) => formatCount(s.detail.run.steps))}
+        {[runA, runB].some((r) => r.backend === SIMULATION_BACKEND) && both('Steps', (s) => (s.detail.run.backend === SIMULATION_BACKEND ? formatCount(s.detail.run.steps) : NO_VALUE))}
         {both('Failure records', (s) => formatCount(s.detail.failures.length))}
         {compared && both('Trials stored', (s) => (s.trials ? formatCount(s.trials.length) : w.READING))}
         {compared && RESULTS.map((r) => <Row key={r} name={w.countLabel[r]} a={count(0, r)} b={count(1, r)} />)}

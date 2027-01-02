@@ -1,8 +1,10 @@
+import { failureText } from '../failureText';
 import { failurePath, runPath } from '../router';
 import type { FailureSummary } from '../types';
 import { formatCount } from '../wording';
 import { ScrollRegion } from './ScrollRegion';
 import { GuestText } from './GuestText';
+import { RerunsMark } from './RerunsMark';
 import { Link } from './Layout';
 import { RecordLink } from './RecordLink';
 import { StatusBadge } from './StatusBadge';
@@ -53,7 +55,8 @@ export function FailuresTable({ failures }: { failures: readonly FailureSummary[
                 <td><RecordLink to={to} target={f.target} id={f.id} /></td>
                 {showState && <td>{f.finding === undefined ? null : <StatusBadge kind="finding" status={f.finding.status} />}</td>}
                 <td className="failure-message">
-                  <GuestText text={f.message} max={MESSAGE_CHARS} expandable={false} />
+                  <GuestText text={failureText(f.message).what} max={MESSAGE_CHARS} expandable={false} />
+                  <RerunsMark message={f.message} />
                 </td>
                 <td>{RUN_ID_PLAIN.test(f.run_id) ? <Link to={runPath(f.run_id)}><code className="record-id">{f.run_id}</code></Link> : f.run_id}</td>
                 <td className="num opt">{formatCount(f.original_len)}</td>

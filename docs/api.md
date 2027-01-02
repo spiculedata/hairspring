@@ -78,7 +78,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/bugs` | `read` | experimental: the run's failures, [each way of failing once](experimental-bugs.md) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
-| `GET /api/failures/{id}` | `read` | one failure: its steps and bundle |
+| `GET /api/failures/{id}` | `read` | one failure: its steps and bundle, and the `seed` the bundle runs, as a string; left out when the bundle cannot be read |
 | `GET /api/failures/{id}/checks` | `read` | the failure's stored confirmation checks and where they leave it |
 | `GET /api/failures/{id}/confirm` | `read` | whether a [confirmation started from the API](#post-apifailuresidconfirm) is running |
 | `POST /api/failures/{id}/confirm` | `run` | [confirm a failure on the server](#post-apifailuresidconfirm); off unless the server was started with `--max-confirmations` |
@@ -153,7 +153,7 @@ The MCP `list_targets` tool returns the same fields.
 
 ## `GET /api/runs/{id}/trials/{seq}`
 
-Role `read`. One trial: its row in `trial`, and what was kept of the program in `guest`, which is untrusted text: `detail` (the property
+Role `read`. One trial: its row in `trial`, the id of the failure stored for its own seed in `failure_id` (`null` when it did not fail, or when none is stored: a run stores only some of its failures), and what was kept of the program in `guest`, which is untrusted text: `detail` (the property
 record) and `schedule` (the scheduler's summary), each `null` when none was kept. For a target that starts several services
 (experimental) `guest` can also hold `ends`, how services ended before the machine stopped:
 

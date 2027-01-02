@@ -29,6 +29,14 @@ export const FINDING_MEANINGS: Readonly<Record<string, string>> = Object.freeze(
   control_failed: 'The reruns repeat the failure, but the fixed build still fails at this seed.',
 });
 
+/** What each rung takes. It says nothing of this failure, so it holds for a rung that is reached and for one that is not. */
+export const RUNG_TAKES: Readonly<Record<(typeof LADDER_RUNGS)[number], string>> = Object.freeze({
+  candidate: 'A run stored the failure.',
+  rerun_repeated: 'The reruns of its seed fail again.',
+  confirmed: 'The replay of its bundle fails again too.',
+  verified: 'The strict verify agrees too.',
+});
+
 export const LADDER_HEADING = 'Confirmation';
 export const LADDER_NOTE =
   'The server works out where a failure stands from the checks stored for it, using one confirmation. None of the states says the failure is fixed.';

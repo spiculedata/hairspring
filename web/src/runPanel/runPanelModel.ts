@@ -36,7 +36,8 @@ export interface RunPanelModel {
 }
 
 const LIVE_STATES = new Set(['queued', 'running']);
-const ERRORED_STATES = new Set(['error', 'cancelled']);
+/** How a run that was cut off ended, by its state. */
+const CUT_OFF: Readonly<Record<string, string>> = { error: w.ERROR_SHOWS, cancelled: w.CANCELLED_SHOWS };
 const FINISHED_STATES = new Set(['passed', 'inconclusive', 'failed']);
 const CONFIRMED: ReadonlySet<string> = new Set<FindingStatus>(['confirmed', 'verified']);
 const KNOWN_FINDINGS: ReadonlySet<string> = new Set<string>(FINDING_STATUSES);
@@ -74,12 +75,13 @@ function failureLines(i: RunPanelInput): string[] {
 }
 
 function earlyResult(i: RunPanelInput): RunPanelModel | undefined {
-  if (isLive(i)) return { shows: [w.LIVE_SHOWS], doesNotShow: [w.LIVE_NOT] };
-  if (ERRORED_STATES.has(i.state)) {
+  const failed = hasFailure(i) || (i.sweep?.violations ?? 0) > 0;
+  if (isLive(i)) return failed ? { shows: [w.LIVE_FAILED_SHOWS], doesNotShow: [w.LIVE_FAILED_NOT] } : { shows: [w.LIVE_SHOWS], doesNotShow: [w.LIVE_NOT] };
+  if (Object.hasOwn(CUT_OFF, i.state)) {
     const counts = i.sweep ? w.sweepPartialCounts(i.sweep.trials, i.sweep.violations) : w.trialsRanBeforeStop(i.trials);
     return {
-      shows: only([w.ERRORED_SHOWS, (i.sweep?.trials ?? i.trials) > 0 ? counts : undefined, ...(i.failureCount > 0 ? [w.failureRecords(i.failureCount)] : [])]),
-      doesNotShow: only([w.ERRORED_NOT, i.sweepPartial ? w.SWEEP_PARTIAL_RATE_NOT : undefined]),
+      shows: only([CUT_OFF[i.state], (i.sweep?.trials ?? i.trials) > 0 ? counts : undefined, ...(i.failureCount > 0 ? [w.failureRecords(i.failureCount)] : failed && !i.sweep?.violations ? failureLines(i) : [])]),
+      doesNotShow: only([failed ? w.UNFINISHED_FAILED_NOT : w.UNFINISHED_NOT, i.sweepPartial ? w.SWEEP_PARTIAL_RATE_NOT : undefined]),
     };
   }
   if (!FINISHED_STATES.has(i.state)) return { shows: [w.UNKNOWN_STATE_SHOWS], doesNotShow: [w.UNKNOWN_STATE_NOT] };
