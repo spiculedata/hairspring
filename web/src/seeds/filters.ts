@@ -28,6 +28,10 @@ export interface SeedFilters {
   readonly misses?: number;
   /** Schedule fingerprint, lower case. */
   readonly fp?: string;
+  /** Only trials whose property report is partly missing or does not fit. */
+  readonly degraded?: true;
+  /** Only trials whose eval lines changed the schedule. */
+  readonly perturbing?: true;
   /** Start the list at this sequence number. */
   readonly from?: number;
 }
@@ -58,6 +62,8 @@ export function filtersFromSearch(search: string): SeedFilters {
     ...(hits !== undefined && { hits }),
     ...(misses !== undefined && { misses }),
     ...(fpText !== null && FP.test(fpText) && { fp: fpText.toLowerCase() }),
+    ...(p.get('degraded') === 'true' && { degraded: true as const }),
+    ...(p.get('perturbing') === 'true' && { perturbing: true as const }),
     ...(from !== undefined && { from }),
   };
   return out;
@@ -70,6 +76,8 @@ function filterParams(f: SeedFilters): URLSearchParams {
   if (f.hits !== undefined) p.set('hits', String(f.hits));
   if (f.misses !== undefined) p.set('misses', String(f.misses));
   if (f.fp !== undefined) p.set('fp', f.fp);
+  if (f.degraded) p.set('degraded', 'true');
+  if (f.perturbing) p.set('perturbing', 'true');
   return p;
 }
 

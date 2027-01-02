@@ -3,7 +3,7 @@ import { buildStartBranch, byPoint, byTrial, isRunPoints, type BranchFormInput }
 import { branch, points } from './branchFixtures';
 import { branchResult, placeOf, seedRange } from './branchWording';
 
-const input: BranchFormInput = { trial: '7', by: 'line', text: 'job done', occurrence: '2', count: '', seeds: '10' };
+const input: BranchFormInput = { trial: '7', by: 'line', text: 'job done', occurrence: '2', count: '', seeds: '10', firstSeed: '', seconds: '' };
 
 describe('buildStartBranch', () => {
   it('sends the moment as a line or as a count', () => {
@@ -13,7 +13,7 @@ describe('buildStartBranch', () => {
   });
 
   it('names every field that is wrong, and only those that are shown', () => {
-    const line = buildStartBranch({ trial: '-1', by: 'line', text: ' ', occurrence: '0', count: 'x', seeds: '1001' });
+    const line = buildStartBranch({ trial: '-1', by: 'line', text: ' ', occurrence: '0', count: 'x', seeds: '1001', firstSeed: '', seconds: '' });
     expect(line.ok).toBe(false);
     if (!line.ok) expect(Object.keys(line.errors).sort()).toEqual(['occurrence', 'seeds', 'text', 'trial']);
     const count = buildStartBranch({ ...input, by: 'count', count: '0', text: '', occurrence: '' });

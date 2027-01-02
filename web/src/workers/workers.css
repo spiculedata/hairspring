@@ -3,3 +3,6 @@
 .worker-list li { overflow-wrap: anywhere; }
 table.workers .badge { white-space: normal; overflow-wrap: normal; word-break: normal; }
 table.workers td { vertical-align: top; }
+.worker-trust { margin-top: var(--space-2); overflow-wrap: anywhere; }
+.worker-trust-step { width: 18rem; border-left: var(--post) solid var(--border-strong); padding-left: var(--space-3); }
+.worker-trust-step p { margin: 0 0 var(--space-2); }

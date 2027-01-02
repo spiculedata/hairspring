@@ -7,8 +7,10 @@ import { TimeStamp } from '../components/TimeStamp';
 import { UpdatedAt } from '../components/UpdatedAt';
 import { formatDuration } from '../format';
 import { Term } from '../glossary/Term';
-import { comparePath, failurePath, startPath, trialPath } from '../router';
+import { comparePath, failurePath, trialPath } from '../router';
 import { ranWithoutFaults } from '../runConfig';
+import { AgainLink } from '../runRequest/AgainLink';
+import { RequestPanel } from '../runRequest/RequestPanel';
 import type { FailureSummary, Run, RunCompletion } from '../types';
 import { plural } from '../wording';
 
@@ -53,6 +55,7 @@ export function RunHeader({ run, completion, inputId, setUp, updatedAt }: Header
         <Fact term="Created"><TimeStamp ms={run.created_at} /></Fact>
       </dl>
       <UpdatedAt at={updatedAt} />
+      <RequestPanel run={run} />
     </>
   );
 }
@@ -80,7 +83,7 @@ export function RunNextSteps({ run, failures, firstFailing, onCancel }: ActionsP
       )}
       {onCancel !== undefined && <button type="button" className="secondary" onClick={onCancel}>Cancel run</button>}
       <Link to={comparePath(run.id)}>Compare with another run</Link>
-      <Link to={startPath(run.target)}>Run this target again</Link>
+      <AgainLink run={run} />
     </div>
   );
 }

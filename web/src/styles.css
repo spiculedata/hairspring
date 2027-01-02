@@ -175,3 +175,5 @@ ol.activity li { padding: .35rem 0; border-bottom: 1px solid var(--line); }
 }
 /* Each link alone on its line is a target of its own: 24 px high at least. */
 .stored-failures a { display: inline-block; min-height: 24px; overflow-wrap: anywhere; }
+/* A pair of a fact's name and its text that one component draws: its parts stand in the columns of the list. */
+.facts-pair { display: contents; }

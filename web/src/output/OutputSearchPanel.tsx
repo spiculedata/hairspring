@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ErrorLine } from '../components/ErrorLine';
 import { Loading } from '../components/Notices';
 import { navigate, useSearch } from '../router';
@@ -6,6 +6,7 @@ import { OutputHits } from './OutputHits';
 import { OutputSeeds } from './OutputSeeds';
 import { answerSentence, filterLabel, gapSentences, LINES_NOT_REACHED, OUTPUT_INTRO } from './outputWording';
 import { MAX_TEXT_CHARS, outputSearchPath, queryFromSearch, STREAMS, VERDICTS, type OutputQuery } from './query';
+import { AroundSelect, SeedField, type SeedFieldHandle } from './SeedAndAround';
 import './output.css';
 import { useOutputSearch } from './useOutputSearch';
 
@@ -13,9 +14,12 @@ function SearchForm({ search, onSearch }: { search: string; onSearch: (q: Output
   const [draft, setDraft] = useState(() => queryFromSearch(search));
   // Another address fills the form in again, but keeps its elements: a rebuilt form would lose the keyboard's place.
   useEffect(() => setDraft(queryFromSearch(search)), [search]);
+  const seed = useRef<SeedFieldHandle>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (draft.text !== '') onSearch(draft);
+    if (draft.text === '') return;
+    const read = seed.current?.read() ?? { ok: true };
+    if (read.ok) onSearch({ ...draft, seed: read.seed });
   };
   return (
     <form className="row filters output-search" role="search" aria-label="Search the output of this run" onSubmit={submit}>
@@ -45,6 +49,8 @@ function SearchForm({ search, onSearch }: { search: string; onSearch: (q: Output
           ))}
         </select>
       </label>
+      <SeedField ref={seed} search={search} />
+      <AroundSelect value={draft.around} onChange={(around) => setDraft({ ...draft, around })} />
       <label className="inline-check">
         <input type="checkbox" checked={draft.ignoreCase} onChange={(e) => setDraft({ ...draft, ignoreCase: e.target.checked })} />
         Ignore case

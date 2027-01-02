@@ -1,0 +1,3 @@
+/* It keeps the keyboard while it waits, so it is not disabled for the browser. */
+.actions button[aria-disabled="true"],
+.note button[aria-disabled="true"] { opacity: .5; cursor: default; }

@@ -60,8 +60,24 @@ export function gapSentences(s: SeedsSoFar): string[] {
 /** The verdict that was asked for, before "trial": the filters are named, so that no answer is read as one for the whole run. */
 const kindOf = (q: OutputQuery): string => (q.verdict === undefined ? '' : `${filterLabel(q.verdict)} `);
 
+/** The answer about one seed, which is about one trial at most. */
+function seedAnswer(s: SeedsSoFar, q: OutputQuery, seed: string): string {
+  const where = q.stream === undefined ? '' : ` in ${q.stream}`;
+  if (s.cursor !== undefined && s.read.trials === 0) return `The search stopped before it reached seed ${seed}.`;
+  if (s.read.trials === 0) {
+    const verdict = q.verdict === undefined ? '' : ` and the verdict ${filterLabel(q.verdict)}`;
+    return `The stored trials have none with seed ${seed}${verdict}, so nothing was searched.`;
+  }
+  if (countOf(s, 'present') > 0) return `The output of seed ${seed} has the text${where}.`;
+  if (s.read.not_kept > 0) return `No output was kept for seed ${seed}, so nothing was searched.`;
+  if (s.read.searched + s.read.searched_in_part === 0) return `None of the output of seed ${seed} could be read, so nothing was searched.`;
+  if (s.read.searched_in_part > 0 || s.unread !== null) return `No line of seed ${seed} that was read has the text${where}, but not all of its output could be read.`;
+  return `The output of seed ${seed} does not have the text${where}. Nothing else was searched.`;
+}
+
 /** The answer in one sentence. It says "no" only when all that was asked about was read, and names what that was. */
 export function answerSentence(s: SeedsSoFar, q: OutputQuery): string {
+  if (q.seed !== undefined) return seedAnswer(s, q, q.seed);
   const present = countOf(s, 'present');
   const kind = kindOf(q);
   const looked = plural(s.read.trials, `${kind}trial`, `${kind}trials`);

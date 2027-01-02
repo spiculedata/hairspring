@@ -37,11 +37,11 @@ export function limitsText({ kind, budget }: Pick<Target, 'kind' | 'budget'>): s
 export const NO_ABILITIES = 'none of the optional features';
 export const ABILITIES_NOT_KNOWN = 'not known: this server does not have the backend';
 
-/** Empty for a server too old to send them. */
-export function abilitiesText(c: Capabilities | null | undefined): string {
+/** Empty for a server too old to send them. `leaveOut` names those the page says elsewhere. */
+export function abilitiesText(c: Capabilities | null | undefined, leaveOut: readonly (keyof Capabilities)[] = []): string {
   if (c === undefined) return '';
   if (c === null) return ABILITIES_NOT_KNOWN;
-  const has = (Object.keys(ABILITY_LABELS) as (keyof Capabilities)[]).filter((k) => c[k] === true);
+  const has = (Object.keys(ABILITY_LABELS) as (keyof Capabilities)[]).filter((k) => c[k] === true && !leaveOut.includes(k));
   return has.length === 0 ? NO_ABILITIES : has.map((k) => ABILITY_LABELS[k]).join(', ');
 }
 
