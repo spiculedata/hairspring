@@ -483,7 +483,10 @@ fn rejects_non_process_targets() {
     let spec = TargetSpec {
         name: "w".into(),
         description: String::new(),
-        kind: TargetKind::Wasm { module: "x".into() },
+        kind: TargetKind::Wasm {
+            module: "x".into(),
+            parallelism: 1,
+        },
         budget: budget(1),
     };
     let backend = HermitBackend::new(settings(fake(&d)));

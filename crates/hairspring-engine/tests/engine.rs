@@ -79,7 +79,7 @@ module = "m.wat"
     )
     .unwrap();
     assert_eq!(c.targets.len(), 3);
-    assert!(matches!(&c.targets["a"].kind, TargetKind::Sim { sim } if sim == "lock-lease"));
+    assert!(matches!(&c.targets["a"].kind, TargetKind::Sim { sim, .. } if sim == "lock-lease"));
     assert!(
         matches!(&c.targets["b"].kind, TargetKind::Process { command, env, trial_timeout_secs: Some(900), .. } if command.len() == 2 && env["MODE"] == "test")
     );

@@ -288,6 +288,9 @@ impl Service {
                     .and_then(|info| info.limits.default_confirm_seconds),
                 capabilities: info.map(|info| info.capabilities),
                 dhyve: DhyveSettings::of(&t.kind),
+                branch_points: t.kind.branch_points(),
+                // A command runs in a machine that is saved at such a moment.
+                commands: t.kind.branch_points(),
                 services: engine.target_services(t),
                 faults: fault_kinds(&t.kind),
             })

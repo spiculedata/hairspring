@@ -196,3 +196,24 @@ fn a_target_lists_its_services_when_its_backend_is_here_and_knows_them() {
     assert!(!here.to_string().contains("private-root"));
     assert!(of(&listed(&engine()), "shop").get("services").is_none());
 }
+
+#[test]
+fn a_target_says_itself_whether_it_has_moments_and_commands_and_its_machine_settings_say_so_too() {
+    let vm = "kind = \"process\"\ncommand = [\"/bin/app\"]\nbackend = \"dhyve\"\nrootfs = \"r\"\n";
+    let shop = "kind = \"compose\"\nbackend = \"dhyve\"\npack = \"p.hspack\"\n";
+    let config = format!(
+        "{CONFIG}[target.vm]\n{vm}[target.vm-on]\n{vm}branch_points = true\n[target.shop-on]\n{shop}branch_points = true\n"
+    );
+    let engine = Engine::new(Arc::new(Registry::new()), Config::parse(&config).unwrap());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    for target in Service::new(store).list_targets(&engine) {
+        let on = target.name.ends_with("-on");
+        let said = serde_json::to_value(&target).unwrap();
+        for field in ["branch_points", "commands"] {
+            // Left out means no, as before the fields existed.
+            let want = on.then_some(serde_json::Value::Bool(true));
+            assert_eq!(said.get(field), want.as_ref(), "{} {field}", target.name);
+        }
+        assert_eq!(said.pointer("/dhyve/branch_points").is_some(), on);
+    }
+}

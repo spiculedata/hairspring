@@ -107,10 +107,12 @@ export function useSharesStart(backend: string): boolean {
   return sharesStart(usePolling(api.targets, 3_600_000, () => true).data, backend);
 }
 
-/** Whether other seeds can be run from a moment of the target's trials. Not known counts as no. */
+/** Whether other seeds can be run from a moment of the target's trials: what it says itself, or its machine's settings on a server too old for that. Not known counts as no. */
+export const hasBranchPoints = (target: Target | undefined): boolean => target?.branch_points === true || target?.dhyve?.branch_points === true;
+
 export function useBranchPoints(targetName: string | undefined): boolean {
   const targets = usePolling(api.targets, 3_600_000, () => true).data;
-  return targets?.find((t) => t.name === targetName)?.dhyve?.branch_points === true;
+  return hasBranchPoints(targets?.find((t) => t.name === targetName));
 }
 
 export function useRefusals(targetName: string | undefined, bundle?: string): Refusals {

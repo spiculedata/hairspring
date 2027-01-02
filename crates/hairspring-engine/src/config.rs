@@ -68,6 +68,9 @@ impl Budget {
 pub enum TargetKind {
     Sim {
         sim: String,
+        /// As for a process target. The results do not depend on it.
+        #[serde(skip_serializing_if = "is_one")]
+        parallelism: u32,
     },
     Process {
         command: Vec<String>,
@@ -116,6 +119,9 @@ pub enum TargetKind {
     },
     Wasm {
         module: String,
+        /// As for a simulation.
+        #[serde(skip_serializing_if = "is_one")]
+        parallelism: u32,
     },
     /// A Docker Compose project in one file. Every seed starts from its services once they are ready. The numbers mean what
     /// they mean for a process target of the same backend.
@@ -208,6 +214,17 @@ impl TargetKind {
             TargetKind::Process { checkpoint_at, .. } => checkpoint_at.unwrap_or_default(),
             TargetKind::Compose { .. } => CheckpointAt::Ready,
             _ => CheckpointAt::Start,
+        }
+    }
+
+    /// How many trials of a run go on at the same time.
+    pub fn parallelism(&self) -> u32 {
+        match self {
+            TargetKind::Process { parallelism, .. }
+            | TargetKind::Sim { parallelism, .. }
+            | TargetKind::Wasm { parallelism, .. } => *parallelism,
+            // Several seeds at once is a setting of the host there.
+            TargetKind::Compose { .. } => 1,
         }
     }
 
@@ -529,6 +546,16 @@ fn check_branch_points(target: &str, raw: &RawTarget) -> Result<(), ConfigError>
     }
 }
 
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
+fn bad_parallelism(name: &str) -> ConfigError {
+    ConfigError::Invalid(format!(
+        "target `{name}`: `parallelism` must be 1-{MAX_PARALLELISM}"
+    ))
+}
+
 fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
     if !valid_name(&name) {
         return Err(ConfigError::Invalid(format!(
@@ -552,13 +579,10 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
     let missing = |what: &str| ConfigError::Invalid(format!("target `{name}` requires `{what}`"));
     let scheduler = raw.scheduler();
     if !matches!(raw.kind, RawKind::Process)
-        && (!scheduler.is_default()
-            || raw.hang_is_violation.is_some()
-            || raw.parallelism.is_some()
-            || raw.pass_env.is_some())
+        && (!scheduler.is_default() || raw.hang_is_violation.is_some() || raw.pass_env.is_some())
     {
         return Err(ConfigError::Invalid(format!(
-            "target `{name}`: scheduler options (heuristic, chaos, ...), hang_is_violation, parallelism and pass_env are only valid for kind = \"process\""
+            "target `{name}`: scheduler options (heuristic, chaos, ...), hang_is_violation and pass_env are only valid for kind = \"process\""
         )));
     }
     if !matches!(raw.kind, RawKind::Process) && raw.backend.is_some() {
@@ -586,12 +610,18 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
         )));
     }
     check_branch_points(&name, &raw)?;
+    let parallelism = raw.parallelism.unwrap_or(1);
+    let in_range = (1..=MAX_PARALLELISM).contains(&parallelism);
+    if matches!(raw.kind, RawKind::Sim | RawKind::Wasm) && !in_range {
+        return Err(bad_parallelism(&name));
+    }
     let kind = match raw.kind {
         RawKind::Sim => TargetKind::Sim {
             sim: raw
                 .sim
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| missing("sim"))?,
+            parallelism,
         },
         RawKind::Process => {
             let backend = process_backend(&name, raw.backend.clone())?;
@@ -622,11 +652,8 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 .map_err(|m| ConfigError::Invalid(format!("target `{name}`: {m}")))?;
             let pass_env = raw.pass_env.unwrap_or(true);
             check_env(&name, &raw.env, &raw.hermit_args, pass_env)?;
-            let parallelism = raw.parallelism.unwrap_or(1);
-            if !(1..=MAX_PARALLELISM).contains(&parallelism) {
-                return Err(ConfigError::Invalid(format!(
-                    "target `{name}`: `parallelism` must be 1-{MAX_PARALLELISM}"
-                )));
+            if !in_range {
+                return Err(bad_parallelism(&name));
             }
             TargetKind::Process {
                 command,
@@ -656,6 +683,7 @@ fn convert(name: String, raw: RawTarget) -> Result<TargetSpec, ConfigError> {
                 .module
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| missing("module"))?,
+            parallelism,
         },
         // Turned into its target above.
         RawKind::Compose => return Err(missing("pack")),
@@ -690,7 +718,10 @@ impl Config {
         for name in registry.names() {
             targets.entry(name.clone()).or_insert_with(|| TargetSpec {
                 description: registry.description(&name).unwrap_or_default(),
-                kind: TargetKind::Sim { sim: name.clone() },
+                kind: TargetKind::Sim {
+                    sim: name.clone(),
+                    parallelism: 1,
+                },
                 budget: Budget::default(),
                 name,
             });

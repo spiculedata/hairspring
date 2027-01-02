@@ -69,6 +69,13 @@ pub struct TargetInfo {
     /// ordinary one otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_wall_secs: Option<u64>,
+    /// Whether other seeds can be started from a moment of one of its trials (experimental); absent when not. Asked of the target and not
+    /// of its backend's name, as with `faults` and `services`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_points: bool,
+    /// Whether a command can be run, or a file read, at such a moment (experimental); absent when not. The server must allow it too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commands: bool,
     /// The guest machine's settings, for a `dhyve` target only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dhyve: Option<DhyveSettings>,

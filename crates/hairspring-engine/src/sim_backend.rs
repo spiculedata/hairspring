@@ -1,21 +1,23 @@
 //! Tree-exploration backend for registry `Sim` targets.
 use crate::backend::{Backend, Progress, RunRequest};
-use crate::backend_info::Capabilities;
-use crate::config::{Budget, TargetKind, TargetSpec};
+use crate::backend_info::{BackendLimits, Capabilities};
+use crate::config::{Budget, TargetKind, TargetSpec, MAX_PARALLELISM};
 use crate::erased::{Erased, ErasedAction, Registry};
+use crate::kept_capture::Captured;
 use crate::report::{
     DoctorDivergence, DoctorReport, FailureReport, ReplayOutcome, RunOutcome, Step,
 };
+use crate::sim_rounds::rounds;
 use crate::EngineError;
 use hairspring_core::bundle::Bundle;
 use hairspring_core::doctor::doctor;
-use hairspring_core::explore::{branching, Config as ExploreConfig, Failure};
+use hairspring_core::explore::Failure;
 use hairspring_core::point::{BackendKind, CommonInputs, IdentityDraft, Recorded};
 use hairspring_core::replay::find_action;
 use hairspring_core::shrink::shrink;
 use hairspring_core::{ActionId, Sim};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(crate) const ROUND_STEPS: u64 = 100_000;
 /// Error text of an outcome produced because the caller asked the run to stop.
@@ -33,7 +35,7 @@ impl SimBackend {
     }
 
     fn root(&self, spec: &TargetSpec) -> Result<Erased, EngineError> {
-        let TargetKind::Sim { sim } = &spec.kind else {
+        let TargetKind::Sim { sim, .. } = &spec.kind else {
             return Err(EngineError::BackendUnavailable(
                 spec.kind.name().to_string(),
             ));
@@ -134,6 +136,66 @@ fn start_hashing_the_image() {
 #[cfg(target_os = "linux")]
 fn start_hashing_the_image() {}
 
+/// A run that stops at the first round that finds a violation.
+fn search(
+    root: &Erased,
+    req: &RunRequest,
+    budget: Budget,
+    width: u32,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<RunOutcome, EngineError> {
+    let started = Instant::now();
+    let elapsed = || started.elapsed().as_millis() as u64;
+    let (mut steps, mut trials) = (0u64, 0u64);
+    let mut ended = None;
+    rounds(root, req.seed, budget, width, |round| {
+        steps += round.steps();
+        trials = round.number + 1;
+        let report = round
+            .found
+            .as_ref()
+            .map(|found| failure_report(root, req, round.seed, found));
+        let message = match &report {
+            Some(_) => "violation found".to_string(),
+            None => format!("explored {steps} steps"),
+        };
+        if let Some(Err(e)) = report {
+            ended = Some(Err(e));
+            return false;
+        }
+        let keep_going = progress(Progress {
+            steps,
+            trials,
+            message,
+            input_id: None,
+        });
+        ended = match report {
+            Some(Ok(failure)) => Some(Ok(RunOutcome::failed(steps, trials, elapsed(), failure))),
+            _ if !keep_going => Some(Ok(RunOutcome::error(CANCELLED))),
+            _ => None,
+        };
+        ended.is_none()
+    });
+    ended.unwrap_or_else(|| Ok(RunOutcome::passed(steps, trials, elapsed())))
+}
+
+/// The steps of a walk as the output of its trial: a line for each, with the state after it.
+pub(crate) fn walk_output(root: &Erased, path: &[ActionId]) -> Captured {
+    let mut out = Captured::default();
+    let mut state = root.clone();
+    for (index, &id) in path.iter().enumerate() {
+        let Some(label) = state.label_of(id) else {
+            // A model that is not the same on each look: what follows cannot be told.
+            out.incomplete = true;
+            break;
+        };
+        state = state.apply(ErasedAction(id));
+        let line = format!("step {index}: {label} -> {}", state.state_debug());
+        out.line(line.replace('\n', " ").as_bytes());
+    }
+    out
+}
+
 impl Backend for SimBackend {
     fn id(&self) -> &'static str {
         BackendKind::Sim.as_str()
@@ -148,6 +210,13 @@ impl Backend for SimBackend {
             replay: true,
             shrink: true,
             ..Capabilities::default()
+        }
+    }
+
+    fn limits(&self) -> BackendLimits {
+        BackendLimits {
+            max_parallelism: Some(MAX_PARALLELISM),
+            ..BackendLimits::default()
         }
     }
 
@@ -171,60 +240,11 @@ impl Backend for SimBackend {
         progress: &mut dyn FnMut(Progress) -> bool,
     ) -> Result<RunOutcome, EngineError> {
         let root = self.root(spec)?;
+        let width = spec.kind.parallelism();
         if req.mode.is_sweep() {
-            return crate::sim_sweep::run(&root, req, budget, progress);
+            return crate::sim_sweep::run(&root, req, budget, width, progress);
         }
-        let started = Instant::now();
-        let wall = Duration::from_secs(budget.wall_secs);
-        let mut steps_total = 0u64;
-        let mut round = 0u64;
-        loop {
-            let seed = req.seed.wrapping_add(round);
-            let max_steps = ROUND_STEPS
-                .min(budget.max_steps.saturating_sub(steps_total))
-                .max(1);
-            let cfg = ExploreConfig {
-                seed,
-                max_steps,
-                ..ExploreConfig::default()
-            };
-            round += 1;
-            if let Some(found) = branching(&root, &cfg) {
-                steps_total += found.steps_executed;
-                let failure = failure_report(&root, req, seed, &found)?;
-                let _ = progress(Progress {
-                    steps: steps_total,
-                    trials: round,
-                    message: "violation found".to_string(),
-                    input_id: None,
-                });
-                return Ok(RunOutcome::failed(
-                    steps_total,
-                    round,
-                    started.elapsed().as_millis() as u64,
-                    failure,
-                ));
-            }
-            steps_total += max_steps;
-            if !progress(Progress {
-                steps: steps_total,
-                trials: round,
-                message: format!("explored {steps_total} steps"),
-                input_id: None,
-            }) {
-                return Ok(RunOutcome::error(CANCELLED));
-            }
-            if steps_total >= budget.max_steps
-                || started.elapsed() >= wall
-                || round >= budget.max_trials.max(1)
-            {
-                return Ok(RunOutcome::passed(
-                    steps_total,
-                    round,
-                    started.elapsed().as_millis() as u64,
-                ));
-            }
-        }
+        search(&root, req, budget, width, progress)
     }
 
     fn replay(&self, spec: &TargetSpec, bundle: &Bundle) -> Result<ReplayOutcome, EngineError> {

@@ -177,7 +177,7 @@ impl Engine {
             .targets
             .get(target)
             .ok_or_else(|| EngineError::UnknownTarget(target.to_string()))?;
-        let crate::config::TargetKind::Sim { sim } = &spec.kind else {
+        let crate::config::TargetKind::Sim { sim, .. } = &spec.kind else {
             return Err(EngineError::InvalidRequest(
                 "`check` works on simulation targets only".to_string(),
             ));

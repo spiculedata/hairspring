@@ -131,7 +131,7 @@ Role `read`. The targets this server's configuration and built-in registry defin
   `fault_injection`, `multi_process`, `shared_start`, each `true` or `false`. A flag is `true` only if the backend has the feature.
   `snapshot_branch` means that other seeds can be started from a moment of a trial, and `fault_injection` that a run can put faults between
   the target's services. Both are experimental and only targets of the `dhyve` backend have them: a `process` target the first, a `compose` target both.
-  The flag says that the target can have it, not that it is switched on: that is `dhyve.branch_points` and `faults`.
+  The flag says that the target can have it, not that it is switched on: that is `branch_points` and `faults` of the target.
   `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
   The flags describe the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
@@ -155,6 +155,11 @@ Role `read`. The targets this server's configuration and built-in registry defin
   read the pack where it runs, or a network in the pack has a name over 128 bytes. The names are untrusted text.
 - `faults` is there only for a target whose runs put faults between its services (experimental): the list of their kinds, such as
   `["restart","pause","cut"]`.
+
+- `branch_points` is there, and `true`, only for a target with `branch_points = true` (experimental): other seeds can be started from a moment of
+  its trials. `commands` is there, and `true`, when a command can be run or a file read at such a moment; the server must allow it too
+  (`can.exec` in `GET /api/me`). Ask these and not the name of the backend. A server that is older than the two fields says the first only as
+  `dhyve.branch_points`, which stays.
 
 The MCP `list_targets` tool returns the same fields.
 
@@ -457,7 +462,7 @@ A line in `hits`, from a scratch server (one line here, wrapped for reading):
   it; `before_cut`, `after_cut` and `cut` say when there was more.
 
 **What was not read.** Only kept output can be searched: most passing trials keep none, a long stream loses its middle or
-its beginning, and the `sim` and `wasm` backends keep no output. What a `dhyve` target (experimental) printed before it said
+its beginning, and a `sim` target keeps output for its failing trials only. Nothing was kept of `sim` and `wasm` trials before this was added. What a `dhyve` target (experimental) printed before it said
 `ready` is in no trial's output. Lines that start with `hermit:` are dropped from what a
 `process` target prints before anything is kept, and nothing records that, so a text in such a line is reported as absent. Both answers have `read`, the counts for this page:
 `trials` looked at, `searched` whole, `searched_in_part`, `not_kept`, `over_allowance` (dropped because the run's allowance

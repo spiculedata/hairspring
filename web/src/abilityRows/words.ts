@@ -3,7 +3,7 @@
  * and whether its runs can have faults. The target's own fields are asked first; the backend's flags only where those are silent.
  * Each answer is a sentence of its own for "yes", "not switched on", "cannot" and "not known".
  */
-import { ABILITIES_NOT_KNOWN } from '../abilities';
+import { ABILITIES_NOT_KNOWN, hasBranchPoints } from '../abilities';
 import { faultKindsText } from '../services/servicesWording';
 import { SEVERAL_SERVICES, type Target } from '../types';
 
@@ -17,7 +17,8 @@ const cannot = (backend: string): string => `no: the ${backend} backend cannot`;
 
 /** Undefined for a server too old to say what its backends can do. */
 export function fromMomentText(t: Target): string | undefined {
-  if (t.dhyve !== undefined) return t.dhyve.branch_points === true ? YES_FROM_A_MOMENT : NOT_SWITCHED_ON;
+  if (hasBranchPoints(t)) return YES_FROM_A_MOMENT;
+  if (t.dhyve !== undefined) return NOT_SWITCHED_ON;
   if (t.capabilities === null) return ABILITIES_NOT_KNOWN;
   if (t.backend === undefined || t.capabilities === undefined) return undefined;
   return t.capabilities.snapshot_branch ? YES_FROM_A_MOMENT : cannot(t.backend);

@@ -41,12 +41,9 @@ pub fn run(ctx: &Ctx, args: &TargetsArgs, out: &mut dyn Write) -> CmdResult<i32>
 /// Whether what such a target can have is switched on, and the key that does it when not.
 fn experimental(t: &TargetInfo) -> Option<String> {
     let can = t.capabilities?;
-    let moments = can.snapshot_branch.then(|| {
-        let is_on = t.dhyve.as_ref().is_some_and(|d| d.branch_points);
-        match is_on {
-            true => "starting from a moment is on".to_owned(),
-            false => "starting from a moment is off (`branch_points`)".to_owned(),
-        }
+    let moments = can.snapshot_branch.then(|| match t.branch_points {
+        true => "starting from a moment is on".to_owned(),
+        false => "starting from a moment is off (`branch_points`)".to_owned(),
     });
     let faults = can.fault_injection.then(|| match t.faults.as_slice() {
         [] => "faults are off (`faults`)".to_owned(),

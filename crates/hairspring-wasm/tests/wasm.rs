@@ -7,7 +7,7 @@ use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::RunStatus;
 use hairspring_engine::trial_log::ReportedVerdict;
 use hairspring_engine::EngineError;
-use hairspring_wasm::{RunResult, VmConfig, WasmBackend, WasmSettings, WasmVm};
+use hairspring_wasm::{CompiledModule, RunResult, VmConfig, WasmBackend, WasmSettings, WasmVm};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -110,6 +110,7 @@ fn engine_at(path: &std::path::Path, budget: Budget) -> Result<Engine, EngineErr
         description: String::new(),
         kind: TargetKind::Wasm {
             module: path.display().to_string(),
+            parallelism: 1,
         },
         budget,
     };
@@ -745,6 +746,7 @@ fn a_trial_cut_by_the_run_wall_clock_is_recorded_as_cut_and_one_that_ran_out_of_
         description: String::new(),
         kind: TargetKind::Wasm {
             module: path.display().to_string(),
+            parallelism: 1,
         },
         budget: budget(3),
     };
@@ -784,4 +786,211 @@ fn a_trial_cut_by_the_run_wall_clock_is_recorded_as_cut_and_one_that_ran_out_of_
             .all(|t| t.verdict != ReportedVerdict::Cut),
         "{own:?}"
     );
+}
+
+// ---- what a trial prints is kept ----
+/// Logs what it chose, then `n` lines of `len` bytes, and fails when it chose 1.
+fn chatty(n: u32, len: u32) -> String {
+    format!(
+        r#"(module
+  (import "hairspring" "choose" (func $choose (param i32) (result i32)))
+  (import "hairspring" "log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "chose 0chose 1the last line")
+  (func (export "run") (result i32) (local $c i32) (local $i i32)
+    (local.set $c (call $choose (i32.const 2)))
+    (call $log (i32.mul (local.get $c) (i32.const 7)) (i32.const 7))
+    (memory.fill (i32.const 1000) (i32.const 120) (i32.const {len}))
+    (block $done (loop $l
+      (br_if $done (i32.eq (local.get $i) (i32.const {n})))
+      (call $log (i32.const 1000) (i32.const {len}))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $l)))
+    (call $log (i32.const 14) (i32.const 13))
+    (local.get $c)))"#
+    )
+}
+
+/// The record that a trial kept, as it is stored.
+fn kept(row: &hairspring_engine::trial_log::TrialReport) -> &str {
+    row.output.as_deref().expect("output was kept")
+}
+
+#[test]
+fn a_sweep_keeps_the_log_lines_of_failing_trials_and_of_the_first_passing_ones() {
+    let out = sweep(&chatty(0, 1), "kept", 150);
+    for row in &out.trial_log {
+        let failed = row.verdict == ReportedVerdict::Violation;
+        if !failed && row.seq >= 32 && row.seed != 100 {
+            assert_eq!(row.output, None, "seed {}", row.seed);
+            continue;
+        }
+        let want = format!(
+            r#"{{"stderr":"","stdout":"chose {}\nthe last line\n"}}"#,
+            u8::from(failed)
+        );
+        assert_eq!(kept(row), want, "seed {}", row.seed);
+        assert!(!row.kept_dropped);
+    }
+    let same = sweep(&chatty(0, 1), "kept-again", 150);
+    let outputs = |o: &hairspring_engine::report::RunOutcome| -> Vec<_> {
+        o.trial_log.iter().map(|r| r.output.clone()).collect()
+    };
+    assert_eq!(outputs(&out), outputs(&same));
+}
+
+#[test]
+fn a_loud_module_keeps_its_first_and_last_lines_and_says_how_much_is_missing() {
+    let out = sweep(&chatty(2000, 999), "kept-loud", 1);
+    let record = kept(&out.trial_log[0]);
+    assert!(record.contains(r#""stdout":"chose "#), "{record}");
+    let printed = 8 + 2000 * 1000 + 14;
+    let end = format!(
+        r#"x\nthe last line\n","stdout_omitted_bytes":{}}}"#,
+        printed - 64 * 1024
+    );
+    assert!(record.ends_with(&end), "no more is said");
+}
+
+#[test]
+fn a_log_line_that_is_too_long_is_cut_and_the_record_says_that_output_was_lost() {
+    let out = sweep(&chatty(1, 5000), "kept-long-line", 1);
+    let record = kept(&out.trial_log[0]);
+    assert!(record.contains(r#""incomplete":true"#), "{record}");
+    let long = |n: usize| record.contains(&"x".repeat(n));
+    assert!(long(1024) && !long(1025));
+}
+
+#[test]
+fn a_run_keeps_no_more_output_than_its_allowance_and_marks_the_trials_that_lost_theirs() {
+    // Every trial fails and prints the most that one keeps.
+    let always = chatty(200, 1000).replace("(local.get $c)))", "(i32.const 3)))");
+    let out = sweep(&always, "kept-allowance", 1100);
+    let held: usize = out
+        .trial_log
+        .iter()
+        .filter_map(|r| r.output.as_ref())
+        .map(String::len)
+        .sum();
+    assert!(
+        held <= 64 * 1024 * 1024 && held > 60 * 1024 * 1024,
+        "{held}"
+    );
+    let last = out.trial_log.last().unwrap();
+    assert!(last.output.is_none() && last.kept_dropped);
+}
+
+// ---- several trials at once ----
+/// An outcome but for its clock, and what the run said on its way, with `parallelism` trials at once.
+fn with_width(
+    wat: &str,
+    parallelism: u32,
+    trials: u64,
+    mode: RunMode,
+) -> (hairspring_engine::report::RunOutcome, Vec<String>) {
+    let path = scratch("width").join("m.wat");
+    std::fs::write(&path, wat).unwrap();
+    let text = format!(
+        "[target.w]\nkind = \"wasm\"\nmodule = '{}'\nparallelism = {parallelism}\n",
+        path.display()
+    );
+    let engine = Engine::new(Arc::new(Registry::new()), Config::parse(&text).unwrap())
+        .with_backend(Arc::new(WasmBackend::new(WasmSettings::default())));
+    let req = RunRequest::new("w", 1)
+        .with_budget(budget(trials))
+        .with_mode(mode);
+    let mut said = Vec::new();
+    let mut note = |p: hairspring_engine::backend::Progress| {
+        said.push(p.message);
+        true
+    };
+    let mut out = match mode {
+        RunMode::Sweep => hairspring_engine::judged::checked(|sink| {
+            engine.run(&req.with_judged_sink(sink), &mut note)
+        }),
+        // Only a sweep hands over what it has judged.
+        RunMode::Search => engine.run(&req, &mut note).unwrap(),
+    };
+    out.elapsed_ms = 0;
+    for row in &mut out.trial_log {
+        row.elapsed_ms = 0;
+    }
+    (out, said)
+}
+
+#[test]
+fn several_trials_at_once_give_what_one_at_a_time_gives_in_the_same_order() {
+    let chatty = chatty(3, 50);
+    for (name, wat) in [
+        ("lost update", LOST_UPDATE),
+        ("atomic", ATOMIC),
+        ("chatty", &chatty),
+    ] {
+        for mode in [RunMode::Sweep, RunMode::Search] {
+            let one = with_width(wat, 1, 150, mode);
+            for width in [4, 16] {
+                assert_eq!(
+                    with_width(wat, width, 150, mode),
+                    one,
+                    "{name} {mode:?} {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_of_several_at_once_can_be_cancelled_and_ends_at_its_wall_clock() {
+    use hairspring_engine::backend::Backend;
+    let wat = r#"(module (memory (export "memory") 1) (func (export "run") (result i32) (loop $l (br $l)) (i32.const 0)))"#;
+    let path = scratch("width-cut").join("m.wat");
+    std::fs::write(&path, wat).unwrap();
+    let text = format!(
+        "[target.w]\nkind = \"wasm\"\nmodule = '{}'\nparallelism = 4\n",
+        path.display()
+    );
+    let config = Config::parse(&text).unwrap();
+    let spec = config.targets["w"].clone();
+    let backend = WasmBackend::new(WasmSettings::default());
+    let run = |max_steps, wall_secs| {
+        let budget = Budget {
+            max_steps,
+            max_trials: 50,
+            wall_secs,
+        };
+        let req = RunRequest::new("w", 1).with_mode(RunMode::Sweep);
+        // The backend itself: the engine would lower such a step budget.
+        backend
+            .run(&spec, &req, budget, &mut |p| p.trials < 4)
+            .unwrap()
+    };
+    // Only the run's clock can end these, and the first one it cuts ends the run.
+    let cut = run(1 << 50, 1);
+    assert_eq!(cut.trial_log.len(), 1);
+    assert_eq!(cut.trial_log[0].verdict, ReportedVerdict::Cut);
+    let cancelled = run(20_000, 60);
+    assert_eq!(cancelled.error.as_deref(), Some("cancelled"));
+    assert_eq!(cancelled.trial_log.len(), 4);
+}
+
+#[test]
+fn the_wall_clock_of_one_trial_does_not_stop_another_of_the_same_module() {
+    let wat = r#"(module (memory (export "memory") 1) (func (export "run") (result i32) (loop $l (br $l)) (i32.const 0)))"#;
+    let module = CompiledModule::compile(wat.as_bytes()).unwrap();
+    let endless = VmConfig {
+        fuel: 1 << 50,
+        ..cfg()
+    };
+    let took = |millis: u64| {
+        let mut vm = module.instantiate(1, vec![], endless.clone()).unwrap();
+        let started = std::time::Instant::now();
+        let end = vm.run_with_wall(std::time::Duration::from_millis(millis));
+        assert_eq!(end, RunResult::TimedOut);
+        started.elapsed().as_millis() as u64
+    };
+    std::thread::scope(|s| {
+        let long = s.spawn(|| took(900));
+        assert!(took(100) >= 100);
+        assert!(long.join().unwrap() >= 900);
+    });
 }
