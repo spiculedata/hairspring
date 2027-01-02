@@ -12,7 +12,6 @@ use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_engine::scheduler::SchedulerSpec;
 use hairspring_engine::trial_log::ReportedVerdict;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 const BANNED: [&str; 14] = [
     "deterministic",

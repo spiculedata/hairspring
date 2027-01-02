@@ -24,7 +24,8 @@ describe('signing in', () => {
     const { container } = render(<App />);
     await screen.findByRole('heading', { level: 1, name: 'Sign in' });
     expect(container.textContent).toContain('whoever runs this server');
-    expect(document.title).toBe('Sign in · Hairspring');
+    // The title follows the page a moment later.
+    await waitFor(() => expect(document.title).toBe('Sign in · Hairspring'));
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Menu' })).toBeNull();
     // A narrow window hides this column behind Menu, which is not there yet.
