@@ -6,13 +6,6 @@ use hairspring_engine::format::to_text;
 use hairspring_service::{RunDetail, Service};
 use std::io::Write;
 
-pub fn targets(ctx: &Ctx, out: &mut dyn Write) -> CmdResult<i32> {
-    for t in ctx.engine.config().targets.values() {
-        writeln!(out, "{:<24} {:<8} {}", t.name, t.kind.name(), t.description)?;
-    }
-    Ok(crate::EXIT_OK)
-}
-
 pub fn results(ctx: &Ctx, args: &ResultsArgs, out: &mut dyn Write) -> CmdResult<i32> {
     let svc = ctx.service()?;
     if args.json {

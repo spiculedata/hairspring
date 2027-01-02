@@ -171,8 +171,9 @@ impl Needle {
     }
 }
 
-/// `text` with every control, reordering and invisible character spelled out.
-pub(super) fn visible(text: &str) -> String {
+/// `text` with every control, reordering and invisible character spelled out, as in `\u{1B}`: printed, it does nothing to a
+/// terminal and reads in the order it was written.
+pub fn visible(text: &str) -> String {
     text.chars().fold(String::new(), |mut out, c| {
         if is_unsafe_display_char(c) {
             // Writing to a String cannot fail.

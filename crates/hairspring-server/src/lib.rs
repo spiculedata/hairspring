@@ -15,6 +15,7 @@ mod organisation;
 mod output_api;
 mod ratelimit;
 mod read_api;
+mod report_api;
 mod sse;
 mod token_label;
 mod ui;
@@ -455,6 +456,7 @@ fn router(state: AppState) -> Router {
         .route("/api/runs/{id}/strip", get(read_api::strip))
         .route("/api/runs/{id}/coverage", get(read_api::coverage))
         .route("/api/runs/{id}/bugs", get(bugs_api::bugs))
+        .route("/api/runs/{id}/report", get(report_api::report))
         .route("/api/search", get(api::search))
         .route("/api/failures", get(api::list_failures))
         .route("/api/failures/{id}", get(api::get_failure))

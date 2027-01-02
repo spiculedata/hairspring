@@ -15,9 +15,9 @@ pub struct Capabilities {
     pub shrink: bool,
     /// The backend has a strict determinism verify mode that confirmation can use.
     pub strict_verify: bool,
-    /// Execution can be snapshotted and branched from a saved state.
+    /// Other seeds can be started from a moment of a trial that a caller chooses.
     pub snapshot_branch: bool,
-    /// The backend injects faults itself (network, disk, clock, crash).
+    /// The backend can put faults of its own into a run.
     pub fault_injection: bool,
     /// The target may be a tree of processes rather than one.
     pub multi_process: bool,

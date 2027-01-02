@@ -123,8 +123,8 @@ impl Backend for DhyveBackend {
         BackendVersion::new(env!("CARGO_PKG_VERSION"))
     }
 
-    /// The guest is a whole Linux machine, so a program may start others, and every seed starts from one saved state. Every
-    /// other flag stays `false` until the feature is there: no caller can ask for a branch.
+    /// The guest is a whole Linux machine, so a program may start others, and every seed starts from one saved state. Faults are
+    /// put between services, so a single program has none: see `capabilities_for`.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             replay: true,
@@ -132,7 +132,16 @@ impl Backend for DhyveBackend {
             strict_verify: true,
             multi_process: true,
             shared_start: true,
-            ..Capabilities::default()
+            snapshot_branch: true,
+            fault_injection: true,
+            shrink: false,
+        }
+    }
+
+    fn capabilities_for(&self, kind: &TargetKind) -> Capabilities {
+        Capabilities {
+            fault_injection: matches!(kind, TargetKind::Compose { .. }),
+            ..self.capabilities()
         }
     }
 
@@ -252,7 +261,9 @@ mod tests {
             strict_verify: true,
             multi_process: true,
             shared_start: true,
-            ..Capabilities::default()
+            snapshot_branch: true,
+            fault_injection: true,
+            shrink: false,
         };
         assert_eq!(info.capabilities, what_it_has);
         assert_eq!(info.limits.max_parallelism, Some(1));
@@ -296,10 +307,11 @@ mod tests {
     }
 
     #[test]
-    fn what_it_cannot_do_yet_is_false() {
-        let c = DhyveBackend::new().capabilities();
-        assert!(!c.shrink);
-        assert!(!c.snapshot_branch && !c.fault_injection);
+    fn what_it_cannot_do_is_false() {
+        let b = DhyveBackend::new();
+        assert!(!b.capabilities().shrink);
+        let of_a_program = b.capabilities_for(&process(Some("dhyve")));
+        assert!(!of_a_program.fault_injection && of_a_program.snapshot_branch);
     }
 
     #[test]

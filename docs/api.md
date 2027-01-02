@@ -76,6 +76,7 @@ Roles are checked in the handler, from the router in `crates/hairspring-server/s
 | `GET /api/runs/{id}/strip` | `read` | the seed strip: one code per trial |
 | `GET /api/runs/{id}/coverage` | `read` | cumulative coverage over trials |
 | `GET /api/runs/{id}/bugs` | `read` | experimental: the run's failures, [each way of failing once](experimental-bugs.md) |
+| `GET /api/runs/{id}/report?format=junit` or `sarif` | `read` | [a finished run as a JUnit or SARIF file](#a-runs-report-as-a-file) |
 | `GET /api/search?q=...` | `read` | [find an id or a name](#get-apisearchq) |
 | `GET /api/failures` | `read` | failures, newest first, with [paging and filters](#paging-and-filters) |
 | `GET /api/failures/{id}` | `read` | one failure: its steps and bundle, and the `seed` the bundle runs, as a string; left out when the bundle cannot be read |
@@ -123,11 +124,13 @@ Role `read`. The targets this server's configuration and built-in registry defin
 
 - `backend` is the id of the backend that runs the target: `sim`, `wasm`, or for a `process` target the `backend` key
   of its config, `hermit` when it names none.
-- `capabilities` says what that backend can do: `replay`, `confirm`, `shrink`, `strict_verify`, `snapshot_branch`,
-  `fault_injection`, `multi_process`, `shared_start`, each `true` or `false`. A flag is `true` only if the backend has the feature;
-  `snapshot_branch` means it is exposed to callers, which is `false` for every backend today, `sim` and `wasm` included.
+- `capabilities` says what that backend can do with a target of this kind: `replay`, `confirm`, `shrink`, `strict_verify`, `snapshot_branch`,
+  `fault_injection`, `multi_process`, `shared_start`, each `true` or `false`. A flag is `true` only if the backend has the feature.
+  `snapshot_branch` means that other seeds can be started from a moment of a trial, and `fault_injection` that a run can put faults between
+  the target's services. Both are experimental and only targets of the `dhyve` backend have them: a `process` target the first, a `compose` target both.
+  The flag says that the target can have it, not that it is switched on: that is `dhyve.branch_points` and `faults`.
   `shared_start` means that every trial of a run starts from one state that is saved before the first of them. An older server does not send it.
-  It describes the backend, not the machine the server runs on. The value is `null` when this server's engine has no
+  The flags describe the backend, not the machine the server runs on. The value is `null` when this server's engine has no
   backend registered for the target (a worker that has one can still run it), so `null` means "not registered here", not "no".
 - `confirm_wall_secs` is there only when the backend states how long one confirmation gets there, in seconds, in place of the server's
   usual time in `GET /api/me`. Only the experimental `dhyve` backend does.
@@ -463,7 +466,25 @@ stream are in the order they were written, and a line was written before the mac
 It is left out when the record does not have it (an older one, or one with no room left: output is never cut for it) or when it does not fit the lines. Upgrade the server before its workers: an older server refuses a record with it.
 
 A 400 names the parameter and never repeats the text. Both endpoints answer as [NDJSON](ndjson.md) too.
-`hairspring search-output` does the same search on the command line.
+`hairspring search-output` does the same search on the command line, and `hairspring trials`, `hairspring output` and `hairspring failures` show what the endpoints for trials, one trial's output and failures do.
+
+### The same over MCP
+
+Three MCP tools read what these endpoints and their neighbours serve, under the same role `read`: `search_output` (`by: "line"` or `"seed"`), `get_trial_output` (one stream of one
+service of a trial, by line, with `next_line` to go on from) and `get_bugs` (experimental: [each way of failing once](experimental-bugs.md)). An answer is at most 64 KiB and says when it was
+cut. `get_trial_output` shows the first 1,000 characters of a line and marks a longer one `cut`; `GET /api/runs/{id}/trials/{seq}/output/{stream}` (with `?service=N` for another service) has the whole text. Over HTTP, `search_output` and `get_bugs` share the places for output searches with the REST endpoints; a call without a place is an error with `"code":"output_busy"`,
+to be tried again after about 2 seconds. `list_runs` and `list_failures` take the filters below.
+
+## A run's report as a file
+
+`GET /api/runs/{id}/report?format=junit` answers with a JUnit XML file (`application/xml`) and `format=sarif` with a SARIF file (`application/sarif+json`), as a download. Role `read`. For the same
+stored run it is the file that `hairspring test --format junit` or `--format sarif` writes for one target. The command line can put several targets in one file; this one has one run.
+It holds messages of the program under test: treat them as untrusted text.
+
+- Another `format`, or none: 400.
+- A queued or running run has no result yet: 409 with `"code":"run_not_finished"`.
+- A cancelled run has a report, and it is an error there, not a pass.
+- Unknown run: 404.
 
 ## Paging and filters
 

@@ -12,16 +12,16 @@ use serde_json::{json, Value};
 
 /// Most bytes one answer may take in the reply: 64 KiB less room for the envelope. The reply carries the payload
 /// twice (as structured content and as escaped text), and [`reply_cost`] counts both.
-const MAX_REPLY_BYTES: usize = 62 * 1024;
+pub(crate) const MAX_REPLY_BYTES: usize = 62 * 1024;
 const DEFAULT_LIMIT: u64 = 20;
-const MAX_LIMIT: u64 = 100;
+pub(crate) const MAX_LIMIT: u64 = 100;
 const MAX_SEED_LIMIT: u64 = 500;
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
-fn limit_schema(max: u64) -> Value {
+pub(crate) fn limit_schema(max: u64) -> Value {
     json!({ "type": "integer", "minimum": 1, "maximum": max, "description": "Rows per page; a page that would be too large is cut and says so" })
 }
 
@@ -87,12 +87,12 @@ pub(crate) fn failure_checks_schema() -> Value {
 }
 
 /// What `v` costs in a reply: once as JSON and once as an escaped string.
-fn reply_cost(v: &Value) -> usize {
+pub(crate) fn reply_cost(v: &Value) -> usize {
     let text = v.to_string();
     text.len() + Value::String(text).to_string().len()
 }
 
-fn run_arg(args: &Value) -> Result<&str, Failed> {
+pub(crate) fn run_arg(args: &Value) -> Result<&str, Failed> {
     let id = req_str(args, "run_id")?;
     if run_id(id) {
         Ok(id)
@@ -101,32 +101,35 @@ fn run_arg(args: &Value) -> Result<&str, Failed> {
     }
 }
 
-fn page_limit(args: &Value, max: u64) -> Result<u32, Failed> {
+pub(crate) fn page_limit(args: &Value, max: u64) -> Result<u32, Failed> {
     Ok(opt_u64(args, "limit")?
         .unwrap_or(DEFAULT_LIMIT)
         .clamp(1, max) as u32)
 }
 
-fn opt_number(args: &Value, key: &str) -> Result<Option<String>, Failed> {
+pub(crate) fn opt_number(args: &Value, key: &str) -> Result<Option<String>, Failed> {
     Ok(opt_u64(args, key)?.map(|n| n.to_string()))
 }
 
-fn opt_flag(args: &Value, key: &str) -> Result<Option<String>, Failed> {
+pub(crate) fn opt_flag(args: &Value, key: &str) -> Result<Option<String>, Failed> {
     Ok(opt_bool(args, key)?.map(|b| b.to_string()))
 }
 
-fn text(args: &Value, key: &str) -> Result<Option<String>, Failed> {
+pub(crate) fn text(args: &Value, key: &str) -> Result<Option<String>, Failed> {
     Ok(opt_str(args, key)?.map(str::to_owned))
 }
 
-fn to_value<T: serde::Serialize>(v: Option<T>, what: &str) -> Result<Value, Failed> {
+pub(crate) fn to_value<T: serde::Serialize>(v: Option<T>, what: &str) -> Result<Value, Failed> {
     let v = v.ok_or_else(|| Failed::Tool(format!("no such {what}")))?;
     Ok(serde_json::to_value(v).unwrap_or_default())
 }
 
 /// Asks for a page with `limit` rows, and with fewer if the answer would be too large. The smaller page is asked for
 /// again rather than trimmed, so its cursor is exactly where the rows stop.
-fn fit(requested: u32, ask: impl Fn(u32) -> Result<Value, Failed>) -> Result<Value, Failed> {
+pub(crate) fn fit(
+    requested: u32,
+    ask: impl Fn(u32) -> Result<Value, Failed>,
+) -> Result<Value, Failed> {
     let mut limit = requested;
     loop {
         let mut v = ask(limit)?;

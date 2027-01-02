@@ -8,11 +8,11 @@ use hairspring_engine::backend::FindingSink;
 use hairspring_engine::config::{Budget, TargetKind, LOCAL_WALL_SECS_CAP, MAX_WALL_SECS_CAP};
 use hairspring_engine::confirm::ConfirmRequest;
 use hairspring_engine::fault_config::FaultChoice;
-use hairspring_engine::format::{to_junit, to_sarif, to_text};
+use hairspring_engine::format::to_text;
 use hairspring_engine::mode::RunMode;
 use hairspring_engine::report::{RunOutcome, RunStatus};
 use hairspring_hermit::interrupt;
-use hairspring_service::{Service, StartRun};
+use hairspring_service::{ReportFormat, Service, StartRun};
 use hairspring_store::RunState;
 use hairspring_store::{random_seed, sha256_hex};
 use serde_json::json;
@@ -502,8 +502,8 @@ pub fn run(ctx: &Ctx, args: &TestArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .collect();
             writeln!(out, "{}", serde_json::to_string_pretty(&items)?)?;
         }
-        Format::Junit => write!(out, "{}", to_junit(&results))?,
-        Format::Sarif => writeln!(out, "{}", to_sarif(&results))?,
+        Format::Junit => write!(out, "{}", ReportFormat::Junit.write(&results))?,
+        Format::Sarif => write!(out, "{}", ReportFormat::Sarif.write(&results))?,
     }
     if interrupt::requested() {
         // Ctrl-C landed after the last run finished on its own. That run stands as stored; the command still says it
