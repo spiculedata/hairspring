@@ -85,6 +85,12 @@ describe('a sweep', () => {
     const m = runPanelModel(input({ ...base, sweep: sweepSummary({ trials: 110, passes: 100, violations: 0, inconclusive: 4, unusable: 2, infra: 4, first_failing_seeds: [] }) }));
     expect(m.doesNotShow).toContain('Not in any rate: 4 timed out or were cut short, 2 could not be used, 4 failed in the host.');
   });
+  it('that was cancelled says on both sides that a trial failed, when only its seed is known', () => {
+    const m = runPanelModel(input({ ...base, state: 'cancelled', completion: { kind: 'aborted' }, completionLabel: 'aborted', firstFailingSeed: '7' }));
+    expect(m.shows.join(' ')).toContain('7');
+    expect(m.doesNotShow).toContain('How often the target fails: the run did not finish.');
+  });
+
   it('that ended in an error or was cancelled gives counts only and no rate', () => {
     const m = runPanelModel(
       input({ ...base, state: 'cancelled', completion: { kind: 'aborted' }, completionLabel: 'aborted', sweep: sweepSummary(), sweepPartial: true, failedRates: [rateCell] }),
@@ -151,11 +157,24 @@ describe('whatever the mode', () => {
     expect(runPanelModel(input({ completion: { kind: 'running' } })).shows).toEqual(['The run has not finished, so nothing here is a result yet.']);
   });
   it('says an errored or cancelled run has no result', () => {
-    for (const state of ['error', 'cancelled']) {
+    for (const [state, how] of [['error', 'The run ended in an error.'], ['cancelled', 'The run was cancelled.']]) {
       const m = runPanelModel(input({ state, trials: 5, completion: { kind: 'aborted' }, completionLabel: 'aborted' }));
-      expect(m.shows).toContain('The run ended in an error or was cancelled.');
+      expect(m.shows).toContain(how);
       expect(m.shows).toContain('5 trials ran before it stopped. The figures are counts only.');
       expect(m.doesNotShow).toContain('Whether the target fails: the run did not finish.');
+    }
+  });
+  it('does not say that it is not known whether the target fails once a trial has failed', () => {
+    const cut = { state: 'cancelled', completion: { kind: 'aborted' }, completionLabel: 'aborted' } as const;
+    const seen = [
+      input({ ...cut, trials: 15, failureCount: 1 }),
+      input({ ...cut, sweep: sweepSummary(), sweepPartial: true }),
+      input({ ...cut, state: 'error', firstFailingSeed: '202' }),
+      input({ state: 'running', failureCount: 1 }),
+    ];
+    for (const m of seen.map(runPanelModel)) {
+      expect(all(m)).not.toContain('Whether the target fails');
+      expect(m.doesNotShow[0]).toMatch(/^How often the target fails: the run (did not finish|has not finished)\.$/);
     }
   });
   it('makes no claim for a state it does not know', () => {

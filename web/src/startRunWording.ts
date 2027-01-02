@@ -20,10 +20,14 @@ export const SWEEP_EXPLAINED = [
 
 /** The `kind` the server gives a simulation target. Its trials share the step budget of the run (docs/architecture.md). */
 export const SIMULATION_KIND = 'sim';
+/** Its backend, which has the same id. */
+export const SIMULATION_BACKEND = 'sim';
 /** A trial of such a target has the step budget as its limit of instructions, and one that passes it fails (docs/guides/test-logic-with-wasm.md). */
 export const WASM_KIND = 'wasm';
 export const INSTRUCTIONS_LABEL = 'Instructions in a trial';
 export const SEED_HINT = 'A seed is a number that decides what varies in a trial. The same seed makes the same choices again. Leave it empty for a random one.';
+/** What a run of several services does to them by itself, before the kinds of fault. */
+export const FAULTS_LEAD = 'Faults in its trials:';
 export const BUDGET_HEADING = 'Budget the server will enforce';
 export const TRIALS_LABEL = 'Trials (1 to 10,000)';
 export const SECONDS_LABEL = 'Time limit in seconds (1 to 600)';

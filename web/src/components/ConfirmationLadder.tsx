@@ -12,6 +12,7 @@ import {
   LADDER_RUNGS,
   NOT_REACHED_MARK,
   REACHED_MARK,
+  RUNG_TAKES,
   UNKNOWN_FINDING_TEXT,
 } from '../confirmationWording';
 import { Term } from '../glossary/Term';
@@ -58,7 +59,7 @@ export function ConfirmationLadder({ finding, environmentPinned }: { finding: st
           <li key={rung} className={i === current ? 'ladder-current' : undefined} aria-current={i === current ? 'step' : undefined}>
             <strong>{FINDING_LABELS[rung]}</strong>
             {current >= 0 && <span className="ladder-mark">{markOf(i, current)}</span>}
-            <span className="muted">{FINDING_MEANINGS[rung]}</span>
+            <span className="muted">{RUNG_TAKES[rung]}</span>
           </li>
         ))}
       </ol>

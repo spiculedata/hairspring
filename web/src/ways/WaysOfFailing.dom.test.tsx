@@ -43,11 +43,12 @@ describe('WaysOfFailing', () => {
 
   it('shows the text of the program as text, and names the service of a line', () => {
     const bad = '<img src=x onerror=alert(1)>\u202e';
-    const ways = runWays({ groups: [way({ guest: { failed: [bad], example: bad, new_lines: [wayLine({ service: 'db', service_number: 2, text: bad })] } })] });
+    const ways = runWays({ groups: [way({ guest: { failed: [bad], example: bad, new_lines: [wayLine({ service: 'db', service_number: 2, text: `db: ${bad}` })] } })] });
     render(<WaysView runId="run_1" ways={ways} />);
     expect(document.querySelector('img')).toBeNull();
     expect(text()).not.toContain('\u202e');
     expect(text()).toContain('db: <img');
+    expect(text()).not.toContain('db: db:');
     expect(screen.getByRole('link', { name: 'See it in trial 3' }).getAttribute('href')).toContain('service=2');
   });
 

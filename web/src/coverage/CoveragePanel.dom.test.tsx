@@ -9,7 +9,7 @@ const series = (n: number): Coverage => ({
   run_id: 'run_1',
   trials: n,
   downsampled: false,
-  points: Array.from({ length: n }, (_, i) => ({ seq: i + 1, ids_hit: i, ids_true: 0, schedules: i })),
+  points: Array.from({ length: n }, (_, i) => ({ seq: i + 1, ids_hit: i, ids_true: i, schedules: i })),
 });
 
 describe('CoveragePanel', () => {

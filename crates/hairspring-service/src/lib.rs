@@ -453,8 +453,12 @@ impl Service {
         let bundle = self.get_bundle(&record.bundle_hash)?.ok_or_else(|| {
             ServiceError::Internal(format!("bundle blob {} is missing", record.bundle_hash))
         })?;
+        let seed = Bundle::decode(&bundle)
+            .ok()
+            .map(|b| confirm_claims::seed_of(&b).to_string());
         Ok(Some(FailureDetail {
             record: summary(&record),
+            seed,
             steps,
             bundle,
         }))

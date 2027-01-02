@@ -124,22 +124,33 @@ async function failure(res: Response): Promise<ApiError> {
 /** How long the role lookup may take before the UI treats it as unavailable and lets the server decide. */
 export const ME_TIMEOUT_MS = 5000;
 
+const NO_ANSWER = 'the server gave no answer. It may be stopped, or the network is down';
+
+/** `fetch`, with a sentence in place of the browser's own when there is no answer. It stays a TypeError: `isNetworkFailure` reads that. */
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (e) {
+    throw e instanceof TypeError ? new TypeError(NO_ANSWER, { cause: e }) : e;
+  }
+}
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, { ...init, headers: { ...headers(init.body !== undefined), ...(init.headers as Record<string, string>) } });
+  const res = await send(path, { ...init, headers: { ...headers(init.body !== undefined), ...(init.headers as Record<string, string>) } });
   if (!res.ok) throw await failure(res);
   return (await res.json()) as T;
 }
 
 /** A plain-text response (kept output), with the same token and error handling as `request`. */
 export async function requestText(path: string, init: RequestInit = {}): Promise<string> {
-  const res = await fetch(path, { ...init, headers: { ...headers(false), ...(init.headers as Record<string, string>) } });
+  const res = await send(path, { ...init, headers: { ...headers(false), ...(init.headers as Record<string, string>) } });
   if (!res.ok) throw await failure(res);
   return res.text();
 }
 
 /** The bytes of a file, with the same token and error handling as `request`. */
 export async function requestBlob(path: string): Promise<Blob> {
-  const res = await fetch(path, { headers: headers(false) });
+  const res = await send(path, { headers: headers(false) });
   if (!res.ok) throw await failure(res);
   return res.blob();
 }
@@ -215,7 +226,7 @@ export const api = {
 /** Streams run events with fetch (EventSource cannot send an Authorization header), those after the event `after` when it is given. */
 export async function streamRunEvents(runId: string, onEvent: (e: SseEvent) => void, signal: AbortSignal, after = ''): Promise<void> {
   const query = after === '' ? '' : `?after=${encodeURIComponent(after)}`;
-  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events${query}`, { headers: headers(false), signal });
+  const res = await send(`/api/runs/${encodeURIComponent(runId)}/events${query}`, { headers: headers(false), signal });
   if (!res.ok || !res.body) throw await failure(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

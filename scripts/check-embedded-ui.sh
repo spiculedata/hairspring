@@ -51,7 +51,8 @@ if [ -z "$BASE" ]; then
 fi
 
 # Every request is bounded, so a server that accepts and never answers fails the check instead of hanging it.
-fetch() { curl -fsS --connect-timeout 3 --max-time 10 -o "$2" "$BASE$1" 2>/dev/null; }
+# More arguments go to curl: --compressed asks for the compressed copy, which is what a browser gets, and unpacks it.
+fetch() { curl -fsS --connect-timeout 3 --max-time 10 -o "$2" "${@:3}" "$BASE$1" 2>/dev/null; }
 
 if ! fetch / "$WORK/index.html"; then
   echo "FAIL: the server did not serve $BASE/ (within 10 seconds)" >&2
@@ -76,6 +77,8 @@ for asset in $(grep -oE '(/assets/[A-Za-z0-9._-]+|/theme-init\.js)' "$DIST/index
     differ "the binary does not serve $asset"
   elif ! cmp -s "$WORK/asset" "$DIST$asset" 2>/dev/null; then
     differ "$asset differs from the build in $DIST"
+  elif ! fetch "$asset" "$WORK/asset" --compressed || ! cmp -s "$WORK/asset" "$DIST$asset" 2>/dev/null; then
+    differ "the compressed copy of $asset differs from the build in $DIST"
   fi
 done
 

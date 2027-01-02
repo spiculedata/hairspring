@@ -13,10 +13,12 @@ const pointsAttr = (panel: Panel): string => panel.xs.map((x, i) => `${x.toFixed
 interface PanelViewProps {
   panel: Panel;
   summary: string;
+  /** The series never left zero: a line along the bottom of a scale from 0 to 0 would say nothing. */
+  isEmpty: boolean;
 }
 
 /** One series on its own scale. Text is HTML, so it stays readable on a narrow screen; the line is SVG. */
-function PanelView({ panel, summary }: PanelViewProps) {
+function PanelView({ panel, summary, isEmpty }: PanelViewProps) {
   const titleId = useId();
   const descId = useId();
   const label = PANEL_LABELS[panel.key];
@@ -24,7 +26,7 @@ function PanelView({ panel, summary }: PanelViewProps) {
     <div className="coverage-panel" data-series={panel.key}>
       <h3>{label}</h3>
       <p className="muted coverage-summary">{summary}</p>
-      <div className="coverage-plot">
+      {!isEmpty && <div className="coverage-plot">
         <div className="coverage-yaxis" aria-hidden="true">
           <span>{formatCount(panel.top)}</span>
           <span>0</span>
@@ -36,7 +38,7 @@ function PanelView({ panel, summary }: PanelViewProps) {
           <line className="coverage-grid" x1="0" y1="0" x2={VIEW.width} y2="0" />
           <polyline className="coverage-line" fill="none" points={pointsAttr(panel)} />
         </svg>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -53,7 +55,7 @@ export function CoverageChart({ coverage }: { coverage: Coverage }) {
       <p className="muted">{COVERAGE_NOTE}</p>
       {note && <p className="coverage-downsampled">{note}</p>}
       {panels.map((panel) => (
-        <PanelView key={panel.key} panel={panel} summary={panelSummary(panel.key as PanelKey, coverage.points)} />
+        <PanelView key={panel.key} panel={panel} summary={panelSummary(panel.key as PanelKey, coverage.points)} isEmpty={coverage.points.at(-1)?.[panel.key as PanelKey] === 0} />
       ))}
       <p className="coverage-xaxis muted" aria-hidden="true">
         <span>{formatCount(first)}</span>

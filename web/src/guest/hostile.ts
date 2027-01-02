@@ -38,9 +38,9 @@ export const UNSAFE_IN_MARKUP = new RegExp(
 
 /**
  * The only anchors a page may render are the app's own paths, built from ids the server validated, optionally with a
- * query of plain names, digits and hex (the seed explorer's filters).
+ * query of plain names, digits and hex (the seed explorer's filters), and a part of the page they are on, by its plain name.
  */
-const OWN_LINK = /^<a href="\/[A-Za-z0-9_/-]*(\?[A-Za-z0-9_=&;-]*)?"( class="[A-Za-z0-9 _-]*")?>$/;
+const OWN_LINK = /^<a href="(#[a-z-]+|\/[A-Za-z0-9_/-]*(\?[A-Za-z0-9_=&;-]*)?)"( class="[A-Za-z0-9 _-]*")?>$/;
 
 /** Every tag in the output, so guest text can be checked for never having reached markup. */
 export const tagsOf = (html: string): string[] => html.match(/<[^>]*>/g) ?? [];

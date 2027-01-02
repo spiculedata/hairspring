@@ -13,7 +13,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { RunPage } from './pages/RunPage';
 import { Runs } from './pages/Runs';
 import { StartPage } from './pages/StartPage';
-import { MissingPageContext } from './PageStatus';
+import { MissingPageContext, PageSubjectContext } from './PageStatus';
 import { pageTitle, SIGN_IN_TITLE } from './pageTitle';
 import { matchRoute, usePath } from './router';
 import { useOrganisation } from './shell/useOrganisation';
@@ -34,8 +34,11 @@ export function App() {
   const [missingPath, setMissingPath] = useState<string>();
   const reportMissing = useCallback((missing: boolean) => setMissingPath(missing ? window.location.pathname : undefined), []);
   const missing = missingPath === path;
-  const title = needsToken ? SIGN_IN_TITLE : pageTitle(validTrial && !missing ? route : { name: 'notfound' });
-  useDocumentTitle(title);
+  const [subject, setSubject] = useState<string>();
+  const shown = validTrial && !missing ? route : ({ name: 'notfound' } as const);
+  const title = needsToken ? SIGN_IN_TITLE : pageTitle(shown);
+  // What a screen reader hears on arrival stays `title`: the subject comes later, and would be read as another page.
+  useDocumentTitle(needsToken ? title : pageTitle(shown, subject));
 
   if (needsToken) {
     return (
@@ -54,6 +57,7 @@ export function App() {
   return (
     <Layout path={path} announcement={title} organisation={organisation}>
       <MissingPageContext.Provider value={reportMissing}>
+      <PageSubjectContext.Provider value={setSubject}>
       {/* A run's page and its seeds are one page with tabs, so moving between them keeps what is loaded. */}
       <div key={`${isRun ? `run ${route.id}` : path}:${epoch}`}>
         {route.name === 'overview' && <OverviewPage />}
@@ -72,6 +76,7 @@ export function App() {
         {route.name === 'compare' && <ComparePage />}
         {route.name === 'notfound' && <NotFound what="page" />}
       </div>
+      </PageSubjectContext.Provider>
       </MissingPageContext.Provider>
     </Layout>
   );

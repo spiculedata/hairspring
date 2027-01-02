@@ -12,7 +12,8 @@
 .chip-info { color: var(--fg); }
 
 .filters label { min-width: 9rem; }
-.table-scroll { overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+/* Text for screen readers is placed outside the flow; without a position here it would stand outside the box and make the page longer. */
+.table-scroll { position: relative; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
 .table-scroll > table { margin-top: 0; }
 .table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 table.props { margin-top: 0; table-layout: fixed; width: 100%; }
@@ -23,6 +24,10 @@ table.props tbody td, table.props tbody th { padding: 8px .5rem; border-bottom: 
 .cell-clip { overflow: hidden; }
 /* Two links stand under each other in the last columns of the property table, so each is as tall as a target must be. */
 table.props .clip-line > a { display: inline-block; line-height: 24px; }
+table.props thead th, table.props .cell-clip { overflow-wrap: anywhere; }
+/* Words that may not be cut: they take a second line, which the row has room for. */
+.wrap-line { display: block; }
+table.props .wrap-line > a { display: inline-block; min-height: 24px; }
 .clip-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The figure (the counts) is one unclamped line; only the qualifier below it is clamped. */
 .rate-figure { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

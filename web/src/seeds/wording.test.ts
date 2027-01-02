@@ -38,6 +38,10 @@ describe('verdictCellText', () => {
     expect(verdictCellText(trialRow({ verdict: 'pass', class: 'excluded', rated: false }))).toContain('not rated');
   });
 
+  it('calls a trial that sent no report just that, as it has none that could be damaged', () => {
+    expect(verdictCellText(trialRow({ verdict: 'pass', class: 'excluded', report_missing: true, degraded: true }))).toBe('◌ did not fail (no report)');
+  });
+
   it('keeps a perturbing trial visible as perturbing', () => {
     expect(verdictCellText(trialRow({ verdict: 'pass', class: 'pass', perturbing: true }))).toContain('perturbing');
   });

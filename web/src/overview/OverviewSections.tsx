@@ -1,8 +1,10 @@
 import { GuestText } from '../components/GuestText';
+import { RerunsMark } from '../components/RerunsMark';
 import { Link } from '../components/Layout';
 import { RecordLink } from '../components/RecordLink';
 import { StatusBadge } from '../components/StatusBadge';
 import { TimeStamp } from '../components/TimeStamp';
+import { failureText } from '../failureText';
 import { failurePath, runPath } from '../router';
 import { TraceGlance } from '../seeds/Trace';
 import type { FailureSummary, Run, Worker } from '../types';
@@ -69,7 +71,7 @@ export function AttentionFailures({ failures, limit }: { failures: readonly Fail
               <li key={f.id}>
                 <div className="overview-row">
                   <RecordLink to={to} target={f.target} id={f.id} />{' '}
-                  <span className="overview-message"><GuestText text={f.message} max={MESSAGE_CHARS} expandable={false} /></span>{' '}
+                  <span className="overview-message"><GuestText text={failureText(f.message).what} max={MESSAGE_CHARS} expandable={false} /><RerunsMark message={f.message} /></span>{' '}
                   <span><TimeStamp ms={f.created_at} /></span>
                 </div>
               </li>

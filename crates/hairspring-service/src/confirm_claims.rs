@@ -28,6 +28,19 @@ pub(crate) fn seed_of(bundle: &Bundle) -> u64 {
 }
 
 impl Service {
+    /// The id of the run's stored failure whose bundle runs `seed`. One whose bundle cannot be read matches no seed.
+    pub(crate) fn failure_at(&self, run_id: &str, seed: u64) -> Result<Option<String>> {
+        for failure in self.store.list_failures(run_id)? {
+            let Some(text) = self.get_bundle(&failure.bundle_hash)? else {
+                continue;
+            };
+            if Bundle::decode(&text).is_ok_and(|b| seed_of(&b) == seed) {
+                return Ok(Some(failure.id));
+            }
+        }
+        Ok(None)
+    }
+
     /// The run's failures that have stored checks, by seed. A failure whose bundle cannot be read has no seed to be
     /// matched to and is left out, which leaves its seed unconfirmed.
     pub(crate) fn checked_failures(&self, run_id: &str) -> Result<BTreeMap<u64, CheckedFailure>> {

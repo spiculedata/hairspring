@@ -118,6 +118,12 @@ describe('ConfirmationLadder', () => {
     expect(html).not.toMatch(/Current|Reached/);
     expect(html).not.toContain('badge-confirm');
   });
+  it('never says on a rung that a check is missing which a higher rung reports', () => {
+    for (const state of ['rerun_repeated', 'confirmed', 'verified']) {
+      const html = renderToString(<ConfirmationLadder finding={state} environmentPinned={false} />);
+      expect(text(html.slice(html.indexOf('<ol'))), state).not.toMatch(/no check has|no replay/i);
+    }
+  });
   it('says confirmed and verified with the confirmation tone, and whether the environment is pinned', () => {
     const pinned = renderToString(<ConfirmationLadder finding="confirmed" environmentPinned />);
     expect(pinned).toContain('badge-confirm');

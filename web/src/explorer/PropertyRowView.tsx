@@ -62,7 +62,7 @@ function SeedList({ runId, row }: { runId: string | undefined; row: PropertyRow 
   const to = seedsPath(runId, listFilter(row));
   if (to === undefined) return null;
   return (
-    <span className="clip-line">
+    <span className="wrap-line">
       <Link to={to}>{seedListLabel(row.status)}</Link>
     </span>
   );

@@ -191,6 +191,8 @@ export interface RunDetail {
 
 export interface FailureDetail {
   record: FailureSummary;
+  /** The seed the bundle runs, as a decimal string. Absent when it cannot be read, and from an older server. */
+  seed?: string;
   steps: Step[];
   bundle: string;
 }
