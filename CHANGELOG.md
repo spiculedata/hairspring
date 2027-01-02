@@ -148,6 +148,11 @@
 
 ### Fixed
 
+- A worker that could not reach the server for longer than its lease, and whose run was given to another, stops that run at its next progress
+  report. Before, it went on to the end, and a worker inside the server could overwrite the trial and step counts of the finished run with its
+  own. What it sent after the run was taken over was otherwise refused, before this change too.
+- A run that was started again, because its worker was lost or its server restarted, and then used up its time or step limit is shown as limited, like
+  any other. Before, it was marked as having incomplete trial data, and what it could say about properties never reached was withheld.
 - The text of a run says why a seed that ended gave no answer, such as output that was cut, how many seeds have that reason and the first of
   them; before, it gave only the count. So does the error of a run in which no seed gave an answer. The dhyve backend (experimental, off by default) no longer advises deleting a
   kept save when the program came to its end and only its output could not be used.

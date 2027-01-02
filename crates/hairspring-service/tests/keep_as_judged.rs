@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 type BeforeTrial = dyn Fn(u64) + Send + Sync;
 
-/// Seeds that divide by three fail, as long as `fails` says so. `before` is called ahead of each trial with its number, and may wait or panic.
+/// Seeds that divide by three fail, as long as `fails` says so. `before` is called ahead of each trial with its number, and once more
+/// after the last, and may wait or panic.
 struct Scripted {
     before: Box<BeforeTrial>,
     retries: bool,
@@ -91,6 +92,7 @@ impl Backend for Scripted {
                 return Ok(assemble_error("cancelled", end(rows, &found)));
             }
         }
+        (self.before)(budget.max_trials);
         let more = found.iter().skip(1).cloned().collect();
         Ok(assemble(end(rows, &found)).with_more_failures(more))
     }
@@ -153,10 +155,11 @@ fn rig_on(
 
 impl Rig {
     fn execute(&self) {
+        self.try_execute().unwrap();
+    }
+    fn try_execute(&self) -> hairspring_service::Result<bool> {
         let never = AtomicBool::new(false);
-        self.svc
-            .execute_next_until(&self.engine, &local(), &never)
-            .unwrap();
+        self.svc.execute_next_until(&self.engine, &local(), &never)
     }
     fn execute_storing_at_the_end(&self) {
         let job = self.svc.lease("local-late").unwrap().unwrap();
@@ -539,4 +542,108 @@ fn measured_store(file: &std::path::Path) -> Arc<dyn Store> {
         Ok(_) => setup().1,
         Err(_) => Arc::new(hairspring_store::SqliteStore::open(file).unwrap()),
     }
+}
+
+const AN_HOUR_MS: i64 = 3_600_000;
+
+/// What a finished run holds, as its readers see it.
+fn stored(r: &Rig) -> (RunState, [u64; 3], Vec<u64>, Vec<String>, usize) {
+    let run = r.store.get_run(&r.run).unwrap().unwrap();
+    let events = r.store.list_events(&r.run, 0, 1000).unwrap();
+    let finished = events.iter().filter(|e| e.kind == "finished").count();
+    (
+        run.state,
+        [run.steps, run.trials, run.inconclusive],
+        r.rows(),
+        r.findings(),
+        finished,
+    )
+}
+
+/// The first worker is out of touch for longer than its lease, a second one takes the run and finishes it, and then the
+/// first goes on where it was.
+#[test]
+fn a_run_taken_over_by_a_second_worker_is_stored_once_and_the_first_stops() {
+    let (gate, begun) = (Gate::new(), Arc::new(AtomicU64::new(0)));
+    let (held, count) = (gate.clone(), begun.clone());
+    let first = std::thread::current().id();
+    let r = rig(40, true, move |n| {
+        // Only the first worker, which has a thread of its own, is held.
+        if std::thread::current().id() != first {
+            count.fetch_add(1, Ordering::SeqCst);
+            if n == 4 {
+                held.hold();
+            }
+        }
+    });
+    std::thread::scope(|s| {
+        let lost = s.spawn(|| r.try_execute());
+        wait_until("four rows and a finding", || {
+            r.rows().len() == 4 && r.findings().len() == 1
+        });
+        let later = hairspring_store::now_ms() + AN_HOUR_MS;
+        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
+        let job = taken.unwrap().expect("the lease had run out");
+        let req = RunRequest::new("t", 1)
+            .with_mode(RunMode::Sweep)
+            .with_budget(Budget {
+                max_steps: 1_000_000,
+                max_trials: 40,
+                wall_secs: 60,
+            });
+        let outcome = r.engine.run(&req, &mut |_| true).unwrap();
+        r.svc.complete(&job.id, "second", &outcome).unwrap();
+        let finished = stored(&r);
+        gate.open();
+        let ended = lost.join().unwrap();
+        assert_eq!(stored(&r), finished);
+        ended.expect("losing a run is no error of the worker");
+    });
+    let (state, counts, rows, findings, ends) = stored(&r);
+    assert_eq!((state, counts, ends), (RunState::Failed, [40, 40, 0], 1));
+    assert_eq!(rows, (0..40).collect::<Vec<_>>());
+    let seeds = (1..=40).filter(|s| s % 3 == 0).take(MAX_FAILURE_ROWS);
+    let once: Vec<_> = seeds.map(|s| format!("seed {s} failed")).collect();
+    assert_eq!(findings, once);
+    assert!(
+        begun.load(Ordering::SeqCst) < 10,
+        "the first worker went on"
+    );
+}
+
+#[test]
+fn a_worker_that_lost_its_run_stores_nothing_more_while_the_second_still_runs_it() {
+    let gate = Gate::new();
+    let r = rig(8, true, held_at(4, &gate));
+    std::thread::scope(|s| {
+        let lost = s.spawn(|| r.try_execute());
+        wait_until("four rows", || r.rows().len() == 4);
+        let later = hairspring_store::now_ms() + AN_HOUR_MS;
+        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
+        let job = taken.unwrap().expect("the lease had run out");
+        let before = stored(&r);
+        gate.open();
+        let ended = lost.join().unwrap();
+        assert_eq!(stored(&r), before);
+        ended.expect("losing a run is no error of the worker");
+        let job = r.store.get_job(&job.id).unwrap().unwrap();
+        assert_eq!(job.lease_owner.as_deref(), Some("second"));
+        assert_eq!(job.attempts, 2);
+    });
+}
+
+#[test]
+fn a_run_lost_after_its_last_report_is_no_error_of_its_worker() {
+    let gate = Gate::new();
+    let r = rig(4, true, held_at(4, &gate));
+    std::thread::scope(|s| {
+        let lost = s.spawn(|| r.try_execute());
+        wait_until("all rows", || r.rows().len() == 4);
+        let later = hairspring_store::now_ms() + AN_HOUR_MS;
+        let taken = r.store.lease_run_job(&r.run, "second", 7200, later);
+        taken.unwrap().expect("the lease had run out");
+        gate.open();
+        lost.join().unwrap().expect("losing a run is no error");
+    });
+    assert_eq!(r.state(), RunState::Running);
 }

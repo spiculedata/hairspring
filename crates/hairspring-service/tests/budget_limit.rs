@@ -243,3 +243,79 @@ fn a_run_that_used_its_whole_trial_budget_is_complete() {
         .completion;
     assert_eq!(completion, RunCompletion::Complete);
 }
+
+/// A run first leased `first_started_ago_ms` ago whose first attempt was given up; the second is leased and holds three of
+/// its ten trials.
+fn second_attempt(
+    svc: &Service,
+    store: &Arc<dyn Store>,
+    engine: &Engine,
+    wall_secs: u64,
+    first_started_ago_ms: i64,
+) -> LeasedJob {
+    let start = StartRun {
+        target: "lock-lease".into(),
+        seed: Some(1),
+        budget: Some(Budget {
+            max_steps: BUDGET_STEPS,
+            max_trials: BUDGET_TRIALS,
+            wall_secs,
+        }),
+    };
+    let run = svc.start_run(engine, &start).unwrap();
+    let began = hairspring_store::now_ms() - first_started_ago_ms;
+    store.mark_running(&run.id, began).unwrap();
+    let first = svc.lease(&local()).unwrap().expect("a job");
+    // More events than are read at once, as a run of some minutes has, lie between the two starts.
+    store.add_event(&run.id, "started", "{}", began).unwrap();
+    for _ in 0..1_001 {
+        store.add_event(&run.id, "progress", "{}", began).unwrap();
+    }
+    svc.fail(&first.job_id, &local(), "the worker was lost")
+        .unwrap();
+    let job = svc.lease(&local()).unwrap().expect("the job again");
+    ingest_unmet(svc, &job);
+    job
+}
+
+fn completion(svc: &Service, job: &LeasedJob) -> RunCompletion {
+    let detail = svc.get_run(&job.run_id).unwrap().unwrap();
+    detail.properties.unwrap().completion
+}
+
+#[test]
+fn a_run_started_again_that_used_its_time_is_time_limited_and_not_incomplete() {
+    let (svc, store, engine) = setup();
+    let job = second_attempt(&svc, &store, &engine, 1, 0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    finish(&svc, &job, &local(), outcome(3));
+    let limited = RunCompletion::TimeOrStepLimited {
+        trials_run: 3,
+        trials_budget: BUDGET_TRIALS,
+    };
+    assert_eq!(completion(&svc, &job), limited);
+}
+
+#[test]
+fn a_run_started_again_that_used_its_steps_is_limited_too() {
+    let (svc, store, engine) = setup();
+    let job = second_attempt(&svc, &store, &engine, WALL_SECS, 0);
+    let used_up = RunOutcome {
+        steps_executed: BUDGET_STEPS,
+        ..outcome(3)
+    };
+    finish(&svc, &job, &local(), used_up);
+    let limited = RunCompletion::TimeOrStepLimited {
+        trials_run: 3,
+        trials_budget: BUDGET_TRIALS,
+    };
+    assert_eq!(completion(&svc, &job), limited);
+}
+
+#[test]
+fn the_time_of_an_earlier_attempt_does_not_count_for_a_later_one() {
+    let (svc, store, engine) = setup();
+    let job = second_attempt(&svc, &store, &engine, WALL_SECS, 3_600_000);
+    finish(&svc, &job, &local(), outcome(3));
+    assert_eq!(completion(&svc, &job), RunCompletion::EndedEarly);
+}
