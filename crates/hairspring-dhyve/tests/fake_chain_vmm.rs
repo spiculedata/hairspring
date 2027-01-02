@@ -207,7 +207,8 @@ impl Bench {
             seed: "1007",
             job: "2",
         });
-        self.wait_for(|| self.read_fake("vms").iter().any(|n| n == name));
+        // The fake VM is in `vms` first and in `restored` a moment later, which makes the save one of a restored VM.
+        self.wait_for(|| self.read_fake("restored").iter().any(|n| n == name));
         let out = self.dir.join(dir);
         std::fs::create_dir_all(&out).unwrap();
         let status = self.ctl(&[
@@ -643,7 +644,7 @@ fn checkpoint_c2_slow_takes_a_while_and_hang_does_not_return() {
         seed: "1007",
         job: "2",
     });
-    bench.wait_for(|| bench.read_fake("vms").iter().any(|n| n == name));
+    bench.wait_for(|| bench.read_fake("restored").iter().any(|n| n == name));
     let out = bench.dir.join("c2");
     std::fs::create_dir_all(&out).unwrap();
     let mut ctl = Command::new(bench.fake_file("bhyvectl"))

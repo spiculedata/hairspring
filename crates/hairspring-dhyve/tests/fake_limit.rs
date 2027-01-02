@@ -103,7 +103,7 @@ fn a_start_that_never_gets_ready_counted_from_the_checkpoint_ends_at_the_time_li
     let rig = Rig::new("fl-noready");
     let session = rig
         .session_with(Timings {
-            prepare_cap: Duration::from_millis(900),
+            prepare_cap: common::HANG_CAP,
             ..quick()
         })
         .with_shape(VmShape::default().limited_from_checkpoint());

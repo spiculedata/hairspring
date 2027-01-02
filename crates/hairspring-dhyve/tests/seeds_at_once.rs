@@ -2,7 +2,7 @@
 //! the results are those of one seed at a time, each VM has a host core of its own, the save is checked before and after, and
 //! whatever goes wrong leaves nothing behind or is said.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, trial_secs, user_spec, Rig, HANG_CAP};
 use hairspring_dhyve::error::InfraKind;
 use hairspring_dhyve::fwcfg::Inputs;
 use hairspring_dhyve::host::Timings;
@@ -131,10 +131,15 @@ impl Ask<'_> {
             ..Budget::default()
         };
         let out: RunOutcome = backend
-            .run(&user_spec(self.rig, 2), &request, budget, &mut |p| {
-                events.push((p.trials, p.steps, p.message));
-                self.stop_at != Some(events.len())
-            })
+            .run(
+                &user_spec(self.rig, trial_secs(self.rig)),
+                &request,
+                budget,
+                &mut |p| {
+                    events.push((p.trials, p.steps, p.message));
+                    self.stop_at != Some(events.len())
+                },
+            )
             .unwrap();
         let failures = out.failure.iter().chain(&out.more_failures);
         let failures = failures
@@ -460,37 +465,43 @@ fn a_search_whose_seeds_all_ran_out_of_time_beside_others_is_no_pass() {
 }
 
 #[test]
-fn a_run_in_which_one_seed_ran_out_of_time_and_the_others_passed_is_no_pass() {
+fn a_search_in_which_one_seed_ran_out_of_time_and_the_others_passed_is_no_pass() {
+    one_seed_out_of_time_is_no_pass(RunMode::Search);
+}
+
+#[test]
+fn a_sweep_in_which_one_seed_ran_out_of_time_and_the_others_passed_is_no_pass() {
+    one_seed_out_of_time_is_no_pass(RunMode::Sweep);
+}
+
+fn one_seed_out_of_time_is_no_pass(mode: RunMode) {
     // One seed of the group hangs and is not run again, because the time of the run is used up. That may be the bug that is looked
     // for, so the run is no pass, as it is none with one seed at a time.
-    for mode in [RunMode::Search, RunMode::Sweep] {
-        for hung in [100, 101, 102] {
-            let mut rig = rig("so-green", 3);
-            words(&rig, &hung.to_string(), "hang");
-            let run = Ask {
-                wall_secs: 1,
-                mode,
-                ..ask(&rig, 3)
-            }
-            .go();
-            assert_eq!(rig.starts().len(), 4, "the prepare and one group");
-            assert_eq!(run.seen.status, RunStatus::Inconclusive, "{mode:?} {hung}");
-            assert_eq!((run.seen.trials, run.seen.inconclusive), (3, 1));
-            let expected =
-                [100, 101, 102].map(|s| (s, if s == hung { Inconclusive } else { Pass }));
-            assert_eq!(run.verdicts(), expected);
-            nothing_left(&rig);
-            // The same run one at a time, with time for all three.
-            rig.reset();
-            rig.host.seeds_at_once = 1;
-            let alone = Ask {
-                mode,
-                ..ask(&rig, 3)
-            }
-            .go();
-            assert_eq!(alone.seen.status, run.seen.status);
-            assert_eq!(alone.verdicts(), run.verdicts());
+    for hung in [100, 101, 102] {
+        let mut rig = rig("so-green", 3);
+        words(&rig, &hung.to_string(), "hang");
+        let run = Ask {
+            wall_secs: 1,
+            mode,
+            ..ask(&rig, 3)
         }
+        .go();
+        assert_eq!(rig.starts().len(), 4, "the prepare and one group");
+        assert_eq!(run.seen.status, RunStatus::Inconclusive, "{mode:?} {hung}");
+        assert_eq!((run.seen.trials, run.seen.inconclusive), (3, 1));
+        let expected = [100, 101, 102].map(|s| (s, if s == hung { Inconclusive } else { Pass }));
+        assert_eq!(run.verdicts(), expected);
+        nothing_left(&rig);
+        // The same run one at a time, with time for all three.
+        rig.reset();
+        rig.host.seeds_at_once = 1;
+        let alone = Ask {
+            mode,
+            ..ask(&rig, 3)
+        }
+        .go();
+        assert_eq!(alone.seen.status, run.seen.status);
+        assert_eq!(alone.verdicts(), run.verdicts());
     }
 }
 
@@ -598,7 +609,7 @@ fn a_save_that_changed_while_a_group_ran_voids_every_result_of_the_group() {
 fn a_save_that_changed_voids_the_others_also_when_one_seed_gave_no_result() {
     let rig = rig("so-any", 3);
     let timings = Timings {
-        trial_cap: Duration::from_secs(2),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     let session = rig
@@ -1074,7 +1085,7 @@ fn a_kept_save_serves_a_group_as_it_serves_one_seed() {
 fn a_vm_that_will_not_end_is_named_the_others_count_and_no_group_starts_beside_it() {
     let rig = rig("so-stuck", 3);
     let timings = Timings {
-        trial_cap: Duration::from_secs(1),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     let session = rig

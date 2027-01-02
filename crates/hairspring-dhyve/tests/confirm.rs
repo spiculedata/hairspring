@@ -1,7 +1,7 @@
 //! `replay` and `confirm` of a finding of this backend, through the backend against the fake VM programs: what each check runs,
 //! what it says when something is not as recorded, and what is refused before any VM starts.
 mod common;
-use common::{quick, tiny_bounds, user_spec, Rig};
+use common::{quick, tiny_bounds, user_spec, Rig, AMPLE_SECS, HANG_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_core::environment::is_known_field;
 use hairspring_dhyve::vmname::Stamp;
@@ -149,7 +149,7 @@ const NEW_FIELDS: [&str; 10] = [
 fn a_findings_bundle_holds_how_it_ended_and_its_input_id_is_the_one_it_was() {
     let rig = known("cf-bundle");
     rig.modes(&[CLEAN, "user exit=3 branches=1000"]);
-    let bundle = found(&rig, &user_spec(&rig, 2));
+    let bundle = found(&rig, &user_spec(&rig, AMPLE_SECS));
     let get = |name: &str| bundle.params.get(name).map(String::as_str);
     assert_eq!(get("failure_kind"), Some("violation"));
     assert_eq!(get("failure_sha256").map(str::len), Some(64));
@@ -161,7 +161,7 @@ fn a_findings_bundle_holds_how_it_ended_and_its_input_id_is_the_one_it_was() {
     assert_eq!(get("final_branches"), Some("396000"));
     assert_eq!(get("output_sha256").map(str::len), Some(64));
     assert_eq!(get("prepare_seed"), Some("100"));
-    assert_eq!(get("trial_timeout_secs"), Some("2"));
+    assert_eq!(get("trial_timeout_secs"), Some(&*AMPLE_SECS.to_string()));
     // None of it is a part of the input.
     assert!(!NEW_FIELDS.contains(&"input_id") && get("input_id").map(str::len) == Some(64));
 }
@@ -169,7 +169,7 @@ fn a_findings_bundle_holds_how_it_ended_and_its_input_id_is_the_one_it_was() {
 #[test]
 fn a_replay_prepares_afresh_and_runs_the_seed_once_more() {
     let rig = known("cf-replay");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let out = replay(&rig, &spec, &bundle, false);
     assert!(out.reproduced && out.ran, "{out:?}");
@@ -187,7 +187,7 @@ fn a_replay_prepares_afresh_and_runs_the_seed_once_more() {
 fn a_replay_of_a_seed_from_the_middle_of_a_sweep_prepares_with_the_seed_the_run_prepared_with() {
     let rig = known("cf-sweep");
     rig.modes(&["user exit_odd"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let mut req = RunRequest::new("demo", 100);
     req.mode = hairspring_engine::mode::RunMode::Sweep;
     let budget = Budget {
@@ -209,7 +209,7 @@ fn a_replay_of_a_seed_from_the_middle_of_a_sweep_prepares_with_the_seed_the_run_
 fn a_replay_never_uses_or_replaces_a_kept_save() {
     let mut rig = known("cf-replay-kept");
     rig.host.keep_saves = 2;
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let kept = std::fs::read_dir(rig.host.state_dir.join("kept"))
         .unwrap()
@@ -233,7 +233,7 @@ fn a_replay_never_uses_or_replaces_a_kept_save() {
 #[test]
 fn a_seed_that_no_longer_fails_from_the_same_start_is_a_miss() {
     let rig = known("cf-miss");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN]);
     let out = replay(&rig, &spec, &bundle, false);
@@ -249,7 +249,7 @@ fn a_seed_that_no_longer_fails_from_the_same_start_is_a_miss() {
 #[test]
 fn another_failure_than_the_recorded_one_has_an_answer_of_its_own() {
     let rig = known("cf-other");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&["user exit=4"]);
     let out = replay(&rig, &spec, &bundle, false);
@@ -274,7 +274,7 @@ fn another_failure_than_the_recorded_one_has_an_answer_of_its_own() {
 #[test]
 fn another_failure_among_the_reruns_outranks_one_that_did_not_fail() {
     let rig = known("cf-other-and-miss");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, "user exit=4", CLEAN, "user exit=4"]);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
@@ -302,7 +302,8 @@ fn another_failure_among_the_reruns_outranks_one_that_did_not_fail() {
 #[test]
 fn a_seed_that_gives_no_answer_shows_nothing() {
     let rig = known("cf-hang");
-    let spec = user_spec(&rig, 1);
+    // The replay takes the limit that the finding was recorded with.
+    let spec = user_spec(&rig, HANG_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, "user hang"]);
     let out = replay(&rig, &spec, &bundle, false);
@@ -317,7 +318,7 @@ const ONCE_MORE: &str = "seed 100: the machine did not stop at the count it was 
 #[test]
 fn a_replay_gives_a_machine_that_did_not_stop_where_it_was_told_to_one_second_go_and_says_so() {
     let rig = known("cf-wrong-replay");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, WRONG, FAILS]);
     let b = backend(&rig);
@@ -340,7 +341,7 @@ fn a_replay_gives_a_machine_that_did_not_stop_where_it_was_told_to_one_second_go
 #[test]
 fn a_second_wrong_stop_gives_no_answer_and_there_is_no_third_go() {
     let rig = known("cf-wrong-twice");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, WRONG, WRONG, FAILS]);
     let out = replay(&rig, &spec, &bundle, false);
@@ -366,7 +367,7 @@ fn a_second_wrong_stop_gives_no_answer_and_there_is_no_third_go() {
 #[test]
 fn every_check_of_a_confirmation_has_the_second_go_and_its_record_says_so() {
     let rig = known("cf-wrong-confirm");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[
         CLEAN, FAILS, WRONG, FAILS, WRONG, FAILS, // the prepare and three reruns
@@ -400,7 +401,7 @@ fn every_check_of_a_confirmation_has_the_second_go_and_its_record_says_so() {
 #[test]
 fn a_strict_verify_that_makes_a_start_of_its_own_has_the_second_go_too() {
     let rig = known("cf-wrong-strict");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let old = without(&found(&rig, &spec), &NEW_FIELDS);
     // The prepare, three reruns and the replay; then the second prepare and its run.
     rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN, WRONG, FAILS]);
@@ -420,7 +421,7 @@ fn a_strict_verify_that_makes_a_start_of_its_own_has_the_second_go_too() {
 #[test]
 fn both_goes_have_the_same_branch_limit_and_count_in_the_time() {
     let rig = known("cf-wrong-limits");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, 2 * AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, WRONG, FAILS]);
     replay(&rig, &spec, &bundle, false);
@@ -436,24 +437,42 @@ fn both_goes_have_the_same_branch_limit_and_count_in_the_time() {
     assert_eq!(limits.len(), 2);
     assert_eq!(limits[0], limits[1]);
 
-    // The first go uses up the time of the whole confirmation: there is no second.
-    rig.forget_calls();
-    rig.modes(&[CLEAN, "user guest_ms=1200 wrong_stop", FAILS]);
-    let req = ConfirmRequest {
-        wall_secs: Some(1),
-        ..ConfirmRequest::default()
-    };
-    let checks = confirm(&rig, &spec, &bundle, req);
-    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    // The first go uses up the time of the whole confirmation: there is no second. The time counts from before the machine is made
+    // ready, so a slow machine may have used it up before the first go: that shows nothing, and more time is given. The guest
+    // always works for longer than the whole time.
+    let rerun = [1, 4, 16, 64]
+        .into_iter()
+        .map(|secs| a_first_go_longer_than(secs, &rig, &spec, &bundle))
+        .find(|rerun| rerun.status != CheckStatus::Skipped)
+        .expect("the machine was not ready within 64 s");
     assert_eq!(rerun.status, CheckStatus::Inconclusive, "{rerun:#?}");
     assert!(!rerun.detail.contains_key("second_go"), "{rerun:#?}");
     assert_eq!(starts(&rig), 2);
+    let why = &rerun.detail["inconclusive"];
+    assert!(why.contains("did not stop at the count"), "{why}");
+}
+
+/// The rerun of a confirmation that may take `secs`, whose first go takes longer and does not stop where it was told to.
+fn a_first_go_longer_than(secs: u64, rig: &Rig, spec: &TargetSpec, bundle: &Bundle) -> CheckResult {
+    let first = format!("user guest_ms={} wrong_stop", secs * 1000 + 200);
+    rig.forget_calls();
+    rig.modes(&[CLEAN, &first, FAILS]);
+    let req = ConfirmRequest {
+        wall_secs: Some(secs),
+        ..ConfirmRequest::default()
+    };
+    let checks = confirm(rig, spec, bundle, req);
+    let rerun = of(&checks, CheckKind::SameSeedRerun);
+    if rerun.status == CheckStatus::Skipped {
+        assert!(said(rerun).contains("wall budget"), "{rerun:#?}");
+    }
+    rerun.clone()
 }
 
 #[test]
 fn a_stop_or_a_fixed_session_name_leaves_no_second_go() {
     let mut rig = known("cf-wrong-stop");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, WRONG, FAILS]);
     let mut asked = false;
@@ -486,7 +505,7 @@ fn a_stop_or_a_fixed_session_name_leaves_no_second_go() {
 fn a_confirmation_whose_every_run_stopped_at_a_wrong_count_leaves_the_findings_own_save() {
     let mut rig = known("cf-wrong-kept");
     rig.host.keep_saves = 2;
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     // Three reruns of two goes each from the kept save, then the replay.
     rig.modes(&[WRONG, WRONG, WRONG, WRONG, WRONG, WRONG, CLEAN, FAILS]);
@@ -510,7 +529,7 @@ fn a_confirmation_whose_every_run_stopped_at_a_wrong_count_leaves_the_findings_o
 #[test]
 fn a_confirmation_reruns_from_one_fresh_start_and_replays_from_it() {
     let rig = known("cf-default");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     let kinds: Vec<_> = checks.iter().map(|c| c.kind).collect();
@@ -549,7 +568,7 @@ fn a_confirmation_reruns_from_one_fresh_start_and_replays_from_it() {
 fn the_reruns_start_from_the_findings_own_save_when_it_was_kept() {
     let mut rig = known("cf-kept");
     rig.host.keep_saves = 2;
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     assert_eq!(
@@ -575,7 +594,7 @@ fn the_reruns_start_from_the_findings_own_save_when_it_was_kept() {
 fn a_kept_save_that_is_not_the_findings_own_is_not_called_it() {
     let mut rig = known("cf-kept-other");
     rig.host.keep_saves = 2;
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let hashes = bundle.params["checkpoint_sha256"].clone();
     let other = bundle.clone().with_param(
@@ -599,7 +618,7 @@ fn a_kept_save_that_is_not_the_findings_own_is_not_called_it() {
 #[test]
 fn a_strict_verify_starts_no_more_vms_and_passes_when_every_end_is_the_recorded_one() {
     let rig = known("cf-strict");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let checks = confirm(&rig, &spec, &bundle, strict());
     assert_eq!(
@@ -624,7 +643,7 @@ fn a_strict_verify_fails_on_registers_memory_branches_and_output_and_only_notes_
         ("branches=7", "branches"),
     ] {
         let rig = known("cf-strict-differs");
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         let bundle = found(&rig, &spec);
         let odd = format!("{FAILS} {word}");
         rig.modes(&[FAILS, FAILS, &odd, FAILS]);
@@ -635,7 +654,7 @@ fn a_strict_verify_fails_on_registers_memory_branches_and_output_and_only_notes_
         assert_eq!(finding_status(&checks), FindingStatus::Confirmed);
     }
     let rig = known("cf-strict-devices");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[
         FAILS,
@@ -649,7 +668,7 @@ fn a_strict_verify_fails_on_registers_memory_branches_and_output_and_only_notes_
     assert!(check.detail["devices"].contains("differ"), "{check:?}");
 
     let rig = known("cf-strict-output");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     rig.events(&["O one"]);
     let bundle = found(&rig, &spec);
     rig.events(&["O two"]);
@@ -662,7 +681,7 @@ fn a_strict_verify_fails_on_registers_memory_branches_and_output_and_only_notes_
 #[test]
 fn a_new_start_that_is_not_the_recorded_one_and_still_fails_is_said_and_is_not_verified() {
     let rig = known("cf-start-hit");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     ctl(&rig, &["checkpoint=memory_differs"]);
     let checks = confirm(&rig, &spec, &bundle, strict());
@@ -690,7 +709,7 @@ fn a_new_start_that_is_not_the_recorded_one_and_still_fails_is_said_and_is_not_v
 #[test]
 fn a_new_start_that_is_not_the_recorded_one_and_does_not_fail_shows_nothing() {
     let rig = known("cf-start-miss");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     ctl(&rig, &["checkpoint=memory_differs"]);
     rig.modes(&[CLEAN]);
@@ -718,7 +737,7 @@ fn a_new_start_that_is_not_the_recorded_one_and_does_not_fail_shows_nothing() {
 
 /// The control: the same machine and another program.
 fn fixed(rig: &Rig) -> TargetSpec {
-    let mut spec = user_spec(rig, 2);
+    let mut spec = user_spec(rig, AMPLE_SECS);
     spec.name = "fixed".into();
     if let TargetKind::Process { command, .. } = &mut spec.kind {
         command.push("--fixed".into());
@@ -736,7 +755,7 @@ fn with_control() -> ConfirmRequest {
 #[test]
 fn the_control_has_a_start_of_its_own_and_is_clean_at_the_seed_as_often_as_the_reruns() {
     let rig = known("cf-control");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[FAILS, FAILS, FAILS, FAILS, FAILS, CLEAN]);
     let checks = confirm_on(
@@ -759,7 +778,7 @@ fn the_control_has_a_start_of_its_own_and_is_clean_at_the_seed_as_often_as_the_r
 #[test]
 fn a_control_that_fails_is_said_and_one_with_other_settings_is_not_run() {
     let rig = known("cf-control-bad");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let b = backend(&rig);
     let checks = confirm_on(&b, &spec, Some(&fixed(&rig)), &bundle, with_control()).unwrap();
@@ -787,7 +806,7 @@ fn the_same_program_with_another_value_of_branch_points_is_not_run_as_the_contro
         b"HS_SEED_READ HS_READY_FILE HS_BRANCH end",
     )
     .unwrap();
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     // Were it run as the control, it would pass.
     rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
@@ -810,7 +829,7 @@ fn the_same_program_with_another_value_of_branch_points_is_not_run_as_the_contro
 #[test]
 fn a_changed_program_is_refused_before_any_vm_whatever_is_allowed() {
     let rig = known("cf-changed");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     std::fs::write(rig.root.join("rootfs/bin/extra"), b"new").unwrap();
     for allow in [false, true] {
@@ -883,7 +902,7 @@ fn every_part_of_the_program_and_its_machine_is_refused_when_it_changed() {
     ];
     for (named, change) in changes {
         let rig = known("cf-parts");
-        let mut spec = user_spec(&rig, 2);
+        let mut spec = user_spec(&rig, AMPLE_SECS);
         let bundle = found(&rig, &spec);
         change(&rig, &mut spec);
         let text = try_replay(&backend(&rig), &spec, &bundle, true)
@@ -909,7 +928,7 @@ fn a_changed_host_is_refused_and_runs_when_it_is_allowed() {
     ];
     for (named, change) in changes {
         let rig = known("cf-host");
-        let spec = user_spec(&rig, 2);
+        let spec = user_spec(&rig, AMPLE_SECS);
         let bundle = found(&rig, &spec);
         change(&rig);
         let b = backend(&rig);
@@ -954,7 +973,7 @@ fn a_changed_host_is_refused_and_runs_when_it_is_allowed() {
 #[test]
 fn another_build_of_hairspring_is_a_changed_host() {
     let rig = known("cf-build");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let newer = DhyveBackend::with_settings(rig.host.clone(), quick(), tiny_bounds())
         .with_build("build two");
@@ -969,7 +988,7 @@ fn another_build_of_hairspring_is_a_changed_host() {
 fn a_host_that_was_not_wholly_known_is_not_pinned() {
     let rig = known("cf-unknown");
     rig.ctl(&["x=1"]);
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let checks = confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     assert_eq!(
@@ -991,7 +1010,7 @@ fn a_host_that_was_not_wholly_known_is_not_pinned() {
 #[test]
 fn an_older_bundle_is_replayed_and_what_it_does_not_hold_is_said() {
     let rig = known("cf-old");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let old = without(&found(&rig, &spec), &NEW_FIELDS);
     let out = replay(&rig, &spec, &old, false);
     assert!(out.reproduced, "{out:?}");
@@ -1014,7 +1033,7 @@ fn an_older_bundle_is_replayed_and_what_it_does_not_hold_is_said() {
 #[test]
 fn a_bundle_that_does_not_name_its_input_is_refused() {
     let rig = known("cf-no-input");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = without(&found(&rig, &spec), &["input_id"]);
     let text = try_replay(&backend(&rig), &spec, &bundle, true)
         .unwrap_err()
@@ -1026,7 +1045,7 @@ fn a_bundle_that_does_not_name_its_input_is_refused() {
 #[test]
 fn a_prepare_that_fails_is_an_error_of_the_host_and_never_a_miss() {
     let rig = known("cf-no-prepare");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&["user drop_before_ready"]);
     assert!(try_replay(&backend(&rig), &spec, &bundle, false).is_err());
@@ -1044,7 +1063,7 @@ fn a_prepare_that_fails_is_an_error_of_the_host_and_never_a_miss() {
 #[test]
 fn a_stop_in_a_prepare_ends_it_at_once_and_leaves_nothing_behind() {
     let rig = known("cf-stop-prepare");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&["user no_ready"]);
     rig.forget_calls();
@@ -1064,7 +1083,7 @@ fn a_stop_in_a_prepare_ends_it_at_once_and_leaves_nothing_behind() {
 #[test]
 fn a_stop_at_the_end_of_a_prepare_starts_no_seed() {
     let rig = known("cf-stop-ready");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let mut stop_when_ready = |p: Progress| !p.message.contains("is ready");
     let checks = backend(&rig)
@@ -1078,7 +1097,7 @@ fn a_stop_at_the_end_of_a_prepare_starts_no_seed() {
 #[test]
 fn a_stop_leaves_the_rest_skipped_and_nothing_behind() {
     let rig = known("cf-stop");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let mut seen = 0;
     let mut stop_in_the_reruns = |p: Progress| {
@@ -1100,7 +1119,7 @@ fn a_stop_leaves_the_rest_skipped_and_nothing_behind() {
 #[test]
 fn a_stop_before_the_first_vm_starts_none() {
     let rig = known("cf-stop-early");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let checks = backend(&rig)
         .confirm(&spec, None, &bundle, &strict(), &mut |_| false)
@@ -1116,7 +1135,7 @@ fn a_stop_before_the_first_vm_starts_none() {
 #[test]
 fn a_used_up_wall_budget_skips_what_did_not_fit() {
     let rig = known("cf-wall");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&["user slow_start=1200", FAILS]);
     let req = ConfirmRequest {
@@ -1136,7 +1155,7 @@ fn a_used_up_wall_budget_skips_what_did_not_fit() {
 fn a_program_saved_once_it_is_ready_is_replayed_the_same_way() {
     let rig = known("cf-ready");
     std::fs::write(&rig.host.initrd, b"HS_SEED_READ HS_READY_FILE").unwrap();
-    let mut spec = user_spec(&rig, 2);
+    let mut spec = user_spec(&rig, AMPLE_SECS);
     if let TargetKind::Process { checkpoint_at, .. } = &mut spec.kind {
         *checkpoint_at = Some(CheckpointAt::Ready);
     }
@@ -1162,7 +1181,7 @@ fn it_says_that_it_can_and_how_long_a_confirmation_may_take() {
 fn a_kept_save_that_the_reruns_used_is_still_there_after_them() {
     let mut rig = known("cf-kept-stays");
     rig.host.keep_saves = 2;
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     confirm(&rig, &spec, &bundle, ConfirmRequest::default());
     rig.forget_calls();
@@ -1177,7 +1196,7 @@ fn a_kept_save_that_the_reruns_used_is_still_there_after_them() {
 #[test]
 fn a_bundle_that_lacks_a_part_of_how_it_ended_is_damaged_and_refused() {
     let rig = known("cf-damaged");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let mut damaged: Vec<(&str, Bundle)> = NEW_FIELDS
         .iter()
@@ -1209,7 +1228,7 @@ fn a_bundle_that_lacks_a_part_of_how_it_ended_is_damaged_and_refused() {
 #[test]
 fn the_reruns_of_an_older_bundle_are_compared_with_the_first_of_them() {
     let rig = known("cf-older-differ");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let old = without(&found(&rig, &spec), &NEW_FIELDS);
     rig.modes(&[
         CLEAN,
@@ -1231,7 +1250,7 @@ fn the_reruns_of_an_older_bundle_are_compared_with_the_first_of_them() {
 #[test]
 fn a_control_that_is_the_same_program_is_no_control_and_starts_nothing() {
     let rig = known("cf-same-control");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let mut same = spec.clone();
     same.name = "fixed".into();
@@ -1254,7 +1273,7 @@ fn moved(mut spec: TargetSpec) -> TargetSpec {
 #[test]
 fn a_control_that_differs_only_in_its_directory_is_the_same_program_and_starts_nothing() {
     let rig = known("cf-same-cwd");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     // Were it run as the control, it would pass.
     rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
@@ -1273,7 +1292,7 @@ fn a_control_that_differs_only_in_its_directory_is_the_same_program_and_starts_n
 #[test]
 fn a_fixed_program_in_another_directory_is_run_as_the_control() {
     let rig = known("cf-fixed-cwd");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     rig.modes(&[CLEAN, FAILS, FAILS, FAILS, FAILS, CLEAN]);
     let fixed = moved(fixed(&rig));
@@ -1286,7 +1305,7 @@ fn a_fixed_program_in_another_directory_is_run_as_the_control() {
 #[test]
 fn a_control_with_a_fixed_session_name_is_refused_before_anything_starts() {
     let rig = known("cf-stamp");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let mut host = rig.host.clone();
     host.session_stamp = Some(Stamp::parse("20261201T0540Z").unwrap());
@@ -1299,7 +1318,7 @@ fn a_control_with_a_fixed_session_name_is_refused_before_anything_starts() {
 #[test]
 fn a_bundle_without_the_hash_of_its_save_is_not_said_to_have_another_start() {
     let rig = known("cf-no-hash");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = without(&found(&rig, &spec), &["checkpoint_sha256"]);
     let checks = confirm(&rig, &spec, &bundle, strict());
     let rerun = of(&checks, CheckKind::SameSeedRerun);
@@ -1321,7 +1340,7 @@ fn a_bundle_without_the_hash_of_its_save_is_not_said_to_have_another_start() {
 #[test]
 fn a_strict_verify_that_fails_counts_one_failure() {
     let rig = known("cf-strict-count");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let count = |checks: &[CheckResult]| {
         let c = of(checks, CheckKind::StrictVerify);
@@ -1337,7 +1356,7 @@ fn a_strict_verify_that_fails_counts_one_failure() {
 #[test]
 fn what_a_bundle_says_of_its_host_is_cut_and_cleaned_before_it_is_shown() {
     let rig = known("cf-long-host");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let mut bundle = found(&rig, &spec);
     let long = format!("\u{1b}[31m{}\n", "x".repeat(100_000));
     bundle.params.insert("cpu_model".into(), long.clone());
@@ -1369,7 +1388,7 @@ fn at_ready(rig: &Rig, mut spec: TargetSpec) -> TargetSpec {
 fn a_control_saved_at_ready_that_never_took_its_seed_shows_nothing() {
     let rig = known("cf-ready-control");
     let (spec, control) = (
-        at_ready(&rig, user_spec(&rig, 2)),
+        at_ready(&rig, user_spec(&rig, AMPLE_SECS)),
         at_ready(&rig, fixed(&rig)),
     );
     let bundle = found(&rig, &spec);
@@ -1418,7 +1437,7 @@ fn stop_once_there<'a>(
         if !p.message.contains(" s so far") {
             return true;
         }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !save_files(rig).iter().any(|f| f == file) && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -1431,7 +1450,7 @@ fn stop_once_there<'a>(
 #[test]
 fn a_stop_while_the_save_is_written_leaves_no_file_of_it() {
     let rig = known("cf-stop-save");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     for file in ["boot", "boot.kern", "boot.meta", "state_mem.bin"] {
         let mut seen = false;
@@ -1459,7 +1478,7 @@ fn a_stop_while_the_save_is_written_leaves_no_file_of_it() {
 #[test]
 fn a_run_stopped_while_the_save_is_written_leaves_no_file_of_it() {
     let rig = known("cf-stop-run-save");
-    let spec = at_ready(&rig, user_spec(&rig, 2));
+    let spec = at_ready(&rig, user_spec(&rig, AMPLE_SECS));
     for file in ["boot", "boot.kern", "boot.meta", "state_mem.bin"] {
         let mut seen = false;
         let out = {
@@ -1487,7 +1506,7 @@ fn a_run_stopped_while_the_save_is_written_leaves_no_file_of_it() {
 #[test]
 fn a_prepare_that_fails_after_the_save_removes_only_what_it_made() {
     let rig = known("cf-fail-save");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let other = rig.host.state_dir.join("ckpt/another-run");
     std::fs::create_dir_all(&other).unwrap();
@@ -1509,7 +1528,7 @@ fn a_prepare_that_fails_after_the_save_removes_only_what_it_made() {
 #[test]
 fn a_prepare_that_fails_leaves_a_file_that_was_in_its_own_folder_before() {
     let rig = known("cf-fail-own-folder");
-    let spec = user_spec(&rig, 2);
+    let spec = user_spec(&rig, AMPLE_SECS);
     let bundle = found(&rig, &spec);
     let counter = || {
         let text = std::fs::read_to_string(rig.host.state_dir.join("stamp-counter")).unwrap();

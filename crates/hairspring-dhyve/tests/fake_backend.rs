@@ -1,6 +1,6 @@
 //! `run` through the backend against the fake VM programs, and the wording of everything it says.
 mod common;
-use common::{quick, tiny_bounds, Rig};
+use common::{quick, tiny_bounds, Rig, AMPLE_SECS, HANG_CAP, HANG_SECS};
 use hairspring_core::bundle::Bundle;
 use hairspring_dhyve::commands::Refusal;
 use hairspring_dhyve::error::InfraKind;
@@ -71,7 +71,7 @@ fn backend(rig: &Rig, timings: Timings) -> DhyveBackend {
 fn run(rig: &Rig, trials: u64, timings: Timings) -> RunOutcome {
     backend(rig, timings)
         .run(
-            &spec(2),
+            &spec(AMPLE_SECS),
             &RunRequest::new("demo", 100),
             budget(trials),
             &mut |_| true,
@@ -148,7 +148,7 @@ fn a_prepare_that_fails_is_a_run_error_too() {
         &rig,
         3,
         Timings {
-            connect_wait: Duration::from_millis(300),
+            connect_wait: HANG_CAP,
             ..quick()
         },
     );
@@ -161,13 +161,13 @@ fn a_trial_that_hangs_is_counted_inconclusive_and_the_run_goes_on() {
     let rig = Rig::new("b-hang");
     rig.modes(&["", "hang", ""]);
     let timings = Timings {
-        trial_cap: Duration::from_secs(1),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     let out = backend(&rig, timings)
         .run(
             &{
-                let mut s = spec(1);
+                let mut s = spec(HANG_SECS);
                 s.name = "demo".into();
                 s
             },
@@ -189,7 +189,7 @@ fn a_caller_that_says_stop_ends_the_run_with_cancelled() {
     let rig = Rig::new("b-cancel");
     let out = backend(&rig, quick())
         .run(
-            &spec(2),
+            &spec(AMPLE_SECS),
             &RunRequest::new("demo", 1),
             budget(3),
             &mut |_| false,
@@ -202,7 +202,7 @@ fn a_caller_that_says_stop_ends_the_run_with_cancelled() {
 #[test]
 fn a_target_that_is_not_a_process_is_refused() {
     let rig = Rig::new("b-kind");
-    let mut s = spec(2);
+    let mut s = spec(AMPLE_SECS);
     s.kind = TargetKind::Wasm {
         module: "m.wasm".into(),
     };
@@ -266,10 +266,10 @@ fn a_target_that_says_a_hang_is_the_bug_still_gets_an_inconclusive_trial() {
     let rig = Rig::new("b-hang-bug");
     rig.modes(&["", "hang"]);
     let timings = Timings {
-        trial_cap: Duration::from_secs(1),
+        trial_cap: HANG_CAP,
         ..quick()
     };
-    let mut target = spec(1);
+    let mut target = spec(HANG_SECS);
     if let TargetKind::Process {
         hang_is_violation, ..
     } = &mut target.kind
@@ -300,7 +300,7 @@ fn a_prepare_slower_than_the_wall_budget_still_leaves_the_trials_their_time() {
     };
     let out = backend(&rig, timings)
         .run(
-            &spec(2),
+            &spec(AMPLE_SECS),
             &RunRequest::new("demo", 100),
             Budget {
                 wall_secs: 1,
@@ -320,7 +320,7 @@ fn a_run_that_judged_no_trial_is_an_error_and_never_a_pass() {
         rig.modes(&[""]);
         let out = backend(&rig, quick())
             .run(
-                &spec(2),
+                &spec(AMPLE_SECS),
                 &RunRequest::new("demo", 100),
                 Budget {
                     wall_secs,

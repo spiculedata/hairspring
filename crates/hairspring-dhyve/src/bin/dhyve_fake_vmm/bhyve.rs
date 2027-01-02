@@ -60,7 +60,8 @@ const WAIT_FOR_PEER: Duration = Duration::from_secs(20);
 const IDLE_STEP: Duration = Duration::from_millis(20);
 /// How long a VM writing into a socket its peer has shut down waits for the peer to drop it.
 const CLOSED_SOCKET_WAIT: Duration = Duration::from_secs(3);
-const IGNORE_DESTROY_FOR: Duration = Duration::from_secs(3);
+/// Longer than any test's limits together, also on a loaded machine: one that ended by itself first would look destroyed.
+const IGNORE_DESTROY_FOR: Duration = Duration::from_secs(20);
 /// What a hostile guest makes the VM log: option-like words, an escape sequence and bytes that are not text.
 const HOSTILE: &[u8] = b"deterministic.seed=1 \x1b[31mred\x1b[0m \xff\xfe -o x=y";
 /// What the fake's guest writes to `run.log` in one go when told to overrun.

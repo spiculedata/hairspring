@@ -177,7 +177,7 @@ mod tests {
     }
 
     fn wait_gone(pid: i32) -> bool {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + SECOND;
         while Instant::now() < until {
             if !alive(pid) {
                 return true;
@@ -187,11 +187,14 @@ mod tests {
         false
     }
 
+    /// The command never ends, so the test waits this long. By then it must have started the grandchild and written its number.
+    const SHORT: Duration = Duration::from_secs(3);
+
     fn grandchild_after_timeout(tag: &str, script: &str) -> i32 {
         let file = pid_file(tag);
         let _ = std::fs::remove_file(&file);
         let script = script.replace("FILE", file.to_str().unwrap());
-        let r = run_bounded("/bin/sh", &["-c", &script], Duration::from_millis(300));
+        let r = run_bounded("/bin/sh", &["-c", &script], SHORT);
         assert_eq!(r, Err(BoundedError::TimedOut));
         let pid = std::fs::read_to_string(&file)
             .unwrap()
@@ -204,7 +207,7 @@ mod tests {
 
     #[test]
     fn a_timeout_ends_what_the_command_started_not_only_the_command() {
-        let pid = grandchild_after_timeout("kids", "sleep 30 & echo $! > FILE; wait");
+        let pid = grandchild_after_timeout("kids", "sleep 300 & echo $! > FILE; wait");
         let gone = wait_gone(pid);
         if !gone {
             // SAFETY: ends the sleeper this test started.
@@ -216,7 +219,7 @@ mod tests {
     #[test]
     fn a_timeout_ends_a_grandchild_that_ignores_sigterm() {
         let pid =
-            grandchild_after_timeout("deaf", "(trap '' TERM; sleep 30) & echo $! > FILE; wait");
+            grandchild_after_timeout("deaf", "(trap '' TERM; sleep 300) & echo $! > FILE; wait");
         let gone = wait_gone(pid);
         if !gone {
             // SAFETY: ends the sleeper this test started.

@@ -67,6 +67,8 @@ fi
 "#;
 
 const RECORD: &str = "env | sed 's/=.*//' | sort > \"$MARK/guest-env-names\"; env | sort > \"$MARK/guest-env\"; echo \"${TMPDIR-unset}\" > \"$MARK/guest-tmpdir\"; echo \"${HERMIT_VERIFY_TMPDIR-unset}\" > \"$MARK/guest-verify-tmpdir\";";
+/// The guest of a trial that is to run out of time. Its limit is short but leaves a loaded machine the time to start the guest; the
+/// other guests end by themselves and have a long one.
 const SPIN: &str = "while :; do :; done";
 const MINIMAL: &[&str] = &["--base-env=minimal"];
 const HOST: &[&str] = &[];
@@ -117,7 +119,7 @@ fn rig(name: &str, guest: &str, o: Options) -> Rig {
             env: BTreeMap::new(),
             cwd: None,
             hermit_args: o.hermit_args.iter().map(|a| a.to_string()).collect(),
-            trial_timeout_secs: Some(1),
+            trial_timeout_secs: Some(if guest == SPIN { 4 } else { 60 }),
             scheduler: SchedulerSpec::default(),
             hang_is_violation: false,
             parallelism: 1,

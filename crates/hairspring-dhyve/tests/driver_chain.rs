@@ -201,7 +201,7 @@ fn ended_with(
 fn the_chain_codes_end_a_session_and_are_named_for_their_faults() {
     let quick_chain = ChainTimings {
         cap: Duration::from_secs(8),
-        second_stop: Duration::from_millis(300),
+        second_stop: Duration::from_secs(2),
         ..ChainTimings::default()
     };
     let normal = ChainTimings::default();
@@ -252,7 +252,7 @@ fn the_chain_codes_end_a_session_and_are_named_for_their_faults() {
         assert_eq!(starts, 2, "{name}");
     }
     let cap = ChainTimings {
-        cap: Duration::from_millis(500),
+        cap: common::HANG_CAP,
         second_stop: Duration::from_secs(30),
         ..ChainTimings::default()
     };

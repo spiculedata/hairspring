@@ -1,7 +1,7 @@
 //! The steps log has a row for every root command that was run or tried, and a module that is lost or changed ends a
 //! session without a restore starting.
 mod common;
-use common::{quick, tiny_bounds, Rig};
+use common::{quick, tiny_bounds, Rig, HANG_CAP};
 use hairspring_dhyve::driver::{records_dir, run_session, steps_log, Plan};
 use hairspring_dhyve::host::Timings;
 use hairspring_dhyve::session::Session;
@@ -15,8 +15,7 @@ fn session(rig: &Rig, helper_cap: Duration) -> Session {
     host.session_stamp = Some(Stamp::parse("20261201T0540Z").unwrap());
     let timings = Timings {
         helper_cap,
-        trial_cap: Duration::from_secs(1),
-        resume_limit: Duration::from_millis(500),
+        trial_cap: HANG_CAP,
         ..quick()
     };
     Session::new(host, timings, tiny_bounds())
@@ -47,7 +46,7 @@ fn starts(rig: &Rig) -> usize {
 fn a_destroy_that_times_out_still_writes_an_r5_row_with_rc_timeout_and_its_argv() {
     let rig = Rig::new("g-destroy-timeout");
     rig.ctl(&["destroy=hang"]);
-    let s = session(&rig, Duration::from_millis(300));
+    let s = session(&rig, Duration::from_secs(2));
     let summary = run_session(&s, &Plan::new(SEED, 1, 0));
     assert_eq!(summary.end, "END:PREPARE");
     let r5 = rows_of(&rows(&s), "R5");
@@ -65,7 +64,7 @@ fn a_destroy_that_times_out_still_writes_an_r5_row_with_rc_timeout_and_its_argv(
 fn a_checkpoint_that_times_out_still_writes_an_r6_row_with_rc_timeout_and_its_argv() {
     let rig = Rig::new("g-checkpoint-timeout");
     rig.ctl(&["checkpoint=hang"]);
-    let s = session(&rig, Duration::from_millis(400));
+    let s = session(&rig, Duration::from_secs(2));
     run_session(&s, &Plan::new(SEED, 1, 0));
     let r6 = rows_of(&rows(&s), "R6");
     assert_eq!(r6.len(), 1, "{r6:?}");
