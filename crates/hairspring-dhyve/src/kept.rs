@@ -7,7 +7,7 @@
 //! <state>/kept/<input id>/in-use                       locked by every run that uses the save; its time is the last use
 //! ```
 //!
-//! A save is used only when its input id is the same and has no unknown part, the loaded module, the CPU, the host's release and
+//! A save is used only when its input id is the same and has no unknown part, the loaded module and its version, the CPU, the host's release and
 //! the time the host was started are those it was made with, and all three files are what they were (each restore checks the files
 //! again, as always). Anything else is said, and the run prepares as if nothing had been kept. The id is worked out again after
 //! the prepare, so that a file replaced meanwhile cannot put a save under the id of another input. A save from which a run could
@@ -204,11 +204,14 @@ impl Store {
         }
         let vmm = session.spawner(&Stamp::from_counter(1)).vmm_identity()?;
         let read = read_record(&dir).and_then(|kept| {
-            if kept.vmm != vmm || kept.host != self.host {
+            if kept.vmm != vmm.line || kept.host != self.host {
                 return Err("the module or the host is not the one it was made with".to_string());
             }
             if !kept.record.unchanged() {
                 return Err("its files are not as they were written".to_string());
+            }
+            if kept.record.check_version(vmm.saves).is_err() {
+                return Err("it was made by another version of the vmm module".to_string());
             }
             Ok((kept, lease(&dir)?))
         });
@@ -350,7 +353,7 @@ impl Store {
             ("probe_arg0", r.keys.probe_arg0.to_string()),
             ("vcpu_id", r.keys.vcpu_id.to_string()),
             ("rip", r.rip.to_string()),
-            ("vmm", prepared.vmm.clone()),
+            ("vmm", prepared.vmm.line.clone()),
             ("host", self.host.clone()),
             ("image", image),
         ] {

@@ -101,7 +101,7 @@ fix it. It reads files and asks `kldstat` and `sysctl` questions with a five sec
 unloads a kernel module, never starts a virtual machine and never changes a setting.
 
 - On a machine that is not FreeBSD on x86-64 it runs no command, prints that the machine is not supported, and exits 4.
-- On FreeBSD on x86-64 it checks the CPU's virtualisation features, that a `vmm` kernel module is loaded, that the two
+- On FreeBSD on x86-64 it checks the CPU's virtualisation features, that a `vmm` kernel module is loaded and which version it is, that the two
   programs named by `HAIRSPRING_DHYVE_BHYVE` and `HAIRSPRING_DHYVE_BHYVECTL` exist (with their SHA-256), that no
   virtual machine from an earlier run is left, that this account may use `/dev/vmmctl` and `/var/run/bhyve` (see "Running without root"), and the `machdep.panic_on_nmi` setting.
 - Exit 0 means the prerequisites it can read are met. It does not show that the backend works. With the module loaded and the
@@ -124,7 +124,7 @@ inside is in [dhyve-internals.md](dhyve-internals.md); what matters to a user is
 - **One VM at a time on a host,** unless you ask for several seeds at once (see that section). A second run waits for the first, and
   is then told that another run holds the host.
 - **The module is checked before every start.** The run is refused unless the loaded `vmm` module is the one seen at the
-  prepare.
+  prepare. Two versions of it can be used; see "The two versions of the VM module".
 - **Limits.** Until a write rate has been measured on a host, the VM's log is bounded at 256 MiB and the serial log at 16 MiB,
   a trial is cut off after 100 seconds at most, and at least 2 GiB must be free under the state directory. With
   `checkpoint_at = "ready"` the VM's log may be larger until the program says `ready`: 256 MiB for every 150 seconds of
@@ -214,7 +214,7 @@ the program's files, their permissions, the command, the environment and the dir
 `bhyvectl_sha256`, `lib_manifest_sha256` (a link in the library directory is recorded with its target and the hash of the contents it resolves to; an entry that cannot be read makes the part read `unknown: <names>; the others <hash>`),
 `vmm_module_sha256`, `vm_args_sha256` (the VM program's arguments and the guest's kernel command line, with the VM's name,
 the socket and run paths, the stamp and the files of the run replaced by fixed values), `vm_cpus`, `vm_memory`,
-`branch_limit` and `hairspring_build` (what `hairspring --version` prints). Beside them, as information that is not in the
+`branch_limit`, `hairspring_build` and, with the newer version of the VM module only, `vmm_save_bytes` (see "The two versions of the VM module"). `hairspring_build` is what `hairspring --version` prints. Beside them, as information that is not in the
 id: `cpu_model`, `os_release`, `host_core` and `checkpoint_branch_count`. Everything that shapes a run is in those parts or in the bundle: the
 compressed archive is in `image_sha256` (and its encoding in `archive_encoding`), and the size the RAM disk has while the archive
 is unpacked is in the kernel command line, so in `vm_args_sha256`.
@@ -469,7 +469,7 @@ and the files of a save that was being written are removed.
 
 - *The program, its command or environment, the guest image or kernel, the memory, the branch limit or the save point:* refused before
   any VM starts, and the message names what changed. This would be another program. For a fixed build use `--control`.
-- *The build of Hairspring, the VM programs, the library, the kernel module, the CPU model or the FreeBSD release:* refused, unless you
+- *The build of Hairspring, the VM programs, the library, the kernel module or its version, the CPU model or the FreeBSD release:* refused, unless you
   give `--allow-environment-change`. A failure then still counts; a seed that does not fail shows nothing.
 - *Nothing, but the new start is not the recorded one* (`prepare: differs`; the memory of the two saves is compared): if the seed fails the
   same way, the check passes and says so, and `strict_verify` fails. If it does not fail, the result is inconclusive: "The new start is
@@ -699,7 +699,7 @@ hand when no run is going on.
 
 - A guest image whose launcher takes a new seed: build it with `guest/dhyve/build_image.sh --branch-points`. The guest kit does not have it,
   and a run of such a target with another image is refused before a VM starts.
-- A VM module that this version can use to save at a chosen moment. None is released yet. Without one the command is refused: it makes the machine
+- The newer version of the VM module (see "The two versions of the VM module"). It is not released yet. Without it the command is refused: it makes the machine
   ready, stops with "this machine's VM module is not one this version can use to save at a chosen moment", and runs no seed. `--list-lines`
   and ordinary runs do not need it.
 - A single program with a `rootfs`, or a Compose project; see "Other seeds from a moment of a trial" in [experimental-compose.md](experimental-compose.md).
@@ -1085,7 +1085,7 @@ Set `HAIRSPRING_DHYVE_KEEP_SAVES=N` (1 to 16) and the backend keeps the save of 
 same input starts its seeds from that save and does not prepare again. It says so on standard error, and a finding's bundle
 records `checkpoint_kept` as `reused` (or `made`, for the command that made the save).
 
-- **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module, the CPU model, the
+- **When a save is used.** The input id must be the same, with no part `unknown`. The loaded module and its version, the CPU model, the
   host's release, the host core and the time the host was started must be known, and be those the save was made with: a restart
   of the host makes every save unusable, and so can setting its clock. With another `HAIRSPRING_DHYVE_CORE` the backend
   prepares again, and the new save takes the place of the old one. The core that is compared is the one of the prepare, also when
@@ -1184,9 +1184,28 @@ backend refuses, with a message that names the path and the fix, and leaves noth
 
 - it is running as root;
 - the `vmm` module is not loaded;
+- which version of the `vmm` module is loaded cannot be told (asked once the host lock is held, still before a VM is started);
 - `/dev/vmmctl` is missing, is not owned by this account, or cannot be opened for reading and writing by it;
 - `/var/run/bhyve` is missing, is a link, is not a directory, is not owned by this account, can be written to by a
   group or by others, or lacks write and search permission for its owner.
+
+## The two versions of the VM module
+
+**Experimental, not covered by the support matrix, no results published.** Two versions of the `vmm` module write saves of different
+sizes, and this version of Hairspring works with either, so you can exchange the module and go back. Use each with the `bhyve`, `bhyvectl` and
+library directory that were built with it: when they are in other places, change the `HAIRSPRING_DHYVE_` paths with the module. Nothing else is to be set.
+
+- **Which one is loaded** is asked of the running kernel before every start (`sysctl -N hw.vmm.vmx`, a question that changes nothing), and the save of
+  each prepare must then have the size that version writes: 1,155 bytes in its `vmcx` record, or 1,171 with the newer one. Any other
+  save is refused with "the checkpoint was not made by the expected module" and the size that was found.
+- **A save is used only with the version that made it.** A save kept for the next command is not used when the other version is loaded;
+  the backend prepares again. After going back, the earlier save is used again only if it is still there and the host was not restarted
+  in between: with `HAIRSPRING_DHYVE_KEEP_SAVES=1` the new save takes its place.
+- **A finding made with the other version** is one from another environment: `replay` and `confirm` refuse it with "the version of the vmm module changed"
+  unless you give `--allow-environment-change`, and a seed that does not fail then shows nothing.
+- **When the version cannot be told,** every run is refused before a VM starts, and `hairspring doctor` says `FAIL` on `module`. The reason
+  reads: which version of the vmm module is loaded cannot be told. That is also said when
+  the question was not answered. Run it by hand; if it answers, load the module that belongs to your `bhyve`.
 
 ## If a run is refused
 

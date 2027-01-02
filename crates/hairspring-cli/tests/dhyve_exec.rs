@@ -19,7 +19,7 @@ fn rig(name: &str) -> (Rig, String) {
         "busybox HS_SEED_READ init HS_READY_FILE HS_BRANCH HS_ASK_END end",
     );
     put("fake/timeline", PROGRAM);
-    put("fake/ctl", "cpu_entry=long\n");
+    put("fake/ctl", "module=next\n");
     let args = ["test", "t", "--sweep", "--seeds", "101..105"];
     let o = rig.command(&args).output().unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
@@ -450,7 +450,7 @@ fn project(name: &str) -> (Rig, String) {
         b"busybox init HS_READY_FILE supervisor HS_SVC_FAIL HS_BRANCH HS_ASK_END HS_ASK_OF end",
     );
     put("fake/timeline", SERVICES.as_bytes());
-    put("fake/ctl", b"cpu_entry=long\n");
+    put("fake/ctl", b"module=next\n");
     let args = ["test", "t", "--sweep", "--seeds", "101..105"];
     let o = in_project(&rig, &args).output().unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));

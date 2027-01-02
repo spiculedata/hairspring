@@ -2,7 +2,7 @@
 //! the re-check of c1 before a c2 restore. Files are written under the target directory.
 use hairspring_dhyve::chain_end::{compare_chain, ChainChecks, ChainEnd};
 use hairspring_dhyve::checkpoint::{CheckpointRecord, RestoreKeys};
-use hairspring_dhyve::ckptmeta::{memsize, synthetic};
+use hairspring_dhyve::ckptmeta::{memsize, synthetic, synthetic_with_area};
 use hairspring_dhyve::director::ChainOutcome;
 use hairspring_dhyve::vmname::Stamp;
 use hairspring_dhyve::wire::Message;
@@ -202,6 +202,11 @@ fn a_c2_of_another_module_fails_the_module_gate() {
     let p = pair();
     let meta = synthetic(0x1000).0.replace("1155", "1139");
     std::fs::write(p.c2.dir.join("boot.meta"), meta).unwrap();
+    assert_eq!(compare_chain(&p.c1, &p.c2), Err(ChainEnd::C2Module));
+    // A known version is not enough: it must be the one that made c1.
+    let (meta, kern) = synthetic_with_area(0x1000);
+    std::fs::write(p.c2.dir.join("boot.meta"), meta).unwrap();
+    std::fs::write(p.c2.dir.join("boot.kern"), kern).unwrap();
     assert_eq!(compare_chain(&p.c1, &p.c2), Err(ChainEnd::C2Module));
 }
 

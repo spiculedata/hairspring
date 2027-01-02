@@ -10,7 +10,7 @@
 //! * `args.log`   one line per `bhyve` start: its arguments.
 //! * `events`     lines the guest prints before its exit report (`{seed}` is replaced).
 //! * `ctl`        `key=value` lines for the checkpoint, destroy and `kldstat` commands; `checkpoint_c2=` is the checkpoint
-//!   word for a VM that was started with `-r`.
+//!   word for a VM that was started with `-r`. The lines that say which VM module is played are in `module.rs`.
 //! * `restored`   the names of the VMs started with `-r`, one per line.
 //! * `env-mode`   `vanish`: the fake `env` removes its own link after the first command, so a later start of it fails.
 //! * `vm-dir`     the directory with an entry for each VM that exists, as the real kernel's `/dev/vmm` has; none when absent.

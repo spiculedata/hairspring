@@ -5,7 +5,7 @@
 //! A crash-point session (`EndMode::Crash`) has the same rows under its own names: the checkpoint of slice `k` is `c(pk)`,
 //! its gates are `END:CP-CHECK` and `END:CP-CHANGED` with `CP-FAIL:` labels, and every `CHAIN-INFRA:` and `CP-FAIL:` label
 //! ends with ` k=<k>`. The chain mode's own table (`label`, `code`) is not changed by it.
-use crate::checkpoint::CheckpointRecord;
+use crate::checkpoint::{form_in, CheckpointRecord};
 use crate::ckptmeta;
 use crate::director::ChainOutcome;
 use std::path::Path;
@@ -158,8 +158,8 @@ fn memsize_of(dir: &Path) -> Option<u64> {
 }
 
 /// The gates a c2 must pass against c1 (size first, then memory size, then module): c1's files are checked first (a c1 failure is never
-/// reported as a c2 gate), then c2's memory file the size of c1's, c2's `memsize` equal to c1's, and the module check for
-/// c2. The `.kern` and `.meta` file sizes are recorded elsewhere and gate nothing. The fence decode is not here.
+/// reported as a c2 gate), then c2's memory file the size of c1's, c2's `memsize` equal to c1's, and c2 made by
+/// the version of the module that made c1. The `.kern` and `.meta` file sizes are recorded elsewhere and gate nothing. The fence decode is not here.
 pub fn compare_chain(c1: &CheckpointRecord, c2: &CheckpointRecord) -> Result<(), ChainEnd> {
     compare_dirs(c1, &c2.dir)
 }
@@ -177,10 +177,10 @@ pub fn compare_dirs(c1: &CheckpointRecord, c2_dir: &Path) -> Result<(), ChainEnd
     if memsize.is_none() || memsize != memsize_of(&c1.dir) {
         return Err(ChainEnd::C2Memsize);
     }
-    let module = std::fs::read_to_string(c2_dir.join("boot.meta"))
-        .ok()
-        .and_then(|meta| ckptmeta::check_module(&meta).ok());
-    module.ok_or(ChainEnd::C2Module)
+    match (form_in(&c1.dir), form_in(c2_dir)) {
+        (Ok(c1), Ok(c2)) if c1 == c2 => Ok(()),
+        _ => Err(ChainEnd::C2Module),
+    }
 }
 
 impl ChainChecks {

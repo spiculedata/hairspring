@@ -877,7 +877,7 @@ fn branching_of(mut shop: Shop, program: &str, image: &[u8], at: PointAt) -> (Sh
     let base = shop.rig.host.compose_initrd.clone().unwrap();
     std::fs::write(base, image).unwrap();
     std::fs::write(shop.rig.fake.join("timeline"), program).unwrap();
-    shop.rig.ctl(&["cpu_entry=long"]);
+    shop.rig.ctl(&["module=next"]);
     shop.rig.modes(&["user timeline"]);
     let sweep = RunRequest::new("shop", 101).with_mode(RunMode::Sweep);
     let out = shop.run_as(&shop.backend(), sweep, 3);

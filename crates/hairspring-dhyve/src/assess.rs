@@ -124,6 +124,15 @@ fn judge_cpu(f: &DhyveFacts) -> Judged {
 fn judge_module(f: &DhyveFacts) -> Judged {
     match &f.module {
         ModuleFact::Loaded => pass("module", "a vmm module is loaded"),
+        ModuleFact::VersionUntold => fail(
+            "module",
+            "a vmm module is loaded, and which version it is cannot be told",
+            concat!(
+                "which version of the vmm module is loaded cannot be told: ",
+                crate::access::version_untold!(),
+                "."
+            ),
+        ),
         ModuleFact::NotLoaded => fail(
             "module",
             "no vmm module loaded",

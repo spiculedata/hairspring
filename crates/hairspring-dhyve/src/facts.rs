@@ -16,6 +16,8 @@ pub enum CpuFact {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModuleFact {
     Loaded,
+    /// Loaded, and not plainly one of the versions this crate works with.
+    VersionUntold,
     NotLoaded,
     /// The question was not answered in time, or the tool could not be started.
     Unanswered(String),

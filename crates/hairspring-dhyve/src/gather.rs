@@ -21,6 +21,8 @@ mod freebsd {
         binary_fact, cpu_from_boot_messages, first_line, leftover_names, parse_whole_number,
     };
 
+    use crate::vmm_version::version_of;
+
     const BOOT_MESSAGES: &str = "/var/run/dmesg.boot";
     const VMM_DEVICES: &str = "/dev/vmm";
 
@@ -65,9 +67,17 @@ mod freebsd {
 
     fn module() -> ModuleFact {
         match run_read_only(&Commands::pinned_kldstat(), COMMAND_DEADLINE) {
-            Ok(a) if a.success => ModuleFact::Loaded,
+            Ok(a) if a.success => version(),
             Ok(_) => ModuleFact::NotLoaded,
             Err(e) => ModuleFact::Unanswered(format!("kldstat: {e}")),
+        }
+    }
+
+    fn version() -> ModuleFact {
+        let said = run_read_only(&Commands::module_settings(), COMMAND_DEADLINE).ok();
+        match said.filter(|a| a.success).map(|a| version_of(&a.stdout)) {
+            Some(Some(_)) => ModuleFact::Loaded,
+            _ => ModuleFact::VersionUntold,
         }
     }
 

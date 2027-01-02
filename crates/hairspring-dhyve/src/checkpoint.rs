@@ -1,6 +1,6 @@
 //! The record of a checkpoint: the three files' hashes, the keys a restore must be given, and the instruction pointer the
 //! restored CPU resumes at. The files themselves stay in the state directory.
-use crate::ckptmeta;
+use crate::ckptmeta::{self, SaveForm};
 use crate::seal::seal_file;
 use crate::vmname::Stamp;
 use crate::wire::{Kind, Message};
@@ -64,7 +64,7 @@ impl RestoreKeys {
 pub enum RecordError {
     Io(String),
     Rip(ckptmeta::MetaError),
-    /// The checkpoint was not made by the expected module.
+    /// The checkpoint was not made by a version of the module that is known, or not by the loaded one.
     Module(ckptmeta::MetaError),
 }
 
@@ -105,6 +105,19 @@ fn read_small(path: &Path) -> Result<Vec<u8>, RecordError> {
     std::fs::read(path).map_err(io)
 }
 
+/// The text of `boot.meta` and the bytes of `boot.kern`.
+fn description(dir: &Path) -> Result<(String, Vec<u8>), RecordError> {
+    let kern = read_small(&dir.join("boot.kern"))?;
+    let meta = read_small(&dir.join("boot.meta"))?;
+    Ok((String::from_utf8_lossy(&meta).into_owned(), kern))
+}
+
+/// Which version of the module made the checkpoint in `dir`.
+pub(crate) fn form_in(dir: &Path) -> Result<SaveForm, RecordError> {
+    let (meta, kern) = description(dir)?;
+    ckptmeta::save_form(&meta, &kern).map_err(RecordError::Module)
+}
+
 fn hash_file(dir: &Path, name: &str) -> Result<String, RecordError> {
     sha256_file(&dir.join(name)).map_err(|e| RecordError::Io(e.kind().to_string()))
 }
@@ -129,11 +142,9 @@ impl CheckpointRecord {
         dir: &Path,
         keys: RestoreKeys,
     ) -> Result<CheckpointRecord, RecordError> {
-        let kern = read_small(&dir.join("boot.kern"))?;
-        let meta = read_small(&dir.join("boot.meta"))?;
-        let meta = String::from_utf8_lossy(&meta);
+        let (meta, kern) = description(dir)?;
         let rip = ckptmeta::restored_rip(&meta, &kern).map_err(RecordError::Rip)?;
-        ckptmeta::check_module(&meta).map_err(RecordError::Module)?;
+        ckptmeta::save_form(&meta, &kern).map_err(RecordError::Module)?;
         // The seal is taken before the hashes: a file that changes in between does not match it at the first restore.
         let memory_seal = seal_memory(dir)?;
         Ok(CheckpointRecord {
@@ -144,6 +155,12 @@ impl CheckpointRecord {
             keys,
             rip,
         })
+    }
+
+    /// Refuses a checkpoint that the `loaded` version of the module did not make: that version must never be given it.
+    pub fn check_version(&self, loaded: SaveForm) -> Result<(), RecordError> {
+        let (meta, kern) = description(&self.dir)?;
+        ckptmeta::check_module(&meta, &kern, loaded).map_err(RecordError::Module)
     }
 
     /// Whether the files on disk are still the ones recorded. All three are read whole each time; one that cannot be read

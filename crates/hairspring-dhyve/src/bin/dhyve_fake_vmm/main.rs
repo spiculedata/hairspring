@@ -1,8 +1,9 @@
-//! A stand-in for `bhyve`, `bhyvectl`, `env`, `kldstat` and `cpuset` that lets the run path be exercised on any machine. It is one program,
-//! started through three symlinks named for the programs it stands in for, and it behaves as scripted by the files
+//! A stand-in for `bhyve`, `bhyvectl`, `env`, `kldstat`, `sysctl` and `cpuset` that lets the run path be exercised on any machine. It is one program,
+//! started through symlinks named for the programs it stands in for, and it behaves as scripted by the files
 //! next to the symlinks (see `scenario`). Nothing here is part of a product build.
 mod bhyve;
 mod ctl;
+mod module;
 mod scenario;
 mod timeline;
 mod user;
@@ -21,6 +22,7 @@ fn main() {
         "bhyvectl" => ctl::bhyvectl(&fake, &rest),
         "env" => ctl::env(&fake, &rest),
         "kldstat" => ctl::kldstat(&fake, &rest),
+        "sysctl" => module::sysctl(&fake, &rest),
         "cpuset" => ctl::cpuset(&fake, &rest),
         _ => 64,
     };

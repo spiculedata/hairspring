@@ -86,6 +86,7 @@ mod user_run;
 pub mod userdata;
 mod vm_end;
 pub mod vmargs;
+pub mod vmm_version;
 pub mod vmname;
 pub mod wire;
 

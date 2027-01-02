@@ -123,7 +123,7 @@ impl Rig {
         for dir in [&fake, &lib, &root.join("img")] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        for program in ["bhyve", "bhyvectl", "env", "kldstat", "cpuset"] {
+        for program in ["bhyve", "bhyvectl", "env", "kldstat", "sysctl", "cpuset"] {
             std::os::unix::fs::symlink(FAKE, fake.join(program)).unwrap();
         }
         std::fs::write(fake.join("lib"), lib.display().to_string()).unwrap();

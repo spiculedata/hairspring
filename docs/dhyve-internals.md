@@ -25,7 +25,7 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   program" on [the user page](experimental-dhyve-backend.md)).
 - **Faults of the host or the tooling are never findings.** A trial that meets one ends the run with an error and is
   never counted as a finding. The faults are: another run holds the host; a program could not be started; no `vmm` module
-  is loaded, or the loaded one is not the one seen at the start; a program or a library does not match its pin; the VM did
+  is loaded, the loaded one is not the one seen at the start, or which version it is cannot be told; a program or a library does not match its pin; the VM did
   not connect to the control socket or reach its first stop; the control connection ended unexpectedly; the resume
   command was not taken; the VM stopped again after it was resumed; log size bound reached; not enough free space; the
   serial log is missing or empty; the VM ended without reporting an exit status; the program's exit report does not match how the VM ended; the machine did not stop at the count it was told to; the machine began before it was set up; the VM program did not exit; the input
@@ -54,7 +54,9 @@ programs. It has been run on one FreeBSD 15.2-RELEASE machine with one Intel CPU
   the save's record, which has a checksum of its own. `checkpoint_sha256` in a bundle is still the plain SHA-256 of each whole file.
 - **The module is checked before every start.** A VM start may load a kernel module by itself when none is loaded, so
   `kldstat` is asked, under the lock, just before each start. The start is refused unless the module is loaded and is the
-  one seen at the prepare.
+  one seen at the prepare. Two versions of the module write saves of different sizes (`SaveForm` in `ckptmeta.rs`), so which one is running is
+  asked each time as well, by the names of its settings (`vmm_version.rs`): two settings that both versions have must be there, and of the two that only the
+  newer one has, both or neither. Anything else is refused. The save of a prepare must be one of the version told, in both records that differ.
 - **Every wait has a deadline.** A VM that is still there after it is destroyed is asked to end through its process group,
   then killed, and destroyed once more; a VM that will not go is an error, not a wait. If Hairspring returns, errors or panics, it
   ends the VM, its starting process and its control socket first. If Hairspring itself is killed (SIGKILL, a second Ctrl-C, or the machine
@@ -502,7 +504,7 @@ with a longer worst case). The session ends early, with a code in its summary an
   `--rdrand-accepted` was given (`END:RDRAND`);
 - a restore refuses a command (`END:ARGV-REFUSED`), finds its input files not as written (`END:FWCFG-MISMATCH`) or finds
   the checkpoint changed (`END:CKPT-CHANGED`);
-- the `vmm` module is gone or is not the one the session started with, before the prepare or before a restore
+- the `vmm` module is gone, is not the one the session started with or is of a version that cannot be told, before the prepare or before a restore
   (`END:VMM-CHANGED`): nothing more is started, and the module is left alone for the person running the session to look at;
 - the first restore is not counted (`END:FIRST-NOT-OK`), or a second prepare is asked for (`END:REPREPARE`), or no run can
   end before the deadline (`END:WCAP`).
@@ -575,7 +577,7 @@ may be partial, they are left where they are, no restore of them is ever started
 directory is refused because its `boot` file is there.
 
 The other ends: `END:C2-CHECK` (c2's memory file is not the size of c1's, its `memsize` differs, or it was not made by the
-expected module), `END:C2-CHANGED` (c2's files changed after it was taken, found before the next restore),
+version of the module that made c1), `END:C2-CHANGED` (c2's files changed after it was taken, found before the next restore),
 `END:CKPT-CHANGED` (c1's files changed), `END:REPREPARE` (a third checkpoint was asked for), `END:CHAIN-FAIL` (any other
 fault of the slice) and `END:WCAP` (a run could not end by the deadline; the slice is sized at 575 seconds (its worst of 275 plus 300 of host steps before it starts), a restore
 at 95). c1's files are read again before each restore of c2 by default. The sizes of c2's other two files are recorded

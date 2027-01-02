@@ -133,6 +133,17 @@ fn a_missing_module_says_an_operator_loads_it_and_hairspring_never_does() {
 }
 
 #[test]
+fn a_module_whose_version_cannot_be_told_is_a_failure_with_the_reason() {
+    let report = assess(&DhyveFacts {
+        module: ModuleFact::VersionUntold,
+        ..good()
+    });
+    assert!(!report.is_ready());
+    assert_eq!(status_of(&report, "module"), ProbeStatus::Fail);
+    assert!(report.missing[0].contains("which version of the vmm module is loaded cannot be told"));
+}
+
+#[test]
 fn an_unanswered_module_question_is_a_failure_not_a_pass() {
     let report = assess(&DhyveFacts {
         module: ModuleFact::Unanswered("kldstat did not answer within 5 s".into()),

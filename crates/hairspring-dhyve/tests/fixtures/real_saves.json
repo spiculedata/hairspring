@@ -1,0 +1,153 @@
+[
+ {
+  "module": "installed",
+  "kern_bytes": 7860,
+  "vm_format": 0,
+  "vm_area_bytes": 0,
+  "meta": {
+   "basic metadata": {
+    "ncpus": 1,
+    "vmname": "vm",
+    "memsize": 268435456,
+    "memflags": 0
+   },
+   "kern_structs": [
+    {
+     "device": "vhpet",
+     "size": 429,
+     "file_offset": 0
+    },
+    {
+     "device": "vm",
+     "size": 344,
+     "file_offset": 429
+    },
+    {
+     "device": "vioapic",
+     "size": 388,
+     "file_offset": 773
+    },
+    {
+     "device": "vlapic",
+     "size": 4218,
+     "file_offset": 1161
+    },
+    {
+     "device": "vmcx",
+     "size": 1155,
+     "file_offset": 5379
+    },
+    {
+     "device": "vatpit",
+     "size": 269,
+     "file_offset": 6534
+    },
+    {
+     "device": "vatpic",
+     "size": 118,
+     "file_offset": 6803
+    },
+    {
+     "device": "vpmtmr",
+     "size": 13,
+     "file_offset": 6921
+    },
+    {
+     "device": "vrtc",
+     "size": 165,
+     "file_offset": 6934
+    }
+   ],
+   "devices": [
+    {
+     "device": "lpc@pci.0.31.0",
+     "size": 620,
+     "file_offset": 7099
+    },
+    {
+     "device": "atkbdc",
+     "size": 141,
+     "file_offset": 7719
+    }
+   ]
+  }
+ },
+ {
+  "module": "next",
+  "kern_bytes": 8746,
+  "vm_format": 844451926,
+  "vm_area_bytes": 832,
+  "meta": {
+   "basic metadata": {
+    "ncpus": 1,
+    "vmname": "vm",
+    "memsize": 268435456,
+    "memflags": 0
+   },
+   "kern_structs": [
+    {
+     "device": "vhpet",
+     "size": 429,
+     "file_offset": 0
+    },
+    {
+     "device": "vm",
+     "size": 1204,
+     "file_offset": 429
+    },
+    {
+     "device": "vioapic",
+     "size": 388,
+     "file_offset": 1633
+    },
+    {
+     "device": "vlapic",
+     "size": 4218,
+     "file_offset": 2021
+    },
+    {
+     "device": "vmcx",
+     "size": 1171,
+     "file_offset": 6239
+    },
+    {
+     "device": "vatpit",
+     "size": 269,
+     "file_offset": 7410
+    },
+    {
+     "device": "vatpic",
+     "size": 118,
+     "file_offset": 7679
+    },
+    {
+     "device": "vpmtmr",
+     "size": 13,
+     "file_offset": 7797
+    },
+    {
+     "device": "vrtc",
+     "size": 165,
+     "file_offset": 7810
+    }
+   ],
+   "devices": [
+    {
+     "device": "lpc@pci.0.31.0",
+     "size": 624,
+     "file_offset": 7975
+    },
+    {
+     "device": "atkbdc",
+     "size": 141,
+     "file_offset": 8599
+    },
+    {
+     "device": "qemu_fwcfg",
+     "size": 6,
+     "file_offset": 8740
+    }
+   ]
+  }
+ }
+]
